@@ -1,6 +1,13 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.84**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.85**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Ayuda contextual de SQL por motor — 0.18.85
+
+- Al pasar el cursor sobre una palabra reservada, función u operador reconocido, el editor muestra una explicación breve, sintaxis y ejemplo.
+- La ayuda se adapta al motor activo e incluye SQL común, MySQL/MariaDB, Oracle, SQLite y MongoDB (Atlas SQL/MQL).
+- El catálogo funciona sin conexión y muestra el dominio de la documentación oficial como referencia, sin ejecutar consultas ni enviar el contenido del editor.
+- Se conserva la mejora de autocompletado de tablas con coincidencias internas y límite de trabajo para evitar pausas al escribir.
 
 ## Búsqueda de tablas por cualquier parte del nombre — 0.18.84
 

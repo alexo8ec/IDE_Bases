@@ -40,6 +40,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1159,11 +1160,7 @@ public final class QueryPanel extends JPanel {
         Set<String> matches=new LinkedHashSet<>();
         columns.stream().filter(value->filterPrefix.isEmpty()||value.toLowerCase(Locale.ROOT).startsWith(filterPrefix)).sorted(String.CASE_INSENSITIVE_ORDER).forEach(matches::add);
         if (tablePosition) {
-            tableWords.stream()
-                    .filter(value -> completionMatches(value, filterPrefix, true))
-                    .sorted(completionOrder(filterPrefix))
-                    .limit(60)
-                    .forEach(matches::add);
+            rankedTableMatches(filterPrefix, 60).forEach(matches::add);
         } else if(!qualified)completionWords.stream()
                 .filter(value -> filterPrefix.isEmpty() || value.toLowerCase(Locale.ROOT).startsWith(filterPrefix))
                 .sorted((a, b) -> {
@@ -1174,6 +1171,23 @@ public final class QueryPanel extends JPanel {
         for (String match : matches.stream().limit(60).toList()) completionModel.addElement(match);
         if (completionModel.isEmpty()) { completionPopup.setVisible(false); return; }
         showCompletionList();
+    }
+
+    /**
+     * Keeps only the best table matches while scanning the catalog. Sorting the
+     * complete catalog on every keystroke can block Swing on large databases.
+     */
+    private List<String> rankedTableMatches(String filter, int limit) {
+        Comparator<String> order = completionOrder(filter);
+        PriorityQueue<String> best = new PriorityQueue<>(Math.max(1, limit), order.reversed());
+        for (String value : tableWords) {
+            if (!completionMatches(value, filter, true)) continue;
+            if (best.size() < limit) best.offer(value);
+            else if (order.compare(value, best.peek()) < 0) { best.poll(); best.offer(value); }
+        }
+        List<String> matches = new ArrayList<>(best);
+        matches.sort(order);
+        return matches;
     }
 
     private static boolean completionMatches(String value, String filter, boolean allowContains) {

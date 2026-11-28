@@ -9,6 +9,7 @@ import java.awt.event.*;
 import java.awt.*;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.SqlFormatter;
+import com.nexodb.util.SqlKeywordHelp;
 import com.nexodb.util.SqlVocabulary;
 import java.util.Locale;
 import java.util.Set;
@@ -20,7 +21,26 @@ public final class SqlEditorPane extends JTextPane {
     public void clearErrors(){for(Object tag:errorHighlights)getHighlighter().removeHighlight(tag);errorHighlights.clear();errors.clear();firePropertyChange("sqlErrors",false,true);repaint();}
     public void markError(int line,int column,String message){var root=getDocument().getDefaultRootElement();line=Math.max(1,Math.min(line,root.getElementCount()));var element=root.getElement(line-1);try{errorHighlights.add(getHighlighter().addHighlight(element.getStartOffset(),Math.min(getDocument().getLength(),element.getEndOffset()),new DefaultHighlighter.DefaultHighlightPainter(ThemeManager.color(0xFFE0E0,0x66343D))));}catch(BadLocationException ignored){}errors.put(line,message);firePropertyChange("sqlErrors",false,true);repaint();}
     public void goToError(int line,int column){var root=getDocument().getDefaultRootElement();var element=root.getElement(Math.max(0,Math.min(root.getElementCount()-1,line-1)));setCaretPosition(Math.max(element.getStartOffset(),Math.min(getDocument().getLength(),Math.min(element.getEndOffset()-1,element.getStartOffset()+Math.max(0,column-1)))));requestFocusInWindow();try{var rect=modelToView2D(getCaretPosition());if(rect!=null)scrollRectToVisible(rect.getBounds());}catch(BadLocationException ignored){}}
-    @Override public String getToolTipText(MouseEvent event){int at=viewToModel2D(event.getPoint());String error=errors.get(getDocument().getDefaultRootElement().getElementIndex(at)+1);return error==null?super.getToolTipText(event):error;}
+    @Override public String getToolTipText(MouseEvent event){
+        int at=viewToModel2D(event.getPoint());
+        if(at<0)return null;
+        String error=errors.get(getDocument().getDefaultRootElement().getElementIndex(at)+1);
+        if(error!=null)return error;
+        String word=wordAt(at);
+        String help=SqlKeywordHelp.tooltip(word,dialect);
+        return help==null?super.getToolTipText(event):help;
+    }
+    private String wordAt(int position){
+        String text=getText();
+        if(text.isEmpty())return "";
+        int at=Math.min(Math.max(0,position),text.length()-1);
+        if(!isWord(text.charAt(at))&&at>0&&isWord(text.charAt(at-1)))at--;
+        if(!isWord(text.charAt(at)))return "";
+        int start=at,end=at+1;
+        while(start>0&&isWord(text.charAt(start-1)))start--;
+        while(end<text.length()&&isWord(text.charAt(end)))end++;
+        return text.substring(start,end);
+    }
     private Set<String> keywords = SqlVocabulary.base();
     private DatabaseType dialect = DatabaseType.GENERIC;
 
