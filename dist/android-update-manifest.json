@@ -2,7 +2,7 @@
   "version": "0.18.32",
   "versionCode": 1832,
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.18.32-android.apk",
-  "sha256": "ad90c30a06c7281bdbbe506f55a00aae9742041313dcf2d44f105b8123e44e0e",
+  "sha256": "79c30da8246d6390c5f7d336a62c6c2456bb1b7e5f2ce129ff4611a92b9ce011",
   "size": 7107959,
   "notes": "AdisDB Android 0.18.32: compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion."
 }

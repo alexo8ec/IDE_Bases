@@ -1,6 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.83**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.84**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Búsqueda de tablas por cualquier parte del nombre — 0.18.84
+
+- El autocompletado de tablas ya encuentra coincidencias internas: escribir `empresa` muestra `erp_empresas` aunque el nombre no comience por esa palabra.
+- Las tablas que comienzan con el texto escrito siguen apareciendo primero, seguidas por las coincidencias internas más relevantes.
+- La búsqueda de columnas, palabras SQL y alias conserva su comportamiento anterior.
 
 ## Navegación horizontal de resultados — 0.18.83
 

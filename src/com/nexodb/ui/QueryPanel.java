@@ -36,6 +36,7 @@ import java.nio.file.*;
 import java.sql.SQLException;
 import java.sql.ResultSet;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1130,7 +1131,7 @@ public final class QueryPanel extends JPanel {
         if (!SqlColumnCompletion.inCode(text.substring(0,caret)) || !forced && !joinPosition && filterPrefix.length() < 2 && !token.contains(".")) { completionPopup.setVisible(false);completionGeneration++;return; }
         boolean tablePosition=Pattern.compile("(?is)\\b(?:FROM|JOIN|UPDATE|INTO)\\s+[^\\s,()]*$").matcher(text.substring(0,caret)).find();
         boolean qualified=token.contains(".")&&!tablePosition;
-        columnWords.clear();columnInsertions.clear();joinInsertions.clear();renderCompletions(filterPrefix,List.of(),qualified);
+        columnWords.clear();columnInsertions.clear();joinInsertions.clear();renderCompletions(filterPrefix,List.of(),qualified,tablePosition);
         if(tablePosition){for(int i=completionModel.size()-1;i>=0;i--)if(!tableWords.contains(completionModel.get(i)))completionModel.remove(i);if(completionModel.isEmpty())completionPopup.setVisible(false);else showCompletionList();}
         if(joinPosition&&joinCompletion!=null){
             long request=++completionGeneration;JdbcSession target=session;SqlJoinCompletion provider=joinCompletion;String db=activeDatabase();
@@ -1147,17 +1148,23 @@ public final class QueryPanel extends JPanel {
             protected List<SqlColumnCompletion.Suggestion> doInBackground()throws Exception{return provider.suggestions(statement,qualifier,db,known);}
             protected void done(){
                 if(isCancelled()||request!=completionGeneration||session!=target||caret!=editor.getCaretPosition()||!text.equals(completionText())||!editor.isFocusOwner())return;
-                try{List<SqlColumnCompletion.Suggestion> suggestions=get();List<String> labels=suggestions.stream().map(SqlColumnCompletion.Suggestion::label).toList();columnWords.clear();columnWords.addAll(labels);columnInsertions.clear();for(var suggestion:suggestions)columnInsertions.put(suggestion.label(),suggestion.insertion());renderCompletions(filterPrefix,labels,qualified);}catch(Exception ignored){}
+                try{List<SqlColumnCompletion.Suggestion> suggestions=get();List<String> labels=suggestions.stream().map(SqlColumnCompletion.Suggestion::label).toList();columnWords.clear();columnWords.addAll(labels);columnInsertions.clear();for(var suggestion:suggestions)columnInsertions.put(suggestion.label(),suggestion.insertion());renderCompletions(filterPrefix,labels,qualified,false);}catch(Exception ignored){}
             }
         };
         columnWorker.execute();
     }
 
-    private void renderCompletions(String filterPrefix,List<String> columns,boolean qualified) {
+    private void renderCompletions(String filterPrefix,List<String> columns,boolean qualified,boolean tablePosition) {
         completionModel.clear();
         Set<String> matches=new LinkedHashSet<>();
         columns.stream().filter(value->filterPrefix.isEmpty()||value.toLowerCase(Locale.ROOT).startsWith(filterPrefix)).sorted(String.CASE_INSENSITIVE_ORDER).forEach(matches::add);
-        if(!qualified)completionWords.stream()
+        if (tablePosition) {
+            tableWords.stream()
+                    .filter(value -> completionMatches(value, filterPrefix, true))
+                    .sorted(completionOrder(filterPrefix))
+                    .limit(60)
+                    .forEach(matches::add);
+        } else if(!qualified)completionWords.stream()
                 .filter(value -> filterPrefix.isEmpty() || value.toLowerCase(Locale.ROOT).startsWith(filterPrefix))
                 .sorted((a, b) -> {
                     boolean ak = isKeyword(a), bk = isKeyword(b);
@@ -1167,6 +1174,39 @@ public final class QueryPanel extends JPanel {
         for (String match : matches.stream().limit(60).toList()) completionModel.addElement(match);
         if (completionModel.isEmpty()) { completionPopup.setVisible(false); return; }
         showCompletionList();
+    }
+
+    private static boolean completionMatches(String value, String filter, boolean allowContains) {
+        if (filter == null || filter.isEmpty()) return true;
+        String candidate = value == null ? "" : value.toLowerCase(Locale.ROOT);
+        String query = filter.toLowerCase(Locale.ROOT);
+        return allowContains ? candidate.contains(query) : candidate.startsWith(query);
+    }
+
+    private static Comparator<String> completionOrder(String filter) {
+        String query = filter == null ? "" : filter.toLowerCase(Locale.ROOT);
+        return (left, right) -> {
+            int leftRank = matchRank(left, query);
+            int rightRank = matchRank(right, query);
+            if (leftRank != rightRank) return Integer.compare(leftRank, rightRank);
+            int leftIndex = matchIndex(left, query);
+            int rightIndex = matchIndex(right, query);
+            if (leftIndex != rightIndex) return Integer.compare(leftIndex, rightIndex);
+            return left.compareToIgnoreCase(right);
+        };
+    }
+
+    private static int matchRank(String value, String query) {
+        if (query.isEmpty()) return 0;
+        String candidate = value == null ? "" : value.toLowerCase(Locale.ROOT);
+        return candidate.startsWith(query) ? 0 : 1;
+    }
+
+    private static int matchIndex(String value, String query) {
+        if (query.isEmpty()) return 0;
+        String candidate = value == null ? "" : value.toLowerCase(Locale.ROOT);
+        int index = candidate.indexOf(query);
+        return index < 0 ? Integer.MAX_VALUE : index;
     }
 
     private void showCompletionList(){
