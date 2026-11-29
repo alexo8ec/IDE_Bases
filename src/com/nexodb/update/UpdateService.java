@@ -130,7 +130,7 @@ public final class UpdateService {
                 installDirectory.toString(),
                 executable.toString(),
                 expectedVersion == null ? "" : expectedVersion.trim()
-        ).start();
+        ).redirectErrorStream(true).start();
     }
 
     private void launchMacInstaller(Path zip) throws IOException {
@@ -360,10 +360,24 @@ public final class UpdateService {
                         }
                     } catch { Write-UpdateLog ('No se pudo reabrir la version anterior: ' + $_.Exception.Message) }
                 }
+                function Invoke-WithRetry([scriptblock]$Action,[string]$Operation) {
+                    $last = $null
+                    for ($attempt = 1; $attempt -le 24; $attempt++) {
+                        try { & $Action; return } catch {
+                            $last = $_
+                            Write-UpdateLog ($Operation + ' intento ' + $attempt + ': ' + $_.Exception.Message)
+                            Start-Sleep -Milliseconds ([Math]::Min(2500,150 + ($attempt * 150)))
+                        }
+                    }
+                    if ($last) { throw $last }
+                    throw ('No se pudo completar: ' + $Operation)
+                }
                 Write-UpdateLog ('Inicio. Version esperada: ' + $ExpectedVersion + '; instalacion: ' + $InstallDirectory)
                 $process = Get-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue
                 if ($process) { Wait-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue }
-                Start-Sleep -Milliseconds 900
+                # El lanzador nativo de jpackage puede tardar un poco más que la JVM
+                # en liberar AdisDB.exe. Esperamos antes de mover la carpeta instalada.
+                Start-Sleep -Milliseconds 1200
                 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
                 $stage = [IO.Path]::GetFullPath((Join-Path $temporaryRoot ('AdisDB-update-' + [guid]::NewGuid().ToString('N'))))
                 if (-not $stage.StartsWith($temporaryRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe updater staging path' }
@@ -382,9 +396,9 @@ public final class UpdateService {
                         Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
                     } catch {
                         if (-not $ElevatedRetry) {
-                            $quoted = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"' + $PSCommandPath + '"'),$ProcessIdToWait,('"' + $ZipPath + '"'),('"' + $InstallDirectory + '"'),('"' + $ExecutablePath + '"'),('"' + $ExpectedVersion + '"'),'-ElevatedRetry') -join ' '
+                            $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"' + $PSCommandPath + '"'),$ProcessIdToWait,('"' + $ZipPath + '"'),('"' + $InstallDirectory + '"'),('"' + $ExecutablePath + '"'),('"' + $ExpectedVersion + '"'),'-ElevatedRetry')
                             Write-UpdateLog 'La carpeta no permite escritura; solicitando elevacion de Windows.'
-                            Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $quoted -WindowStyle Hidden | Out-Null
+                            Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $arguments -WorkingDirectory $temporaryRoot -WindowStyle Hidden | Out-Null
                             exit 0
                         }
                         throw
@@ -399,17 +413,23 @@ public final class UpdateService {
                         $packagedVersion = (Get-Content -LiteralPath $versionFile -Raw).Trim()
                         if ($packagedVersion -ne $ExpectedVersion) { throw "El paquete contiene AdisDB $packagedVersion y se esperaba $ExpectedVersion." }
                     }
-                    Move-Item -LiteralPath $install -Destination $backup -Force
+                    Invoke-WithRetry { Move-Item -LiteralPath $install -Destination $backup -Force } 'Mover la instalación anterior'
                     $movedToBackup = $true
-                    New-Item -ItemType Directory -Path $install -Force | Out-Null
-                    Copy-Item -Path (Join-Path $stage '*') -Destination $install -Recurse -Force
+                    Invoke-WithRetry { New-Item -ItemType Directory -Path $install -Force | Out-Null } 'Crear la instalación nueva'
+                    Invoke-WithRetry { Copy-Item -Path (Join-Path $stage '*') -Destination $install -Recurse -Force } 'Copiar la actualización'
+                    $installedMarker = Join-Path $install 'app\\adisdb-version.txt'
+                    if (-not [string]::IsNullOrWhiteSpace($ExpectedVersion)) {
+                        if (-not (Test-Path -LiteralPath $installedMarker -PathType Leaf)) { throw 'La instalación nueva no contiene el marcador de versión.' }
+                        $installedVersion = (Get-Content -LiteralPath $installedMarker -Raw).Trim()
+                        if ($installedVersion -ne $ExpectedVersion) { throw "La instalación quedó en AdisDB $installedVersion y se esperaba $ExpectedVersion." }
+                    }
                     $requestedLauncher = Split-Path -Leaf $ExecutablePath
                     $nextExecutable = Join-Path $install $requestedLauncher
                     if (-not (Test-Path -LiteralPath $nextExecutable -PathType Leaf)) { $nextExecutable = Join-Path $install 'AdisDB.exe' }
                     if (-not (Test-Path -LiteralPath $nextExecutable -PathType Leaf)) { $nextExecutable = Join-Path $install 'NexoDB Studio.exe' }
                     if (-not (Test-Path -LiteralPath $nextExecutable)) { $nextExecutable = $ExecutablePath }
                     $newProcess = Start-Process -FilePath $nextExecutable -WorkingDirectory $install -PassThru
-                    Start-Sleep -Milliseconds 1500
+                    Start-Sleep -Milliseconds 1800
                     if ($newProcess.HasExited) { throw ('La nueva version se cerro al iniciar (codigo ' + $newProcess.ExitCode + ').') }
                     Write-UpdateLog ('Actualizacion instalada y relanzada: ' + $nextExecutable)
                     $installed = $true
