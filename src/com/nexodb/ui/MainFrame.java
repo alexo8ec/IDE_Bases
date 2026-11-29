@@ -171,6 +171,11 @@ public final class MainFrame extends JFrame {
         getRootPane().getActionMap().put("toggle-explorer", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) { toggleExplorer(); }
         });
+        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke(KeyEvent.VK_Q, KeyEvent.CTRL_DOWN_MASK), "command-palette");
+        getRootPane().getActionMap().put("command-palette", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) { openCommandPalette(); }
+        });
 
         return root;
     }
@@ -477,11 +482,15 @@ public final class MainFrame extends JFrame {
 
         JMenu help = UiLanguage.text(new JMenu(tr("Ayuda")), UiLanguage.key("Ayuda"));
         JMenu view = UiLanguage.text(new JMenu(com.nexodb.util.I18n.tr("Preferencias")), UiLanguage.key("Preferencias"));
+        JMenuItem commandCenter = UiLanguage.text(new JMenuItem(tr("Centro de comandos…"), IconFactory.of(IconFactory.Kind.SEARCH)), UiLanguage.key("Centro de comandos…"));
+        commandCenter.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, KeyEvent.CTRL_DOWN_MASK));
+        commandCenter.addActionListener(e -> openCommandPalette());
         JMenuItem explorer = UiLanguage.text(new JMenuItem(tr("Mostrar / ocultar explorador"), IconFactory.of(IconFactory.Kind.OBJECTS)), UiLanguage.key("Mostrar / ocultar explorador"));
         explorer.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
         explorer.addActionListener(e -> toggleExplorer());
         JMenuItem preferences = UiLanguage.text(new JMenuItem(com.nexodb.util.I18n.tr("Idioma y apariencia…"), IconFactory.of(IconFactory.Kind.SETTINGS)), UiLanguage.key("Idioma y apariencia…"));
         preferences.addActionListener(e -> PreferencesDialog.show(this));
+        view.add(commandCenter);
         view.add(explorer);
         view.addSeparator();
         view.add(preferences);
@@ -515,6 +524,37 @@ public final class MainFrame extends JFrame {
     }
 
     private JMenuItem toolMenuItem(String text,IconFactory.Kind icon,int key,int modifiers,Runnable action){JMenuItem item=UiLanguage.text(new JMenuItem(tr(text),IconFactory.of(icon,16)),UiLanguage.key(text));if(key!=0)item.setAccelerator(KeyStroke.getKeyStroke(key,modifiers));item.addActionListener(e->action.run());return item;}
+    private void openCommandPalette() {
+        List<CommandPaletteDialog.Command> commands = List.of(
+                command("Conexión", "Nueva conexión", "Crear un perfil", IconFactory.Kind.ADD, this::newConnection),
+                command("Conexión", "Conectar perfil seleccionado", "Abrir sesión", IconFactory.Kind.CONNECT, this::connectSelected),
+                command("Conexión", "Desconectar", "Cerrar sesión activa", IconFactory.Kind.DISCONNECT, this::disconnect),
+                command("Explorador", "Mostrar u ocultar explorador", "Ctrl+B", IconFactory.Kind.OBJECTS, this::toggleExplorer),
+                command("Explorador", "Actualizar objetos", "Bases, esquemas y tablas", IconFactory.Kind.REFRESH, this::refreshObjects),
+                command("Consulta", "Nueva consulta", "Ctrl+N", IconFactory.Kind.ADD, () -> { workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); }),
+                command("Consulta", "Ejecutar consulta", "F5", IconFactory.Kind.PLAY, queryPanel::executeCurrent),
+                command("Consulta", "Cancelar consulta", "Esc", IconFactory.Kind.STOP, queryPanel::cancelCurrent),
+                command("Consulta", "Historial SQL", "Consultas recientes", IconFactory.Kind.HISTORY, queryPanel::showHistory),
+                command("Consulta", "Reconstruir autocompletado", "Tablas, columnas y palabras reservadas", IconFactory.Kind.REFRESH, () -> { queryPanel.refreshCompletions(); setStatus(tr("Autocompletado actualizado.")); }),
+                command("Comparación", "Comparar esquemas", "Generar diferencias SQL", IconFactory.Kind.COMPARE, this::compareSchemas),
+                command("Comparación", "Comparar datos", "Revisar diferencias entre tablas", IconFactory.Kind.TABLE, this::compareData),
+                command("Herramientas", "Constructor visual de consultas", "Diseñar SELECT y JOIN", IconFactory.Kind.TABLE, () -> openQueryTool("builder")),
+                command("Herramientas", "Diseñador de esquemas", "Tablas y relaciones", IconFactory.Kind.SCHEMA, () -> openQueryTool("designer")),
+                command("Herramientas", "Buscar datos", "Buscar en varias tablas", IconFactory.Kind.SEARCH, () -> openQueryTool("search")),
+                command("Herramientas", "Diseñador de reportes", "Crear, exportar e imprimir", IconFactory.Kind.TABLE, this::openReports),
+                command("Herramientas", "Tareas programadas", "Respaldos, reportes y scripts", IconFactory.Kind.EVENT, () -> openTasks(null)),
+                command("Herramientas", "Operaciones en segundo plano", "Consultar y cancelar tareas", IconFactory.Kind.HISTORY, this::openOperations),
+                command("Herramientas", "Monitor del servidor", "Sesiones, bloqueos y consultas", IconFactory.Kind.DATABASE, this::openServerMonitor),
+                command("Herramientas", "Asistente de IA", "Analizar SQL y planes", IconFactory.Kind.SQL, this::openAi),
+                command("Preferencias", "Idioma y apariencia", "Tema y configuración", IconFactory.Kind.SETTINGS, () -> PreferencesDialog.show(this)),
+                command("Ayuda", "Manual de uso", "Guía completa de AdisDB", IconFactory.Kind.INFO, this::openManual),
+                command("Ayuda", "Buscar actualizaciones", "Comprobar nueva versión", IconFactory.Kind.UPDATE, () -> checkForUpdates(true))
+        );
+        CommandPaletteDialog.show(this, commands);
+    }
+    private CommandPaletteDialog.Command command(String group, String label, String detail, IconFactory.Kind icon, Runnable action) {
+        return new CommandPaletteDialog.Command(tr(group), tr(label), tr(detail), icon, action);
+    }
     private void addToolTab(String title,JComponent panel){UiDesign.enhance(panel);workspaceTabs.addTab(title,IconFactory.of(panel instanceof VisualDatabasePanel?IconFactory.Kind.DIAGRAM:panel instanceof DataSearchPanel?IconFactory.Kind.SEARCH:panel instanceof ScheduledTasksPanel?IconFactory.Kind.EVENT:panel instanceof BackgroundOperationsPanel?IconFactory.Kind.HISTORY:IconFactory.Kind.SQL,16),panel);int index=workspaceTabs.indexOfComponent(panel);workspaceTabs.setTabComponentAt(index,closableTab(title,panel));workspaceTabs.setSelectedComponent(panel);}
     private void openOperations(){for(Component component:workspaceTabs.getComponents())if(component instanceof BackgroundOperationsPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Operaciones en segundo plano"),new BackgroundOperationsPanel());}
     private void openServerMonitor(){if(session==null||!session.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta una instancia primero."));return;}for(Component component:workspaceTabs.getComponents())if(component instanceof ServerMonitorPanel monitor&&monitor.origin()==session){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Monitor del servidor")+" · "+session.profile().name(),new ServerMonitorPanel(session));}

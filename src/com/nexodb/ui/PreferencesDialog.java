@@ -27,12 +27,17 @@ final class PreferencesDialog {
                 JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
             try {
                 String selectedTheme = ((Option) theme.getSelectedItem()).id();
-                apply(((Option) language.getSelectedItem()).id(), selectedTheme);
+                String selectedLanguage = ((Option) language.getSelectedItem()).id();
+                AppSettings.put("language", selectedLanguage);
+                UiLanguage.change(selectedLanguage);
                 if (!previousTheme.equals(selectedTheme) && owner instanceof MainFrame frame) {
                     int restart = JOptionPane.showConfirmDialog(DialogPosition.owner(owner),
                             tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),
                             tr("Reiniciar AdisDB"), JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
-                    if (restart == JOptionPane.YES_OPTION) SwingUtilities.invokeLater(frame::restartApplication);
+                    if (restart == JOptionPane.YES_OPTION) {
+                        ThemeManager.saveForRestart(selectedTheme);
+                        SwingUtilities.invokeLater(frame::restartApplication);
+                    }
                 }
             } catch (IllegalStateException error) {
                 JOptionPane.showMessageDialog(DialogPosition.owner(owner), error.getMessage(), tr("Preferencias"), JOptionPane.WARNING_MESSAGE);

@@ -1,6 +1,13 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.91**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.92**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Centro de comandos tipo Visual Studio — 0.18.92
+
+- `Ctrl+Q` abre una paleta de comandos buscable para localizar rápidamente acciones de conexión, explorador, consultas, comparaciones, herramientas, tareas, monitor y ayuda.
+- Las acciones se reutilizan directamente desde AdisDB; la paleta no ejecuta consultas ni procesos ocultos al abrirse.
+- Enter ejecuta la opción seleccionada, doble clic también la ejecuta y Esc cierra la ventana.
+- El cambio de tema ahora solo guarda la elección después de confirmar el reinicio: la aplicación no mezcla estilos ni cambia visualmente hasta volver a abrirse.
 
 ## Explorador compacto y reinicio seguro del tema — 0.18.91
 

@@ -29,6 +29,11 @@ public final class ThemeManager {
         }, 15, 15, TimeUnit.SECONDS);
     }
     public static String preference() { return preference; }
+    /** Stores a preference for the next launch without changing the current UI. */
+    static void saveForRestart(String value) {
+        if (!java.util.Set.of("light", "dark", "system").contains(value)) throw new IllegalArgumentException(value);
+        AppSettings.put("theme", value);
+    }
     public static void select(String value) {
         if (!java.util.Set.of("light", "dark", "system").contains(value)) throw new IllegalArgumentException(value);
         preference = value;
