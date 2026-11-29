@@ -28,12 +28,12 @@ public final class UiDesign {
         return null;
     }
     public static void enhance(Component component){
-        if(component instanceof JMenuBar bar)bar.setBorder(BorderFactory.createEmptyBorder(3,6,3,6));
-        if(component instanceof JToolBar toolbar){toolbar.setFloatable(false);toolbar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xE2E8F0,0x38424C)),BorderFactory.createEmptyBorder(7,8,7,8)));}
+        if(component instanceof JMenuBar bar)bar.setBorder(BorderFactory.createEmptyBorder(2,5,2,5));
+        if(component instanceof JToolBar toolbar){toolbar.setFloatable(false);toolbar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7DCE2,0x333337)),BorderFactory.createEmptyBorder(5,7,5,7)));}
         if(component instanceof AbstractButton button&&!(button instanceof JCheckBox)&&!(button instanceof JRadioButton)&&button.getText()!=null){
             var kind=icon(button.getText());if(kind!=null)button.setIcon(IconFactory.of(kind,17));button.setIconTextGap(7);
-            if(kind==IconFactory.Kind.PLAY&&button instanceof JButton&&button.getParent() instanceof JToolBar){button.putClientProperty("JButton.buttonType",null);button.setBackground(new Color(0x167567));button.setForeground(Color.WHITE);button.setIcon(IconFactory.of(kind,17,Color.WHITE));}
-            if(button instanceof JMenu)button.setMargin(new Insets(5,9,5,9));else if(button.getParent() instanceof JToolBar){button.setMargin(new Insets(6,9,6,9));if(button.getToolTipText()==null)UiLanguage.tooltip(button,UiLanguage.key(I18n.source(button.getText())));}
+            if(kind==IconFactory.Kind.PLAY&&button instanceof JButton&&button.getParent() instanceof JToolBar){button.putClientProperty("JButton.buttonType",null);button.setBackground(ThemeManager.color(0x0078D4,0x0E639C));button.setForeground(Color.WHITE);button.setIcon(IconFactory.of(kind,17,Color.WHITE));}
+            if(button instanceof JMenu)button.setMargin(new Insets(4,8,4,8));else if(button.getParent() instanceof JToolBar){button.setMargin(new Insets(5,8,5,8));if(button.getToolTipText()==null)UiLanguage.tooltip(button,UiLanguage.key(I18n.source(button.getText())));}
         }
         if(component instanceof JMenu menu)for(Component child:menu.getMenuComponents())enhance(child);else if(component instanceof Container container)for(Component child:container.getComponents())enhance(child);
         if(component instanceof JFrame frame&&frame.getJMenuBar()!=null)enhance(frame.getJMenuBar());

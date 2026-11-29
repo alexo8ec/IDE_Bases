@@ -1,6 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.89**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.90**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Estilo visual tipo Visual Studio — 0.18.90
+
+- Paleta neutra clara/oscura con azul de acento, pestañas compactas y estados de selección más legibles.
+- Menús, botones, barras y separadores más densos para aprovechar mejor el espacio de trabajo.
+- El cambio es visual: se conservan las funciones, sesiones, consultas, resultados y credenciales protegidas.
 
 ## Barra de consulta despejada y tema en tiempo real — 0.18.89
 
