@@ -809,12 +809,12 @@ public final class MainFrame extends JFrame {
 
     private void downloadAndInstall(UpdateService.UpdateInfo update) {
         if(!LicenseGate.ensure(this))return;
-        JDialog progressDialog = new CenteredDialog(this, tr("Descargando actualización"), true);
+        JDialog progressDialog = new CenteredDialog(this, tr("Descargando actualización en segundo plano"), true);
         JProgressBar progress = new JProgressBar(0, 100);
         progress.setStringPainted(true);
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(new EmptyBorder(18, 18, 18, 18));
-        panel.add(new JLabel(tr("Descargando y verificando AdisDB ") + update.version() + "…"), BorderLayout.NORTH);
+        panel.add(new JLabel(tr("Descargando y verificando AdisDB ") + update.version() + tr(" mientras la aplicación permanece abierta…")), BorderLayout.NORTH);
         panel.add(progress, BorderLayout.CENTER);
         progressDialog.setContentPane(panel);
         progressDialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
@@ -833,7 +833,7 @@ public final class MainFrame extends JFrame {
                     if(!LicenseGate.ensure(MainFrame.this))return;
                     int install = JOptionPane.showConfirmDialog(DialogPosition.owner(MainFrame.this),
                             UpdateService.canInstallInPlace()
-                                    ? tr("La actualización fue descargada y verificada.\n\n¿Instalarla ahora? AdisDB se cerrará y volverá a abrir.")
+                                    ? tr("La actualización fue descargada y verificada mientras AdisDB estaba abierto.\n\n¿Aplicarla ahora? AdisDB se cerrará, se actualizará y volverá a abrir automáticamente.")
                                     : tr("La actualización fue descargada y verificada.\n\n¿Abrir el paquete con el instalador de tu sistema?"),
                             tr("Instalar actualización"), JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
                     if (install == JOptionPane.YES_OPTION) {
