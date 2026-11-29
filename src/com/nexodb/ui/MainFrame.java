@@ -838,7 +838,7 @@ public final class MainFrame extends JFrame {
                             tr("Instalar actualización"), JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
                     if (install == JOptionPane.YES_OPTION) {
                         if(!canCloseStoredWorkspaces()||!queryPanel.confirmDiscardResults()||!queryPanel.saveDraftBeforeClose())return;
-                        updateService.launchInstaller(zip);
+                        updateService.launchInstaller(zip, update.version());
                         if (UpdateService.canInstallInPlace()) {
                             closeAllSessions();
                             dispose();

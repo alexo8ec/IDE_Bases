@@ -6,19 +6,19 @@
   "installer": {
     "file": "AdisDB-setup.exe",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "a587f4b98fa216ada5409cf1d0fe62f39d8f28e8b7ce952e635a24941590fa2c"
+    "sha256": "e1371466d64f8f751693daa1464b5f8b8df9d7200917a1d1d7a757672d4f86ce"
   },
   "portable": {
     "file": "AdisDB-win64.zip",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "1cfe6aaf60d531e1947acf53342f48b9b2af36dece99ecf12afca9db188fb25b"
+    "sha256": "798fdb0e14d445deb36f74b26d9f9916a65a736a37cc3944211370bbdb15d2a8"
   },
   "signing": {
     "required": false,
     "certificateConfigured": false,
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "a587f4b98fa216ada5409cf1d0fe62f39d8f28e8b7ce952e635a24941590fa2c",
+      "sha256": "e1371466d64f8f751693daa1464b5f8b8df9d7200917a1d1d7a757672d4f86ce",
       "signed": false,
       "status": "NotSigned",
       "signer": "",

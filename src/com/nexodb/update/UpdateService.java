@@ -94,7 +94,9 @@ public final class UpdateService {
         }
     }
 
-    public void launchInstaller(Path zip) throws IOException {
+    public void launchInstaller(Path zip) throws IOException { launchInstaller(zip, ""); }
+
+    public void launchInstaller(Path zip, String expectedVersion) throws IOException {
         if (!Files.isRegularFile(zip)) throw new IOException("No se encontró el paquete descargado.");
         if (!canInstallInPlace()) {
             if (!java.awt.Desktop.isDesktopSupported() || !java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.OPEN)) {
@@ -122,14 +124,15 @@ public final class UpdateService {
         }
 
         Path script = Files.createTempFile("nexodb-updater-", ".ps1");
-        Files.writeString(script, updaterScript(), StandardCharsets.UTF_8);
+        Files.writeString(script, updaterScript(expectedVersion == null ? "" : expectedVersion.trim()), StandardCharsets.UTF_8);
         new ProcessBuilder(
                 "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                 "-File", script.toString(),
                 Long.toString(ProcessHandle.current().pid()),
                 zip.toAbsolutePath().toString(),
                 installDirectory.toString(),
-                executable.toString()
+                executable.toString(),
+                expectedVersion == null ? "" : expectedVersion.trim()
         ).start();
     }
 
@@ -313,13 +316,15 @@ public final class UpdateService {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static String updaterScript() {
+    private static String updaterScript() { return updaterScript(""); }
+    private static String updaterScript(String expectedVersion) {
         return """
                 param(
                     [Parameter(Mandatory=$true)][long]$ProcessIdToWait,
                     [Parameter(Mandatory=$true)][string]$ZipPath,
                     [Parameter(Mandatory=$true)][string]$InstallDirectory,
-                    [Parameter(Mandatory=$true)][string]$ExecutablePath
+                    [Parameter(Mandatory=$true)][string]$ExecutablePath,
+                    [string]$ExpectedVersion = ''
                 )
                 $ErrorActionPreference = 'Stop'
                 Wait-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue
@@ -339,11 +344,19 @@ public final class UpdateService {
                     $candidate = Join-Path $stage 'AdisDB.exe'
                     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { $candidate = Join-Path $stage 'NexoDB Studio.exe' }
                     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'El paquete no contiene un lanzador válido de AdisDB.' }
+                    if (-not [string]::IsNullOrWhiteSpace($ExpectedVersion)) {
+                        $versionFile = Join-Path $stage 'app\\adisdb-version.txt'
+                        if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) { throw 'El paquete no contiene el marcador de versión de AdisDB.' }
+                        $packagedVersion = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+                        if ($packagedVersion -ne $ExpectedVersion) { throw "El paquete contiene AdisDB $packagedVersion y se esperaba $ExpectedVersion." }
+                    }
                     Move-Item -LiteralPath $install -Destination $backup -Force
                     $movedToBackup = $true
                     New-Item -ItemType Directory -Path $install -Force | Out-Null
                     Copy-Item -Path (Join-Path $stage '*') -Destination $install -Recurse -Force
-                    $nextExecutable = Join-Path $install 'AdisDB.exe'
+                    $requestedLauncher = Split-Path -Leaf $ExecutablePath
+                    $nextExecutable = Join-Path $install $requestedLauncher
+                    if (-not (Test-Path -LiteralPath $nextExecutable -PathType Leaf)) { $nextExecutable = Join-Path $install 'AdisDB.exe' }
                     if (-not (Test-Path -LiteralPath $nextExecutable -PathType Leaf)) { $nextExecutable = Join-Path $install 'NexoDB Studio.exe' }
                     if (-not (Test-Path -LiteralPath $nextExecutable)) { $nextExecutable = $ExecutablePath }
                     Start-Process -FilePath $nextExecutable

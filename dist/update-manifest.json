@@ -1,28 +1,28 @@
 {
   "version": "0.19.00",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "1cfe6aaf60d531e1947acf53342f48b9b2af36dece99ecf12afca9db188fb25b",
+  "sha256": "798fdb0e14d445deb36f74b26d9f9916a65a736a37cc3944211370bbdb15d2a8",
   "notes": "AdisDB 0.19.00: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "1cfe6aaf60d531e1947acf53342f48b9b2af36dece99ecf12afca9db188fb25b"
+      "sha256": "798fdb0e14d445deb36f74b26d9f9916a65a736a37cc3944211370bbdb15d2a8"
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "da5966475470e1c047fe8103f71d05f01d50705ba7f6fd9ef2c1b9d44f51a4fb"
+      "sha256": "d3836f026cf77ab18d2023bba218c04b41a594deea417a111bd8aefa326b9afa"
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "b0db4306b30971f613592a8de5073c9b90a97be9fdea2407472265d4234f8680"
+      "sha256": "479b7409f957832c49056538f0cd68e65f18b0f85cbaa221686c21901840f195"
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "99dfde3385d278f3bd9538485ec264d2dfce2cf5b558bac5212bc28811866cee"
+      "sha256": "be5012c7312d0962d03d633fec2b2c81846f9931bcd0d1bb6d7596626795d1ed"
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "7ed9eb5952acdfe882df4bed618a8f771cd2812f7866de9b476953cbae03c850"
+      "sha256": "50dd3b28f7c7a4eb7adda6c77b715338d3cf42370e354747036c54ab7da9ddde"
     }
   }
 }

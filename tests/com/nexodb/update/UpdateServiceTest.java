@@ -70,6 +70,8 @@ public final class UpdateServiceTest {
         var method=UpdateService.class.getDeclaredMethod("macUpdaterScript");method.setAccessible(true);String script=(String)method.invoke(null);
         for(String required:List.of("ditto -x -k","$candidate/Contents/MacOS/AdisDB",".AdisDB-backup-","/usr/bin/open","/bin/kill -0"))if(!script.contains(required))throw new AssertionError("Missing safe macOS updater step: "+required);
         if(script.contains("sudo")||script.contains("eval "))throw new AssertionError("The macOS updater must not elevate privileges or evaluate paths");
+        var windows=UpdateService.class.getDeclaredMethod("updaterScript",String.class);windows.setAccessible(true);String windowsScript=(String)windows.invoke(null,"0.19.00");
+        for(String required:List.of("$ExpectedVersion","adisdb-version.txt","$requestedLauncher"))if(!windowsScript.contains(required))throw new AssertionError("Missing Windows update verification step: "+required);
     }
     private static void verifyRebrandUpdater()throws Exception{
         Path root=Files.createTempDirectory("adisdb-updater-migration-").toAbsolutePath();Path install=Files.createDirectory(root.resolve("installed"));Path temporary=Files.createDirectory(root.resolve("temp"));Path old=install.resolve("NexoDB Studio.exe");Files.writeString(old,"legacy-launcher");

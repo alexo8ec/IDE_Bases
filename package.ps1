@@ -99,6 +99,8 @@ for ($attempt = 1; $attempt -le 8 -and -not $copied; $attempt++) {
 }
 if (-not $copied) { throw "Windows mantuvo bloqueado el ejecutable generado: $copyError" }
 Remove-Item -LiteralPath $packageRoot -Recurse -Force -ErrorAction SilentlyContinue
+# Marker used by the in-place updater to verify that the extracted package is the requested version.
+Set-Content -LiteralPath (Join-Path $appRoot 'app\adisdb-version.txt') -Value $version -Encoding ascii
 foreach ($legacyName in @('AdisDB-0.1.0-win64.zip', 'AdisDB-0.2.0-win64.zip', 'AdisDB-0.3.0-win64.zip', 'AdisDB-0.3.1-win64.zip')) {
     $legacyZipPath = Join-Path $distRoot $legacyName
     if (Test-Path $legacyZipPath) { Remove-Item -LiteralPath $legacyZipPath -Force }
