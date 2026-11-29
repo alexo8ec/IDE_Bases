@@ -113,11 +113,8 @@ public final class UpdateService {
             launchMacInstaller(zip);
             return;
         }
-        String executableProperty = System.getProperty("jpackage.app-path", "").trim();
-        if (executableProperty.isBlank()) {
-            throw new IllegalStateException("La actualización automática solo funciona desde la aplicación portable instalada.");
-        }
-        Path executable = Path.of(executableProperty).toAbsolutePath().normalize();
+        Path executable = currentWindowsExecutable().orElseThrow(() ->
+                new IllegalStateException("No se pudo localizar la instalación portable de AdisDB. Abre el instalador descargado manualmente."));
         Path installDirectory = executable.getParent();
         if (installDirectory == null || !Files.isRegularFile(executable)) {
             throw new IllegalStateException("No se pudo localizar la instalación de AdisDB.");
@@ -216,11 +213,35 @@ public final class UpdateService {
 
     public static boolean canInstallInPlace() {
         String platform = platformKey();
-        if (platform.startsWith("windows-")) return !System.getProperty("jpackage.app-path", "").isBlank();
+        if (platform.startsWith("windows-")) return currentWindowsExecutable().isPresent();
         if (platform.startsWith("macos-")) {
             return currentMacApplication().filter(path -> path.getParent() != null && Files.isWritable(path.getParent())).isPresent();
         }
         return false;
+    }
+
+    /** Locate the real app image even when the launcher did not expose jpackage.app-path. */
+    static java.util.Optional<Path> currentWindowsExecutable() {
+        String configured=System.getProperty("jpackage.app-path", "").trim();
+        if(!configured.isBlank()) {
+            Path candidate=Path.of(configured).toAbsolutePath().normalize();
+            if(Files.isRegularFile(candidate))return java.util.Optional.of(candidate);
+        }
+        try {
+            URI source=UpdateService.class.getProtectionDomain().getCodeSource().getLocation().toURI();
+            if("file".equalsIgnoreCase(source.getScheme())) {
+                Path current=Path.of(source).toAbsolutePath().normalize();
+                if(Files.isRegularFile(current))current=current.getParent();
+                while(current!=null){
+                    for(String name:java.util.List.of("AdisDB.exe","NexoDB Studio.exe")){
+                        Path candidate=current.resolve(name);
+                        if(Files.isRegularFile(candidate))return java.util.Optional.of(candidate);
+                    }
+                    current=current.getParent();
+                }
+            }
+        } catch(Exception ignored) { }
+        return java.util.Optional.empty();
     }
 
     static java.util.Optional<Path> findMacApplication(Path location) {

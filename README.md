@@ -1,6 +1,6 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.00**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+La versión actual de escritorio es **0.19.01**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
 
 ## Administración específica por motor — 0.19.00
 
