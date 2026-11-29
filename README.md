@@ -10,6 +10,10 @@ La versión actual de escritorio es **0.18.97**. Incluye los siguientes cambios 
 - Esta entrega no exige firma pública ni certificado. La firma queda fuera del flujo normal hasta que exista un certificado específico para aplicaciones.
 - Android conserva su ciclo independiente en **0.18.33** para que los dispositivos con 0.18.32 reconozcan la actualización; el escritorio avanza a **0.18.97**.
 
+### Publicación automática
+
+El flujo `.github/workflows/publish.yml` se ejecuta manualmente o al crear una etiqueta `v*`. Ejecuta las pruebas, prepara los runtimes nativos, genera los paquetes estables, verifica hashes y los publica en `main`. Para conservar la capacidad de actualizar Android, el repositorio debe tener los secretos `ADISDB_ANDROID_KEYSTORE_BASE64` y `ADISDB_ANDROID_SIGNING_PROPERTIES`; no se requiere certificado público de Windows.
+
 ## Entrega de producción verificable — 0.18.96
 
 - El proceso de publicación comprueba la huella en los almacenes `CurrentUser\\My` y `LocalMachine\\My`, valida vigencia, clave privada, uso de firma de código y cadena de confianza.
