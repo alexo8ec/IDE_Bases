@@ -20,12 +20,21 @@ import java.util.stream.Stream;
 public final class MigrationService {
     public static final String HISTORY_TABLE = "adisdb_schema_history";
     private static final Pattern FILE = Pattern.compile("^V([0-9][0-9A-Za-z._-]*)__([A-Za-z0-9][A-Za-z0-9._-]*)\\.sql$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DEPENDENCY = Pattern.compile("(?im)^\\s*--\\s*(?:depends|depends-on)\\s*:\\s*(.+?)\\s*$");
 
     public enum Status { PENDING, APPLIED, CHANGED, FAILED }
-    public record Migration(String version,String description,Path file,String script,String checksum) {}
+    public record Migration(String version,String description,Path file,String script,String checksum,List<String> dependencies,Path rollbackFile) {
+        public Migration(String version,String description,Path file,String script,String checksum) {
+            this(version,description,file,script,checksum,List.of(),null);
+        }
+    }
     public record History(int rank,String version,String description,String script,String checksum,String installedBy,Instant installedOn,long executionMs,boolean success) {}
     public record Plan(Migration migration,Status status,History history,String detail) {}
     public record Result(int applied,long executionMs,List<String> versions) {}
+    public enum Severity { ERROR, WARNING }
+    public record ValidationIssue(Severity severity,String version,String message) {}
+    public record Validation(List<ValidationIssue> issues,boolean executable,String summary) {}
+    public record RollbackResult(String version,long executionMs,String script) {}
 
     private MigrationService() {}
 
@@ -39,7 +48,7 @@ public final class MigrationService {
         List<Migration> result = new ArrayList<>();
         Set<String> versions = new HashSet<>();
         try (Stream<Path> files = Files.list(root)) {
-            for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
+            for (Path file : files.filter(Files::isRegularFile).filter(path -> !path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".down.sql")).sorted().toList()) {
                 Matcher match = FILE.matcher(file.getFileName().toString());
                 if (!match.matches()) continue;
                 String version = match.group(1), description = match.group(2).replace('_',' ').replace('-',' ').trim();
@@ -47,12 +56,52 @@ public final class MigrationService {
                 byte[] bytes = Files.readAllBytes(file);
                 if (bytes.length > 32 * 1024 * 1024) throw new IOException("La migración supera 32 MB: " + file.getFileName());
                 String script = new String(bytes, StandardCharsets.UTF_8);
-                result.add(new Migration(version,description,file,file.getFileName().toString(),hex(bytes)));
+                List<String> dependencies = dependencies(script);
+                Path rollback = root.resolve(file.getFileName().toString().replaceFirst("(?i)\\.sql$", ".down.sql"));
+                if (!Files.isRegularFile(rollback)) rollback = null;
+                result.add(new Migration(version,description,file,file.getFileName().toString(),hex(bytes),dependencies,rollback));
                 Arrays.fill(bytes,(byte)0);
             }
         }
         result.sort(Comparator.comparing(Migration::version,MigrationService::compareVersions));
         return List.copyOf(result);
+    }
+
+    /** Validates order, declared dependencies, checksum drift and reversibility before execution. */
+    public static Validation validate(List<Plan> plan) {
+        Map<String,Migration> migrations = new LinkedHashMap<>();
+        Map<String,Integer> positions = new HashMap<>();
+        List<ValidationIssue> issues = new ArrayList<>();
+        for (int i=0;i<plan.size();i++) {
+            Plan item=plan.get(i);
+            if (item.migration()!=null) {
+                String key=item.migration().version().toLowerCase(Locale.ROOT);
+                migrations.put(key,item.migration()); positions.put(key,i);
+            }
+            if (item.status()==Status.CHANGED || item.status()==Status.FAILED)
+                issues.add(new ValidationIssue(Severity.ERROR,item.migration()==null?item.history().version():item.migration().version(),item.detail()));
+        }
+        for (Migration migration:migrations.values()) {
+            for (String dependency:migration.dependencies()) {
+                String key=dependency.toLowerCase(Locale.ROOT);
+                if (!migrations.containsKey(key)) {
+                    issues.add(new ValidationIssue(Severity.ERROR,migration.version(),"Dependencia inexistente: "+dependency));
+                } else if (positions.get(key)>positions.get(migration.version().toLowerCase(Locale.ROOT))) {
+                    issues.add(new ValidationIssue(Severity.ERROR,migration.version(),"La dependencia "+dependency+" debe ejecutarse antes."));
+                }
+            }
+            if (migration.rollbackFile()==null)
+                issues.add(new ValidationIssue(Severity.WARNING,migration.version(),"No tiene archivo reversible (.down.sql); solo se podrá aplicar hacia adelante."));
+        }
+        detectCycles(migrations,issues);
+        long errors=issues.stream().filter(i->i.severity()==Severity.ERROR).count();
+        long warnings=issues.stream().filter(i->i.severity()==Severity.WARNING).count();
+        String summary=errors==0?(warnings==0?"Plan válido y reversible":"Plan ejecutable con "+warnings+" advertencia(s)"):errors+" error(es) bloquean la ejecución";
+        return new Validation(List.copyOf(issues),errors==0,summary);
+    }
+
+    public static Validation validate(Connection connection,DatabaseType type,Path folder) throws Exception {
+        return validate(plan(connection,type,folder));
     }
 
     public static List<History> history(Connection connection,DatabaseType type) throws SQLException {
@@ -87,7 +136,8 @@ public final class MigrationService {
         if(!supported(type))throw new IllegalArgumentException("Las migraciones versionadas requieren un motor SQL relacional reconocido.");
         if(!connection.getAutoCommit())throw new SQLException("Finaliza la transacción actual antes de ejecutar migraciones.");
         List<Plan> plan=plan(connection,type,folder);
-        for(Plan item:plan)if(item.status()==Status.CHANGED||item.status()==Status.FAILED)throw new SQLException(item.detail()+": "+(item.migration()==null?item.history().script():item.migration().script()));
+        Validation validation=validate(plan);
+        if(!validation.executable())throw new SQLException(validation.issues().stream().filter(i->i.severity()==Severity.ERROR).map(ValidationIssue::message).collect(java.util.stream.Collectors.joining("; ")));
         List<Migration> pending=plan.stream().filter(item->item.status()==Status.PENDING).map(Plan::migration).toList();
         int rank=history(connection,type).stream().mapToInt(History::rank).max().orElse(0);List<String> applied=new ArrayList<>();long totalStart=System.nanoTime();
         for(Migration migration:pending){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada antes de "+migration.script());long start=System.nanoTime();boolean transactional=transactionalDdl(type);boolean original=connection.getAutoCommit();
@@ -99,6 +149,23 @@ public final class MigrationService {
             }finally{if(transactional)connection.setAutoCommit(original);}
         }
         return new Result(applied.size(),millis(totalStart),List.copyOf(applied));
+    }
+
+    /** Executes the selected migration's companion .down.sql and removes its history row. */
+    public static RollbackResult rollback(Connection connection,DatabaseType type,Path folder,String version,BooleanSupplier cancelled) throws Exception {
+        if(!supported(type))throw new IllegalArgumentException("Las migraciones reversibles requieren un motor SQL relacional reconocido.");
+        if(!connection.getAutoCommit())throw new SQLException("Finaliza la transacción actual antes de revertir una migración.");
+        Migration migration=discover(folder).stream().filter(item->item.version().equalsIgnoreCase(version)).findFirst().orElseThrow(()->new SQLException("No existe la migración "+version));
+        if(migration.rollbackFile()==null)throw new SQLException("La migración "+version+" no tiene archivo .down.sql.");
+        boolean transactional=transactionalDdl(type), original=connection.getAutoCommit(); long start=System.nanoTime();
+        if(transactional)connection.setAutoCommit(false);
+        try(Reader input=Files.newBufferedReader(migration.rollbackFile(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input)){
+            SqlScriptReader.Statement item;while((item=reader.next())!=null){if(cancelled.getAsBoolean())throw new CancellationException("Reversión cancelada en la línea "+item.line());try(Statement statement=connection.createStatement()){statement.execute(item.sql());consume(statement,cancelled);}}
+            try(PreparedStatement delete=connection.prepareStatement("DELETE FROM "+quote(type,HISTORY_TABLE)+" WHERE version=?")){delete.setString(1,migration.version());delete.executeUpdate();}
+            if(transactional)connection.commit();
+            return new RollbackResult(migration.version(),millis(start),migration.rollbackFile().getFileName().toString());
+        } catch(Exception error){if(transactional)try{connection.rollback();}catch(SQLException rollback){error.addSuppressed(rollback);}throw error;
+        } finally {if(transactional)connection.setAutoCommit(original);}
     }
 
     private static void ensureHistory(Connection connection,DatabaseType type)throws SQLException{
@@ -126,6 +193,9 @@ public final class MigrationService {
     private static boolean transactionalDdl(DatabaseType type){return type==DatabaseType.POSTGRESQL||type==DatabaseType.SQLSERVER||type==DatabaseType.H2||type==DatabaseType.SQLITE;}
     private static String quote(DatabaseType type,String name){return switch(type){case MYSQL,MARIADB->"`"+name.replace("`","``")+"`";case SQLSERVER->"["+name.replace("]","]]")+"]";default->"\""+name.replace("\"","\"\"")+"\"";};}
     private static long millis(long start){return Math.max(0,(System.nanoTime()-start)/1_000_000L);}
+    private static List<String> dependencies(String script){Matcher matcher=DEPENDENCY.matcher(script);LinkedHashSet<String> values=new LinkedHashSet<>();while(matcher.find())for(String value:matcher.group(1).split("[,\\s]+")){String clean=value.trim();if(!clean.isBlank())values.add(clean);}return List.copyOf(values);}
+    private static void detectCycles(Map<String,Migration> migrations,List<ValidationIssue> issues){Set<String> visiting=new HashSet<>(),visited=new HashSet<>();for(String version:migrations.keySet())detectCycle(version,migrations,visiting,visited,issues);}
+    private static void detectCycle(String version,Map<String,Migration> migrations,Set<String> visiting,Set<String> visited,List<ValidationIssue> issues){if(visited.contains(version))return;if(!visiting.add(version)){issues.add(new ValidationIssue(Severity.ERROR,version,"Dependencias circulares detectadas"));return;}Migration migration=migrations.get(version);if(migration!=null)for(String dependency:migration.dependencies())if(migrations.containsKey(dependency.toLowerCase(Locale.ROOT)))detectCycle(dependency.toLowerCase(Locale.ROOT),migrations,visiting,visited,issues);visiting.remove(version);visited.add(version);}
     private static String hex(byte[] bytes)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
     private static int compareVersions(String left,String right){String[] a=left.split("[._-]"),b=right.split("[._-]");for(int i=0;i<Math.max(a.length,b.length);i++){String x=i<a.length?a[i]:"0",y=i<b.length?b[i]:"0";int c;if(x.matches("\\d+")&&y.matches("\\d+"))c=new java.math.BigInteger(x).compareTo(new java.math.BigInteger(y));else c=x.compareToIgnoreCase(y);if(c!=0)return c;}return left.compareToIgnoreCase(right);}
 }

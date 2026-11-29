@@ -1,6 +1,14 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.98**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+La versión actual de escritorio es **0.18.99**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+
+## Comparación y migraciones avanzadas — 0.18.99
+
+- Las migraciones versionadas admiten dependencias declaradas con `-- depends: V1,V2`; AdisDB valida existencia, orden y ciclos antes de ejecutar.
+- El panel muestra una previsualización del plan, los errores bloqueantes, advertencias de reversibilidad y el contenido de los scripts.
+- Una migración puede tener un compañero `V1__descripcion.down.sql`; el botón **Revertir seleccionada** ejecuta ese rollback dentro de una transacción cuando el motor lo permite y retira la versión del historial para reaplicarla de forma segura.
+- La comparación de datos mantiene lectura por streaming, claves compatibles, mapeo de columnas, generación de INSERT/UPDATE y script revisable sin cargar tablas completas en memoria.
+- La comparación de esquemas conserva la vista previa y el guardado de scripts; los cambios destructivos no se ejecutan automáticamente.
 
 ## Actualización segura con respaldo y rollback — 0.18.98
 
