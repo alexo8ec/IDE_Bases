@@ -58,6 +58,25 @@ public final class SqlProjectService {
     public GitResult pull()throws IOException{return gitNetwork(List.of("pull","--ff-only","origin",requiredBranch()));}
     public GitResult push()throws IOException{return gitNetwork(List.of("push","--set-upstream","origin",requiredBranch()));}
     public GitResult sync()throws IOException{String current=requiredBranch();GitResult exists=gitNetwork(List.of("ls-remote","--exit-code","--heads","origin","refs/heads/"+current));if(!exists.ok())return push();GitResult pulled=gitNetwork(List.of("pull","--ff-only","origin",current));return pulled.ok()?push():pulled;}
+    /** Actualiza referencias remotas sin modificar la rama ni el árbol de trabajo. */
+    public GitResult fetch()throws IOException{return gitNetwork(List.of("fetch","--prune","origin"));}
+    /** Lista ramas locales y remotas, sin incluir el puntero simbólico origin/HEAD. */
+    public List<String> branches()throws IOException{
+        GitResult result=git(List.of("branch","--all","--no-color"));if(!result.ok())throw new IOException(result.output());
+        LinkedHashSet<String> values=new LinkedHashSet<>();
+        for(String raw:result.output().split("\\R")){String value=raw.replaceFirst("^\\s*[*+]\\s*","").trim();if(value.isBlank()||value.contains("->"))continue;if(value.startsWith("remotes/"))value=value.substring("remotes/".length());if(value.startsWith("origin/"))value=value.substring("origin/".length());if(!value.isBlank())values.add(value);}
+        String current=branch();if(!current.isBlank())values.add(current);return List.copyOf(values);
+    }
+    /** Vista previa de lo que una rama aportaría, sin hacer checkout ni fusionarla. */
+    public String mergePreview(String branch)throws IOException{String target=safeBranch(branch);GitResult result=git(List.of("diff","--no-ext-diff","--color=never","HEAD..."+target));if(!result.ok())throw new IOException(result.output());return result.output();}
+    /** Fusiona mediante un commit explícito; si hay conflictos Git conserva el estado para resolverlo visualmente. */
+    public GitResult merge(String branch)throws IOException{return git(List.of("merge","--no-ff",safeBranch(branch)));}
+    public boolean mergeInProgress(){return Files.isRegularFile(root.resolve(".git").resolve("MERGE_HEAD"));}
+    public GitResult abortMerge()throws IOException{return git(List.of("merge","--abort"));}
+    public List<String> conflictPaths()throws IOException{GitResult result=git(List.of("diff","--name-only","--diff-filter=U"));if(!result.ok())throw new IOException(result.output());return Arrays.stream(result.output().split("\\R")).map(String::trim).filter(value->!value.isBlank()).map(value->value.replace('\\','/')).toList();}
+    public String conflictText(Path relative)throws IOException{Path target=resolveSql(relative,false);return Files.readString(target,StandardCharsets.UTF_8);}
+    /** Guarda el texto editado y lo marca resuelto; nunca ejecuta SQL. */
+    public GitResult resolveConflict(Path relative,String text)throws IOException{Path target=resolveSql(relative,false);Files.writeString(target,Objects.toString(text,""),StandardCharsets.UTF_8,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE);return stage(relative);}
     public boolean githubLoginAvailable(){try{return runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8)).ok()||runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
     public GitResult githubLogin()throws IOException{GitResult manager=runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8));if(manager.ok())return runGit(List.of("credential-manager","github","login"),root,Duration.ofMinutes(10));GitResult cli=runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8));if(cli.ok())return runCommand(List.of("gh","auth","login","--web","--git-protocol","https","--hostname","github.com"),root,Duration.ofMinutes(10));return new GitResult(127,"Instala Git Credential Manager o GitHub CLI para autenticarte mediante el navegador.");}
     public String githubAccounts(){try{GitResult manager=runGit(List.of("credential-manager","github","list"),root,Duration.ofSeconds(15));if(manager.ok())return manager.output().isBlank()?"Sin cuentas de GitHub registradas.":manager.output();GitResult cli=runCommand(List.of("gh","auth","status","--hostname","github.com"),root,Duration.ofSeconds(15));return cli.output().isBlank()?"No se encontró una cuenta GitHub configurada.":cli.output();}catch(Exception error){return "No se pudo consultar la cuenta GitHub: "+error.getMessage();}}

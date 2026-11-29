@@ -9,6 +9,7 @@ import javax.swing.event.*;
 import javax.swing.tree.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.List;
@@ -32,7 +33,7 @@ public final class SqlProjectPanel extends JPanel {
         editor.getDocument().addDocumentListener(new DocumentListener(){private void changed(){if(!loading){dirty=true;updateActions();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
         int shortcut=GraphicsEnvironment.isHeadless()?KeyEvent.CTRL_DOWN_MASK:Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();editor.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_S,shortcut),"save-project-sql");editor.getActionMap().put("save-project-sql",new AbstractAction(){public void actionPerformed(ActionEvent e){save();}});
         diff.setEditable(false);diff.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));JButton code=button("Código",()->details.setSelectedIndex(0));fileHistory.addActionListener(e->loadFileHistory());JToolBar fileBar=new JToolBar();fileBar.setFloatable(false);filePath.setFont(filePath.getFont().deriveFont(Font.BOLD));fileBar.add(filePath);fileBar.add(Box.createHorizontalGlue());fileBar.add(code);fileBar.add(fileHistory);JPanel sqlView=new JPanel(new BorderLayout());sqlView.add(fileBar,BorderLayout.NORTH);sqlView.add(new JScrollPane(editor));details.addTab("SQL",sqlView);details.addTab(tr("Cambios Git"),new JScrollPane(diff));details.addTab(tr("Historial Git"),history);details.addTab(tr("Consola Git"),gitConsole());JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(tree),details);split.setDividerLocation(285);split.setResizeWeight(.18);add(split);
-        JToolBar git=new JToolBar();git.setFloatable(false);git.add(new JLabel("Git: "));git.add(branch);git.add(new JLabel("   GitHub: "));git.add(remote);git.addSeparator();git.add(button("Inicializar Git",this::initGit));git.add(stage);git.add(unstage);git.add(button("Preparar todo",this::stageAll));git.add(button("Commit…",this::commit));git.add(button("Identidad Git…",this::identity));git.add(button("Ver historial",this::loadHistory));git.add(button("Historial del archivo",this::loadFileHistory));git.add(button("Consola Git",()->details.setSelectedIndex(3)));JToolBar online=new JToolBar();online.setFloatable(false);online.add(button("Conectar GitHub…",this::connectGithub));online.add(button("Repositorio…",this::configureRemote));online.add(button("Traer",this::pull));online.add(button("Enviar",this::push));online.add(button("Sincronizar",this::sync));JPanel bars=new JPanel(new GridLayout(0,1));bars.add(git);bars.add(online);JPanel footer=new JPanel(new BorderLayout(6,4));footer.add(bars,BorderLayout.NORTH);footer.add(status);add(footer,BorderLayout.SOUTH);
+        JToolBar git=new JToolBar();git.setFloatable(false);git.add(new JLabel("Git: "));git.add(branch);git.add(new JLabel("   GitHub: "));git.add(remote);git.addSeparator();git.add(button("Inicializar Git",this::initGit));git.add(stage);git.add(unstage);git.add(button("Preparar todo",this::stageAll));git.add(button("Commit…",this::commit));git.add(button("Identidad Git…",this::identity));git.add(button("Ver historial",this::loadHistory));git.add(button("Historial del archivo",this::loadFileHistory));git.add(button("Consola Git",()->details.setSelectedIndex(3)));JToolBar online=new JToolBar();online.setFloatable(false);online.add(button("Conectar GitHub…",this::connectGithub));online.add(button("Repositorio…",this::configureRemote));online.add(button("Traer",this::pull));online.add(button("Enviar",this::push));online.add(button("Sincronizar",this::sync));online.add(button("Revisar fusión…",this::reviewMerge));online.add(button("Resolver conflictos…",this::resolveConflicts));JPanel bars=new JPanel(new GridLayout(0,1));bars.add(git);bars.add(online);JPanel footer=new JPanel(new BorderLayout(6,4));footer.add(bars,BorderLayout.NORTH);footer.add(status);add(footer,BorderLayout.SOUTH);
         refresh.addActionListener(e->refresh());save.addActionListener(e->save());openQuery.addActionListener(e->openInQuery());stage.addActionListener(e->gitForSelected(true));unstage.addActionListener(e->gitForSelected(false));refresh();
     }
     public Path root(){return project.root();}
@@ -69,6 +70,52 @@ public final class SqlProjectPanel extends JPanel {
     private void pull(){if(!readyForNetwork())return;runGit(tr("Descargando cambios de GitHub…"),project::pull,true);}
     private void push(){if(!readyForNetwork())return;runGit(tr("Enviando commits a GitHub…"),project::push,true);}
     private void sync(){if(!readyForNetwork())return;runGit(tr("Sincronizando con GitHub…"),project::sync,true);}
+    private void reviewMerge(){
+        if(!readyForNetwork())return;
+        setBusy(true,tr("Leyendo ramas disponibles…"));
+        new SwingWorker<List<String>,Void>(){
+            protected List<String> doInBackground()throws Exception{project.fetch();return project.branches();}
+            protected void done(){
+                try{
+                    String currentBranch=project.branch();
+                    List<String> available=get().stream().filter(value->!value.equals(currentBranch)).toList();
+                    if(available.isEmpty()){status.setText(tr("No hay otra rama para revisar."));return;}
+                    JComboBox<String> choices=new JComboBox<>(available.toArray(String[]::new));
+                    JTextArea preview=new JTextArea(22,100);preview.setEditable(false);preview.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));preview.setText(tr("Selecciona una rama y pulsa Vista previa."));
+                    JButton show=new JButton(tr("Vista previa")),merge=new JButton(tr("Fusionar rama"));
+                    JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT));actions.add(show);actions.add(merge);
+                    JPanel panel=new JPanel(new BorderLayout(8,8));panel.setBorder(new EmptyBorder(10,10,10,10));
+                    JPanel top=new JPanel(new BorderLayout(8,0));top.add(new JLabel(tr("Rama a revisar:")),BorderLayout.WEST);top.add(choices);panel.add(top,BorderLayout.NORTH);panel.add(new JScrollPane(preview),BorderLayout.CENTER);panel.add(actions,BorderLayout.SOUTH);
+                    JDialog dialog=new JDialog(SwingUtilities.getWindowAncestor(SqlProjectPanel.this),tr("Revisión antes de fusionar"),Dialog.ModalityType.APPLICATION_MODAL);
+                    show.addActionListener(e->{String branch=Objects.toString(choices.getSelectedItem(),"");try{preview.setText(project.mergePreview(branch));preview.setCaretPosition(0);}catch(Exception error){preview.setText(rootCause(error).getMessage());}});
+                    merge.addActionListener(e->{String branch=Objects.toString(choices.getSelectedItem(),"");if(!Confirmations.ask(dialog,tr("Fusionar rama"),branch+"\n"+tr("Se creará un commit de fusión si no hay conflictos. ¿Continuar?")))return;dialog.dispose();runGit(tr("Fusionando ")+branch+"…",()->project.merge(branch),true);});
+                    dialog.setContentPane(panel);dialog.setSize(980,650);dialog.setLocationRelativeTo(SqlProjectPanel.this);dialog.setVisible(true);
+                }catch(Exception error){showError(rootCause(error));}finally{setBusy(false,null);}
+            }
+        }.execute();
+    }
+    private void resolveConflicts(){
+        if(!project.isGitRepository()){status.setText(tr("Inicializa Git primero."));return;}
+        setBusy(true,tr("Buscando conflictos…"));
+        new SwingWorker<List<String>,Void>(){
+            protected List<String> doInBackground()throws Exception{return project.conflictPaths();}
+            protected void done(){
+                try{
+                    List<String> paths=new ArrayList<>(get());
+                    if(paths.isEmpty()){status.setText(project.mergeInProgress()?tr("La fusión está activa, pero no hay archivos con conflicto."):tr("No hay conflictos pendientes."));return;}
+                    JList<String> files=new JList<>(paths.toArray(String[]::new));JTextArea conflictEditor=new JTextArea(24,90);conflictEditor.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));
+                    JButton load=new JButton(tr("Cargar")),mark=new JButton(tr("Guardar y marcar resuelto")),abort=new JButton(tr("Cancelar fusión"));JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT));actions.add(load);actions.add(mark);actions.add(abort);
+                    JPanel panel=new JPanel(new BorderLayout(8,8));panel.setBorder(new EmptyBorder(10,10,10,10));panel.add(new JScrollPane(files),BorderLayout.WEST);panel.add(new JScrollPane(conflictEditor),BorderLayout.CENTER);panel.add(actions,BorderLayout.SOUTH);
+                    JDialog dialog=new JDialog(SwingUtilities.getWindowAncestor(SqlProjectPanel.this),tr("Resolver conflictos Git"),Dialog.ModalityType.APPLICATION_MODAL);
+                    Runnable loadText=()->{String path=files.getSelectedValue();if(path==null)return;try{conflictEditor.setText(project.conflictText(Path.of(path)));conflictEditor.setCaretPosition(0);}catch(Exception error){conflictEditor.setText(rootCause(error).getMessage());}};
+                    files.addListSelectionListener(e->{if(!e.getValueIsAdjusting())loadText.run();});load.addActionListener(e->loadText.run());
+                    mark.addActionListener(e->{String path=files.getSelectedValue();if(path==null)return;try{SqlProjectService.GitResult result=project.resolveConflict(Path.of(path),conflictEditor.getText());if(!result.ok())throw new IOException(result.output());paths.remove(path);files.setListData(paths.toArray(String[]::new));if(paths.isEmpty()){dialog.dispose();status.setText(tr("Conflictos resueltos y preparados. Ahora crea el commit de fusión."));refresh();}}catch(Exception error){showError(rootCause(error));}});
+                    abort.addActionListener(e->{try{project.abortMerge();dialog.dispose();refresh();}catch(Exception error){showError(rootCause(error));}});
+                    dialog.setContentPane(panel);dialog.setSize(1050,700);dialog.setLocationRelativeTo(SqlProjectPanel.this);files.setSelectedIndex(0);dialog.setVisible(true);
+                }catch(Exception error){showError(rootCause(error));}finally{setBusy(false,null);}
+            }
+        }.execute();
+    }
     private boolean readyForNetwork(){if(!LicenseGate.ensure(this)||!project.isGitRepository())return false;if(dirty&&!save())return false;if(project.remoteUrl().isBlank()){status.setText(tr("Configura primero el repositorio remoto."));return false;}return true;}
     private void loadDiff(Path relative){if(!project.isGitRepository())return;runText(tr("Leyendo diferencias…"),()->project.diff(relative),text->{diff.setText(text.isBlank()?tr("Sin cambios para este archivo."):text);diff.setCaretPosition(0);});}
     private void loadHistory(){loadHistory(null);}
