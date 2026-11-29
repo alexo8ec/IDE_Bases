@@ -1,16 +1,16 @@
 {
   "product": "AdisDB",
-  "version": "0.18.85",
+  "version": "0.18.86",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
   "installer": {
-    "file": "AdisDB-0.18.85.exe",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-0.18.85.exe",
-    "sha256": "7519dce3b9b38133157eaa6d62db0995dda371f5aec6cccfcf21e18a6100e050"
+    "file": "AdisDB-0.18.86.exe",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-0.18.86.exe",
+    "sha256": "271aaebe038d26479215276bdad14b30cc762f624c3dacf9dc8826ef7b8ca42c"
   },
   "portable": {
-    "file": "AdisDB-0.18.85-win64.zip",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.18.85-win64.zip",
-    "sha256": "245ff49c307d1b489e8534f631c9b549c497ff5988ce524a7728769c4e8aeaf5"
+    "file": "AdisDB-0.18.86-win64.zip",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.18.86-win64.zip",
+    "sha256": "154d5ac92dddc5d68fa7179ed6641ee85617a27152704869340b3c664bf4cdaa"
   }
 }

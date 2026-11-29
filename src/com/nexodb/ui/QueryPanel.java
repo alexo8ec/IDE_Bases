@@ -119,6 +119,9 @@ public final class QueryPanel extends JPanel {
     private final JLabel state = UiLanguage.text(new JLabel(tr("Sin conexión")), UiLanguage.key("Sin conexión"));
     private final JComboBox<String> database = new JComboBox<>();
     private final JProgressBar progress = new SmoothProgressBar();
+    private JSplitPane querySplit;
+    private final JButton expandResults = UiLanguage.text(new JButton(), UiLanguage.key("Expandir resultados"));
+    private boolean resultsExpanded;
     private final JPopupMenu completionPopup = new JPopupMenu();
     private final DefaultListModel<String> completionModel = new DefaultListModel<>();
     private final JList<String> completionList = new JList<>(completionModel);
@@ -171,10 +174,10 @@ public final class QueryPanel extends JPanel {
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
         JPanel tabActions=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));tabActions.setOpaque(false);tabActions.add(newQueryButton);queryTabs.putClientProperty("JTabbedPane.trailingComponent",tabActions);
         queryTabs.addChangeListener(event->changeQuery());
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, queries, outputHost);
-        split.setResizeWeight(0.55);
-        split.setDividerLocation(350);
-        add(split, BorderLayout.CENTER);
+        querySplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, queries, outputHost);
+        querySplit.setResizeWeight(0.55);
+        querySplit.setDividerLocation(350);
+        add(querySplit, BorderLayout.CENTER);
         restoringDraft=true;changingQuery=true;
         try {
             if(drafts!=null)drafts.loadWorkspace().ifPresent(workspace->{
@@ -569,6 +572,12 @@ public final class QueryPanel extends JPanel {
         toolbar.addSeparator();
         toolbar.add(export);
         toolbar.add(report);
+        expandResults.setText(tr("Expandir resultados"));
+        expandResults.setFocusable(false);
+        expandResults.setMargin(new Insets(5, 8, 5, 8));
+        expandResults.setToolTipText(tr("Dar más espacio a la cuadrícula de resultados"));
+        expandResults.addActionListener(e -> toggleResultsSpace());
+        toolbar.add(expandResults);
         progress.setIndeterminate(true);
         progress.setPreferredSize(new Dimension(120, 16));
         progress.setMaximumSize(new Dimension(120, 16));
@@ -580,6 +589,15 @@ public final class QueryPanel extends JPanel {
         state.setBorder(new EmptyBorder(4, 8, 4, 8));
         toolbar.add(state);
         return toolbar;
+    }
+
+    private void toggleResultsSpace() {
+        if (querySplit == null) return;
+        resultsExpanded = !resultsExpanded;
+        querySplit.setResizeWeight(resultsExpanded ? 0.30 : 0.55);
+        querySplit.setDividerLocation(resultsExpanded ? 0.30 : 0.55);
+        expandResults.setText(tr(resultsExpanded ? "Reducir resultados" : "Expandir resultados"));
+        expandResults.setToolTipText(tr(resultsExpanded ? "Restaurar el espacio del editor SQL" : "Dar más espacio a la cuadrícula de resultados"));
     }
 
     private void formatSql() {

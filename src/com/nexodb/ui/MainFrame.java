@@ -72,6 +72,12 @@ public final class MainFrame extends JFrame {
     private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy);
     private final JTabbedPane navigator = new JTabbedPane();
     private final JTabbedPane workspaceTabs = new JTabbedPane();
+    private JSplitPane mainSplit;
+    private JPanel explorerShell;
+    private JLabel explorerTitle;
+    private JButton explorerToggle;
+    private boolean explorerVisible = true;
+    private int explorerWidth = 310;
     private final JButton connectButton = UiLanguage.text(new JButton(tr("Conectar")), UiLanguage.key("Conectar"));
     private final JButton disconnectButton = UiLanguage.text(new JButton(tr("Desconectar")), UiLanguage.key("Desconectar"));
     private final JButton refreshButton = UiLanguage.text(new JButton(tr("Actualizar objetos")), UiLanguage.key("Actualizar objetos"));
@@ -151,12 +157,63 @@ public final class MainFrame extends JFrame {
 
         UiLanguage.addTab(workspaceTabs, new Object[]{UiLanguage.key("Consulta SQL")}, IconFactory.of(IconFactory.Kind.SQL, 16), queryPanel);
         workspaceTabs.putClientProperty("JTabbedPane.tabType", "card");
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, navigator, workspaceTabs);
-        split.setDividerLocation(310);
-        split.setResizeWeight(0.0);
-        root.add(split, BorderLayout.CENTER);
+        explorerShell = buildExplorerShell();
+        mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceTabs);
+        mainSplit.setDividerLocation(explorerWidth);
+        mainSplit.setResizeWeight(0.0);
+        mainSplit.setOneTouchExpandable(false);
+        root.add(mainSplit, BorderLayout.CENTER);
+        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK), "toggle-explorer");
+        getRootPane().getActionMap().put("toggle-explorer", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) { toggleExplorer(); }
+        });
 
         return root;
+    }
+
+    /** VS Code-style explorer shell: the connection/object navigator can be collapsed without closing workspaces. */
+    private JPanel buildExplorerShell() {
+        JPanel shell = new JPanel(new BorderLayout(0, 4));
+        JPanel header = new JPanel(new BorderLayout(4, 0));
+        header.setBorder(new EmptyBorder(5, 8, 3, 5));
+        explorerTitle = UiLanguage.text(new JLabel(tr("Explorador")), UiLanguage.key("Explorador"));
+        explorerTitle.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 16));
+        explorerTitle.setFont(explorerTitle.getFont().deriveFont(Font.BOLD));
+        explorerToggle = new JButton("‹");
+        explorerToggle.setFocusable(false);
+        explorerToggle.setMargin(new Insets(1, 7, 1, 7));
+        explorerToggle.setToolTipText(tr("Ocultar explorador (Ctrl+B)"));
+        explorerToggle.addActionListener(e -> toggleExplorer());
+        header.add(explorerTitle, BorderLayout.CENTER);
+        header.add(explorerToggle, BorderLayout.EAST);
+        shell.add(header, BorderLayout.NORTH);
+        shell.add(navigator, BorderLayout.CENTER);
+        return shell;
+    }
+
+    private void toggleExplorer() {
+        if (mainSplit == null || explorerShell == null) return;
+        if (explorerVisible) {
+            explorerWidth = Math.max(250, mainSplit.getDividerLocation());
+            explorerVisible = false;
+            navigator.setVisible(false);
+            explorerTitle.setVisible(false);
+            explorerToggle.setText("›");
+            explorerToggle.setToolTipText(tr("Mostrar explorador (Ctrl+B)"));
+            explorerShell.setPreferredSize(new Dimension(38, 0));
+            mainSplit.setDividerLocation(38);
+        } else {
+            explorerVisible = true;
+            navigator.setVisible(true);
+            explorerTitle.setVisible(true);
+            explorerToggle.setText("‹");
+            explorerToggle.setToolTipText(tr("Ocultar explorador (Ctrl+B)"));
+            explorerShell.setPreferredSize(new Dimension(explorerWidth, 0));
+            mainSplit.setDividerLocation(explorerWidth);
+        }
+        explorerShell.revalidate();
+        explorerShell.repaint();
     }
 
     private JComponent buildMainToolbar() {
@@ -169,6 +226,9 @@ public final class MainFrame extends JFrame {
         styleToolbarButton(disconnectButton, IconFactory.Kind.DISCONNECT, tr("Cerrar la conexión activa"));
         styleToolbarButton(refreshButton, IconFactory.Kind.REFRESH, tr("Actualizar bases, esquemas y tablas"));
         styleToolbarButton(compareButton, IconFactory.Kind.COMPARE, tr("Comparar dos bases de datos de la conexión activa"));
+        JButton explorer = UiLanguage.text(new JButton(tr("Explorador")), UiLanguage.key("Explorador"));
+        styleToolbarButton(explorer, IconFactory.Kind.OBJECTS, tr("Mostrar u ocultar conexiones y bases (Ctrl+B)"));
+        explorer.addActionListener(e -> toggleExplorer());
         add.addActionListener(e -> newConnection());
         connectButton.addActionListener(e -> connectSelected());
         disconnectButton.addActionListener(e -> disconnect());
@@ -182,6 +242,8 @@ public final class MainFrame extends JFrame {
         toolbar.add(refreshButton);
         toolbar.addSeparator();
         toolbar.add(compareButton);
+        toolbar.addSeparator();
+        toolbar.add(explorer);
         toolbar.add(Box.createHorizontalGlue());
         operationsButton.setIcon(IconFactory.of(IconFactory.Kind.HISTORY,16));operationsButton.addActionListener(e->openOperations());operationsButton.setFocusable(false);toolbar.add(operationsButton);toolbar.addSeparator();
         busyBar.setIndeterminate(true);
@@ -397,8 +459,13 @@ public final class MainFrame extends JFrame {
 
         JMenu help = UiLanguage.text(new JMenu(tr("Ayuda")), UiLanguage.key("Ayuda"));
         JMenu view = UiLanguage.text(new JMenu(com.nexodb.util.I18n.tr("Preferencias")), UiLanguage.key("Preferencias"));
+        JMenuItem explorer = UiLanguage.text(new JMenuItem(tr("Mostrar / ocultar explorador"), IconFactory.of(IconFactory.Kind.OBJECTS)), UiLanguage.key("Mostrar / ocultar explorador"));
+        explorer.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
+        explorer.addActionListener(e -> toggleExplorer());
         JMenuItem preferences = UiLanguage.text(new JMenuItem(com.nexodb.util.I18n.tr("Idioma y apariencia…"), IconFactory.of(IconFactory.Kind.SETTINGS)), UiLanguage.key("Idioma y apariencia…"));
         preferences.addActionListener(e -> PreferencesDialog.show(this));
+        view.add(explorer);
+        view.addSeparator();
         view.add(preferences);
         help.setIcon(IconFactory.of(IconFactory.Kind.INFO, 16));
         JMenuItem updates = UiLanguage.text(new JMenuItem(tr("Buscar actualizaciones…")), UiLanguage.key("Buscar actualizaciones…"));

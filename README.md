@@ -1,6 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.85**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.86**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Explorador plegable y resultados ampliados — 0.18.86
+
+- El panel de conexiones y bases se puede ocultar o mostrar con el botón **Explorador** o `Ctrl+B`, sin cerrar consultas ni pestañas.
+- Al estar oculto queda una barra compacta para recuperarlo, siguiendo el patrón del explorador de VS Code.
+- **Expandir resultados** asigna más espacio vertical a la cuadrícula para revisar consultas grandes; se puede restaurar con el mismo botón.
 
 ## Ayuda contextual de SQL por motor — 0.18.85
 
