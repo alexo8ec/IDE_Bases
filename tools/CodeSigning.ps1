@@ -1,8 +1,15 @@
 # Public release signing uses an existing CA-issued certificate. No private keys are exported.
 function Get-NexoSigner {
     param([string]$Thumbprint)
+    $Thumbprint = ($Thumbprint -replace '\s','').ToUpperInvariant()
     if ($Thumbprint -notmatch '^[A-Fa-f0-9]{40}$') { throw 'Indica la huella de un certificado de firma de codigo instalado (40 digitos hexadecimales).' }
-    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint" -ErrorAction Stop
+    $certificate = $null
+    $storeLocation = $null
+    foreach ($location in @('CurrentUser','LocalMachine')) {
+        $candidate = Get-Item -LiteralPath "Cert:\$location\My\$Thumbprint" -ErrorAction SilentlyContinue
+        if ($candidate) { $certificate = $candidate; $storeLocation = $location; break }
+    }
+    if (-not $certificate) { throw "No se encontró el certificado $Thumbprint en CurrentUser\\My ni LocalMachine\\My." }
     if (-not $certificate.HasPrivateKey) { throw 'El certificado no tiene una clave privada accesible.' }
     if ($certificate.NotAfter -le (Get-Date) -or $certificate.NotBefore -gt (Get-Date)) { throw 'El certificado no esta vigente.' }
     if ($certificate.Subject -eq $certificate.Issuer) { throw 'Una firma autofirmada no sirve para una publicacion publica de confianza.' }
@@ -18,7 +25,24 @@ function Get-NexoSigner {
         if ($candidate) { $toolPath = $candidate.FullName }
     }
     if (-not $toolPath) { throw 'Falta SignTool del Windows SDK. Instala sus herramientas de firma antes de publicar.' }
-    return [pscustomobject]@{ Certificate = $certificate; Tool = $toolPath }
+    return [pscustomobject]@{ Certificate = $certificate; Tool = $toolPath; StoreLocation = $storeLocation }
+}
+
+function Get-NexoSignatureMetadata {
+    param([Parameter(Mandatory)][string]$Path)
+    $absolute = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
+    $signature = Get-AuthenticodeSignature -LiteralPath $absolute
+    $valid = $signature.Status -eq 'Valid'
+    return [ordered]@{
+        file = [IO.Path]::GetFileName($absolute)
+        sha256 = (Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash.ToLowerInvariant()
+        signed = $valid
+        status = [string]$signature.Status
+        signer = if ($valid) { $signature.SignerCertificate.Subject } else { '' }
+        thumbprint = if ($valid) { $signature.SignerCertificate.Thumbprint } else { '' }
+        timestamped = [bool]($valid -and $signature.TimeStamperCertificate)
+        timestampAuthority = if ($signature.TimeStamperCertificate) { $signature.TimeStamperCertificate.Subject } else { '' }
+    }
 }
 
 function Invoke-NexoSignFile {

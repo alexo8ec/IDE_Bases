@@ -103,7 +103,12 @@ foreach ($legacyName in @('AdisDB-0.1.0-win64.zip', 'AdisDB-0.2.0-win64.zip', 'A
     $legacyZipPath = Join-Path $distRoot $legacyName
     if (Test-Path $legacyZipPath) { Remove-Item -LiteralPath $legacyZipPath -Force }
 }
-if ($signer) { Invoke-NexoSignFile $signer (Join-Path $appRoot 'AdisDB.exe') }
+$mainLauncher = Join-Path $appRoot 'AdisDB.exe'
+if ($signer) {
+    Invoke-NexoSignFile $signer $mainLauncher
+    $taskLauncher = Join-Path $appRoot 'AdisDB Tasks.exe'
+    if (Test-Path -LiteralPath $taskLauncher) { Invoke-NexoSignFile $signer $taskLauncher }
+}
 $zipPath = Join-Path $distRoot ("AdisDB-$version-win64.zip")
 if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Compress-Archive -Path (Join-Path $appRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal

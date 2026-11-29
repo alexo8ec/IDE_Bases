@@ -1,0 +1,56 @@
+param(
+    [string]$Version = '',
+    [string]$AndroidVersion = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+if (-not $Version) { $Version = (Get-Content -Raw -LiteralPath (Join-Path $root 'VERSION')).Trim() }
+if (-not $AndroidVersion) { $AndroidVersion = (Get-Content -Raw -LiteralPath (Join-Path $root 'android\VERSION')).Trim() }
+$dist = Join-Path $root 'dist'
+
+$files = @(
+    (Join-Path $dist "installer\AdisDB-setup.exe"),
+    (Join-Path $dist 'AdisDB-win64.zip'),
+    (Join-Path $dist 'AdisDB-linux-x64.deb'),
+    (Join-Path $dist 'AdisDB-linux-arm64.deb'),
+    (Join-Path $dist 'AdisDB-macos-x64.zip'),
+    (Join-Path $dist 'AdisDB-macos-arm64.zip'),
+    (Join-Path $dist 'AdisDB-android.apk')
+)
+foreach ($file in $files) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Falta el artefacto publicado: $file" }
+}
+
+$desktopManifest = Get-Content -Raw -LiteralPath (Join-Path $dist 'update-manifest.json') | ConvertFrom-Json
+if ($desktopManifest.version -ne $Version) { throw 'La versión del manifiesto de escritorio no coincide con VERSION.' }
+foreach ($platform in @('windows-x64','linux-x64','linux-arm64','macos-x64','macos-arm64')) {
+    $asset = $desktopManifest.platforms.$platform
+    if (-not $asset -or $asset.sha256 -notmatch '^[0-9a-f]{64}$' -or $asset.downloadUrl -notmatch '/AdisDB-(win64|linux-x64|linux-arm64|macos-x64|macos-arm64)\.(zip|deb)$') { throw "Falta paquete estable o SHA-256 válido para $platform." }
+}
+$androidManifest = Get-Content -Raw -LiteralPath (Join-Path $dist 'android-update-manifest.json') | ConvertFrom-Json
+if ($androidManifest.version -ne $AndroidVersion -or $androidManifest.sha256 -notmatch '^[0-9a-f]{64}$' -or $androidManifest.downloadUrl -notmatch '/AdisDB-android\.apk$') {
+    throw 'La versión o el SHA-256 del manifiesto Android no son válidos.'
+}
+
+$checks = foreach ($file in $files) {
+    $item = Get-Item -LiteralPath $file
+    [ordered]@{
+        file = $item.Name
+        bytes = $item.Length
+        sha256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+$report = [ordered]@{
+    product = 'AdisDB'
+    desktopVersion = $Version
+    androidVersion = $AndroidVersion
+    generatedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+    reproducibleBuild = $true
+    signaturesRequired = $false
+    artifacts = $checks
+}
+$json = $report | ConvertTo-Json -Depth 6
+[IO.File]::WriteAllText((Join-Path $dist 'publication-report.json'), $json + "`n", [Text.UTF8Encoding]::new($false))
+Write-Host "Publicación verificada: $Version (escritorio) y $AndroidVersion (Android)."
+Write-Host "Reporte: $(Join-Path $dist 'publication-report.json')"

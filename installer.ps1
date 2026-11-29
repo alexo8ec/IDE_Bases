@@ -85,6 +85,19 @@ Copy-Item -LiteralPath $generatedInstaller.FullName -Destination $existingInstal
 $installer = Get-Item -LiteralPath $existingInstaller
 $installerHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant()
+$launcherPath = Join-Path $projectRoot "dist\$version\AdisDB\AdisDB.exe"
+$taskLauncherPath = Join-Path $projectRoot "dist\$version\AdisDB\AdisDB Tasks.exe"
+$signing = [ordered]@{
+    required = [bool]$RequireSigning
+    certificateConfigured = [bool]$signer
+    installer = Get-NexoSignatureMetadata $installer.FullName
+    launcher = Get-NexoSignatureMetadata $launcherPath
+    taskLauncher = if (Test-Path -LiteralPath $taskLauncherPath) { Get-NexoSignatureMetadata $taskLauncherPath } else { $null }
+}
+if ($RequireSigning -and (-not $signing.installer.signed -or -not $signing.installer.timestamped -or
+        -not $signing.launcher.signed -or -not $signing.launcher.timestamped)) {
+    throw 'La entrega pública requiere firma Authenticode válida y sello de tiempo en el instalador y el lanzador.'
+}
 $base = $DownloadBaseUrl.TrimEnd('/')
 $release = [ordered]@{
     product = 'AdisDB'
@@ -101,6 +114,7 @@ $release = [ordered]@{
         url = if ($base) { "$base/$(Split-Path -Leaf $portable)" } else { '' }
         sha256 = $portableHash
     }
+    signing = $signing
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $projectRoot 'dist\release-manifest.json'),($release | ConvertTo-Json -Depth 4),$utf8NoBom)

@@ -1,16 +1,50 @@
 {
   "product": "AdisDB",
-  "version": "0.18.95",
+  "version": "0.18.97",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
   "installer": {
-    "file": "AdisDB-0.18.95.exe",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-0.18.95.exe",
-    "sha256": "e68745a7c8e7e63a9f2bb8d32f70adff32ef3f147f0b37c6c8d9f0e8f34eecf5"
+    "file": "AdisDB-setup.exe",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
+    "sha256": "d8742a651be6ab24bb9a79a38fe9597b105a91b2224a7d53f16c9abe260b6408"
   },
   "portable": {
-    "file": "AdisDB-0.18.95-win64.zip",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.18.95-win64.zip",
-    "sha256": "10d63ebef2a13f049af108a6620b6c474cf4b71f747c1cd051150bbdf712d8a5"
+    "file": "AdisDB-win64.zip",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
+    "sha256": "11f9473ebec8bdb9a4270c6acf4a320c8b12b911479afecac24994ad798a3ee1"
+  },
+  "signing": {
+    "required": false,
+    "certificateConfigured": false,
+    "installer": {
+      "file": "AdisDB-0.18.97.exe",
+      "sha256": "d8742a651be6ab24bb9a79a38fe9597b105a91b2224a7d53f16c9abe260b6408",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false,
+      "timestampAuthority": ""
+    },
+    "launcher": {
+      "file": "AdisDB.exe",
+      "sha256": "4314078467c3c65e2984fb99d64f49df6cd50acd1054b037f235601ada87a1c9",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false,
+      "timestampAuthority": ""
+    },
+    "taskLauncher": {
+      "file": "AdisDB Tasks.exe",
+      "sha256": "56817eff3fdf159adcd75a238bc27f025ba0118e8cd1a385589426140bc24a04",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false,
+      "timestampAuthority": ""
+    }
   }
 }

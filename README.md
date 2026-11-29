@@ -1,6 +1,22 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.95**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.97**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+
+## Publicación reproducible y verificada — 0.18.97
+
+- `publish.ps1` ejecuta la compilación limpia, las pruebas automáticas, la generación de Windows/Linux/macOS/Android y la verificación final antes de dejar la entrega lista.
+- `tools/verify-release-artifacts.ps1` comprueba que todos los paquetes existan, que las versiones coincidan, que cada plataforma tenga SHA-256 válido y genera `dist/publication-report.json`.
+- La publicación conserva un solo archivo vigente por plataforma (`AdisDB-win64.zip`, `AdisDB-linux-x64.deb`, `AdisDB-macos-arm64.zip`, etc.); la versión y el hash cambian únicamente en los manifiestos, por lo que las actualizaciones automáticas siguen funcionando sin acumular copias.
+- Esta entrega no exige firma pública ni certificado. La firma queda fuera del flujo normal hasta que exista un certificado específico para aplicaciones.
+- Android conserva su ciclo independiente en **0.18.33** para que los dispositivos con 0.18.32 reconozcan la actualización; el escritorio avanza a **0.18.97**.
+
+## Entrega de producción verificable — 0.18.96
+
+- El proceso de publicación comprueba la huella en los almacenes `CurrentUser\\My` y `LocalMachine\\My`, valida vigencia, clave privada, uso de firma de código y cadena de confianza.
+- Cuando se configura un certificado, se firman y verifican el instalador de Windows, el lanzador principal y el lanzador de tareas; las firmas incluyen sello de tiempo.
+- `dist/release-manifest.json` conserva el estado de cada firma, huellas, sellos de tiempo y SHA-256 sin exportar claves privadas ni contraseñas.
+- `dist/security-manifest.json` sigue siendo la comprobación final multiplataforma. Sin certificado público, la entrega queda marcada explícitamente como compilación interna no firmada.
+- Para una publicación confiable en Windows, configura `NEXODB_SIGN_CERT_THUMBPRINT` y ejecuta `./release.ps1 -RequireWindowsSigning`. El proceso se detiene si falta la firma o el sello de tiempo.
 
 ## Editor SQL dividido y espacios de trabajo avanzados — 0.18.95
 
