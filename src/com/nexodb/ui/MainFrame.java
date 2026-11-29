@@ -418,6 +418,7 @@ public final class MainFrame extends JFrame {
         users.addActionListener(e -> manageUsers());
         refreshObjects.addActionListener(e -> refreshObjects());
         database.add(users);
+        database.add(toolMenuItem("Administración específica del motor",IconFactory.Kind.SETTINGS,0,0,this::openEngineAdministration));
         JMenuItem backupSql=UiLanguage.text(new JMenuItem(tr("Respaldo SQL…"),IconFactory.of(IconFactory.Kind.EXPORT)),UiLanguage.key("Respaldo SQL…"));
         JMenuItem importSql=UiLanguage.text(new JMenuItem(tr("Importar / restaurar SQL…"),IconFactory.of(IconFactory.Kind.DATABASE)),UiLanguage.key("Importar / restaurar SQL…"));
         backupSql.addActionListener(e->transferSql(false,session,null));importSql.addActionListener(e->transferSql(true,session,null));
