@@ -72,6 +72,14 @@ public final class MainFrame extends JFrame {
     private final JProgressBar busyBar = new SmoothProgressBar();
     private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy);
     private final JTabbedPane navigator = new JTabbedPane();
+    private final JPanel navigatorBody = new JPanel(new CardLayout());
+    private final JPanel navigatorEmpty = new JPanel(new BorderLayout());
+    private JComponent profilesPanel;
+    private JComponent objectsPanel;
+    private JToggleButton connectionsToggle;
+    private JToggleButton objectsToggle;
+    private boolean connectionsVisible = true;
+    private boolean objectsVisible = true;
     private final JTabbedPane workspaceTabs = new JTabbedPane();
     private JSplitPane mainSplit;
     private JPanel explorerShell;
@@ -151,8 +159,9 @@ public final class MainFrame extends JFrame {
         JPanel root = new JPanel(new BorderLayout());
         root.add(buildMainToolbar(), BorderLayout.NORTH);
 
-        UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Conexiones")}, IconFactory.of(IconFactory.Kind.CONNECTIONS), buildProfilesPanel());
-        UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Objetos")}, IconFactory.of(IconFactory.Kind.OBJECTS), buildObjectsPanel());
+        profilesPanel = buildProfilesPanel();
+        objectsPanel = buildObjectsPanel();
+        installNavigatorTabs();
         navigator.putClientProperty("JTabbedPane.tabType", "card");
         navigator.setTabPlacement(JTabbedPane.TOP);
         navigator.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
@@ -201,8 +210,83 @@ public final class MainFrame extends JFrame {
         handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
         handle.add(explorerToggle, BorderLayout.CENTER);
         shell.add(handle, BorderLayout.WEST);
-        shell.add(navigator, BorderLayout.CENTER);
+        navigatorEmpty.setBorder(new EmptyBorder(12, 10, 12, 10));
+        JLabel emptyLabel = new JLabel("<html><div style='text-align:center'><b>Explorador colapsado</b><br>Activa Conexiones u Objetos desde la barra superior.</div></html>", SwingConstants.CENTER);
+        emptyLabel.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 24));
+        navigatorEmpty.add(emptyLabel, BorderLayout.CENTER);
+        navigatorBody.add(navigator, "tabs");
+        navigatorBody.add(navigatorEmpty, "empty");
+        shell.add(buildNavigatorHeader(), BorderLayout.NORTH);
+        shell.add(navigatorBody, BorderLayout.CENTER);
+        installNavigatorTabs();
         return shell;
+    }
+
+    /** Compact SSMS-style controls: each explorer tab can be collapsed independently. */
+    private JComponent buildNavigatorHeader() {
+        JPanel header = new JPanel(new BorderLayout(4, 0));
+        header.setBorder(new EmptyBorder(4, 5, 4, 5));
+        JLabel title = new JLabel(tr("Explorador"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
+        title.setFont(title.getFont().deriveFont(Font.BOLD));
+        header.add(title, BorderLayout.WEST);
+        JToolBar tools = new JToolBar();
+        tools.setFloatable(false);
+        tools.setOpaque(false);
+        connectionsToggle = explorerToggleButton(tr("Conexiones"), IconFactory.Kind.CONNECTIONS);
+        objectsToggle = explorerToggleButton(tr("Objetos"), IconFactory.Kind.OBJECTS);
+        connectionsToggle.setSelected(connectionsVisible);
+        objectsToggle.setSelected(objectsVisible);
+        connectionsToggle.addActionListener(e -> { connectionsVisible = connectionsToggle.isSelected(); installNavigatorTabs(); });
+        objectsToggle.addActionListener(e -> { objectsVisible = objectsToggle.isSelected(); installNavigatorTabs(); });
+        tools.add(connectionsToggle); tools.add(objectsToggle);
+        JButton menu = new JButton("…");
+        menu.setFocusable(false); menu.setToolTipText(tr("Opciones del explorador"));
+        menu.addActionListener(e -> explorerPanelMenu(menu));
+        tools.add(menu);
+        header.add(tools, BorderLayout.EAST);
+        return header;
+    }
+
+    private JToggleButton explorerToggleButton(String text, IconFactory.Kind icon) {
+        JToggleButton button = new JToggleButton(tr(text), IconFactory.of(icon, 14));
+        button.setFocusable(false);
+        button.setToolTipText(tr("Mostrar u ocultar ") + tr(text));
+        button.setMargin(new Insets(3, 5, 3, 5));
+        button.putClientProperty("JButton.buttonType", "toolBarButton");
+        return button;
+    }
+
+    private void installNavigatorTabs() {
+        if (navigator == null || profilesPanel == null || objectsPanel == null) return;
+        Component selected = navigator.getSelectedComponent();
+        navigator.removeAll();
+        if (connectionsVisible) UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Conexiones")}, IconFactory.of(IconFactory.Kind.CONNECTIONS), profilesPanel);
+        if (objectsVisible) UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Objetos")}, IconFactory.of(IconFactory.Kind.OBJECTS), objectsPanel);
+        if (navigator.getTabCount() == 0) ((CardLayout) navigatorBody.getLayout()).show(navigatorBody, "empty");
+        else {
+            ((CardLayout) navigatorBody.getLayout()).show(navigatorBody, "tabs");
+            if (selected != null && selected.getParent() == navigator) navigator.setSelectedComponent(selected);
+            else navigator.setSelectedIndex(0);
+        }
+        if (connectionsToggle != null) connectionsToggle.setSelected(connectionsVisible);
+        if (objectsToggle != null) objectsToggle.setSelected(objectsVisible);
+        navigatorBody.revalidate(); navigatorBody.repaint();
+    }
+
+    private void explorerPanelMenu(Component invoker) {
+        JPopupMenu menu = new JPopupMenu();
+        JCheckBoxMenuItem connections = new JCheckBoxMenuItem(tr("Mostrar Conexiones"), connectionsVisible);
+        JCheckBoxMenuItem objects = new JCheckBoxMenuItem(tr("Mostrar Objetos"), objectsVisible);
+        connections.addActionListener(e -> { connectionsVisible = connections.isSelected(); installNavigatorTabs(); });
+        objects.addActionListener(e -> { objectsVisible = objects.isSelected(); installNavigatorTabs(); });
+        menu.add(connections); menu.add(objects); menu.addSeparator();
+        JMenuItem both = new JMenuItem(tr("Mostrar ambos"));
+        both.addActionListener(e -> { connectionsVisible = true; objectsVisible = true; installNavigatorTabs(); });
+        menu.add(both);
+        JMenuItem collapse = new JMenuItem(tr("Ocultar explorador (Ctrl+B)"));
+        collapse.addActionListener(e -> toggleExplorer());
+        menu.add(collapse);
+        menu.show(invoker, 0, invoker.getHeight());
     }
 
     /** Repaints colors created by the application itself after a live theme change. */
@@ -472,6 +556,7 @@ public final class MainFrame extends JFrame {
         power.add(toolMenuItem("Colaboración y revisiones",IconFactory.Kind.HISTORY,0,0,()->addToolTab(tr("Espacio de equipo"),new TeamWorkspacePanel())));power.addSeparator();
         power.add(toolMenuItem("Programar consultas y reportes…",IconFactory.Kind.SQL,KeyEvent.VK_N,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,()->openTasks(com.nexodb.db.ScheduledTasks.Kind.REPORT)));
         power.add(toolMenuItem("Respaldos programados…",IconFactory.Kind.SAVE,KeyEvent.VK_S,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,()->openTasks(com.nexodb.db.ScheduledTasks.Kind.BACKUP)));
+        power.add(toolMenuItem("Respaldos cloud y restauración de prueba…",IconFactory.Kind.SAVE,0,0,()->addToolTab(tr("Respaldos cloud"),new CloudBackupPanel())));
         power.add(toolMenuItem("Tareas programadas…",IconFactory.Kind.SETTINGS,0,0,()->openTasks(null)));power.addSeparator();
         power.add(toolMenuItem("Operaciones en segundo plano",IconFactory.Kind.HISTORY,0,0,this::openOperations));
         power.add(toolMenuItem("Monitor de sesiones y bloqueos",IconFactory.Kind.DATABASE,0,0,this::openServerMonitor));

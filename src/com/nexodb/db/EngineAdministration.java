@@ -53,33 +53,44 @@ public final class EngineAdministration {
             new Probe("Variables del servidor", "SHOW VARIABLES LIKE 'max_connections'"),
             new Probe("Modo solo lectura", "SHOW VARIABLES LIKE 'read_only'"),
             new Probe("Replicación", "SHOW REPLICA STATUS"),
+            new Probe("Transacciones InnoDB abiertas", "SELECT COUNT(*) FROM information_schema.innodb_trx"),
+            new Probe("Bloqueos InnoDB", "SELECT COUNT(*) FROM performance_schema.data_locks"),
             new Probe("Control de sesiones", "SELECT CONNECTION_ID()"));
         case POSTGRESQL -> List.of(
             new Probe("Sesiones y consultas", "SELECT count(*) FROM pg_stat_activity"),
             new Probe("Conexiones máximas", "SHOW max_connections"),
             new Probe("Modo solo lectura", "SHOW default_transaction_read_only"),
             new Probe("Replicación", "SELECT count(*) FROM pg_stat_replication"),
+            new Probe("Bloqueos en espera", "SELECT count(*) FROM pg_locks WHERE NOT granted"),
+            new Probe("Transacciones abiertas", "SELECT count(*) FROM pg_stat_activity WHERE xact_start IS NOT NULL"),
             new Probe("Control de sesiones", "SELECT pg_backend_pid()"));
         case SQLSERVER -> List.of(
             new Probe("Sesiones y consultas", "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process=1"),
             new Probe("Conexiones máximas", "SELECT CAST(value_in_use AS varchar(40)) FROM sys.configurations WHERE name='user connections'"),
             new Probe("Modo solo lectura", "SELECT CAST(CASE WHEN DATABASEPROPERTYEX(DB_NAME(),'Updateability')='READ_ONLY' THEN 1 ELSE 0 END AS varchar(5))"),
             new Probe("Replicación / HA", "SELECT COUNT(*) FROM sys.dm_hadr_database_replica_states"),
+            new Probe("Solicitudes bloqueadas", "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id<>0"),
+            new Probe("Bloqueos activos", "SELECT COUNT(*) FROM sys.dm_tran_locks"),
             new Probe("Control de sesiones", "SELECT @@SPID"));
         case ORACLE -> List.of(
             new Probe("Sesiones y consultas", "SELECT COUNT(*) FROM v$session WHERE type='USER'"),
             new Probe("Instancia abierta", "SELECT status FROM v$instance"),
             new Probe("Modo solo lectura", "SELECT open_mode FROM v$database"),
             new Probe("Replicación / Data Guard", "SELECT COUNT(*) FROM v$archive_dest_status WHERE status<>'INACTIVE'"),
+            new Probe("Objetos bloqueados", "SELECT COUNT(*) FROM v$locked_object"),
+            new Probe("Tablespaces", "SELECT COUNT(*) FROM dba_tablespaces"),
             new Probe("Control de sesiones", "SELECT SYS_CONTEXT('USERENV','SID') FROM dual"));
         case SQLITE -> List.of(
             new Probe("Modo journal", "PRAGMA journal_mode"),
             new Probe("Claves foráneas", "PRAGMA foreign_keys"),
-            new Probe("Busy timeout", "PRAGMA busy_timeout"));
+            new Probe("Busy timeout", "PRAGMA busy_timeout"),
+            new Probe("Integridad del archivo", "PRAGMA integrity_check"),
+            new Probe("Sincronización", "PRAGMA synchronous"));
         case H2 -> List.of(
             new Probe("Sesiones y consultas", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS"),
             new Probe("Modo solo lectura", "CALL READONLY()"),
-            new Probe("Claves foráneas", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS"));
+            new Probe("Claves foráneas", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS"),
+            new Probe("Bloqueos activos", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.LOCKS"));
         default -> List.of(new Probe("Metadatos JDBC", "SELECT 1"));
     }; }
 

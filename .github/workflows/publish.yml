@@ -6,6 +6,10 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: adisdb-release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -38,8 +42,9 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: Preparar Gradle
-        shell: pwsh
-        run: choco install gradle --version=8.11.1 --no-progress -y
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
 
       - name: Restaurar clave de actualización Android
         shell: pwsh
@@ -58,6 +63,16 @@ jobs:
       - name: Ejecutar pruebas y publicar
         shell: pwsh
         run: ./publish.ps1
+
+      - name: Validar canal de actualización
+        shell: pwsh
+        run: |
+          $manifest = Get-Content dist/update-manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne (Get-Content VERSION -Raw).Trim()) { throw 'El manifiesto no coincide con VERSION.' }
+          foreach ($asset in @($manifest.platforms.'windows-x64', $manifest.platforms.'linux-x64', $manifest.platforms.'linux-arm64', $manifest.platforms.'macos-x64', $manifest.platforms.'macos-arm64')) {
+            if (-not $asset.downloadUrl -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'El manifiesto contiene un paquete incompleto.' }
+          }
+          if ($manifest.downloadUrl -notmatch '/AdisDB-win64\.zip$') { throw 'El canal Windows no usa el paquete estable.' }
 
       - name: Guardar paquetes de la ejecución
         uses: actions/upload-artifact@v4
@@ -84,3 +99,25 @@ jobs:
             git commit -m "Publicar AdisDB $((Get-Content VERSION -Raw).Trim())"
             git push origin HEAD:main
           }
+
+      - name: Crear entrega de GitHub para etiquetas
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $files = @(
+            "dist/installer/AdisDB-setup.exe",
+            "dist/AdisDB-win64.zip",
+            "dist/AdisDB-linux-x64.deb",
+            "dist/AdisDB-linux-arm64.deb",
+            "dist/AdisDB-macos-x64.zip",
+            "dist/AdisDB-macos-arm64.zip",
+            "dist/AdisDB-android.apk",
+            "dist/update-manifest.json",
+            "dist/release-manifest.json",
+            "dist/android-update-manifest.json",
+            "dist/SHA256SUMS.txt"
+          )
+          gh release create $env:GITHUB_REF_NAME @files --title "AdisDB $version" --notes "Publicación reproducible de AdisDB $version. Compilación interna sin firma pública; hashes verificados para Windows, Linux, macOS y Android." --verify-tag

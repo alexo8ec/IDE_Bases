@@ -1,14 +1,22 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.07**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+La versión actual de escritorio es **0.19.08**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
 ## Administración específica por motor — 0.19.00
 
-El panel **Herramientas avanzadas → Administración específica del motor** consulta capacidades propias de MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 mediante una conexión auxiliar de solo lectura. Muestra versión, sesiones, límites, solo lectura y replicación cuando el servidor y los permisos lo permiten. Las capacidades no autorizadas aparecen como informativas; no se ejecutan cambios automáticamente. Las acciones de cancelar consultas o cerrar sesiones permanecen en el monitor y requieren confirmación.
+El panel **Herramientas avanzadas → Administración específica del motor** consulta capacidades propias de MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 mediante una conexión auxiliar de solo lectura. Muestra versión, sesiones, límites, solo lectura, replicación, transacciones abiertas y bloqueos cuando el servidor y los permisos lo permiten. SQLite añade integridad del archivo y modo journal; SQL Server y PostgreSQL muestran solicitudes bloqueadas; Oracle informa objetos bloqueados y tablespaces cuando están autorizados. Las capacidades no autorizadas aparecen como informativas; no se ejecutan cambios automáticamente. Las acciones de cancelar consultas o cerrar sesiones permanecen en el monitor y requieren confirmación.
 
 La recuperación tras cierre inesperado conserva además la hora del último punto de control y muestra una fila `CIERRE_INESPERADO` aunque no hubiera una tarea activa, sin guardar SQL, resultados ni credenciales.
+
+## Respaldos cloud y restauración de prueba — 0.19.08
+
+- **Herramientas avanzadas → Respaldos cloud y restauración de prueba** permite subir y descargar archivos SQL mediante HTTPS usando `PUT`/`GET`.
+- Funciona con URLs prefirmadas de S3, Azure Blob o GCS y con gateways WebDAV que acepten esos métodos; también admite un token Bearer temporal.
+- AdisDB envía y comprueba SHA-256, escribe primero en un archivo temporal y solo lo mueve al destino al terminar correctamente.
+- La restauración de prueba analiza el SQL, cuenta sentencias y cambios destructivos y no ejecuta ninguna sentencia ni modifica una base.
+- Las URL y credenciales cloud no se guardan en tareas, perfiles, manifiestos ni registros. La restauración real continúa haciéndose desde **Importar / restaurar SQL**, preferiblemente sobre una base aislada.
 
 ## Comparación y migraciones avanzadas — 0.18.99
 
@@ -36,7 +44,20 @@ La recuperación tras cierre inesperado conserva además la hora del último pun
 
 ### Publicación automática
 
-El flujo `.github/workflows/publish.yml` se ejecuta manualmente o al crear una etiqueta `v*`. Ejecuta las pruebas, prepara los runtimes nativos, genera los paquetes estables, verifica hashes y los publica en `main`. Para conservar la capacidad de actualizar Android, el repositorio debe tener los secretos `ADISDB_ANDROID_KEYSTORE_BASE64` y `ADISDB_ANDROID_SIGNING_PROPERTIES`; no se requiere certificado público de Windows.
+El flujo `.github/workflows/publish.yml` se ejecuta manualmente desde **Actions → Publicar AdisDB → Run workflow** o al crear una etiqueta `v*`. Ejecuta las pruebas, prepara los runtimes nativos, genera los paquetes estables, valida que `VERSION`, los manifiestos y los SHA-256 coincidan, y conserva un único paquete vigente por plataforma.
+
+El flujo no firma Windows ni macOS: esas firmas quedan excluidas hasta disponer de certificados públicos. Android mantiene su firma de actualización; por eso el repositorio debe tener los secretos `ADISDB_ANDROID_KEYSTORE_BASE64` y `ADISDB_ANDROID_SIGNING_PROPERTIES`.
+
+Cuando se dispara con una etiqueta, también crea una entrega de GitHub con los instaladores, manifiestos y `SHA256SUMS.txt`. Las ejecuciones están serializadas para no publicar dos versiones a la vez. Para publicar **0.19.07**, sube primero los cambios locales, crea la etiqueta `v0.19.07` y ejecuta el flujo; la aplicación consultará el mismo `dist/update-manifest.json` que se publica en `main`.
+
+Antes de crear una etiqueta conviene comprobar localmente:
+
+```powershell
+./publish.ps1 -SkipTests
+./tools/verify-release-artifacts.ps1
+```
+
+Si la verificación falla, el flujo se detiene y no publica paquetes incompletos ni un canal de actualización inconsistente.
 
 ## Entrega de producción verificable — 0.18.96
 

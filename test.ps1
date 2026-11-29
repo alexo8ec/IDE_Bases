@@ -150,6 +150,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de proyectos SQL y Git fallaron.' 
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la interfaz de proyectos SQL fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.BackupCatalogTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de integridad y retención de respaldos fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.CloudBackupServiceTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de transferencia cloud y restauración de prueba fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.ScheduledTaskProcessLockTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de exclusión del ejecutor externo fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.ExternalTaskSchedulerTest
