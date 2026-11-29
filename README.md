@@ -1,6 +1,14 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.93**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.95**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Editor SQL dividido y espacios de trabajo avanzados — 0.18.95
+
+- **Dividir editor** muestra una vista de referencia sincronizada junto al editor SQL activo para comparar consultas largas sin abrir otra aplicación.
+- La vista secundaria es de solo lectura para evitar ediciones ambiguas; la pestaña principal conserva la edición, ejecución, autocompletado, historial y resultados.
+- El estado de la división se guarda en el espacio de trabajo y se restaura al iniciar.
+- Los espacios de trabajo guardan además el explorador, su ancho, la pestaña Conexiones/Objetos y la geometría de la ventana.
+- El Centro de comandos (`Ctrl+Q`) también permite activar o cerrar la división del editor.
 
 ## Espacios de trabajo y credenciales de tareas — 0.18.93
 

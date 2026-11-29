@@ -120,6 +120,11 @@ public final class QueryPanel extends JPanel {
     private final JComboBox<String> database = new JComboBox<>();
     private final JProgressBar progress = new SmoothProgressBar();
     private JSplitPane querySplit;
+    private JPanel editorHost;
+    private JSplitPane editorSplit;
+    private SqlEditorPane splitPreview;
+    private boolean editorSplitVisible;
+    private final JButton splitEditorButton = UiLanguage.text(new JButton(), UiLanguage.key("Dividir editor"));
     private final JButton expandResults = UiLanguage.text(new JButton(), UiLanguage.key("Expandir resultados"));
     private boolean resultsExpanded;
     private JPanel connectionStatusBar;
@@ -171,7 +176,7 @@ public final class QueryPanel extends JPanel {
         setBorder(new EmptyBorder(0, 8, 8, 8));
         configureCompletionPopup();
         add(buildToolbar(), BorderLayout.NORTH);
-        JPanel queries=new JPanel(new BorderLayout());queries.add(queryTabs,BorderLayout.CENTER);
+        JPanel queries=new JPanel(new BorderLayout());editorHost=new JPanel(new BorderLayout());editorHost.add(queryTabs,BorderLayout.CENTER);queries.add(editorHost,BorderLayout.CENTER);
         queryTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         UiLanguage.tooltip(newQueryButton,UiLanguage.key("Crear consulta o abrir una herramienta"));newQueryButton.setFocusable(false);newQueryButton.setMargin(new Insets(3,10,3,10));
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
@@ -219,7 +224,7 @@ public final class QueryPanel extends JPanel {
         JButton close=new JButton("×");close.setMargin(new Insets(0,4,0,4));close.setFocusable(false);
         UiLanguage.tooltip(close,UiLanguage.key("Cerrar consulta"));close.addActionListener(event->closeQuery(pane));label.add(close);
         queryTabs.setTabComponentAt(queryEditors.size()-1,label);
-        pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
+        pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();if(pane==QueryPanel.this.editor)syncSplitPreview();}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
         pane.onUndoStateChanged(this::updateEditorActions);pane.addCaretListener(event->scheduleDraft());refreshTitle(pane);return pane;
     }
     private boolean canChangeQuery(){return !fileBusy&&!savingResult&&!queryRunning&&externalBusy==0&&finishResultEditing()&&!savingResult;}
@@ -227,7 +232,7 @@ public final class QueryPanel extends JPanel {
         if(changingQuery||queryTabs.getSelectedIndex()<0)return;
         int selected=queryTabs.getSelectedIndex();if(selected==activeQuery)return;
         if(!canChangeQuery()){changingQuery=true;try{queryTabs.setSelectedIndex(activeQuery);}finally{changingQuery=false;}return;}
-        editor=queryEditors.get(selected);activeQuery=selected;completionGeneration++;completionTimer.stop();completionPopup.setVisible(false);
+        editor=queryEditors.get(selected);activeQuery=selected;completionGeneration++;completionTimer.stop();completionPopup.setVisible(false);syncSplitPreview();
         showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();
     }
     private void closeQuery(SqlEditorPane pane){
@@ -270,7 +275,7 @@ public final class QueryPanel extends JPanel {
         this.session = session;
         requestedDatabase="";
         readOnly.setSelected(true);
-        sqlKeywords=SqlVocabulary.base();for(SqlEditorPane pane:queryEditors){pane.setKeywords(sqlKeywords);pane.setDialect(session==null?com.nexodb.model.DatabaseType.GENERIC:session.profile().type());}
+        sqlKeywords=SqlVocabulary.base();for(SqlEditorPane pane:queryEditors){pane.setKeywords(sqlKeywords);pane.setDialect(session==null?com.nexodb.model.DatabaseType.GENERIC:session.profile().type());}if(splitPreview!=null){splitPreview.setKeywords(sqlKeywords);splitPreview.setDialect(session==null?DatabaseType.GENERIC:session.profile().type());syncSplitPreview();}
         completionGeneration++;completionCatalogGeneration++;
         if(columnWorker!=null)columnWorker.cancel(true);
         columnCompletion=session==null?null:new SqlColumnCompletion(session);
@@ -295,7 +300,7 @@ public final class QueryPanel extends JPanel {
     public boolean openNewQuery(String sql){
         if(!canChangeQuery())return false;
         changingQuery=true;
-        try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;queryTabs.setSelectedIndex(activeQuery);editor.setCaretPosition(0);}
+        try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;queryTabs.setSelectedIndex(activeQuery);editor.setCaretPosition(0);syncSplitPreview();}
         finally{changingQuery=false;}
         completionGeneration++;completionPopup.setVisible(false);showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
     }
@@ -526,6 +531,8 @@ public final class QueryPanel extends JPanel {
         styleAction(format, IconFactory.Kind.FORMAT, tr("Formatear SQL (Ctrl+Shift+F)"));
         JButton find = UiLanguage.button("Buscar en SQL");
         styleAction(find, IconFactory.Kind.SEARCH, tr("Buscar en SQL (Ctrl+F)"));
+        styleAction(splitEditorButton, IconFactory.Kind.DIAGRAM, tr("Dividir el editor SQL para comparar la consulta activa"));
+        splitEditorButton.addActionListener(event -> toggleEditorSplit());
         find.addActionListener(event -> {
             if (queryTabs.getSelectedComponent() instanceof SqlEditorSearchPanel search) search.openSearch();
         });
@@ -546,6 +553,7 @@ public final class QueryPanel extends JPanel {
         toolbar.add(cancel);
         toolbar.add(format);
         toolbar.add(find);
+        toolbar.add(splitEditorButton);
         toolbar.add(readOnly);readOnly.addActionListener(e->{
             if(!readOnly.isSelected()&&(session==null||session.profile().readOnly()||!confirm.test("Habilitar cambios",tr("La conexión podrá ejecutar instrucciones que modifican datos o estructura. Cada ejecución de cambios pedirá confirmación. ¿Habilitar cambios?")+"\n"+session.profile().name())))readOnly.setSelected(true);
             if(readOnly.isSelected())for(int i=0;i<outputTabs.getTabCount();i++)if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel)panel.resetReadOnly();updateActions();
@@ -623,6 +631,50 @@ public final class QueryPanel extends JPanel {
         expandResults.setText(tr(resultsExpanded ? "Reducir resultados" : "Expandir resultados"));
         expandResults.setToolTipText(tr(resultsExpanded ? "Restaurar el espacio del editor SQL" : "Dar más espacio a la cuadrícula de resultados"));
     }
+
+    /** Shows a synchronized, read-only reference view beside the active SQL editor. */
+    private void toggleEditorSplit() {
+        if (editorHost == null) return;
+        editorSplitVisible = !editorSplitVisible;
+        if (editorSplitVisible) {
+            if (splitPreview == null) {
+                splitPreview = new SqlEditorPane();
+                splitPreview.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
+                splitPreview.setMargin(new Insets(12, 14, 12, 14));
+                splitPreview.setLineWrap(false);
+                splitPreview.setEditable(false);
+                splitPreview.setKeywords(sqlKeywords);
+                splitPreview.setDialect(session == null ? DatabaseType.GENERIC : session.profile().type());
+            }
+            syncSplitPreview();
+            editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, queryTabs, new SqlEditorSearchPanel(splitPreview));
+            editorSplit.setResizeWeight(0.62);
+            editorSplit.setDividerLocation(0.62);
+            editorHost.removeAll();
+            editorHost.add(editorSplit, BorderLayout.CENTER);
+            splitEditorButton.setText(tr("Cerrar división"));
+            splitEditorButton.setToolTipText(tr("Cerrar la vista dividida del editor SQL"));
+        } else {
+            editorHost.removeAll();
+            editorHost.add(queryTabs, BorderLayout.CENTER);
+            splitEditorButton.setText(tr("Dividir editor"));
+            splitEditorButton.setToolTipText(tr("Dividir el editor SQL para comparar la consulta activa"));
+        }
+        editorHost.revalidate();
+        editorHost.repaint();
+    }
+
+    private void syncSplitPreview() {
+        if (!editorSplitVisible || splitPreview == null || editor == null) return;
+        int caret = Math.min(splitPreview.getCaretPosition(), editor.getText().length());
+        splitPreview.restoreText(editor.getText());
+        splitPreview.setKeywords(sqlKeywords);
+        splitPreview.setDialect(session == null ? DatabaseType.GENERIC : session.profile().type());
+        splitPreview.setCaretPosition(Math.min(caret, splitPreview.getText().length()));
+    }
+
+    public boolean isEditorSplit() { return editorSplitVisible; }
+    public void setEditorSplit(boolean visible) { if (visible != editorSplitVisible) toggleEditorSplit(); }
 
     private void formatSql() {
         if (editor != null) editor.formatSql();
@@ -1028,7 +1080,7 @@ public final class QueryPanel extends JPanel {
 
             @Override protected void done() {
                 if (session != target) return;
-                sqlKeywords=vocabulary;for(SqlEditorPane pane:queryEditors)pane.setKeywords(sqlKeywords);addSqlKeywords();
+                sqlKeywords=vocabulary;for(SqlEditorPane pane:queryEditors)pane.setKeywords(sqlKeywords);if(splitPreview!=null)splitPreview.setKeywords(sqlKeywords);addSqlKeywords();
                 try {
                     database.addItem(SELECT_DATABASE);
                     for (String name : get()) database.addItem(name);

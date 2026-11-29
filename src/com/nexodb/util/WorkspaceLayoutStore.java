@@ -10,7 +10,7 @@ import java.util.Properties;
 /** Small local store for named, non-sensitive workspace layouts. */
 public final class WorkspaceLayoutStore {
     public record Layout(boolean explorerVisible, int explorerWidth, int navigatorTab, int windowX, int windowY,
-                         int windowWidth, int windowHeight, boolean maximized) {}
+                         int windowWidth, int windowHeight, boolean maximized, boolean editorSplit) {}
     private final Path file;
     private WorkspaceLayoutStore(Path file) { this.file = file; }
     public static WorkspaceLayoutStore configured() {
@@ -38,7 +38,8 @@ public final class WorkspaceLayoutStore {
                         number(values, prefix + "explorerWidth", 310), number(values, prefix + "navigatorTab", 1),
                         number(values, prefix + "windowX", -1), number(values, prefix + "windowY", -1),
                         number(values, prefix + "windowWidth", 1320), number(values, prefix + "windowHeight", 840),
-                        Boolean.parseBoolean(values.getProperty(prefix + "maximized", "false")));
+                        Boolean.parseBoolean(values.getProperty(prefix + "maximized", "false")),
+                        Boolean.parseBoolean(values.getProperty(prefix + "editorSplit", "false")));
             }
         }
         return null;
@@ -62,6 +63,7 @@ public final class WorkspaceLayoutStore {
         values.setProperty(prefix + "windowWidth", Integer.toString(Math.max(980, layout.windowWidth())));
         values.setProperty(prefix + "windowHeight", Integer.toString(Math.max(680, layout.windowHeight())));
         values.setProperty(prefix + "maximized", Boolean.toString(layout.maximized()));
+        values.setProperty(prefix + "editorSplit", Boolean.toString(layout.editorSplit()));
         values.setProperty("count", Integer.toString(count));
         AtomicProperties.write(file, values);
     }

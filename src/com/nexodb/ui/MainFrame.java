@@ -544,6 +544,7 @@ public final class MainFrame extends JFrame {
                 command("Consulta", "Nueva consulta", "Ctrl+N", IconFactory.Kind.ADD, () -> { workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); }),
                 command("Consulta", "Ejecutar consulta", "F5", IconFactory.Kind.PLAY, queryPanel::executeCurrent),
                 command("Consulta", "Cancelar consulta", "Esc", IconFactory.Kind.STOP, queryPanel::cancelCurrent),
+                command("Consulta", "Dividir editor", "Comparar la consulta activa en paralelo", IconFactory.Kind.DIAGRAM, () -> queryPanel.setEditorSplit(!queryPanel.isEditorSplit())),
                 command("Consulta", "Historial SQL", "Consultas recientes", IconFactory.Kind.HISTORY, queryPanel::showHistory),
                 command("Consulta", "Reconstruir autocompletado", "Tablas, columnas y palabras reservadas", IconFactory.Kind.REFRESH, () -> { queryPanel.refreshCompletions(); setStatus(tr("Autocompletado actualizado.")); }),
                 command("Comparación", "Comparar esquemas", "Generar diferencias SQL", IconFactory.Kind.COMPARE, this::compareSchemas),
@@ -579,7 +580,7 @@ public final class MainFrame extends JFrame {
         Rectangle bounds = getBounds();
         workspaceLayouts.save(name, new WorkspaceLayoutStore.Layout(explorerVisible, explorerWidth,
                 navigator.getSelectedIndex(), bounds.x, bounds.y, bounds.width, bounds.height,
-                (getExtendedState() & Frame.MAXIMIZED_BOTH) != 0));
+                (getExtendedState() & Frame.MAXIMIZED_BOTH) != 0, queryPanel.isEditorSplit()));
         AppSettings.put("workspace.last", name.trim());
     }
     private void restoreLastWorkspace() {
@@ -601,6 +602,7 @@ public final class MainFrame extends JFrame {
         explorerWidth = Math.max(250, layout.explorerWidth());
         if (mainSplit != null && layout.explorerVisible() != explorerVisible) toggleExplorer();
         if (mainSplit != null && explorerVisible) mainSplit.setDividerLocation(explorerWidth);
+        queryPanel.setEditorSplit(layout.editorSplit());
         if (layout.windowWidth() > 0 && layout.windowHeight() > 0) setSize(layout.windowWidth(), layout.windowHeight());
         if (layout.windowX() >= 0 && layout.windowY() >= 0) setLocation(layout.windowX(), layout.windowY()); else setLocationRelativeTo(null);
         setExtendedState(layout.maximized() ? Frame.MAXIMIZED_BOTH : Frame.NORMAL);
