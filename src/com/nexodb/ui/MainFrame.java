@@ -74,7 +74,6 @@ public final class MainFrame extends JFrame {
     private final JTabbedPane workspaceTabs = new JTabbedPane();
     private JSplitPane mainSplit;
     private JPanel explorerShell;
-    private JLabel explorerTitle;
     private JButton explorerToggle;
     private boolean explorerVisible = true;
     private int explorerWidth = 310;
@@ -172,22 +171,24 @@ public final class MainFrame extends JFrame {
         return root;
     }
 
-    /** VS Code-style explorer shell: the connection/object navigator can be collapsed without closing workspaces. */
+    /** VS Code-style explorer shell: a compact vertical handle controls the navigator. */
     private JPanel buildExplorerShell() {
-        JPanel shell = new JPanel(new BorderLayout(0, 4));
-        JPanel header = new JPanel(new BorderLayout(4, 0));
-        header.setBorder(new EmptyBorder(5, 8, 3, 5));
-        explorerTitle = UiLanguage.text(new JLabel(tr("Explorador")), UiLanguage.key("Explorador"));
-        explorerTitle.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 16));
-        explorerTitle.setFont(explorerTitle.getFont().deriveFont(Font.BOLD));
-        explorerToggle = new JButton("‹");
+        JPanel shell = new JPanel(new BorderLayout(0, 0));
+        shell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
+        explorerToggle = new JButton(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
         explorerToggle.setFocusable(false);
-        explorerToggle.setMargin(new Insets(1, 7, 1, 7));
+        explorerToggle.setPreferredSize(new Dimension(31, 0));
+        explorerToggle.setMinimumSize(new Dimension(31, 0));
+        explorerToggle.setMaximumSize(new Dimension(31, Integer.MAX_VALUE));
+        explorerToggle.putClientProperty("JButton.buttonType", "toolBarButton");
+        explorerToggle.setBorder(new EmptyBorder(8, 5, 8, 5));
         explorerToggle.setToolTipText(tr("Ocultar explorador (Ctrl+B)"));
         explorerToggle.addActionListener(e -> toggleExplorer());
-        header.add(explorerTitle, BorderLayout.CENTER);
-        header.add(explorerToggle, BorderLayout.EAST);
-        shell.add(header, BorderLayout.NORTH);
+        JPanel handle = new JPanel(new BorderLayout());
+        handle.setOpaque(true);
+        handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
+        handle.add(explorerToggle, BorderLayout.CENTER);
+        shell.add(handle, BorderLayout.WEST);
         shell.add(navigator, BorderLayout.CENTER);
         return shell;
     }
@@ -198,16 +199,14 @@ public final class MainFrame extends JFrame {
             explorerWidth = Math.max(250, mainSplit.getDividerLocation());
             explorerVisible = false;
             navigator.setVisible(false);
-            explorerTitle.setVisible(false);
-            explorerToggle.setText("›");
+            explorerToggle.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
             explorerToggle.setToolTipText(tr("Mostrar explorador (Ctrl+B)"));
-            explorerShell.setPreferredSize(new Dimension(38, 0));
-            mainSplit.setDividerLocation(38);
+            explorerShell.setPreferredSize(new Dimension(31, 0));
+            mainSplit.setDividerLocation(31);
         } else {
             explorerVisible = true;
             navigator.setVisible(true);
-            explorerTitle.setVisible(true);
-            explorerToggle.setText("‹");
+            explorerToggle.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
             explorerToggle.setToolTipText(tr("Ocultar explorador (Ctrl+B)"));
             explorerShell.setPreferredSize(new Dimension(explorerWidth, 0));
             mainSplit.setDividerLocation(explorerWidth);
@@ -226,8 +225,11 @@ public final class MainFrame extends JFrame {
         styleToolbarButton(disconnectButton, IconFactory.Kind.DISCONNECT, tr("Cerrar la conexión activa"));
         styleToolbarButton(refreshButton, IconFactory.Kind.REFRESH, tr("Actualizar bases, esquemas y tablas"));
         styleToolbarButton(compareButton, IconFactory.Kind.COMPARE, tr("Comparar dos bases de datos de la conexión activa"));
-        JButton explorer = UiLanguage.text(new JButton(tr("Explorador")), UiLanguage.key("Explorador"));
-        styleToolbarButton(explorer, IconFactory.Kind.OBJECTS, tr("Mostrar u ocultar conexiones y bases (Ctrl+B)"));
+        JButton explorer = new JButton(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
+        explorer.setFocusable(false);
+        explorer.setMargin(new Insets(5, 8, 5, 8));
+        explorer.putClientProperty("JButton.buttonType", "toolBarButton");
+        explorer.setToolTipText(tr("Mostrar u ocultar conexiones y bases (Ctrl+B)"));
         explorer.addActionListener(e -> toggleExplorer());
         add.addActionListener(e -> newConnection());
         connectButton.addActionListener(e -> connectSelected());

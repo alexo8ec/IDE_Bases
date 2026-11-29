@@ -1,6 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.86**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.87**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Explorador lateral compacto — 0.18.87
+
+- Conexiones y Objetos permanecen dentro del explorador lateral, sin ocupar un encabezado adicional.
+- Un control vertical en el borde izquierdo permite expandir o colapsar el panel, dejando más espacio para el editor y los resultados.
+- El control funciona con el ratón, `Ctrl+B` y el menú de preferencias; no cierra pestañas ni desconecta sesiones.
 
 ## Explorador plegable y resultados ampliados — 0.18.86
 
