@@ -61,6 +61,29 @@ public final class SqlProjectPanel extends JPanel {
     private void rename(){ProjectNode node=selected();if(node==null||node.relative()==null||node.relative().toString().isBlank()||!leaveCurrent())return;String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nuevo nombre:"),node.relative().getFileName());if(name==null)return;try{Path old=node.relative(),renamed=project.rename(old,name);if(old.equals(current)){current=renamed;diskHash=SqlFiles.diskHash(project.root().resolve(renamed));}refresh();}catch(Exception error){showError(error);}}
     private void delete(){ProjectNode node=selected();if(node==null||node.relative()==null||node.relative().toString().isBlank())return;if(node.relative().equals(current)&&!leaveCurrent())return;if(!Confirmations.ask(this,"Eliminar del proyecto",node.relative()+"\n"+tr("Esta acción elimina el archivo local. Git podrá recuperarlo si ya tenía un commit. ¿Continuar?")))return;try{project.delete(node.relative());if(node.relative().equals(current)){current=null;filePath.setText(tr("Ningún archivo abierto"));filePath.setToolTipText(null);diskHash="";dirty=false;loading=true;editor.restoreText("");loading=false;}refresh();updateActions();}catch(Exception error){showError(error);}}
     private void initGit(){if(!LicenseGate.ensure(this))return;runGit(tr("Inicializando Git…"),project::initGit,true);}
+    private void stashSave(){if(!project.isGitRepository()){status.setText(tr("Inicializa Git primero."));return;}String message=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Descripción opcional del guardado temporal:"),"AdisDB");if(message==null)return;runGit(tr("Guardando cambios temporalmente…"),()->project.stashSave(message),true);}
+    private void stashPop(){if(!project.isGitRepository()){status.setText(tr("Inicializa Git primero."));return;}runGit(tr("Restaurando cambios guardados…"),project::stashPop,true);}
+    private void newBranch(){if(!project.isGitRepository()){status.setText(tr("Inicializa Git primero."));return;}String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre de la nueva rama:"),project.branch().isBlank()?"feature/consulta":"feature/");if(name==null||name.isBlank())return;runGit(tr("Creando rama…"),()->project.createBranch(name,true),true);}
+    private void manageBranches(){
+        if(!project.isGitRepository()){status.setText(tr("Inicializa Git primero."));return;}
+        setBusy(true,tr("Leyendo ramas Git…"));
+        new SwingWorker<List<String>,Void>(){
+            protected List<String> doInBackground()throws Exception{return project.branches();}
+            protected void done(){
+                try{
+                    List<String> values=get();JList<String> list=new JList<>(values.toArray(String[]::new));list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);if(!values.isEmpty())list.setSelectedValue(project.branch(),true);
+                    JButton checkout=button("Cambiar a rama"),create=button("Nueva rama"),remove=button("Eliminar rama"),close=button("Cerrar");
+                    JPanel buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(create);buttons.add(checkout);buttons.add(remove);buttons.add(close);
+                    JPanel panel=new JPanel(new BorderLayout(8,8));panel.setBorder(new EmptyBorder(10,10,10,10));panel.add(new JScrollPane(list),BorderLayout.CENTER);panel.add(buttons,BorderLayout.SOUTH);
+                    JDialog dialog=new CenteredDialog(SwingUtilities.getWindowAncestor(SqlProjectPanel.this),tr("Administrar ramas Git"),Dialog.ModalityType.APPLICATION_MODAL);dialog.setContentPane(panel);dialog.setSize(520,430);dialog.setLocationRelativeTo(SqlProjectPanel.this);
+                    create.addActionListener(e->{String name=JOptionPane.showInputDialog(dialog,tr("Nombre de la nueva rama:"),"feature/");if(name==null||name.isBlank())return;try{SqlProjectService.GitResult result=project.createBranch(name,true);if(!result.ok())throw new IOException(result.output());dialog.dispose();refresh();}catch(Exception error){showError(rootCause(error));}});
+                    checkout.addActionListener(e->{String name=list.getSelectedValue();if(name==null||name.equals(project.branch()))return;try{SqlProjectService.GitResult result=project.checkoutBranch(name);if(!result.ok())throw new IOException(result.output());dialog.dispose();refresh();}catch(Exception error){showError(rootCause(error));}});
+                    remove.addActionListener(e->{String name=list.getSelectedValue();if(name==null||name.equals(project.branch()))return;if(!Confirmations.ask(dialog,"Eliminar rama",name+"\n"+tr("¿Eliminar esta rama local?")))return;try{SqlProjectService.GitResult result=project.deleteBranch(name);if(!result.ok())throw new IOException(result.output());dialog.dispose();refresh();}catch(Exception error){showError(rootCause(error));}});
+                    close.addActionListener(e->dialog.dispose());dialog.setVisible(true);
+                }catch(Exception error){showError(rootCause(error));}finally{setBusy(false,null);}
+            }
+        }.execute();
+    }
     private void gitForSelected(boolean add){ProjectNode node=selected();if(node==null||node.relative()==null||node.relative().toString().isBlank())return;runGit(add?tr("Preparando cambio…"):tr("Quitando de preparados…"),()->add?project.stage(node.relative()):project.unstage(node.relative()),true);}
     private void stageAll(){runGit(tr("Preparando cambios…"),project::stageAll,true);}
     private void commit(){if(!LicenseGate.ensure(this))return;String message=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Mensaje del commit:"));if(message==null)return;runGit(tr("Creando commit…"),()->{SqlProjectService.GitResult staged=project.stageAll();return staged.ok()?project.commit(message):staged;},true);}
@@ -129,4 +152,23 @@ public final class SqlProjectPanel extends JPanel {
     private static Throwable rootCause(Throwable error){Throwable result=error;while(result.getCause()!=null&&result.getCause()!=result)result=result.getCause();return result;}
     private static String shortRemote(String url){String value=url.replace("https://github.com/","").replace("git@github.com:","");if(value.endsWith(".git"))value=value.substring(0,value.length()-4);return value.length()>34?value.substring(0,31)+"…":value;}
     private final class Renderer extends DefaultTreeCellRenderer{public Component getTreeCellRendererComponent(JTree tree,Object value,boolean selected,boolean expanded,boolean leaf,int row,boolean focus){JLabel label=(JLabel)super.getTreeCellRendererComponent(tree,value,selected,expanded,leaf,row,focus);Object user=((DefaultMutableTreeNode)value).getUserObject();if(user instanceof ProjectNode node){String state=node.state(),caption=node.relative()!=null&&node.relative().toString().isBlank()?project.name():node.toString();label.setText(caption+(state.isBlank()?"":"   ["+state+"]"));label.setIcon(IconFactory.of(node.directory()?IconFactory.Kind.FOLDER:IconFactory.Kind.SQL,16));if(!selected&&!state.isBlank())label.setForeground(state.contains("?")?ThemeManager.color(0xB45309,0xFBBF24):ThemeManager.color(0xB91C1C,0xFCA5A5));}return label;}}
+
+    // Public command surface used by the main Git menu, equivalent to SSMS/Visual Studio.
+    public void gitInitAction(){initGit();}
+    public void gitCommitAction(){commit();}
+    public void gitStashSaveAction(){stashSave();}
+    public void gitStashPopAction(){stashPop();}
+    public void gitPullAction(){pull();}
+    public void gitPushAction(){push();}
+    public void gitSyncAction(){sync();}
+    public void gitNewBranchAction(){newBranch();}
+    public void gitManageBranchesAction(){manageBranches();}
+    public void gitHistoryAction(){loadHistory();}
+    public void gitFileHistoryAction(){loadFileHistory();}
+    public void gitReviewMergeAction(){reviewMerge();}
+    public void gitResolveConflictsAction(){resolveConflicts();}
+    public void gitIdentityAction(){identity();}
+    public void gitRemoteAction(){configureRemote();}
+    public void gitConsoleAction(){details.setSelectedIndex(3);}
+    public boolean gitRepository(){return project.isGitRepository();}
 }

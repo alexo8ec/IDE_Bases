@@ -25,6 +25,17 @@ public final class SqlProjectService {
         Path normalized=root.toAbsolutePath().normalize();Files.createDirectories(normalized);Properties values=new Properties();values.setProperty("version","1");values.setProperty("name",name==null||name.isBlank()?normalized.getFileName().toString():name.trim());AtomicProperties.write(normalized.resolve(DESCRIPTOR),values);return new SqlProjectService(normalized);
     }
     public static SqlProjectService open(Path root)throws IOException{Path normalized=root.toAbsolutePath().normalize();if(!Files.isDirectory(normalized))throw new IOException("La carpeta del proyecto no existe.");return new SqlProjectService(normalized);}
+    /** Clona un repositorio Git en una carpeta elegida por el usuario. */
+    public static SqlProjectService cloneRepository(Path target,String url)throws IOException{
+        Path normalized=target.toAbsolutePath().normalize();String remote=safeRemote(url);
+        if(normalized.getParent()==null)throw new IOException("Selecciona una carpeta válida para clonar el repositorio.");
+        if(Files.exists(normalized)){
+            try(Stream<Path> children=Files.list(normalized)){if(children.findAny().isPresent())throw new IOException("La carpeta destino debe estar vacía.");}
+        }else Files.createDirectories(normalized);
+        GitResult result=runGit(List.of("clone",remote,normalized.toString()),normalized.getParent(),Duration.ofMinutes(5));
+        if(!result.ok())throw new IOException(result.output().isBlank()?"No se pudo clonar el repositorio Git.":result.output());
+        return open(normalized);
+    }
     public Path root(){return root;}
     public String name(){try{Properties values=AtomicProperties.read(root.resolve(DESCRIPTOR));return values.getProperty("name",root.getFileName().toString());}catch(IOException error){return root.getFileName().toString();}}
 
@@ -60,6 +71,20 @@ public final class SqlProjectService {
     public GitResult sync()throws IOException{String current=requiredBranch();GitResult exists=gitNetwork(List.of("ls-remote","--exit-code","--heads","origin","refs/heads/"+current));if(!exists.ok())return push();GitResult pulled=gitNetwork(List.of("pull","--ff-only","origin",current));return pulled.ok()?push():pulled;}
     /** Actualiza referencias remotas sin modificar la rama ni el árbol de trabajo. */
     public GitResult fetch()throws IOException{return gitNetwork(List.of("fetch","--prune","origin"));}
+    public GitResult stashSave(String message)throws IOException{
+        String note=Objects.toString(message,"").trim();
+        return git(List.of("stash","push","--include-untracked","-m",note.isBlank()?"AdisDB":note));
+    }
+    public GitResult stashPop()throws IOException{return git(List.of("stash","pop"));}
+    public List<String> stashes()throws IOException{
+        GitResult result=git(List.of("stash","list"));if(!result.ok())throw new IOException(result.output());
+        return Arrays.stream(result.output().split("\\R")).map(String::trim).filter(value->!value.isBlank()).toList();
+    }
+    public GitResult createBranch(String name,boolean checkout)throws IOException{
+        String target=safeBranch(name);return git(checkout?List.of("switch","-c",target):List.of("branch",target));
+    }
+    public GitResult checkoutBranch(String name)throws IOException{return git(List.of("switch",safeBranch(name)));}
+    public GitResult deleteBranch(String name)throws IOException{return git(List.of("branch","-d",safeBranch(name)));}
     /** Lista ramas locales y remotas, sin incluir el puntero simbólico origin/HEAD. */
     public List<String> branches()throws IOException{
         GitResult result=git(List.of("branch","--all","--no-color"));if(!result.ok())throw new IOException(result.output());

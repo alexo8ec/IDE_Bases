@@ -43,6 +43,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -491,6 +492,35 @@ public final class MainFrame extends JFrame {
         file.addSeparator();
         file.add(exit);
 
+        JMenu git=UiLanguage.text(new JMenu(tr("Git")),UiLanguage.key("Git"));
+        git.setIcon(IconFactory.of(IconFactory.Kind.HISTORY,16));
+        git.add(toolMenuItem("Clonar repositorio…",IconFactory.Kind.FOLDER,0,0,this::cloneGitRepository));
+        git.add(toolMenuItem("Crear repositorio GIT…",IconFactory.Kind.ADD,0,0,this::createGitRepository));
+        JMenu local=UiLanguage.text(new JMenu(tr("Repositorios locales")),UiLanguage.key("Repositorios locales"));
+        local.add(toolMenuItem("Abrir repositorio local…",IconFactory.Kind.FOLDER,0,0,()->openSqlProject(false)));
+        String lastRepository=AppSettings.get("sqlProject.lastPath","");
+        if(!lastRepository.isBlank())local.add(toolMenuItem("Abrir último repositorio",IconFactory.Kind.REFRESH,0,0,()->openLastGitRepository(lastRepository)));
+        git.add(local);git.addSeparator();
+        JMenu commitMenu=UiLanguage.text(new JMenu(tr("Commit o stash")),UiLanguage.key("Commit o stash"));
+        commitMenu.add(gitActionItem("Commit…",IconFactory.Kind.SAVE,p->p.gitCommitAction()));
+        commitMenu.add(gitActionItem("Guardar cambios temporalmente (stash)",IconFactory.Kind.SAVE,p->p.gitStashSaveAction()));
+        commitMenu.add(gitActionItem("Restaurar stash",IconFactory.Kind.REFRESH,p->p.gitStashPopAction()));
+        git.add(commitMenu);
+        git.add(gitActionItem("Recuperar cambios (Pull)",IconFactory.Kind.REFRESH,p->p.gitPullAction()));
+        git.add(gitActionItem("Enviar cambios (Push)",IconFactory.Kind.CONNECT,p->p.gitPushAction()));
+        git.add(gitActionItem("Sincronizar (Pull + Push)",IconFactory.Kind.COMPARE,p->p.gitSyncAction()));
+        git.addSeparator();
+        git.add(gitActionItem("Nueva rama…",IconFactory.Kind.ADD,p->p.gitNewBranchAction()));
+        git.add(gitActionItem("Ver historial de ramas",IconFactory.Kind.HISTORY,p->p.gitHistoryAction()));
+        git.add(gitActionItem("Administrar ramas…",IconFactory.Kind.SETTINGS,p->p.gitManageBranchesAction()));
+        git.add(gitActionItem("Revisar fusión…",IconFactory.Kind.COMPARE,p->p.gitReviewMergeAction()));
+        git.add(gitActionItem("Resolver conflictos…",IconFactory.Kind.EDIT,p->p.gitResolveConflictsAction()));
+        git.addSeparator();
+        git.add(gitActionItem("Abrir consola Git",IconFactory.Kind.SQL,p->p.gitConsoleAction()));
+        git.add(gitActionItem("Identidad Git…",IconFactory.Kind.USER,p->p.gitIdentityAction()));
+        git.add(gitActionItem("Configuración del repositorio…",IconFactory.Kind.SETTINGS,p->p.gitRemoteAction()));
+        git.add(toolMenuItem("Guardar consulta activa en Git…",IconFactory.Kind.SAVE,0,0,this::saveActiveQueryToGit));
+
         JMenu edit=UiLanguage.text(new JMenu(tr("Editar")),UiLanguage.key("Editar"));
         edit.add(toolMenuItem("Deshacer",IconFactory.Kind.ROLLBACK,KeyEvent.VK_Z,KeyEvent.CTRL_DOWN_MASK,queryPanel::undoCurrent));
         edit.add(toolMenuItem("Rehacer",IconFactory.Kind.REFRESH,KeyEvent.VK_Y,KeyEvent.CTRL_DOWN_MASK,queryPanel::redoCurrent));
@@ -607,6 +637,7 @@ public final class MainFrame extends JFrame {
         help.add(toolMenuItem("Licencia de AdisDB…",IconFactory.Kind.KEY,0,0,()->LicenseGate.show(this)));
         help.addSeparator();help.add(toolMenuItem("Manual de uso",IconFactory.Kind.INFO,KeyEvent.VK_F1,0,this::openManual));
         bar.add(file);
+        bar.add(git);
         bar.add(edit);
         bar.add(database);
         bar.add(query);
@@ -712,10 +743,43 @@ public final class MainFrame extends JFrame {
     private void openMigrations(){
         if(!requireDatabase())return;if(!com.nexodb.db.MigrationService.supported(session.profile().type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Las migraciones versionadas requieren un motor SQL relacional reconocido."));return;}JdbcSession origin=session;for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel panel&&panel.origin()==origin){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Migraciones")+" · "+session.profile().name(),new MigrationPanel(origin,sql->{activateSession(origin);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery(sql);}));
     }
+    private JMenuItem gitActionItem(String text,IconFactory.Kind icon,java.util.function.Consumer<SqlProjectPanel> action){
+        JMenuItem item=UiLanguage.text(new JMenuItem(tr(text),IconFactory.of(icon,16)),UiLanguage.key(text));
+        item.addActionListener(e->{SqlProjectPanel project=activeSqlProject();if(project==null){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un proyecto SQL desde Git > Repositorios locales."),tr("Git"),JOptionPane.INFORMATION_MESSAGE);return;}action.accept(project);});
+        return item;
+    }
+    private SqlProjectPanel activeSqlProject(){
+        Component selected=workspaceTabs.getSelectedComponent();if(selected instanceof SqlProjectPanel project)return project;
+        List<SqlProjectPanel> projects=new ArrayList<>();for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project)projects.add(project);
+        return projects.size()==1?projects.get(0):null;
+    }
+    private void openLastGitRepository(String raw){try{Path path=Path.of(raw);if(!Files.isDirectory(path)){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El último repositorio ya no existe."),tr("Git"),JOptionPane.INFORMATION_MESSAGE);return;}openSqlProjectService(SqlProjectService.open(path));}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Git"),JOptionPane.ERROR_MESSAGE);}}
+    private void cloneGitRepository(){
+        if(!LicenseGate.ensure(this))return;
+        JTextField url=new JTextField("",38),folder=new JTextField("",38);JButton choose=new JButton(tr("Elegir…"));
+        JPanel destination=new JPanel(new BorderLayout(6,0));destination.add(folder,BorderLayout.CENTER);destination.add(choose,BorderLayout.EAST);
+        choose.addActionListener(e->{JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr("Selecciona la carpeta destino del repositorio"));if(chooser.showSaveDialog(DialogPosition.owner(this))==JFileChooser.APPROVE_OPTION)folder.setText(chooser.getSelectedFile().toPath().toString());});
+        JPanel form=new JPanel(new GridLayout(0,1,6,6));form.add(new JLabel(tr("URL HTTPS o SSH del repositorio:")));form.add(url);form.add(new JLabel(tr("Carpeta destino:")));form.add(destination);
+        if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),form,tr("Clonar repositorio Git"),JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
+        if(url.getText().isBlank()||folder.getText().isBlank()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Indica la URL y la carpeta destino."),tr("Git"),JOptionPane.WARNING_MESSAGE);return;}
+        try{openSqlProjectService(SqlProjectService.cloneRepository(Path.of(folder.getText().trim()),url.getText().trim()));}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Git"),JOptionPane.ERROR_MESSAGE);}
+    }
+    private void createGitRepository(){
+        if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr("Selecciona dónde crear el repositorio Git"));if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;
+        String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del repositorio:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\")){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Escribe un nombre sin rutas."),tr("Git"),JOptionPane.WARNING_MESSAGE);return;}
+        try{Path root=chooser.getSelectedFile().toPath().resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta ya existe y no está vacía."));SqlProjectService service=SqlProjectService.create(root,name);SqlProjectService.GitResult result=service.initGit();if(!result.ok())throw new java.io.IOException(result.output());openSqlProjectService(service);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Git"),JOptionPane.ERROR_MESSAGE);}
+    }
+    private void saveActiveQueryToGit(){
+        SqlProjectPanel project=activeSqlProject();if(project==null){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre primero un proyecto SQL desde Git."),tr("Guardar consulta en Git"),JOptionPane.INFORMATION_MESSAGE);return;}
+        String sql=queryPanel.currentSql();if(sql.isBlank()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("La consulta activa está vacía."),tr("Guardar consulta en Git"),JOptionPane.INFORMATION_MESSAGE);return;}
+        String engine=queryPanel.currentSession()==null?"generico":queryPanel.currentSession().profile().type().name().toLowerCase(Locale.ROOT);String prefix=queryPanel.activeDatabase().isBlank()?engine:engine+"-"+safeProjectName(queryPanel.activeDatabase());String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del archivo SQL:"),"consulta-"+prefix+".sql");if(name==null||name.isBlank())return;
+        Path relative=Path.of("consultas",engine,safeProjectName(name));if(!relative.toString().toLowerCase(Locale.ROOT).endsWith(".sql"))relative=Path.of(relative.toString()+".sql");project.importSql(relative,sql);
+    }
     private void openSqlProject(boolean create){
         if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr(create?"Selecciona la carpeta donde crear el proyecto":"Abrir proyecto SQL"));String last=AppSettings.get("sqlProject.lastPath","");if(!last.isBlank()){Path previous=Path.of(last),folder=Files.isDirectory(previous)?previous:previous.getParent();if(folder!=null&&Files.isDirectory(folder))chooser.setCurrentDirectory(folder.toFile());}
-        if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path selected=chooser.getSelectedFile().toPath();try{SqlProjectService service;if(create){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del proyecto SQL:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\"))throw new java.io.IOException(tr("Escribe un nombre de proyecto sin rutas."));Path root=selected.resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta del proyecto ya existe y no está vacía."));service=SqlProjectService.create(root,name);}else service=SqlProjectService.open(selected);for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);});addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Proyecto SQL"),JOptionPane.ERROR_MESSAGE);}
+        if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path selected=chooser.getSelectedFile().toPath();try{SqlProjectService service;if(create){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del proyecto SQL:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\"))throw new java.io.IOException(tr("Escribe un nombre de proyecto sin rutas."));Path root=selected.resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta del proyecto ya existe y no está vacía."));service=SqlProjectService.create(root,name);}else service=SqlProjectService.open(selected);openSqlProjectService(service);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Proyecto SQL"),JOptionPane.ERROR_MESSAGE);}
     }
+    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);});addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());}
     private static boolean nonEmptyDirectory(Path path)throws java.io.IOException{if(!Files.isDirectory(path))return false;try(var entries=Files.list(path)){return entries.findAny().isPresent();}}
     private void openManual(){for(Component component:workspaceTabs.getComponents())if(component instanceof HelpManualPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Manual de uso"),new HelpManualPanel());}
     private void updateOperationsIndicator(){if(!SwingUtilities.isEventDispatchThread()){SwingUtilities.invokeLater(this::updateOperationsIndicator);return;}int active=BackgroundOperations.activeCount(),queued=BackgroundOperations.queuedCount();operationsButton.setText(Integer.toString(active));UiLanguage.tooltip(operationsButton,UiLanguage.caption(active==0?tr("Sin operaciones en segundo plano"):tr("Operaciones activas: ")+active+(queued>0?tr(" · En espera: ")+queued:"")));}
@@ -1491,6 +1555,48 @@ public final class MainFrame extends JFrame {
         DatabaseMetaData metadata = target.connection().getMetaData();
         List<SchemaItem> schemas = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+
+        // SQL Server exposes schemas (dbo, db_datareader, ...), not databases,
+        // through getSchemas().  The explorer's first level is the database
+        // catalog, so use getCatalogs() explicitly for this engine.
+        if (target.profile().type() == DatabaseType.SQLSERVER) {
+            try (ResultSet rs = metadata.getCatalogs()) {
+                while (rs.next()) {
+                    String catalog = rs.getString("TABLE_CAT");
+                    if (catalog == null || catalog.isBlank()) continue;
+                    String key = catalog.toLowerCase(Locale.ROOT);
+                    if (seen.add(key)) {
+                        schemas.add(new SchemaItem(SchemaItem.Kind.SCHEMA, catalog, null, catalog, ""));
+                    }
+                }
+            } catch (SQLException ignored) {
+                // Some SQL Server drivers do not implement getCatalogs().
+            }
+            if (schemas.isEmpty()) {
+                try (Statement statement = target.connection().createStatement();
+                     ResultSet rs = statement.executeQuery("SELECT name FROM sys.databases WHERE HAS_DBACCESS(name) = 1 ORDER BY name")) {
+                    while (rs.next()) {
+                        String catalog = rs.getString(1);
+                        if (catalog == null || catalog.isBlank()) continue;
+                        String key = catalog.toLowerCase(Locale.ROOT);
+                        if (seen.add(key)) {
+                            schemas.add(new SchemaItem(SchemaItem.Kind.SCHEMA, catalog, null, catalog, ""));
+                        }
+                    }
+                } catch (SQLException ignored) {
+                    // Fall back to the database selected in the connection profile.
+                }
+            }
+            if (schemas.isEmpty()) {
+                String requestedDatabase = target.profile().database();
+                if (requestedDatabase != null && !requestedDatabase.isBlank()) {
+                    schemas.add(new SchemaItem(SchemaItem.Kind.SCHEMA, requestedDatabase, null, requestedDatabase, ""));
+                }
+            }
+            schemas.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+            return schemas;
+        }
+
         try (ResultSet rs = metadata.getSchemas()) {
             while (rs.next()) {
                 String schema = rs.getString("TABLE_SCHEM");
