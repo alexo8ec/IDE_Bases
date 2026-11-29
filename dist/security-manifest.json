@@ -1,0 +1,37 @@
+{
+  "product": "AdisDB",
+  "version": "0.18.97",
+  "generatedAtUtc": "2026-11-29T05:17:07.0070110+00:00",
+  "windows": {
+    "installer": {
+      "file": "AdisDB-0.18.97.exe",
+      "sha256": "d8742a651be6ab24bb9a79a38fe9597b105a91b2224a7d53f16c9abe260b6408",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false
+    },
+    "launcher": {
+      "file": "AdisDB.exe",
+      "sha256": "4314078467c3c65e2984fb99d64f49df6cd50acd1054b037f235601ada87a1c9",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false
+    },
+    "publicReleaseReady": false
+  },
+  "macos": {
+    "status": "verify-on-macos",
+    "requirement": "Developer ID Application + notarization Accepted + stapled ticket + Gatekeeper accepted"
+  },
+  "linux": {
+    "status": "hash-verified",
+    "requirement": "publish through a signed APT/RPM repository for publisher authentication"
+  },
+  "android": {
+    "status": "verified-by-tools/verify-android.py"
+  }
+}
