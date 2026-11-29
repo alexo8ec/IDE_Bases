@@ -151,11 +151,15 @@ public final class MainFrame extends JFrame {
         UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Conexiones")}, IconFactory.of(IconFactory.Kind.CONNECTIONS), buildProfilesPanel());
         UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Objetos")}, IconFactory.of(IconFactory.Kind.OBJECTS), buildObjectsPanel());
         navigator.putClientProperty("JTabbedPane.tabType", "card");
+        navigator.setTabPlacement(JTabbedPane.LEFT);
+        navigator.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
+        navigator.setFocusable(false);
         navigator.setMinimumSize(new Dimension(250, 0));
         navigator.setPreferredSize(new Dimension(310, 0));
 
         UiLanguage.addTab(workspaceTabs, new Object[]{UiLanguage.key("Consulta SQL")}, IconFactory.of(IconFactory.Kind.SQL, 16), queryPanel);
         workspaceTabs.putClientProperty("JTabbedPane.tabType", "card");
+        workspaceTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         explorerShell = buildExplorerShell();
         mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceTabs);
         mainSplit.setDividerLocation(explorerWidth);
@@ -191,6 +195,18 @@ public final class MainFrame extends JFrame {
         shell.add(handle, BorderLayout.WEST);
         shell.add(navigator, BorderLayout.CENTER);
         return shell;
+    }
+
+    /** Repaints colors created by the application itself after a live theme change. */
+    void refreshTheme() {
+        if (explorerShell != null) {
+            explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
+            Component handle = explorerToggle == null ? null : explorerToggle.getParent();
+            if (handle != null) handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
+        }
+        queryPanel.refreshTheme();
+        revalidate();
+        repaint();
     }
 
     private void toggleExplorer() {
@@ -791,6 +807,7 @@ public final class MainFrame extends JFrame {
     private void configureTree() {
         objectTree.setRootVisible(true);
         objectTree.setShowsRootHandles(true);
+        objectTree.setLargeModel(true);
         objectTree.setRowHeight(25);
         objectTree.putClientProperty("Tree.wideSelection", true);
         objectTree.putClientProperty("Tree.selectionArc", 8);

@@ -122,6 +122,8 @@ public final class QueryPanel extends JPanel {
     private JSplitPane querySplit;
     private final JButton expandResults = UiLanguage.text(new JButton(), UiLanguage.key("Expandir resultados"));
     private boolean resultsExpanded;
+    private JPanel connectionStatusBar;
+    private JLabel connectionStatusHint;
     private final JPopupMenu completionPopup = new JPopupMenu();
     private final DefaultListModel<String> completionModel = new DefaultListModel<>();
     private final JList<String> completionList = new JList<>(completionModel);
@@ -170,6 +172,7 @@ public final class QueryPanel extends JPanel {
         configureCompletionPopup();
         add(buildToolbar(), BorderLayout.NORTH);
         JPanel queries=new JPanel(new BorderLayout());queries.add(queryTabs,BorderLayout.CENTER);
+        queryTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         UiLanguage.tooltip(newQueryButton,UiLanguage.key("Crear consulta o abrir una herramienta"));newQueryButton.setFocusable(false);newQueryButton.setMargin(new Insets(3,10,3,10));
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
         JPanel tabActions=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));tabActions.setOpaque(false);tabActions.add(newQueryButton);queryTabs.putClientProperty("JTabbedPane.trailingComponent",tabActions);
@@ -178,6 +181,7 @@ public final class QueryPanel extends JPanel {
         querySplit.setResizeWeight(0.55);
         querySplit.setDividerLocation(350);
         add(querySplit, BorderLayout.CENTER);
+        add(buildConnectionStatusBar(), BorderLayout.SOUTH);
         restoringDraft=true;changingQuery=true;
         try {
             if(drafts!=null)drafts.loadWorkspace().ifPresent(workspace->{
@@ -584,11 +588,31 @@ public final class QueryPanel extends JPanel {
         progress.setVisible(false);
         toolbar.add(progress);
         toolbar.add(Box.createHorizontalGlue());
-        state.setIcon(IconFactory.of(IconFactory.Kind.DATABASE, 16));
-        state.setIconTextGap(6);
-        state.setBorder(new EmptyBorder(4, 8, 4, 8));
-        toolbar.add(state);
         return toolbar;
+    }
+
+    private JComponent buildConnectionStatusBar() {
+        JPanel bar = connectionStatusBar = new JPanel(new BorderLayout(8, 0));
+        bar.setBorder(new EmptyBorder(3, 8, 3, 8));
+        bar.setOpaque(true);
+        bar.setBackground(ThemeManager.color(0xF5F7FA, 0x172333));
+        state.setIcon(IconFactory.of(IconFactory.Kind.DATABASE, 15));
+        state.setIconTextGap(6);
+        state.setBorder(new EmptyBorder(2, 2, 2, 2));
+        state.setToolTipText(tr("Conexión y base de datos activas"));
+        bar.add(state, BorderLayout.WEST);
+        connectionStatusHint = UiLanguage.text(new JLabel(tr("Las acciones de la consulta aparecen en la barra superior")), UiLanguage.key("Las acciones de la consulta aparecen en la barra superior"));
+        connectionStatusHint.setForeground(ThemeManager.color(0x64748B, 0x94A3B8));
+        connectionStatusHint.setHorizontalAlignment(SwingConstants.RIGHT);
+        bar.add(connectionStatusHint, BorderLayout.EAST);
+        return bar;
+    }
+
+    void refreshTheme() {
+        if (connectionStatusBar != null) connectionStatusBar.setBackground(ThemeManager.color(0xF5F7FA, 0x172333));
+        if (connectionStatusHint != null) connectionStatusHint.setForeground(ThemeManager.color(0x64748B, 0x94A3B8));
+        revalidate();
+        repaint();
     }
 
     private void toggleResultsSpace() {

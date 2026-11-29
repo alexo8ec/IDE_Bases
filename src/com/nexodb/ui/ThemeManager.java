@@ -86,7 +86,10 @@ public final class ThemeManager {
         UIManager.put("Table.showVerticalLines", false);
         UIManager.put("Table.intercellSpacing", new Dimension(0, 1));
         FlatLaf.updateUI();
-        for(Window window:Window.getWindows())if(window instanceof MainFrame)UiDesign.enhance(window);
+        for(Window window:Window.getWindows())if(window instanceof MainFrame main){
+            UiDesign.enhance(window);
+            main.refreshTheme();
+        }
     }
     static boolean detectSystemDark() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);

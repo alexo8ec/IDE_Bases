@@ -1,6 +1,17 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.87**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.89**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Barra de consulta despejada y tema en tiempo real — 0.18.89
+
+- El estado de conexión y la base activa pasan a una franja inferior fija; la barra superior queda reservada para acciones de consulta.
+- El cambio entre modo claro, oscuro y sistema actualiza inmediatamente colores personalizados del explorador, editor, estado de conexión y resultados sin reiniciar ni cerrar consultas.
+
+## Explorador tipo Visual Studio y estabilidad de interfaz — 0.18.88
+
+- Las pestañas **Conexiones** y **Objetos** se muestran verticalmente dentro del panel lateral, con comportamiento de explorador acoplado.
+- El lateral conserva su pestaña compacta para abrirlo o cerrarlo y no interrumpe consultas, resultados ni sesiones.
+- Se optimizó el árbol de objetos para catálogos grandes y las pestañas SQL ahora se desplazan en lugar de forzar un redibujado completo.
 
 ## Explorador lateral compacto — 0.18.87
 
