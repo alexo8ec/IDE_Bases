@@ -58,6 +58,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del diagnostico automatico fallaro
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del monitor de sesiones fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.ServerHealthTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de deadlocks y replicacion fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.EngineAdministrationTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de administracion especifica por motor fallaron.' }
 & java '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.util.ServerMonitorHistoryTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del historial seguro del monitor fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.SchemaObjectListerTest

@@ -1,6 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.99**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+La versión actual de escritorio es **0.19.00**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+
+## Administración específica por motor — 0.19.00
+
+El panel **Herramientas avanzadas → Administración específica del motor** consulta capacidades propias de MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 mediante una conexión auxiliar de solo lectura. Muestra versión, sesiones, límites, solo lectura y replicación cuando el servidor y los permisos lo permiten. Las capacidades no autorizadas aparecen como informativas; no se ejecutan cambios automáticamente. Las acciones de cancelar consultas o cerrar sesiones permanecen en el monitor y requieren confirmación.
+
+La recuperación tras cierre inesperado conserva además la hora del último punto de control y muestra una fila `CIERRE_INESPERADO` aunque no hubiera una tarea activa, sin guardar SQL, resultados ni credenciales.
 
 ## Comparación y migraciones avanzadas — 0.18.99
 
