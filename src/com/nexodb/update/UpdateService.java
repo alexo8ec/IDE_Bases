@@ -130,7 +130,8 @@ public final class UpdateService {
                 installDirectory.toString(),
                 executable.toString(),
                 expectedVersion == null ? "" : expectedVersion.trim()
-        ).redirectErrorStream(true).start();
+        ).directory(Path.of(System.getProperty("java.io.tmpdir")).toFile())
+                .redirectErrorStream(true).start();
     }
 
     private void launchMacInstaller(Path zip) throws IOException {
@@ -379,6 +380,9 @@ public final class UpdateService {
                 # en liberar AdisDB.exe. Esperamos antes de mover la carpeta instalada.
                 Start-Sleep -Milliseconds 1200
                 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+                # Nunca mantengas la carpeta instalada como directorio actual:
+                # Windows no permite moverla mientras este proceso la está usando.
+                Set-Location -LiteralPath $temporaryRoot
                 $stage = [IO.Path]::GetFullPath((Join-Path $temporaryRoot ('AdisDB-update-' + [guid]::NewGuid().ToString('N'))))
                 if (-not $stage.StartsWith($temporaryRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe updater staging path' }
                 $install = [IO.Path]::GetFullPath($InstallDirectory)
