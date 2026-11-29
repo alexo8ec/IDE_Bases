@@ -20,9 +20,12 @@ $artifacts = @(
 )
 
 foreach ($item in $artifacts) {
-    if (-not (Test-Path -LiteralPath $item.Source -PathType Leaf)) { throw "Falta el paquete antes de promoverlo: $($item.Source)" }
-    if (Test-Path -LiteralPath $item.Stable) { Remove-Item -LiteralPath $item.Stable -Force }
-    Move-Item -LiteralPath $item.Source -Destination $item.Stable -Force
+    if (Test-Path -LiteralPath $item.Source -PathType Leaf) {
+        if (Test-Path -LiteralPath $item.Stable) { Remove-Item -LiteralPath $item.Stable -Force }
+        Move-Item -LiteralPath $item.Source -Destination $item.Stable -Force
+    } elseif (-not (Test-Path -LiteralPath $item.Stable -PathType Leaf)) {
+        throw "Falta el paquete antes de promoverlo: $($item.Source)"
+    }
     $sourceHashFile = "$($item.Source).sha256"
     $stableHashFile = "$($item.Stable).sha256"
     if (Test-Path -LiteralPath $sourceHashFile) { Remove-Item -LiteralPath $sourceHashFile -Force }
@@ -73,10 +76,36 @@ $releaseManifest = Get-Content -Raw -LiteralPath $releaseManifestPath | ConvertF
 $releaseManifest.installer.file = 'AdisDB-setup.exe'
 $releaseManifest.installer.url = "$base/installer/AdisDB-setup.exe"
 $releaseManifest.installer.sha256 = (Get-FileHash -LiteralPath (Join-Path $installerDir 'AdisDB-setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+$releaseManifest.signing.installer.file = 'AdisDB-setup.exe'
 $releaseManifest.portable.file = 'AdisDB-win64.zip'
 $releaseManifest.portable.url = "$base/AdisDB-win64.zip"
 $releaseManifest.portable.sha256 = (Get-FileHash -LiteralPath (Join-Path $dist 'AdisDB-win64.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($releaseManifestPath, ($releaseManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+
+# Los manifiestos auxiliares también deben apuntar al único alias estable.
+$platformPackagesPath = Join-Path $dist 'platform-packages.json'
+if (Test-Path -LiteralPath $platformPackagesPath) {
+    $stableByPlatform = @{
+        'linux-x64' = 'AdisDB-linux-x64.deb'; 'linux-arm64' = 'AdisDB-linux-arm64.deb'
+        'macos-x64' = 'AdisDB-macos-x64.zip'; 'macos-arm64' = 'AdisDB-macos-arm64.zip'
+    }
+    $platformPackages = Get-Content -Raw -LiteralPath $platformPackagesPath | ConvertFrom-Json
+    foreach ($package in $platformPackages) {
+        if ($stableByPlatform.ContainsKey([string]$package.platform)) {
+            $stableName = $stableByPlatform[[string]$package.platform]
+            $package.file = Join-Path $dist $stableName
+            $package.sha256 = (Get-FileHash -LiteralPath (Join-Path $dist $stableName) -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    }
+    [IO.File]::WriteAllText($platformPackagesPath, ($platformPackages | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+}
+
+$securityManifestPath = Join-Path $dist 'security-manifest.json'
+if (Test-Path -LiteralPath $securityManifestPath) {
+    $securityManifest = Get-Content -Raw -LiteralPath $securityManifestPath | ConvertFrom-Json
+    $securityManifest.windows.installer.file = 'AdisDB-setup.exe'
+    [IO.File]::WriteAllText($securityManifestPath, ($securityManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+}
 
 $sumFiles = @((Join-Path $installerDir 'AdisDB-setup.exe')) + @(
     (Join-Path $dist 'AdisDB-win64.zip'), (Join-Path $dist 'AdisDB-linux-x64.deb'),

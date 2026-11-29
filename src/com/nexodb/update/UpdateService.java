@@ -326,18 +326,42 @@ public final class UpdateService {
                 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
                 $stage = [IO.Path]::GetFullPath((Join-Path $temporaryRoot ('AdisDB-update-' + [guid]::NewGuid().ToString('N'))))
                 if (-not $stage.StartsWith($temporaryRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe updater staging path' }
+                $install = [IO.Path]::GetFullPath($InstallDirectory)
+                $parent = [IO.Path]::GetFullPath((Split-Path -Parent $install))
+                if (-not (Test-Path -LiteralPath $install -PathType Container) -or -not (Test-Path -LiteralPath $parent -PathType Container)) { throw 'La instalación actual no es válida.' }
+                $backup = Join-Path $parent ('.AdisDB-backup-' + [guid]::NewGuid().ToString('N'))
+                if (-not $backup.StartsWith($parent.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe updater backup path' }
+                $movedToBackup = $false
+                $installed = $false
                 New-Item -ItemType Directory -Path $stage -Force | Out-Null
                 try {
                     Expand-Archive -LiteralPath $ZipPath -DestinationPath $stage -Force
-                    Copy-Item -Path (Join-Path $stage '*') -Destination $InstallDirectory -Recurse -Force
-                    $nextExecutable = Join-Path $InstallDirectory 'AdisDB.exe'
+                    $candidate = Join-Path $stage 'AdisDB.exe'
+                    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { $candidate = Join-Path $stage 'NexoDB Studio.exe' }
+                    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'El paquete no contiene un lanzador válido de AdisDB.' }
+                    Move-Item -LiteralPath $install -Destination $backup -Force
+                    $movedToBackup = $true
+                    New-Item -ItemType Directory -Path $install -Force | Out-Null
+                    Copy-Item -Path (Join-Path $stage '*') -Destination $install -Recurse -Force
+                    $nextExecutable = Join-Path $install 'AdisDB.exe'
+                    if (-not (Test-Path -LiteralPath $nextExecutable -PathType Leaf)) { $nextExecutable = Join-Path $install 'NexoDB Studio.exe' }
                     if (-not (Test-Path -LiteralPath $nextExecutable)) { $nextExecutable = $ExecutablePath }
                     Start-Process -FilePath $nextExecutable
+                    $installed = $true
+                } catch {
+                    if ($movedToBackup) {
+                        Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction SilentlyContinue
+                        if (Test-Path -LiteralPath $backup -PathType Container) { Move-Item -LiteralPath $backup -Destination $install -Force }
+                    }
+                    throw
                 }
                 finally {
                     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-                    Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue
-                    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+                    if ($installed) {
+                        Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+                        Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue
+                        Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+                    }
                 }
                 """;
     }

@@ -11,7 +11,20 @@ $version = (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'VERSION')).Tr
 if ($version -notmatch '^[0-9]+(?:\.[0-9]+){1,3}$') { throw "VERSION no contiene una versión válida: $version" }
 
 if (Test-Path $classesRoot) {
-    Remove-Item -LiteralPath $classesRoot -Recurse -Force
+    # OneDrive/antivirus puede mantener un .class abierto unos milisegundos.
+    # Reintentamos antes de fallar para que la compilación siga siendo reproducible.
+    $removed = $false
+    for ($attempt = 0; $attempt -lt 8 -and -not $removed; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $classesRoot -Recurse -Force -ErrorAction Stop
+            $removed = $true
+        } catch {
+            if ($attempt -lt 7) { Start-Sleep -Milliseconds (150 * ($attempt + 1)) }
+        }
+    }
+    if (-not $removed) {
+        throw "No se pudo limpiar build/classes. Cierra AdisDB y vuelve a intentar; un proceso externo mantiene un archivo compilado abierto."
+    }
 }
 New-Item -ItemType Directory -Path $classesRoot -Force | Out-Null
 

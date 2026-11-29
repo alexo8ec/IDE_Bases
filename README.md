@@ -1,6 +1,14 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.97**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+La versión actual de escritorio es **0.18.98**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.33**.
+
+## Actualización segura con respaldo y rollback — 0.18.98
+
+- El actualizador de Windows valida el paquete antes de tocar la instalación y crea una copia temporal de la versión anterior.
+- Si la copia o el arranque de la nueva versión falla, la instalación anterior se restaura automáticamente.
+- El respaldo temporal solo se elimina después de iniciar correctamente la nueva versión; si hay un error, el paquete y el script quedan disponibles para reintentar.
+- macOS conserva el mismo comportamiento de respaldo y restauración. Linux utiliza la sustitución controlada del paquete del sistema.
+- La limpieza de compilación reintenta archivos bloqueados por sincronización o antivirus y muestra un diagnóstico claro si AdisDB sigue abierto.
 
 ## Publicación reproducible y verificada — 0.18.97
 
