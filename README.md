@@ -1,6 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.90**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.91**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Explorador compacto y reinicio seguro del tema — 0.18.91
+
+- Conexiones y Objetos vuelven a mostrarse como pestañas superiores dentro del explorador, aprovechando mejor el ancho disponible.
+- El explorador lateral plegable se conserva y no pierde su contenido ni las sesiones activas.
+- Al cambiar el tema, AdisDB solicita reiniciar la aplicación para aplicar todos los estilos desde cero sin estados visuales mezclados.
 
 ## Estilo visual tipo Visual Studio — 0.18.90
 

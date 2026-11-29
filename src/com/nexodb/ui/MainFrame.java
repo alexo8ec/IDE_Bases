@@ -151,7 +151,7 @@ public final class MainFrame extends JFrame {
         UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Conexiones")}, IconFactory.of(IconFactory.Kind.CONNECTIONS), buildProfilesPanel());
         UiLanguage.addTab(navigator, new Object[]{UiLanguage.key("Objetos")}, IconFactory.of(IconFactory.Kind.OBJECTS), buildObjectsPanel());
         navigator.putClientProperty("JTabbedPane.tabType", "card");
-        navigator.setTabPlacement(JTabbedPane.LEFT);
+        navigator.setTabPlacement(JTabbedPane.TOP);
         navigator.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
         navigator.setFocusable(false);
         navigator.setMinimumSize(new Dimension(250, 0));
@@ -1876,15 +1876,15 @@ public final class MainFrame extends JFrame {
         if (SwingUtilities.isEventDispatchThread()) update.run(); else SwingUtilities.invokeLater(update);
     }
 
-    private void exitApplication() {
-        if(!canCloseStoredWorkspaces())return;
-        if(!confirmScheduledTaskHandoff())return;
-        for(Component component:workspaceTabs.getComponents())if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;
-        for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&!project.canClose())return;
-        for(Component component:workspaceTabs.getComponents())if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report&&!report.canClose())return;
-        for(Component component:workspaceTabs.getComponents())if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;
-        if(!queryPanel.confirmDiscardResults())return;
-        if(!queryPanel.saveDraftBeforeClose())return;
+    private boolean exitApplication() {
+        if(!canCloseStoredWorkspaces())return false;
+        if(!confirmScheduledTaskHandoff())return false;
+        for(Component component:workspaceTabs.getComponents())if(component instanceof TableWorkbenchPanel table&&!table.canClose())return false;
+        for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&!project.canClose())return false;
+        for(Component component:workspaceTabs.getComponents())if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report&&!report.canClose())return false;
+        for(Component component:workspaceTabs.getComponents())if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return false;
+        if(!queryPanel.confirmDiscardResults())return false;
+        if(!queryPanel.saveDraftBeforeClose())return false;
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataQualityPanel quality)quality.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel lineage)lineage.disposePanel();
@@ -1899,6 +1899,23 @@ public final class MainFrame extends JFrame {
         recoveryTimer.stop();workspaceRecovery.cleanShutdown();
         BackgroundOperations.removeListener(operationsListener);
         dispose();
+        return true;
+    }
+
+    void restartApplication() {
+        if (!exitApplication()) return;
+        try {
+            String packaged = System.getProperty("jpackage.app-path", "").trim();
+            if (!packaged.isBlank() && Files.isRegularFile(Path.of(packaged))) {
+                new ProcessBuilder(packaged).start();
+            } else {
+                String java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
+                new ProcessBuilder(java, "-cp", System.getProperty("java.class.path", ""), "com.nexodb.App").start();
+            }
+            System.exit(0);
+        } catch (Exception error) {
+            JOptionPane.showMessageDialog(null, tr("No se pudo reiniciar AdisDB. Ábrelo nuevamente para aplicar el tema."), tr("Reiniciar AdisDB"), JOptionPane.WARNING_MESSAGE);
+        }
     }
     private boolean confirmScheduledTaskHandoff(){List<com.nexodb.db.ScheduledTasks.Task> running=scheduledTasks.runningTasks();if(running.isEmpty())return true;String names=running.stream().map(com.nexodb.db.ScheduledTasks.Task::name).limit(5).collect(java.util.stream.Collectors.joining("\n• ","• ",running.size()>5?"\n…":""));com.nexodb.tools.ExternalTaskScheduler.Status external=com.nexodb.tools.ExternalTaskScheduler.configured().status();if(!external.installed()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Hay tareas todavía en ejecución:")+"\n"+names+"\n\n"+tr("AdisDB no se cerrará porque el ejecutor externo no está instalado. Espera a que terminen o actívalo desde Tareas programadas."),tr("Tareas en ejecución"),JOptionPane.WARNING_MESSAGE);return false;}return JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay tareas todavía en ejecución:")+"\n"+names+"\n\n"+tr("Al cerrar se interrumpirá la conexión actual y la tarea quedará pendiente. El ejecutor externo la reintentará en pocos minutos. ¿Cerrar ahora?"),tr("Continuar tareas con AdisDB cerrado"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION;}
     private boolean canCloseStoredWorkspaces(){for(Component component:workspaceTabs.getComponents()){if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return false;if(component instanceof StoredProcedureDebugPanel debug&&!debug.canClose())return false;}return true;}

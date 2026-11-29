@@ -16,16 +16,24 @@ final class PreferencesDialog {
                 new Option("light", "Claro"), new Option("dark", "Oscuro")});
         select(language, AppSettings.get("language", "es"));
         select(theme, ThemeManager.preference());
+        String previousTheme = ThemeManager.preference();
         JPanel fields = new JPanel(new GridLayout(0, 2, 12, 12));
         fields.add(UiLanguage.text(new JLabel(tr("Idioma")), UiLanguage.key("Idioma"))); fields.add(language);
         fields.add(UiLanguage.text(new JLabel(tr("Apariencia")), UiLanguage.key("Apariencia"))); fields.add(theme);
         JPanel content = new JPanel(new BorderLayout(12, 18));
         content.add(fields, BorderLayout.CENTER);
-        content.add(UiLanguage.text(new JLabel(tr("El idioma y el tema se aplican al guardar, sin cerrar tus consultas.")), UiLanguage.key("El idioma y el tema se aplican al guardar, sin cerrar tus consultas.")), BorderLayout.SOUTH);
+        content.add(UiLanguage.text(new JLabel(tr("El idioma se aplica al guardar; el cambio de tema solicitará reiniciar AdisDB.")), UiLanguage.key("El idioma se aplica al guardar; el cambio de tema solicitará reiniciar AdisDB.")), BorderLayout.SOUTH);
         if (JOptionPane.showConfirmDialog(DialogPosition.owner(owner), content, tr("Preferencias"), JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
             try {
-                apply(((Option) language.getSelectedItem()).id(), ((Option) theme.getSelectedItem()).id());
+                String selectedTheme = ((Option) theme.getSelectedItem()).id();
+                apply(((Option) language.getSelectedItem()).id(), selectedTheme);
+                if (!previousTheme.equals(selectedTheme) && owner instanceof MainFrame frame) {
+                    int restart = JOptionPane.showConfirmDialog(DialogPosition.owner(owner),
+                            tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),
+                            tr("Reiniciar AdisDB"), JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
+                    if (restart == JOptionPane.YES_OPTION) SwingUtilities.invokeLater(frame::restartApplication);
+                }
             } catch (IllegalStateException error) {
                 JOptionPane.showMessageDialog(DialogPosition.owner(owner), error.getMessage(), tr("Preferencias"), JOptionPane.WARNING_MESSAGE);
             }
