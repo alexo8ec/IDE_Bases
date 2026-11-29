@@ -12,7 +12,7 @@ public final class AdvancedMigrationServiceTest {
         try(var connection=DriverManager.getConnection("jdbc:h2:mem:advanced_migrations;DB_CLOSE_DELAY=-1")){
             Files.writeString(folder.resolve("V1__crear_clientes.sql"),"CREATE TABLE clientes(id INT PRIMARY KEY, nombre VARCHAR(100));\n");
             Files.writeString(folder.resolve("V1__crear_clientes.down.sql"),"DROP TABLE clientes;\n");
-            Files.writeString(folder.resolve("V2__dato_inicial.sql"),"-- depends: 1\nINSERT INTO clientes VALUES (1, 'Ana');\n");
+            Files.writeString(folder.resolve("V2__dato_inicial.sql"),"-- depends: V1\nINSERT INTO clientes VALUES (1, 'Ana');\n");
             Files.writeString(folder.resolve("V2__dato_inicial.down.sql"),"DELETE FROM clientes WHERE id=1;\n");
             var validation=MigrationService.validate(connection,DatabaseType.H2,folder);
             equal(true,validation.executable());equal(0L,validation.issues().stream().filter(i->i.severity()==MigrationService.Severity.ERROR).count());

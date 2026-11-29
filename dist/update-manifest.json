@@ -1,28 +1,28 @@
 {
   "version": "0.18.99",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "df7558c1c7432166190138e4b920c0d4990d96d851bdd6829e786b0d1b1d887b",
+  "sha256": "cfb097c7c0928511443576ed93e7403a310dac264fb5f0b589820ab42f198cee",
   "notes": "AdisDB 0.18.99: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "df7558c1c7432166190138e4b920c0d4990d96d851bdd6829e786b0d1b1d887b"
+      "sha256": "cfb097c7c0928511443576ed93e7403a310dac264fb5f0b589820ab42f198cee"
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "c83bece5b9f94471aff5c61728b0f926ec0d26930f34581c527b2885a1a277b8"
+      "sha256": "c1542b2ea5d83113d1dff1363ca26d77918ab8d43b9e7faa69bdaf27b771f984"
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "67110f5a64107d8f176d0dd3300ae5e8f268d38bf9da33ec77855c03630529c9"
+      "sha256": "bfd2c7a7647506783ae78685e269f2a997c9a894590a1a304de0ec1f15330d16"
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "781e1fbab351ce1015dca55b353a3220e25e00327374292e75db627b65b2faff"
+      "sha256": "6cbad0e19c98f97cc79af89bd8c1924cfc6b6e40165a89eaf03d4538ac7eda2a"
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "0900b8f162459c6a5ace69f845ec82325172aedfd151ccbfc89ea55a8c8e66ed"
+      "sha256": "4c1500aa6235107f00bbe2fa401cb662f483e6c4ba45f1df2ed9ffdf180f48f6"
     }
   }
 }
