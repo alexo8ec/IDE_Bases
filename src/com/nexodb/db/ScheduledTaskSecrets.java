@@ -10,8 +10,14 @@ public final class ScheduledTaskSecrets {
     public ScheduledTaskSecrets(SecretStore store){this.store=Objects.requireNonNull(store);}
     public static String secretId(String taskId){String value=Objects.toString(taskId,"").trim();if(value.isBlank())throw new IllegalArgumentException("La tarea no tiene identificador.");return PREFIX+value;}
     public boolean supported(){return store.supported();}
-    public boolean has(String taskId){return store.has(secretId(taskId));}
-    public char[] load(String taskId)throws Exception{return store.load(secretId(taskId));}
+    public boolean has(String taskId){return store.has(secretId(taskId)) || store.has(Objects.toString(taskId, "").trim());}
+    /** Loads the task credential first, then the encrypted profile credential for older tasks. */
+    public char[] load(String taskId)throws Exception{
+        char[] task=store.load(secretId(taskId));
+        if(task!=null)return task;
+        String profile=Objects.toString(taskId, "").trim();
+        return profile.isBlank()?null:store.load(profile);
+    }
     public void save(String taskId,char[] password)throws Exception{store.save(secretId(taskId),password);}
     public void delete(String taskId){store.delete(secretId(taskId));}
 }

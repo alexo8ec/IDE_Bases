@@ -1,6 +1,13 @@
 # AdisDB
 
-La versión actual de escritorio es **0.18.92**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+La versión actual de escritorio es **0.18.93**. Incluye los siguientes cambios y sus paquetes para Windows, Linux y macOS. Android mantiene su versión independiente **0.18.32**.
+
+## Espacios de trabajo y credenciales de tareas — 0.18.93
+
+- Guarda y restaura espacios de trabajo con nombre desde Preferencias: tamaño y estado del explorador, pestaña Conexiones/Objetos, posición de ventana y estado maximizado.
+- Las pestañas SQL, consultas abiertas, rutas, cursores y borradores continúan restaurándose automáticamente sin ejecutar SQL al iniciar.
+- Las tareas programadas usan primero la credencial cifrada exclusiva de la tarea y, para tareas antiguas sin esa copia, pueden reutilizar de forma segura la contraseña cifrada del perfil.
+- El error `using password: NO` deja de producirse cuando el perfil tiene una credencial protegida disponible; si ninguna existe, el resultado indica claramente que debe editarse la tarea.
 
 ## Centro de comandos tipo Visual Studio — 0.18.92
 

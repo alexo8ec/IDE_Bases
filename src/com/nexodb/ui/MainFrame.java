@@ -18,6 +18,7 @@ import com.nexodb.util.DataExporter;
 import com.nexodb.util.StoredObjectFormatStore;
 import com.nexodb.util.BackgroundOperations;
 import com.nexodb.util.AppSettings;
+import com.nexodb.util.WorkspaceLayoutStore;
 import com.nexodb.tools.SqlProjectService;
 
 import javax.swing.*;
@@ -84,6 +85,7 @@ public final class MainFrame extends JFrame {
     private final JButton operationsButton = UiLanguage.text(new JButton(),UiLanguage.key("Operaciones en segundo plano"));
     private final BackgroundOperations.Listener operationsListener=this::updateOperationsIndicator;
     private final com.nexodb.util.WorkspaceRecoveryStore workspaceRecovery=com.nexodb.util.WorkspaceRecoveryStore.configured();
+    private final WorkspaceLayoutStore workspaceLayouts=WorkspaceLayoutStore.configured();
     private final Timer recoveryTimer;
     private final Map<String, JdbcSession> sessions = new LinkedHashMap<>();
     private JdbcSession session;
@@ -117,6 +119,7 @@ public final class MainFrame extends JFrame {
         scheduledTasks.setLicenseCheck(LicenseGate::licensed);
         setJMenuBar(buildMenu());
         setContentPane(buildContent());
+        restoreLastWorkspace();
         var recovery=workspaceRecovery.start();recoveryTimer.start();
         BackgroundOperations.addListener(operationsListener);updateOperationsIndicator();
         UiDesign.enhance(this);
@@ -490,8 +493,15 @@ public final class MainFrame extends JFrame {
         explorer.addActionListener(e -> toggleExplorer());
         JMenuItem preferences = UiLanguage.text(new JMenuItem(com.nexodb.util.I18n.tr("Idioma y apariencia…"), IconFactory.of(IconFactory.Kind.SETTINGS)), UiLanguage.key("Idioma y apariencia…"));
         preferences.addActionListener(e -> PreferencesDialog.show(this));
+        JMenuItem saveWorkspace = UiLanguage.text(new JMenuItem(tr("Guardar espacio de trabajo…"), IconFactory.of(IconFactory.Kind.SAVE)), UiLanguage.key("Guardar espacio de trabajo…"));
+        saveWorkspace.addActionListener(e -> saveWorkspaceDialog());
+        JMenuItem restoreWorkspace = UiLanguage.text(new JMenuItem(tr("Restaurar espacio de trabajo…"), IconFactory.of(IconFactory.Kind.REFRESH)), UiLanguage.key("Restaurar espacio de trabajo…"));
+        restoreWorkspace.addActionListener(e -> restoreWorkspaceDialog());
         view.add(commandCenter);
         view.add(explorer);
+        view.addSeparator();
+        view.add(saveWorkspace);
+        view.add(restoreWorkspace);
         view.addSeparator();
         view.add(preferences);
         help.setIcon(IconFactory.of(IconFactory.Kind.INFO, 16));
@@ -546,6 +556,8 @@ public final class MainFrame extends JFrame {
                 command("Herramientas", "Operaciones en segundo plano", "Consultar y cancelar tareas", IconFactory.Kind.HISTORY, this::openOperations),
                 command("Herramientas", "Monitor del servidor", "Sesiones, bloqueos y consultas", IconFactory.Kind.DATABASE, this::openServerMonitor),
                 command("Herramientas", "Asistente de IA", "Analizar SQL y planes", IconFactory.Kind.SQL, this::openAi),
+                command("Ventana", "Guardar espacio de trabajo", "Pestañas, explorador y distribución", IconFactory.Kind.SAVE, this::saveWorkspaceDialog),
+                command("Ventana", "Restaurar espacio de trabajo", "Recuperar una configuración guardada", IconFactory.Kind.REFRESH, this::restoreWorkspaceDialog),
                 command("Preferencias", "Idioma y apariencia", "Tema y configuración", IconFactory.Kind.SETTINGS, () -> PreferencesDialog.show(this)),
                 command("Ayuda", "Manual de uso", "Guía completa de AdisDB", IconFactory.Kind.INFO, this::openManual),
                 command("Ayuda", "Buscar actualizaciones", "Comprobar nueva versión", IconFactory.Kind.UPDATE, () -> checkForUpdates(true))
@@ -554,6 +566,45 @@ public final class MainFrame extends JFrame {
     }
     private CommandPaletteDialog.Command command(String group, String label, String detail, IconFactory.Kind icon, Runnable action) {
         return new CommandPaletteDialog.Command(tr(group), tr(label), tr(detail), icon, action);
+    }
+    private void saveWorkspaceDialog() {
+        if (workspaceLayouts == null) return;
+        String initial = AppSettings.get("workspace.last", tr("Predeterminado"));
+        String name = JOptionPane.showInputDialog(DialogPosition.owner(this), tr("Nombre del espacio de trabajo:"), initial);
+        if (name == null) return;
+        try { saveWorkspace(name); setStatus(tr("Espacio de trabajo guardado: ") + name.trim()); }
+        catch (Exception error) { showError(tr("Guardar espacio de trabajo"), error); }
+    }
+    private void saveWorkspace(String name) throws Exception {
+        Rectangle bounds = getBounds();
+        workspaceLayouts.save(name, new WorkspaceLayoutStore.Layout(explorerVisible, explorerWidth,
+                navigator.getSelectedIndex(), bounds.x, bounds.y, bounds.width, bounds.height,
+                (getExtendedState() & Frame.MAXIMIZED_BOTH) != 0));
+        AppSettings.put("workspace.last", name.trim());
+    }
+    private void restoreLastWorkspace() {
+        if (workspaceLayouts == null) return;
+        WorkspaceLayoutStore.Layout layout = workspaceLayouts.load(AppSettings.get("workspace.last", tr("Predeterminado")));
+        if (layout != null) applyWorkspace(layout);
+    }
+    private void restoreWorkspaceDialog() {
+        if (workspaceLayouts == null) return;
+        List<String> names = workspaceLayouts.names();
+        if (names.isEmpty()) { JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Todavía no hay espacios de trabajo guardados.")); return; }
+        JComboBox<String> choices = new JComboBox<>(names.toArray(String[]::new));
+        if (JOptionPane.showConfirmDialog(DialogPosition.owner(this), choices, tr("Restaurar espacio de trabajo"), JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+            WorkspaceLayoutStore.Layout layout = workspaceLayouts.load((String) choices.getSelectedItem());
+            if (layout != null) { AppSettings.put("workspace.last", Objects.toString(choices.getSelectedItem(), "")); applyWorkspace(layout); }
+        }
+    }
+    private void applyWorkspace(WorkspaceLayoutStore.Layout layout) {
+        explorerWidth = Math.max(250, layout.explorerWidth());
+        if (mainSplit != null && layout.explorerVisible() != explorerVisible) toggleExplorer();
+        if (mainSplit != null && explorerVisible) mainSplit.setDividerLocation(explorerWidth);
+        if (layout.windowWidth() > 0 && layout.windowHeight() > 0) setSize(layout.windowWidth(), layout.windowHeight());
+        if (layout.windowX() >= 0 && layout.windowY() >= 0) setLocation(layout.windowX(), layout.windowY()); else setLocationRelativeTo(null);
+        setExtendedState(layout.maximized() ? Frame.MAXIMIZED_BOTH : Frame.NORMAL);
+        if (layout.navigatorTab() >= 0 && layout.navigatorTab() < navigator.getTabCount()) navigator.setSelectedIndex(layout.navigatorTab());
     }
     private void addToolTab(String title,JComponent panel){UiDesign.enhance(panel);workspaceTabs.addTab(title,IconFactory.of(panel instanceof VisualDatabasePanel?IconFactory.Kind.DIAGRAM:panel instanceof DataSearchPanel?IconFactory.Kind.SEARCH:panel instanceof ScheduledTasksPanel?IconFactory.Kind.EVENT:panel instanceof BackgroundOperationsPanel?IconFactory.Kind.HISTORY:IconFactory.Kind.SQL,16),panel);int index=workspaceTabs.indexOfComponent(panel);workspaceTabs.setTabComponentAt(index,closableTab(title,panel));workspaceTabs.setSelectedComponent(panel);}
     private void openOperations(){for(Component component:workspaceTabs.getComponents())if(component instanceof BackgroundOperationsPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Operaciones en segundo plano"),new BackgroundOperationsPanel());}
@@ -1925,6 +1976,8 @@ public final class MainFrame extends JFrame {
         for(Component component:workspaceTabs.getComponents())if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return false;
         if(!queryPanel.confirmDiscardResults())return false;
         if(!queryPanel.saveDraftBeforeClose())return false;
+        try { if (workspaceLayouts != null) saveWorkspace(AppSettings.get("workspace.last", tr("Predeterminado"))); }
+        catch (Exception error) { setStatus(tr("No se pudo guardar el espacio de trabajo: ") + error.getMessage()); }
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataQualityPanel quality)quality.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel lineage)lineage.disposePanel();
