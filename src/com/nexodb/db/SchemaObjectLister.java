@@ -24,6 +24,33 @@ public final class SchemaObjectLister {
         if(found.isEmpty()&&(session.profile().type()==DatabaseType.MYSQL||session.profile().type()==DatabaseType.MARIADB))readMysqlInformationSchema(session,catalog!=null&&!catalog.isBlank()?catalog:schema,views,found);
         List<Item> result=new ArrayList<>(found.values());result.sort(Comparator.comparing(Item::name,String.CASE_INSENSITIVE_ORDER));return List.copyOf(result);
     }
+
+    /** Lists SQL Server stored procedures while keeping Microsoft-shipped code
+     * separate from user procedures, as SSMS does. */
+    public static List<Item> listSqlServerProcedures(JdbcSession session, String catalog, String schema,
+                                                       boolean system) throws SQLException {
+        if (session.profile().type() != DatabaseType.SQLSERVER || catalog == null || catalog.isBlank()) return List.of();
+        String database = quoteSqlServer(catalog);
+        String sql = "SELECT s.name AS schema_name, o.name "
+                + "FROM " + database + ".sys.all_objects o JOIN " + database + ".sys.schemas s ON s.schema_id=o.schema_id "
+                + "WHERE o.type = 'P' AND o.is_ms_shipped = " + (system ? "1" : "0")
+                + (schema == null || schema.isBlank() ? "" : " AND s.name=?")
+                + " ORDER BY schema_name,o.name";
+        List<Item> result = new ArrayList<>();
+        synchronized (session.connection()) {
+            try (PreparedStatement statement = session.connection().prepareStatement(sql)) {
+                if (schema != null && !schema.isBlank()) statement.setString(1, schema);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String name = Objects.toString(rows.getString(2), "");
+                        if (!name.isBlank()) result.add(new Item(catalog, Objects.toString(rows.getString(1), ""), name,
+                                system ? "Procedimiento almacenado del sistema" : ""));
+                    }
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
     private static boolean readSqlServerUserObjects(JdbcSession session,String catalog,String schema,boolean views,Map<String,Item> found){
         String database=quoteSqlServer(catalog);
         String sql="SELECT s.name AS TABLE_SCHEM, o.name AS TABLE_NAME FROM "+database+".sys."+(views?"views":"tables")+

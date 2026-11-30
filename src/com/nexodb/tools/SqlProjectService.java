@@ -103,13 +103,17 @@ public final class SqlProjectService {
     /** Guarda el texto editado y lo marca resuelto; nunca ejecuta SQL. */
     public GitResult resolveConflict(Path relative,String text)throws IOException{Path target=resolveSql(relative,false);Files.writeString(target,Objects.toString(text,""),StandardCharsets.UTF_8,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE);return stage(relative);}
     public boolean githubLoginAvailable(){try{return runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8)).ok()||runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
+    public boolean githubCliAvailable(){try{return runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
     public GitResult githubLogin()throws IOException{GitResult manager=runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8));if(manager.ok())return runGit(List.of("credential-manager","github","login"),root,Duration.ofMinutes(10));GitResult cli=runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8));if(cli.ok())return runCommand(List.of("gh","auth","login","--web","--git-protocol","https","--hostname","github.com"),root,Duration.ofMinutes(10));return new GitResult(127,"Instala Git Credential Manager o GitHub CLI para autenticarte mediante el navegador.");}
     /** Creates a GitHub repository from this already initialized SQL project. */
     public GitResult githubCreateRepository(String name,String visibility,String description,boolean push)throws IOException{
         if(!isGitRepository())throw new IOException("Inicializa Git en el proyecto antes de crear el repositorio remoto.");
         String repository=Objects.toString(name,"").trim();if(repository.isBlank()||!repository.matches("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?"))throw new IOException("El nombre del repositorio no es válido.");
         String mode=Objects.toString(visibility,"private").trim().toLowerCase(Locale.ROOT);if(!Set.of("public","private","internal").contains(mode))mode="private";
-        List<String> command=new ArrayList<>(List.of("repo","create",repository,"--"+mode,"--source",root.toString(),"--remote","origin"));
+        // GitHub CLI requiere el ejecutable "gh" delante de la suborden "repo create".
+        // Sin él Windows intentaba lanzar un programa llamado "repo" y devolvía
+        // "No se encontró repo en el equipo" aunque la cuenta ya estuviera autenticada.
+        List<String> command=new ArrayList<>(List.of("gh","repo","create",repository,"--"+mode,"--source",root.toString(),"--remote","origin"));
         if(description!=null&&!description.isBlank())command.addAll(List.of("--description",description.trim()));if(push)command.add("--push");
         return runCommand(command,root,Duration.ofMinutes(5));
     }

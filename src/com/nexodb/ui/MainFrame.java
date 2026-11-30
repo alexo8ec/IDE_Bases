@@ -198,14 +198,31 @@ public final class MainFrame extends JFrame {
         workspaceHost.add(workspaceTabs, "workspace");
         workspaceHost.add(workspaceEmpty, "empty");
         mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceHost);
+        explorerShell.setMinimumSize(new Dimension(260, 0));
+        workspaceHost.setMinimumSize(new Dimension(420, 0));
         mainSplit.setDividerLocation(explorerWidth);
         mainSplit.setResizeWeight(0.0);
-        mainSplit.setDividerSize(6);
+        mainSplit.setDividerSize(10);
+        mainSplit.setContinuousLayout(true);
+        mainSplit.setBorder(null);
         mainSplit.setOneTouchExpandable(false);
         mainSplit.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, e -> {
             if (explorerVisible && floatingExplorer == null) {
                 int location = mainSplit.getDividerLocation();
-                if (location > 0) explorerWidth = Math.min(620, Math.max(250, location));
+                if (location > 0) explorerWidth = clampExplorerWidth(location);
+            }
+        });
+        SwingUtilities.invokeLater(() -> {
+            if (mainSplit == null) return;
+            mainSplit.setDividerLocation(clampExplorerWidth(explorerWidth));
+            Component divider = mainSplit.getComponentCount() > 2 ? mainSplit.getComponent(2) : null;
+            if (divider != null) {
+                divider.setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR));
+                if (divider instanceof JComponent component) {
+                    component.setToolTipText(tr("Arrastra para cambiar el ancho del explorador"));
+                    component.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1,
+                            ThemeManager.color(0xCBD5E1, 0x475569)));
+                }
             }
         });
         root.add(mainSplit, BorderLayout.CENTER);
@@ -481,7 +498,7 @@ public final class MainFrame extends JFrame {
         docking.addActionListener(e -> { if (floatingExplorer == null) detachExplorer(); else dockExplorer(); });
         menu.add(docking);
         JMenuItem resize = new JMenuItem(tr("Restablecer ancho del explorador"), IconFactory.of(IconFactory.Kind.REFRESH, 16));
-        resize.addActionListener(e -> { explorerWidth = 310; if (mainSplit != null && floatingExplorer == null) mainSplit.setDividerLocation(explorerWidth); });
+        resize.addActionListener(e -> { explorerWidth = defaultExplorerWidth(); if (mainSplit != null && floatingExplorer == null) mainSplit.setDividerLocation(explorerWidth); });
         menu.add(resize);
         menu.addSeparator();
         JMenuItem both = new JMenuItem(tr("Mostrar ambos"));
@@ -513,7 +530,7 @@ public final class MainFrame extends JFrame {
 
     private void dockExplorer() {
         if (floatingExplorer == null || mainSplit == null) return;
-        explorerWidth = Math.min(620, Math.max(250, floatingExplorer.getWidth()));
+        explorerWidth = clampExplorerWidth(floatingExplorer.getWidth());
         floatingExplorer.setVisible(false);
         floatingExplorer.getContentPane().remove(explorerShell);
         mainSplit.setLeftComponent(explorerShell);
@@ -553,7 +570,7 @@ public final class MainFrame extends JFrame {
         if (visible && !explorerVisible) {
             explorerWidth = Math.max(250, explorerWidth);
         } else if (!visible && explorerVisible) {
-            explorerWidth = Math.max(250, mainSplit.getDividerLocation());
+            explorerWidth = clampExplorerWidth(mainSplit.getDividerLocation());
         }
         explorerVisible = visible;
         navigator.setVisible(visible);
@@ -566,6 +583,18 @@ public final class MainFrame extends JFrame {
         mainSplit.setDividerLocation(visible ? explorerWidth : 31);
         explorerShell.revalidate();
         explorerShell.repaint();
+    }
+
+    /** Keeps the initial explorer close to one quarter of the window while allowing manual resizing. */
+    private int defaultExplorerWidth() {
+        int viewport = getWidth() > 0 ? getWidth() : 1320;
+        return Math.max(300, Math.min(480, viewport / 4));
+    }
+
+    private int clampExplorerWidth(int width) {
+        int viewport = getWidth() > 0 ? getWidth() : 1320;
+        int maximum = Math.max(620, Math.min(900, viewport / 2));
+        return Math.max(260, Math.min(maximum, width));
     }
 
     private void setWorkspaceVisible(boolean visible) {
@@ -793,6 +822,7 @@ public final class MainFrame extends JFrame {
         git.addSeparator();
         git.add(gitActionItem("Abrir consola Git",IconFactory.Kind.SQL,p->p.gitConsoleAction()));
         git.add(gitActionItem("Identidad Git…",IconFactory.Kind.USER,p->p.gitIdentityAction()));
+        git.add(toolMenuItem("Configuración global de Git…",IconFactory.Kind.SETTINGS,0,0,()->PreferencesDialog.showGit(this)));
         git.add(gitActionItem("Configuración del repositorio…",IconFactory.Kind.SETTINGS,p->p.gitRemoteAction()));
         git.add(toolMenuItem("Guardar consulta activa en Git…",IconFactory.Kind.SAVE,0,0,this::saveActiveQueryToGit));
 
@@ -956,9 +986,10 @@ public final class MainFrame extends JFrame {
                 command("Herramientas", "Monitor del servidor", "Sesiones, bloqueos y consultas", IconFactory.Kind.DATABASE, this::openServerMonitor),
                 command("Herramientas", "Administración específica del motor", "Diagnóstico seguro por motor", IconFactory.Kind.SETTINGS, this::openEngineAdministration),
                 command("Herramientas", "Asistente de IA", "Analizar SQL y planes", IconFactory.Kind.SQL, this::openAi),
+                command("Git", "Configuración global de Git", "Ubicación, identidad y comportamiento", IconFactory.Kind.SETTINGS, () -> PreferencesDialog.showGit(this)),
                 command("Ventana", "Guardar espacio de trabajo", "Pestañas, explorador y distribución", IconFactory.Kind.SAVE, this::saveWorkspaceDialog),
                 command("Ventana", "Restaurar espacio de trabajo", "Recuperar una configuración guardada", IconFactory.Kind.REFRESH, this::restoreWorkspaceDialog),
-                command("Preferencias", "Idioma y apariencia", "Tema y configuración", IconFactory.Kind.SETTINGS, () -> PreferencesDialog.show(this)),
+                command("Preferencias", "Idioma y apariencia", "Tema e idioma", IconFactory.Kind.SETTINGS, () -> PreferencesDialog.show(this)),
                 command("Ayuda", "Manual de uso", "Guía completa de AdisDB", IconFactory.Kind.INFO, this::openManual),
                 command("Ayuda", "Buscar actualizaciones", "Comprobar nueva versión", IconFactory.Kind.UPDATE, () -> checkForUpdates(true))
         );
@@ -998,13 +1029,18 @@ public final class MainFrame extends JFrame {
         }
     }
     private void applyWorkspace(WorkspaceLayoutStore.Layout layout) {
-        explorerWidth = Math.max(250, layout.explorerWidth());
+        int savedWidth = layout.explorerWidth();
+        // Older layouts could contain a nearly full-window explorer. Normalize those once
+        // so the first opening is compact; later manual dragging is preserved normally.
+        boolean normalized = savedWidth > Math.max(700, getWidth() / 2);
+        explorerWidth = normalized ? defaultExplorerWidth() : clampExplorerWidth(savedWidth);
         if (mainSplit != null && layout.explorerVisible() != explorerVisible) toggleExplorer();
         if (mainSplit != null && explorerVisible) mainSplit.setDividerLocation(explorerWidth);
         queryPanel.setEditorSplit(layout.editorSplit());
         if (layout.windowWidth() > 0 && layout.windowHeight() > 0) setSize(layout.windowWidth(), layout.windowHeight());
         if (layout.windowX() >= 0 && layout.windowY() >= 0) setLocation(layout.windowX(), layout.windowY()); else setLocationRelativeTo(null);
         setExtendedState(layout.maximized() ? Frame.MAXIMIZED_BOTH : Frame.NORMAL);
+        if (normalized) SwingUtilities.invokeLater(() -> { if (mainSplit != null && explorerVisible && floatingExplorer == null) { explorerWidth = defaultExplorerWidth(); mainSplit.setDividerLocation(explorerWidth); } });
         if (layout.navigatorTab() >= 0 && layout.navigatorTab() < navigator.getTabCount()) navigator.setSelectedIndex(layout.navigatorTab());
     }
     private void addToolTab(String title,JComponent panel){UiDesign.enhance(panel);workspaceTabs.addTab(title,IconFactory.of(panel instanceof VisualDatabasePanel?IconFactory.Kind.DIAGRAM:panel instanceof DataSearchPanel?IconFactory.Kind.SEARCH:panel instanceof ScheduledTasksPanel?IconFactory.Kind.EVENT:panel instanceof BackgroundOperationsPanel?IconFactory.Kind.HISTORY:IconFactory.Kind.SQL,16),panel);int index=workspaceTabs.indexOfComponent(panel);workspaceTabs.setTabComponentAt(index,closableTab(title,panel));workspaceTabs.setSelectedComponent(panel);}
@@ -1847,6 +1883,13 @@ public final class MainFrame extends JFrame {
 
     private void addSchemaGroups(LazyNode schemaNode, JdbcSession target) {
         SchemaItem schema = schemaNode.item();
+        if (target.profile().type() == DatabaseType.SQLSERVER) {
+            LazyNode programming = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY,
+                    schema.catalog(), schema.schema(), tr("Programación"), "programming"), false, target);
+            programming.add(placeholder(target));
+            schemaNode.add(programming);
+            return;
+        }
         for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
                 SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS,
                 SchemaItem.Kind.TRIGGERS, SchemaItem.Kind.EVENTS)) {
@@ -1859,6 +1902,13 @@ public final class MainFrame extends JFrame {
     private List<SchemaItem> loadSqlServerCategory(JdbcSession target, SchemaItem category) throws SQLException {
         if (!"databases".equalsIgnoreCase(category.detail())) {
             String key = category.detail();
+            if ("programming".equalsIgnoreCase(key)) {
+                return List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS, SchemaItem.Kind.PROCEDURES,
+                                SchemaItem.Kind.FUNCTIONS,
+                                SchemaItem.Kind.TRIGGERS, SchemaItem.Kind.EVENTS).stream()
+                        .map(kind -> new SchemaItem(kind, category.catalog(), category.schema(), groupLabel(kind), ""))
+                        .toList();
+            }
             Map<String, List<String>> children = Map.of(
                     "security", List.of("Inicios de sesión", "Roles de servidor", "Credenciales", "Proveedores de servicios criptográficos", "Auditorías", "Especificaciones de auditoría de servidor"),
                     "server_objects", List.of("Dispositivos de copia de seguridad", "Puntos de conexión", "Servidores vinculados", "Desencadenadores"),
@@ -1968,6 +2018,7 @@ public final class MainFrame extends JFrame {
                 if (item.kind() == SchemaItem.Kind.TABLES) return loadTables(target, item, "TABLE", SchemaItem.Kind.TABLE);
                 if (item.kind() == SchemaItem.Kind.VIEWS) return loadTables(target, item, "VIEW", SchemaItem.Kind.VIEW);
                 if (item.kind() == SchemaItem.Kind.PROCEDURES) return loadRoutines(target, item, false);
+                if (item.kind() == SchemaItem.Kind.SYSTEM_PROCEDURES) return loadRoutines(target, item, false, true);
                 if (item.kind() == SchemaItem.Kind.FUNCTIONS) return loadRoutines(target, item, true);
                 if (item.kind() == SchemaItem.Kind.TRIGGERS) return loadInformationSchemaObjects(target, item, true);
                 if (item.kind() == SchemaItem.Kind.EVENTS) return loadInformationSchemaObjects(target, item, false);
@@ -1985,6 +2036,16 @@ public final class MainFrame extends JFrame {
                         if (child.kind() == SchemaItem.Kind.SCHEMA) addSchemaGroups(childNode, target);
                         if (lazy) childNode.add(placeholder(target));
                         node.add(childNode);
+                    }
+                    // Match SSMS: system stored procedures are grouped inside
+                    // the stored-procedures branch instead of being mixed with
+                    // user-created routines.
+                    if (item.kind() == SchemaItem.Kind.PROCEDURES
+                            && target.profile().type() == DatabaseType.SQLSERVER) {
+                        LazyNode system = new LazyNode(new SchemaItem(SchemaItem.Kind.SYSTEM_PROCEDURES,
+                                item.catalog(), item.schema(), groupLabel(SchemaItem.Kind.SYSTEM_PROCEDURES), ""), false, target);
+                        system.add(placeholder(target));
+                        node.add(system);
                     }
                     objectModel.reload(node);
                 } catch (Exception ex) {
@@ -2004,8 +2065,20 @@ public final class MainFrame extends JFrame {
     }
 
     private List<SchemaItem> loadRoutines(JdbcSession target, SchemaItem parent, boolean functions) throws SQLException {
+        return loadRoutines(target, parent, functions, false);
+    }
+
+    private List<SchemaItem> loadRoutines(JdbcSession target, SchemaItem parent, boolean functions, boolean system) throws SQLException {
         List<SchemaItem> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        if (!functions && target.profile().type() == DatabaseType.SQLSERVER) {
+            for (var object : com.nexodb.db.SchemaObjectLister.listSqlServerProcedures(target, parent.catalog(), parent.schema(), system)) {
+                if (seen.add(object.name().toLowerCase(Locale.ROOT))) {
+                    items.add(new SchemaItem(SchemaItem.Kind.PROCEDURE, object.catalog(), object.schema(), object.name(), object.remarks()));
+                }
+            }
+            return items;
+        }
         DatabaseMetaData metadata = target.connection().getMetaData();
         if (functions) {
             try (ResultSet rs = metadata.getFunctions(parent.catalog(), parent.schema(), "%")) {
@@ -2199,6 +2272,7 @@ public final class MainFrame extends JFrame {
     private static IconFactory.Kind serverCategoryIcon(String key) {
         return switch (key == null ? "" : key.toLowerCase(Locale.ROOT)) {
             case "databases" -> IconFactory.Kind.DATABASE;
+            case "programming" -> IconFactory.Kind.SQL;
             case "security" -> IconFactory.Kind.KEY;
             case "server_objects" -> IconFactory.Kind.TOOLS;
             case "replication" -> IconFactory.Kind.COMPARE;
@@ -2500,6 +2574,9 @@ public final class MainFrame extends JFrame {
         setBusy(true);
         new SwingWorker<String, Void>() {
             @Override protected String doInBackground() throws Exception {
+                if (target.profile().type() == DatabaseType.SQLSERVER) {
+                    return readSqlServerDefinition(target, item);
+                }
                 String command = switch (item.kind()) {
                     case PROCEDURE -> "SHOW CREATE PROCEDURE ";
                     case FUNCTION -> "SHOW CREATE FUNCTION ";
@@ -2528,6 +2605,35 @@ public final class MainFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    private String readSqlServerDefinition(JdbcSession target, SchemaItem item) throws SQLException {
+        String database = item.catalog() == null ? "" : item.catalog().trim();
+        String schema = item.schema() == null || item.schema().isBlank() ? "dbo" : item.schema().trim();
+        String objectName = (database.isBlank() ? "" : database + ".") + schema + "." + item.name();
+        String definition = null;
+        try (PreparedStatement statement = target.connection().prepareStatement(
+                "SELECT OBJECT_DEFINITION(OBJECT_ID(?))")) {
+            statement.setString(1, objectName);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (rows.next()) definition = rows.getString(1);
+            }
+        }
+        if (definition != null && !definition.isBlank()) return definition.stripTrailing() + "\n";
+        // Encrypted modules and some older drivers return NULL from
+        // OBJECT_DEFINITION; sp_helptext still provides the readable lines.
+        StringBuilder text = new StringBuilder();
+        try (PreparedStatement statement = target.connection().prepareStatement("EXEC sys.sp_helptext ?")) {
+            statement.setString(1, objectName);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) text.append(Objects.toString(rows.getString(1), ""));
+            }
+        } catch (SQLException ignored) {
+            // Fall through to a useful, actionable message below.
+        }
+        if (text.length() > 0) return text.toString().stripTrailing() + "\n";
+        return "-- SQL Server no devolvió la definición de " + objectName
+                + ". Puede estar cifrada o faltar VIEW DEFINITION.\n";
     }
 
     private void refreshNode(LazyNode node) {
@@ -2577,7 +2683,7 @@ public final class MainFrame extends JFrame {
 
     private static boolean isGroup(SchemaItem.Kind kind) {
         return kind == SchemaItem.Kind.TABLES || kind == SchemaItem.Kind.VIEWS
-                || kind == SchemaItem.Kind.PROCEDURES || kind == SchemaItem.Kind.FUNCTIONS
+                || kind == SchemaItem.Kind.PROCEDURES || kind == SchemaItem.Kind.SYSTEM_PROCEDURES || kind == SchemaItem.Kind.FUNCTIONS
                 || kind == SchemaItem.Kind.TRIGGERS || kind == SchemaItem.Kind.EVENTS;
     }
 
@@ -2586,6 +2692,7 @@ public final class MainFrame extends JFrame {
             case TABLES -> tr("Tablas");
             case VIEWS -> tr("Vistas");
             case PROCEDURES -> tr("Procedimientos almacenados");
+            case SYSTEM_PROCEDURES -> tr("Procedimientos almacenados del sistema");
             case FUNCTIONS -> tr("Funciones");
             case TRIGGERS -> "Triggers";
             case EVENTS -> tr("Eventos");
@@ -2767,7 +2874,7 @@ public final class MainFrame extends JFrame {
                     case SERVER_ACTION -> serverActionIcon(node.item().detail(), node.item().name());
                     case TABLES, TABLE -> IconFactory.Kind.TABLE;
                     case VIEWS, VIEW -> IconFactory.Kind.VIEW;
-                    case PROCEDURES, PROCEDURE -> IconFactory.Kind.PROCEDURE;
+                    case PROCEDURES, SYSTEM_PROCEDURES, PROCEDURE -> IconFactory.Kind.PROCEDURE;
                     case FUNCTIONS, FUNCTION -> IconFactory.Kind.FUNCTION;
                     case TRIGGERS, TRIGGER -> IconFactory.Kind.TRIGGER;
                     case EVENTS, EVENT -> IconFactory.Kind.EVENT;

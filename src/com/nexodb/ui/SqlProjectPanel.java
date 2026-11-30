@@ -11,6 +11,7 @@ import java.awt.*;
 import java.awt.event.*;
 import java.io.IOException;
 import java.nio.file.*;
+import java.net.URI;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -208,7 +209,19 @@ public final class SqlProjectPanel extends JPanel {
         JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,7,5));actions.add(remoteButton);actions.add(cancel);actions.add(create);
         JDialog dialog=new JDialog(SwingUtilities.getWindowAncestor(this),tr("Crear un repositorio Git"),Dialog.ModalityType.APPLICATION_MODAL);dialog.setLayout(new BorderLayout());dialog.add(body,BorderLayout.CENTER);dialog.add(actions,BorderLayout.SOUTH);
         remoteButton.addActionListener(e->{dialog.dispose();configureRemote();});cancel.addActionListener(e->dialog.dispose());
-        create.addActionListener(e->{if(name.getText().trim().isBlank()){name.requestFocusInWindow();return;}dialog.dispose();runGit(tr("Creando repositorio remoto en GitHub…"),()->project.githubCreateRepository(name.getText(),Objects.toString(visibility.getSelectedItem(),"private"),description.getText(),push.isSelected()),true);});
+        create.addActionListener(e->{
+            if(name.getText().trim().isBlank()){name.requestFocusInWindow();return;}
+            if(!project.githubCliAvailable()){
+                dialog.dispose();
+                try{if(Desktop.isDesktopSupported())Desktop.getDesktop().browse(URI.create("https://github.com/new"));}
+                catch(Exception error){showError(error);return;}
+                JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("GitHub CLI no está disponible en este equipo. Se abrió GitHub para crear el repositorio con la cuenta ya conectada. Cuando termines, pulsa «Usar repositorio existente» y pega la URL del repositorio; la cuenta seguirá guardada en el almacén seguro de Git."),tr("Crear repositorio GitHub"),JOptionPane.INFORMATION_MESSAGE);
+                configureRemote();
+                return;
+            }
+            dialog.dispose();
+            runGit(tr("Creando repositorio remoto en GitHub…"),()->project.githubCreateRepository(name.getText(),Objects.toString(visibility.getSelectedItem(),"private"),description.getText(),push.isSelected()),true);
+        });
         // El botón de creación usa gh, que genera el remoto y evita pedir la contraseña a AdisDB.
         dialog.setSize(680,470);dialog.setLocationRelativeTo(this);dialog.setVisible(true);
         new SwingWorker<String,Void>(){protected String doInBackground(){return project.githubAccounts();}protected void done(){try{account.setText(get());}catch(Exception ignored){account.setText(tr("No se pudo consultar la cuenta GitHub."));}}}.execute();
