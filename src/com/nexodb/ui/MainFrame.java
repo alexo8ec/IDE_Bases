@@ -3016,11 +3016,15 @@ public final class MainFrame extends JFrame {
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 g.setColor(ThemeManager.color(0xC7DCE8, 0x172333));
                 g.fillRect(0, 0, getWidth(), getHeight());
-                g.setColor(ThemeManager.color(0x3C566B, 0xCBD5E1));
-                g.setFont(getFont().deriveFont(Font.BOLD, 11f));
+                // Keep the collapsed tab quiet and aligned like SSMS: the label
+                // sits near the top edge instead of being centered over the full
+                // height of the window.
+                g.setColor(ThemeManager.color(0x71879A, 0x9AABBC));
+                g.setFont(getFont().deriveFont(Font.PLAIN, 10f));
                 g.rotate(-Math.PI / 2);
                 String text = tr("Explorador de objetos");
-                int x = -getHeight() + Math.max(18, (getHeight() - g.getFontMetrics().stringWidth(text)) / 2);
+                int textWidth = g.getFontMetrics().stringWidth(text);
+                int x = -(textWidth + 10);
                 int y = getWidth() / 2 + 4;
                 g.drawString(text, x, y);
             } finally {
