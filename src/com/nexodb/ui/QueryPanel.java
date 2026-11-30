@@ -1131,6 +1131,15 @@ public final class QueryPanel extends JPanel {
                     && !selected.equals(session.connection().getCatalog())) {
                 throw new SQLException(tr("Para abrir otra base PostgreSQL, conecta de nuevo dejando Base vacía y selecciónala en la lista."));
             }
+            if (session.profile().type() == com.nexodb.model.DatabaseType.SQLITE) {
+                // “main” is the file opened by this connection, not a JDBC
+                // catalog that can be switched with setCatalog().
+                state.setText(session.profile().name() + " · " + selected);
+                statusConsumer.accept(tr("Base activa: ") + selected);
+                loadCompletionObjects(selected);
+                databaseChangeConsumer.accept(selected);
+                return;
+            }
             JdbcDatabaseContext.ensure(session.connection(), session.profile().type(), selected);
             state.setText(session.profile().name() + " · " + selected);
             statusConsumer.accept(tr("Base activa: ") + selected);

@@ -71,6 +71,128 @@ public final class SchemaObjectLister {
         if(session.profile().type()!=DatabaseType.SQLSERVER||catalog==null||catalog.isBlank())return List.of();String database=quoteSqlServer(catalog),sql="SELECT name,parent_class_desc FROM "+database+".sys.event_notifications ORDER BY name";List<Item> result=new ArrayList<>();
         try(PreparedStatement statement=session.connection().prepareStatement(sql);ResultSet rows=statement.executeQuery()){while(rows.next())result.add(new Item(catalog,"",rows.getString(1),"Notificación "+Objects.toString(rows.getString(2),"")));}catch(SQLException ignored){}return List.copyOf(result);
     }
+
+    /** PostgreSQL native catalog objects that JDBC does not expose consistently. */
+    public static List<Item> listPostgresMaterializedViews(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        String sql = "SELECT schemaname, matviewname FROM pg_catalog.pg_matviews"
+                + (schema == null || schema.isBlank() ? "" : " WHERE schemaname=?")
+                + " ORDER BY schemaname, matviewname";
+        return queryItems(session, sql, schema, "Vista materializada");
+    }
+
+    public static List<Item> listPostgresSequences(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        String sql = "SELECT schemaname, sequencename FROM pg_catalog.pg_sequences"
+                + (schema == null || schema.isBlank() ? "" : " WHERE schemaname=?")
+                + " ORDER BY schemaname, sequencename";
+        return queryItems(session, sql, schema, "Secuencia");
+    }
+
+    public static List<Item> listPostgresDomains(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        String sql = "SELECT n.nspname, t.typname FROM pg_catalog.pg_type t "
+                + "JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace "
+                + "WHERE t.typtype='d'" + (schema == null || schema.isBlank() ? "" : " AND n.nspname=?")
+                + " ORDER BY n.nspname, t.typname";
+        return queryItems(session, sql, schema, "Dominio");
+    }
+
+    public static List<Item> listPostgresTypes(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        String sql = "SELECT n.nspname, t.typname FROM pg_catalog.pg_type t "
+                + "JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace "
+                + "WHERE t.typtype IN ('c','e','r') AND NOT EXISTS "
+                + "(SELECT 1 FROM pg_catalog.pg_class c WHERE c.reltype=t.oid)"
+                + (schema == null || schema.isBlank() ? "" : " AND n.nspname=?")
+                + " ORDER BY n.nspname, t.typname";
+        return queryItems(session, sql, schema, "Tipo");
+    }
+
+    public static List<Item> listPostgresExtensions(JdbcSession session) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        return queryItems(session, "SELECT '', extname FROM pg_catalog.pg_extension ORDER BY extname", null, "Extensión");
+    }
+
+    public static List<Item> listPostgresForeignTables(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        String sql = "SELECT n.nspname, c.relname FROM pg_catalog.pg_foreign_table f "
+                + "JOIN pg_catalog.pg_class c ON c.oid=f.ftrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace"
+                + (schema == null || schema.isBlank() ? "" : " WHERE n.nspname=?")
+                + " ORDER BY n.nspname, c.relname";
+        return queryItems(session, sql, schema, "Tabla externa");
+    }
+
+    public static List<Item> listPostgresTriggers(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        String sql = "SELECT n.nspname, t.tgname, c.relname FROM pg_catalog.pg_trigger t "
+                + "JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
+                + "WHERE NOT t.tgisinternal" + (schema == null || schema.isBlank() ? "" : " AND n.nspname=?")
+                + " ORDER BY n.nspname, t.tgname";
+        return queryItems(session, sql, schema, "Trigger", 3);
+    }
+
+    /** Oracle ALL_* views are available to ordinary users; DBA_* is intentionally not required. */
+    public static List<Item> listOracleMaterializedViews(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT owner, mview_name FROM all_mviews" + ownerClause(owner) + " ORDER BY owner, mview_name", owner, "Vista materializada");
+    }
+
+    public static List<Item> listOracleSequences(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT sequence_owner, sequence_name FROM all_sequences" + ownerClause(owner) + " ORDER BY sequence_owner, sequence_name", owner, "Secuencia");
+    }
+
+    public static List<Item> listOraclePackages(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT owner, object_name FROM all_objects WHERE object_type='PACKAGE'" + ownerClause(owner) + " ORDER BY owner, object_name", owner, "Package");
+    }
+
+    public static List<Item> listOracleTypes(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT owner, type_name FROM all_types" + ownerClause(owner) + " ORDER BY owner, type_name", owner, "Tipo");
+    }
+
+    public static List<Item> listOracleSynonyms(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT owner, synonym_name FROM all_synonyms" + ownerClause(owner) + " ORDER BY owner, synonym_name", owner, "Sinónimo");
+    }
+
+    public static List<Item> listOracleJobs(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT owner, job_name FROM all_scheduler_jobs" + ownerClause(owner) + " ORDER BY owner, job_name", owner, "Job");
+    }
+
+    public static List<Item> listOracleTriggers(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return queryItems(session, "SELECT owner, trigger_name, table_name FROM all_triggers" + ownerClause(owner) + " ORDER BY owner, trigger_name", owner, "Trigger", 3);
+    }
+
+    private static String ownerClause(String owner) { return owner == null || owner.isBlank() ? "" : " WHERE owner=?"; }
+
+    private static List<Item> queryItems(JdbcSession session, String sql, String parameter, String remarks) throws SQLException {
+        return queryItems(session, sql, parameter, remarks, 0);
+    }
+
+    private static List<Item> queryItems(JdbcSession session, String sql, String parameter, String remarks, int detailColumn) throws SQLException {
+        List<Item> result = new ArrayList<>();
+        synchronized (session.connection()) {
+            try (PreparedStatement statement = session.connection().prepareStatement(sql)) {
+                if (sql.contains("?") && parameter != null) statement.setString(1, parameter);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String owner = Objects.toString(rows.getString(1), "");
+                        String name = Objects.toString(rows.getString(2), "");
+                        if (!name.isBlank()) {
+                            String detail = detailColumn > 0 ? remarks + " · " + Objects.toString(rows.getString(detailColumn), "") : remarks;
+                            result.add(new Item(null, owner, name, detail));
+                        }
+                    }
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
     private static boolean readSqlServerUserObjects(JdbcSession session,String catalog,String schema,boolean views,Map<String,Item> found){
         String database=quoteSqlServer(catalog);
         String sql="SELECT s.name AS TABLE_SCHEM, o.name AS TABLE_NAME FROM "+database+".sys."+(views?"views":"tables")+

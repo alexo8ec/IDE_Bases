@@ -13,6 +13,10 @@ public final class JdbcDatabaseContext {
 
     public static void ensure(Connection connection, DatabaseType type, String database) throws SQLException {
         if (connection == null || database == null || database.isBlank()) return;
+        // SQLite exposes one logical catalog (main) backed by the selected
+        // file.  setCatalog("main") is unsupported/no-op in Xerial and must
+        // never turn a valid file connection into a false context error.
+        if (type == DatabaseType.SQLITE) return;
         String selected = database.trim();
         synchronized (connection) {
             String current = Objects.toString(connection.getCatalog(), "");

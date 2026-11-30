@@ -78,6 +78,7 @@ final class DatabaseExplorerIcons {
             case MARIADB -> maria(kind, detail);
             case POSTGRESQL -> postgres(kind, detail);
             case SQLSERVER -> sqlServer(kind, detail);
+            case ORACLE -> oracle(kind, detail);
             case SQLITE -> sqlite(kind, detail);
             case MONGODB -> mongo(kind, detail);
             default -> generic(kind, detail);
@@ -139,6 +140,18 @@ final class DatabaseExplorerIcons {
         if (detail.contains("pragma") || detail.contains("config")) return rgb(0xE8B3FF);
         if (detail.contains("manten") || detail.contains("integridad")) return rgb(0x5FEA7A);
         return rgb(0x55C1FF);
+    }
+
+    private static Color oracle(SchemaItem.Kind kind, String detail) {
+        if (kind == SchemaItem.Kind.TABLE || kind == SchemaItem.Kind.TABLES) return rgb(0xF26B5B);
+        if (kind == SchemaItem.Kind.VIEW || kind == SchemaItem.Kind.VIEWS) return rgb(0xB985FF);
+        if (kind == SchemaItem.Kind.PROCEDURE || kind == SchemaItem.Kind.PROCEDURES) return rgb(0xD58BFF);
+        if (kind == SchemaItem.Kind.FUNCTION || kind == SchemaItem.Kind.FUNCTIONS) return rgb(0x48C7FF);
+        if (kind == SchemaItem.Kind.TRIGGER || kind == SchemaItem.Kind.TRIGGERS) return rgb(0xFFB52E);
+        if (detail.contains("package") || detail.contains("secuencia")) return rgb(0xF39A55);
+        if (detail.contains("sinónimo") || detail.contains("synonym")) return rgb(0x63C9FF);
+        if (detail.contains("job")) return rgb(0x63D88B);
+        return rgb(0xA8B7D6);
     }
 
     private static Color mongo(SchemaItem.Kind kind, String detail) {

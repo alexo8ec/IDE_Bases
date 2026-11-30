@@ -44,10 +44,12 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1725,18 +1727,61 @@ public final class MainFrame extends JFrame {
     }
 
     private LazyNode findConnectionNode(String profileId) {
-        for (int i = 0; i < objectRoot.getChildCount(); i++) {
-            Object child = objectRoot.getChildAt(i);
-            if (child instanceof LazyNode node && node.nodeSession() != null
-                    && node.nodeSession().profile().id().equals(profileId)) return node;
+        return findConnectionNode(objectRoot, profileId);
+    }
+
+    private LazyNode findConnectionNode(DefaultMutableTreeNode parent, String profileId) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            Object child = parent.getChildAt(i);
+            if (!(child instanceof LazyNode node)) continue;
+            if (node.nodeSession() != null && node.nodeSession().profile().id().equals(profileId)) return node;
+            LazyNode nested = findConnectionNode(node, profileId);
+            if (nested != null) return nested;
         }
         return null;
+    }
+
+    private LazyNode engineGroup(DatabaseType type, boolean create) {
+        String key = "engine:" + (type == null ? DatabaseType.GENERIC.name() : type.name());
+        for (int i = 0; i < objectRoot.getChildCount(); i++) {
+            Object child = objectRoot.getChildAt(i);
+            if (child instanceof LazyNode node && node.item().kind() == SchemaItem.Kind.SERVER_CATEGORY
+                    && key.equalsIgnoreCase(node.item().detail())) return node;
+        }
+        if (!create) return null;
+        DatabaseType engine = type == null ? DatabaseType.GENERIC : type;
+        LazyNode group = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "",
+                engine.displayName(), key), true, null);
+        objectRoot.add(group);
+        return group;
+    }
+
+    private void updateEngineGroups() {
+        Map<DatabaseType, Integer> counts = new EnumMap<>(DatabaseType.class);
+        for (JdbcSession open : sessions.values()) counts.merge(open.profile().type(), 1, Integer::sum);
+        for (int i = objectRoot.getChildCount() - 1; i >= 0; i--) {
+            Object child = objectRoot.getChildAt(i);
+            if (!(child instanceof LazyNode group) || group.item().detail() == null
+                    || !group.item().detail().toLowerCase(Locale.ROOT).startsWith("engine:")) continue;
+            String name = group.item().detail().substring("engine:".length());
+            DatabaseType type;
+            try { type = DatabaseType.valueOf(name.toUpperCase(Locale.ROOT)); }
+            catch (IllegalArgumentException ignored) { type = DatabaseType.GENERIC; }
+            int count = counts.getOrDefault(type, 0);
+            if (count == 0) objectRoot.remove(group);
+            else group.setUserObject(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "",
+                    type.displayName() + " (" + count + ")", group.item().detail()));
+        }
+        objectModel.reload(objectRoot);
     }
 
     private void removeConnectionNode(JdbcSession target) {
         if (target == null) return;
         LazyNode node = findConnectionNode(target.profile().id());
-        if (node != null) objectRoot.remove(node);
+        if (node != null) {
+            if (node.getParent() instanceof DefaultMutableTreeNode parent) parent.remove(node);
+        }
+        updateEngineGroups();
         objectRoot.setUserObject(new SchemaItem(SchemaItem.Kind.ROOT, "", "",
                 sessions.isEmpty() ? tr("Conexiones activas") : tr("Conexiones activas (") + sessions.size() + ")", ""));
         objectModel.reload(objectRoot);
@@ -1800,8 +1845,9 @@ public final class MainFrame extends JFrame {
         if (connectionNode == null) {
             connectionNode = new LazyNode(new SchemaItem(SchemaItem.Kind.ROOT, "", "", target.profile().name(),
                     target.profile().host() + (target.profile().port() > 0 ? ":" + target.profile().port() : "")), true, target);
-            objectRoot.add(connectionNode);
-            objectModel.reload(objectRoot);
+            LazyNode group = engineGroup(target.profile().type(), true);
+            group.add(connectionNode);
+            updateEngineGroups();
         }
         LazyNode finalConnectionNode = connectionNode;
         finalConnectionNode.removeAllChildren();
@@ -1838,6 +1884,9 @@ public final class MainFrame extends JFrame {
                     objectRoot.setUserObject(new SchemaItem(SchemaItem.Kind.ROOT, "", "", tr("Conexiones activas (") + sessions.size() + ")", ""));
                     objectModel.reload(finalConnectionNode);
                     objectTree.expandRow(0);
+                    if (finalConnectionNode.getParent() instanceof LazyNode group) {
+                        objectTree.expandPath(new TreePath(group.getPath()));
+                    }
                     objectTree.expandPath(new TreePath(finalConnectionNode.getPath()));
                     if (finalConnectionNode.getChildCount() > 0
                             && finalConnectionNode.getChildAt(0) instanceof LazyNode databases) {
@@ -1988,6 +2037,24 @@ public final class MainFrame extends JFrame {
             addSqlServerDatabaseCategory(schemaNode, target, "Seguridad", "database_security");
             return;
         }
+        if (target.profile().type() == DatabaseType.POSTGRESQL) {
+            addPostgresGroups(schemaNode, target);
+            return;
+        }
+        if (target.profile().type() == DatabaseType.ORACLE) {
+            addOracleGroups(schemaNode, target);
+            return;
+        }
+        // SQLite has tables, views, indexes and triggers, but no native
+        // stored procedures, functions or server events.  Do not expose
+        // JDBC folders that the SQLite driver cannot implement.
+        if (target.profile().type() == DatabaseType.SQLITE) {
+            for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
+                    SchemaItem.Kind.TRIGGERS)) {
+                addGroup(schemaNode, target, new SchemaItem(kind, schema.catalog(), schema.schema(), groupLabel(kind), ""));
+            }
+            return;
+        }
         for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
                 SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS,
                 SchemaItem.Kind.TRIGGERS, SchemaItem.Kind.EVENTS)) {
@@ -1995,6 +2062,40 @@ public final class MainFrame extends JFrame {
             group.add(placeholder(target));
             schemaNode.add(group);
         }
+    }
+
+    private void addPostgresGroups(LazyNode schemaNode, JdbcSession target) {
+        SchemaItem schema = schemaNode.item();
+        for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
+                SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS, SchemaItem.Kind.TRIGGERS)) {
+            addGroup(schemaNode, target, new SchemaItem(kind, schema.catalog(), schema.schema(), groupLabel(kind), ""));
+        }
+        for (String[] item : new String[][]{
+                {"Vistas materializadas", "pg_materialized_views"}, {"Secuencias", "pg_sequences"},
+                {"Tipos", "pg_types"}, {"Dominios", "pg_domains"},
+                {"Tablas externas", "pg_foreign_tables"}, {"Extensiones", "pg_extensions"}}) {
+            addSqlServerDatabaseCategory(schemaNode, target, item[0], item[1]);
+        }
+    }
+
+    private void addOracleGroups(LazyNode schemaNode, JdbcSession target) {
+        SchemaItem schema = schemaNode.item();
+        for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
+                SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS, SchemaItem.Kind.TRIGGERS)) {
+            addGroup(schemaNode, target, new SchemaItem(kind, schema.catalog(), schema.schema(), groupLabel(kind), ""));
+        }
+        for (String[] item : new String[][]{
+                {"Vistas materializadas", "ora_materialized_views"}, {"Secuencias", "ora_sequences"},
+                {"Packages", "ora_packages"}, {"Sinónimos", "ora_synonyms"},
+                {"Tipos", "ora_types"}, {"Jobs", "ora_jobs"}}) {
+            addSqlServerDatabaseCategory(schemaNode, target, item[0], item[1]);
+        }
+    }
+
+    private void addGroup(LazyNode parent, JdbcSession target, SchemaItem item) {
+        LazyNode group = new LazyNode(item, false, target);
+        group.add(placeholder(target));
+        parent.add(group);
     }
 
     private void addSqlServerDatabaseCategory(LazyNode parent, JdbcSession target, String label, String key) {
@@ -2005,6 +2106,8 @@ public final class MainFrame extends JFrame {
     }
 
     private List<SchemaItem> loadSqlServerCategory(JdbcSession target, SchemaItem category) throws SQLException {
+        if (target.profile().type() == DatabaseType.POSTGRESQL) return loadPostgresCategory(target, category);
+        if (target.profile().type() == DatabaseType.ORACLE) return loadOracleCategory(target, category);
         if (!"databases".equalsIgnoreCase(category.detail())) {
             String key = category.detail();
             if ("programming".equalsIgnoreCase(key)) {
@@ -2035,6 +2138,38 @@ public final class MainFrame extends JFrame {
                     .map(name -> new SchemaItem(SchemaItem.Kind.SERVER_ACTION, "", "", name, key)).toList();
         }
         return loadSchemas(target);
+    }
+
+    private List<SchemaItem> loadPostgresCategory(JdbcSession target, SchemaItem category) throws SQLException {
+        String key = category.detail() == null ? "" : category.detail().toLowerCase(Locale.ROOT);
+        String schema = category.schema();
+        List<com.nexodb.db.SchemaObjectLister.Item> objects = switch (key) {
+            case "pg_materialized_views" -> com.nexodb.db.SchemaObjectLister.listPostgresMaterializedViews(target, schema);
+            case "pg_sequences" -> com.nexodb.db.SchemaObjectLister.listPostgresSequences(target, schema);
+            case "pg_types" -> com.nexodb.db.SchemaObjectLister.listPostgresTypes(target, schema);
+            case "pg_domains" -> com.nexodb.db.SchemaObjectLister.listPostgresDomains(target, schema);
+            case "pg_foreign_tables" -> com.nexodb.db.SchemaObjectLister.listPostgresForeignTables(target, schema);
+            case "pg_extensions" -> com.nexodb.db.SchemaObjectLister.listPostgresExtensions(target);
+            default -> List.of();
+        };
+        return objects.stream().map(object -> new SchemaItem(SchemaItem.Kind.SERVER_ACTION,
+                category.catalog(), object.schema(), object.name(), object.remarks())).toList();
+    }
+
+    private List<SchemaItem> loadOracleCategory(JdbcSession target, SchemaItem category) throws SQLException {
+        String key = category.detail() == null ? "" : category.detail().toLowerCase(Locale.ROOT);
+        String owner = category.schema();
+        List<com.nexodb.db.SchemaObjectLister.Item> objects = switch (key) {
+            case "ora_materialized_views" -> com.nexodb.db.SchemaObjectLister.listOracleMaterializedViews(target, owner);
+            case "ora_sequences" -> com.nexodb.db.SchemaObjectLister.listOracleSequences(target, owner);
+            case "ora_packages" -> com.nexodb.db.SchemaObjectLister.listOraclePackages(target, owner);
+            case "ora_synonyms" -> com.nexodb.db.SchemaObjectLister.listOracleSynonyms(target, owner);
+            case "ora_types" -> com.nexodb.db.SchemaObjectLister.listOracleTypes(target, owner);
+            case "ora_jobs" -> com.nexodb.db.SchemaObjectLister.listOracleJobs(target, owner);
+            default -> List.of();
+        };
+        return objects.stream().map(object -> new SchemaItem(SchemaItem.Kind.SERVER_ACTION,
+                category.catalog(), object.schema(), object.name(), object.remarks())).toList();
     }
 
     private List<SchemaItem> loadSqlServerSynonyms(JdbcSession target, SchemaItem category) {
@@ -2247,6 +2382,7 @@ public final class MainFrame extends JFrame {
     private List<SchemaItem> loadRoutines(JdbcSession target, SchemaItem parent, boolean functions, boolean system) throws SQLException {
         List<SchemaItem> items = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        if (target.profile().type() == DatabaseType.SQLITE || target.profile().type() == DatabaseType.MONGODB) return items;
         if (!functions && target.profile().type() == DatabaseType.SQLSERVER) {
             for (var object : com.nexodb.db.SchemaObjectLister.listSqlServerProcedures(target, parent.catalog(), parent.schema(), system)) {
                 if (seen.add(object.name().toLowerCase(Locale.ROOT))) {
@@ -2269,7 +2405,7 @@ public final class MainFrame extends JFrame {
                     if (name != null && seen.add(name)) items.add(new SchemaItem(SchemaItem.Kind.FUNCTION,
                             rs.getString("FUNCTION_CAT"), rs.getString("FUNCTION_SCHEM"), name, rs.getString("REMARKS")));
                 }
-            }
+            } catch (SQLFeatureNotSupportedException | UnsupportedOperationException ignored) { }
         } else {
             try (ResultSet rs = metadata.getProcedures(parent.catalog(), parent.schema(), "%")) {
                 while (rs.next()) {
@@ -2277,7 +2413,7 @@ public final class MainFrame extends JFrame {
                     if (name != null && seen.add(name)) items.add(new SchemaItem(SchemaItem.Kind.PROCEDURE,
                             rs.getString("PROCEDURE_CAT"), rs.getString("PROCEDURE_SCHEM"), name, rs.getString("REMARKS")));
                 }
-            }
+            } catch (SQLFeatureNotSupportedException | UnsupportedOperationException ignored) { }
         }
         items.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
         return items;
@@ -2290,6 +2426,16 @@ public final class MainFrame extends JFrame {
                     : com.nexodb.db.SchemaObjectLister.listSqlServerEvents(target, parent.catalog());
             return objects.stream().map(object -> new SchemaItem(triggers ? SchemaItem.Kind.TRIGGER : SchemaItem.Kind.EVENT,
                     object.catalog(), object.schema(), object.name(), object.remarks())).toList();
+        }
+        if (triggers && target.profile().type() == DatabaseType.POSTGRESQL) {
+            return com.nexodb.db.SchemaObjectLister.listPostgresTriggers(target, parent.schema()).stream()
+                    .map(object -> new SchemaItem(SchemaItem.Kind.TRIGGER, parent.catalog(), object.schema(), object.name(), object.remarks()))
+                    .toList();
+        }
+        if (triggers && target.profile().type() == DatabaseType.ORACLE) {
+            return com.nexodb.db.SchemaObjectLister.listOracleTriggers(target, parent.schema()).stream()
+                    .map(object -> new SchemaItem(SchemaItem.Kind.TRIGGER, parent.catalog(), object.schema(), object.name(), object.remarks()))
+                    .toList();
         }
         if (target.profile().type() != DatabaseType.MYSQL && target.profile().type() != DatabaseType.MARIADB) return List.of();
         String database = parent.catalog() != null && !parent.catalog().isBlank() ? parent.catalog() : parent.schema();
@@ -3136,7 +3282,7 @@ public final class MainFrame extends JFrame {
             if (value instanceof LazyNode node) {
                 if (isGroup(node.item().kind())) label.setText(groupLabel(node.item().kind()));
                 if (node.item().kind() == SchemaItem.Kind.ROOT && node.nodeSession() == null) {
-                    int count = node.getChildCount();
+                    int count = connectionCount(node);
                     label.setText(tr("Conexiones activas") + (count == 0 ? "" : " (" + count + ")"));
                 }
                 if (node.item().kind() == SchemaItem.Kind.ROOT && node.nodeSession() != null) {
@@ -3146,6 +3292,15 @@ public final class MainFrame extends JFrame {
                 }
                 DatabaseType engine = node.nodeSession() == null
                         ? DatabaseType.GENERIC : node.nodeSession().profile().type();
+                if (node.item().kind() == SchemaItem.Kind.SERVER_CATEGORY
+                        && node.item().detail() != null
+                        && node.item().detail().toLowerCase(Locale.ROOT).startsWith("engine:")) {
+                    try { engine = DatabaseType.valueOf(node.item().detail().substring("engine:".length()).toUpperCase(Locale.ROOT)); }
+                    catch (IllegalArgumentException ignored) { engine = DatabaseType.GENERIC; }
+                    label.setIcon(DatabaseExplorerIcons.engine(engine, 18));
+                    label.setBorder(new EmptyBorder(2, 3, 2, 4));
+                    return label;
+                }
                 String iconDetail = node.item().kind() == SchemaItem.Kind.SERVER_ACTION
                         ? Objects.toString(node.item().detail(), "") + " " + Objects.toString(node.item().name(), "")
                         : node.item().detail();
@@ -3153,6 +3308,20 @@ public final class MainFrame extends JFrame {
                 label.setBorder(new EmptyBorder(2, 3, 2, 4));
             }
             return label;
+        }
+
+        private static int connectionCount(LazyNode node) {
+            if (node.item().kind() == SchemaItem.Kind.ROOT && node.nodeSession() != null) return 1;
+            if (node.item().kind() != SchemaItem.Kind.ROOT
+                    && !(node.item().kind() == SchemaItem.Kind.SERVER_CATEGORY
+                    && node.item().detail() != null
+                    && node.item().detail().toLowerCase(Locale.ROOT).startsWith("engine:"))) return 0;
+            int count = 0;
+            for (int i = 0; i < node.getChildCount(); i++) {
+                Object child = node.getChildAt(i);
+                if (child instanceof LazyNode nested) count += connectionCount(nested);
+            }
+            return count;
         }
     }
 
