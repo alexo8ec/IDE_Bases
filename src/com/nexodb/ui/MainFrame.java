@@ -85,7 +85,10 @@ public final class MainFrame extends JFrame {
     private JSplitPane mainSplit;
     private JPanel explorerShell;
     private JButton explorerToggle;
+    private JToggleButton explorerPin;
+    private VerticalExplorerTab explorerVerticalTab;
     private boolean explorerVisible = true;
+    private boolean explorerPinned = true;
     private int explorerWidth = 310;
     private final JButton connectButton = UiLanguage.text(new JButton(tr("Conectar")), UiLanguage.key("Conectar"));
     private final JButton disconnectButton = UiLanguage.text(new JButton(tr("Desconectar")), UiLanguage.key("Desconectar"));
@@ -209,7 +212,13 @@ public final class MainFrame extends JFrame {
         JPanel handle = new JPanel(new BorderLayout());
         handle.setOpaque(true);
         handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
-        handle.add(explorerToggle, BorderLayout.CENTER);
+        explorerVerticalTab = new VerticalExplorerTab();
+        explorerVerticalTab.setVisible(false);
+        explorerVerticalTab.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) { setExplorerVisible(!explorerVisible); }
+        });
+        handle.add(explorerToggle, BorderLayout.NORTH);
+        handle.add(explorerVerticalTab, BorderLayout.CENTER);
         shell.add(handle, BorderLayout.WEST);
         navigatorEmpty.setBorder(new EmptyBorder(12, 10, 12, 10));
         JLabel emptyLabel = new JLabel("<html><div style='text-align:center'><b>Explorador colapsado</b><br>Activa Conexiones u Objetos desde la barra superior.</div></html>", SwingConstants.CENTER);
@@ -233,6 +242,14 @@ public final class MainFrame extends JFrame {
         JToolBar tools = new JToolBar();
         tools.setFloatable(false);
         tools.setOpaque(false);
+        explorerPin = new JToggleButton("📌");
+        explorerPin.setSelected(explorerPinned);
+        explorerPin.setFocusable(false);
+        explorerPin.setMargin(new Insets(2, 5, 2, 5));
+        explorerPin.putClientProperty("JButton.buttonType", "toolBarButton");
+        UiLanguage.tooltip(explorerPin, UiLanguage.key("Anclar explorador"));
+        explorerPin.addActionListener(e -> setExplorerPinned(explorerPin.isSelected()));
+        tools.add(explorerPin);
         connectionsToggle = explorerToggleButton(tr("Conexiones"), IconFactory.Kind.CONNECTIONS);
         objectsToggle = explorerToggleButton(tr("Objetos"), IconFactory.Kind.OBJECTS);
         connectionsToggle.setSelected(connectionsVisible);
@@ -278,9 +295,11 @@ public final class MainFrame extends JFrame {
         JPopupMenu menu = new JPopupMenu();
         JCheckBoxMenuItem connections = new JCheckBoxMenuItem(tr("Mostrar Conexiones"), connectionsVisible);
         JCheckBoxMenuItem objects = new JCheckBoxMenuItem(tr("Mostrar Objetos"), objectsVisible);
+        JCheckBoxMenuItem pin = new JCheckBoxMenuItem(tr("Anclar explorador"), explorerPinned);
         connections.addActionListener(e -> { connectionsVisible = connections.isSelected(); installNavigatorTabs(); });
         objects.addActionListener(e -> { objectsVisible = objects.isSelected(); installNavigatorTabs(); });
-        menu.add(connections); menu.add(objects); menu.addSeparator();
+        pin.addActionListener(e -> setExplorerPinned(pin.isSelected()));
+        menu.add(pin); menu.add(connections); menu.add(objects); menu.addSeparator();
         JMenuItem both = new JMenuItem(tr("Mostrar ambos"));
         both.addActionListener(e -> { connectionsVisible = true; objectsVisible = true; installNavigatorTabs(); });
         menu.add(both);
@@ -296,6 +315,7 @@ public final class MainFrame extends JFrame {
             explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
             if (handle != null) handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
+            if (explorerVerticalTab != null) explorerVerticalTab.repaint();
         }
         queryPanel.refreshTheme();
         revalidate();
@@ -304,22 +324,31 @@ public final class MainFrame extends JFrame {
 
     private void toggleExplorer() {
         if (mainSplit == null || explorerShell == null) return;
-        if (explorerVisible) {
+        setExplorerVisible(!explorerVisible);
+    }
+
+    private void setExplorerPinned(boolean pinned) {
+        explorerPinned = pinned;
+        if (explorerPin != null) explorerPin.setSelected(pinned);
+        if (!pinned) setExplorerVisible(false);
+        else setExplorerVisible(true);
+        if (explorerVerticalTab != null) explorerVerticalTab.setToolTipText(pinned ? tr("Explorador de objetos") : tr("Mostrar explorador de objetos"));
+    }
+
+    private void setExplorerVisible(boolean visible) {
+        if (mainSplit == null || explorerShell == null) return;
+        if (visible && !explorerVisible) {
+            explorerWidth = Math.max(250, explorerWidth);
+        } else if (!visible && explorerVisible) {
             explorerWidth = Math.max(250, mainSplit.getDividerLocation());
-            explorerVisible = false;
-            navigator.setVisible(false);
-            explorerToggle.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
-            explorerToggle.setToolTipText(tr("Mostrar explorador (Ctrl+B)"));
-            explorerShell.setPreferredSize(new Dimension(31, 0));
-            mainSplit.setDividerLocation(31);
-        } else {
-            explorerVisible = true;
-            navigator.setVisible(true);
-            explorerToggle.setIcon(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
-            explorerToggle.setToolTipText(tr("Ocultar explorador (Ctrl+B)"));
-            explorerShell.setPreferredSize(new Dimension(explorerWidth, 0));
-            mainSplit.setDividerLocation(explorerWidth);
         }
+        explorerVisible = visible;
+        navigator.setVisible(visible);
+        explorerToggle.setVisible(visible);
+        if (explorerVerticalTab != null) explorerVerticalTab.setVisible(!visible);
+        explorerToggle.setToolTipText(tr(visible ? "Ocultar explorador (Ctrl+B)" : "Mostrar explorador (Ctrl+B)"));
+        explorerShell.setPreferredSize(new Dimension(visible ? explorerWidth : 31, 0));
+        mainSplit.setDividerLocation(visible ? explorerWidth : 31);
         explorerShell.revalidate();
         explorerShell.repaint();
     }
@@ -1422,16 +1451,23 @@ public final class MainFrame extends JFrame {
                     if (sessions.get(target.profile().id()) != target) return;
                     List<SchemaItem> schemas = get();
                     finalConnectionNode.removeAllChildren();
-                    for (SchemaItem schema : schemas) {
-                        LazyNode schemaNode = new LazyNode(schema, true, target);
-                        for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
-                                SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS,
-                                SchemaItem.Kind.TRIGGERS, SchemaItem.Kind.EVENTS)) {
-                            LazyNode group = new LazyNode(new SchemaItem(kind, schema.catalog(), schema.schema(), groupLabel(kind), ""), false, target);
-                            group.add(placeholder(target));
-                            schemaNode.add(group);
+                    if (target.profile().type() == DatabaseType.SQLSERVER) {
+                        LazyNode databases = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "", "Bases de datos", "databases"), false, target);
+                        databases.add(placeholder(target));
+                        finalConnectionNode.add(databases);
+                        addServerCategory(finalConnectionNode, target, "Seguridad", "security");
+                        addServerCategory(finalConnectionNode, target, "Objetos de servidor", "server_objects");
+                        addServerCategory(finalConnectionNode, target, "Replicación", "replication");
+                        addServerCategory(finalConnectionNode, target, "Alta disponibilidad de Always On", "always_on");
+                        addServerCategory(finalConnectionNode, target, "Administración", "administration");
+                        addServerCategory(finalConnectionNode, target, "Agente SQL Server", "agent");
+                        addServerCategory(finalConnectionNode, target, "Generador de eventos XEvent", "xevent");
+                    } else {
+                        for (SchemaItem schema : schemas) {
+                            LazyNode schemaNode = new LazyNode(schema, true, target);
+                            addSchemaGroups(schemaNode, target);
+                            finalConnectionNode.add(schemaNode);
                         }
-                        finalConnectionNode.add(schemaNode);
                     }
                     objectRoot.setUserObject(new SchemaItem(SchemaItem.Kind.ROOT, "", "", tr("Conexiones activas (") + sessions.size() + ")", ""));
                     objectModel.reload(finalConnectionNode);
@@ -1448,6 +1484,12 @@ public final class MainFrame extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    private void addServerCategory(LazyNode parent, JdbcSession target, String name, String key) {
+        LazyNode category = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "", name, key), false, target);
+        category.add(placeholder(target));
+        parent.add(category);
     }
 
     private void searchObjects() {
@@ -1550,6 +1592,34 @@ public final class MainFrame extends JFrame {
         return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT));
     }
 
+    private void addSchemaGroups(LazyNode schemaNode, JdbcSession target) {
+        SchemaItem schema = schemaNode.item();
+        for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
+                SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS,
+                SchemaItem.Kind.TRIGGERS, SchemaItem.Kind.EVENTS)) {
+            LazyNode group = new LazyNode(new SchemaItem(kind, schema.catalog(), schema.schema(), groupLabel(kind), ""), false, target);
+            group.add(placeholder(target));
+            schemaNode.add(group);
+        }
+    }
+
+    private List<SchemaItem> loadSqlServerCategory(JdbcSession target, SchemaItem category) throws SQLException {
+        if (!"databases".equalsIgnoreCase(category.detail())) {
+            String key = category.detail();
+            Map<String, List<String>> children = Map.of(
+                    "security", List.of("Inicios de sesión", "Roles de servidor", "Credenciales", "Proveedores de servicios criptográficos", "Auditorías", "Especificaciones de auditoría de servidor"),
+                    "server_objects", List.of("Dispositivos de copia de seguridad", "Puntos de conexión", "Servidores vinculados", "Desencadenadores"),
+                    "replication", List.of("Publicaciones locales", "Suscripciones locales"),
+                    "always_on", List.of("Grupos de disponibilidad", "Réplicas de disponibilidad", "Escuchas de grupo de disponibilidad"),
+                    "administration", List.of("Administración de directivas", "Recopilación de datos", "Resource Governor", "Eventos extendidos", "Planes de mantenimiento", "Registros de SQL Server", "Correo electrónico de base de datos", "Coordinador de transacciones distribuidas"),
+                    "agent", List.of("Trabajos", "Alertas", "Operadores", "Proxies"),
+                    "xevent", List.of("Estándar", "TSQL"));
+            return children.getOrDefault(key, List.of()).stream()
+                    .map(name -> new SchemaItem(SchemaItem.Kind.SERVER_ACTION, "", "", name, key)).toList();
+        }
+        return loadSchemas(target);
+    }
+
     private List<SchemaItem> loadSchemas(JdbcSession target) throws SQLException {
         if (target.profile().type() == DatabaseType.SQLITE) return List.of(new SchemaItem(SchemaItem.Kind.SCHEMA, null, null, "main", target.profile().database()));
         DatabaseMetaData metadata = target.connection().getMetaData();
@@ -1641,6 +1711,7 @@ public final class MainFrame extends JFrame {
         SchemaItem item = node.item();
         new SwingWorker<List<SchemaItem>, Void>() {
             @Override protected List<SchemaItem> doInBackground() throws Exception {
+                if (item.kind() == SchemaItem.Kind.SERVER_CATEGORY) return loadSqlServerCategory(target, item);
                 if (item.kind() == SchemaItem.Kind.TABLES) return loadTables(target, item, "TABLE", SchemaItem.Kind.TABLE);
                 if (item.kind() == SchemaItem.Kind.VIEWS) return loadTables(target, item, "VIEW", SchemaItem.Kind.VIEW);
                 if (item.kind() == SchemaItem.Kind.PROCEDURES) return loadRoutines(target, item, false);
@@ -1655,8 +1726,10 @@ public final class MainFrame extends JFrame {
                 try {
                     node.removeAllChildren();
                     for (SchemaItem child : get()) {
-                        boolean lazy = child.kind() == SchemaItem.Kind.TABLE || child.kind() == SchemaItem.Kind.VIEW;
+                        boolean lazy = child.kind() == SchemaItem.Kind.TABLE || child.kind() == SchemaItem.Kind.VIEW
+                                || child.kind() == SchemaItem.Kind.SERVER_CATEGORY;
                         LazyNode childNode = new LazyNode(child, !lazy, target);
+                        if (child.kind() == SchemaItem.Kind.SCHEMA) addSchemaGroups(childNode, target);
                         if (lazy) childNode.add(placeholder(target));
                         node.add(childNode);
                     }
@@ -1785,10 +1858,26 @@ public final class MainFrame extends JFrame {
         } else if (isGroup(item.kind())) {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
             if (item.kind() == SchemaItem.Kind.TABLES) {
+                addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD,
+                        e -> openTableDesigner(target, item));
                 addMenu(menu, tr("Preparar CREATE TABLE"), IconFactory.Kind.ADD,
                         e -> insertTemplate(target, "CREATE TABLE " + qualifiedNamespace(target, item) + "nueva_tabla (\n    id INT NOT NULL PRIMARY KEY\n);\n"));
             }
+        } else if (item.kind() == SchemaItem.Kind.SERVER_CATEGORY) {
+            addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
+            if ("databases".equalsIgnoreCase(item.detail())) {
+                addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
+            } else if ("security".equalsIgnoreCase(item.detail())) {
+                addMenu(menu, tr("Administrar usuarios y permisos…"), IconFactory.Kind.USER, e -> manageUsers());
+            } else if ("administration".equalsIgnoreCase(item.detail()) || "agent".equalsIgnoreCase(item.detail())) {
+                addMenu(menu, tr("Abrir tareas y mantenimiento…"), IconFactory.Kind.SETTINGS, e -> openTasks(null));
+            }
+        } else if (item.kind() == SchemaItem.Kind.SERVER_ACTION) {
+            addMenu(menu, tr("Abrir en una consulta"), IconFactory.Kind.SQL,
+                    e -> insertTemplate(target, "-- " + item.name() + "\n"));
+            addMenu(menu, tr("Actualizar servidor"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         } else if (item.kind() == SchemaItem.Kind.SCHEMA) {
+            addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, item));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,item));
             addMenu(menu, tr("Usar esta base en una consulta"), IconFactory.Kind.DATABASE,
@@ -1797,6 +1886,7 @@ public final class MainFrame extends JFrame {
                     e -> chooseTableToCopy(target, item));
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         } else if (item.kind() == SchemaItem.Kind.ROOT && target != null) {
+            addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,null));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,null));
             addMenu(menu, tr("Usar esta conexión"), IconFactory.Kind.CONNECT, e -> activateSession(target));
@@ -1804,6 +1894,79 @@ public final class MainFrame extends JFrame {
         }
         return menu;
     }
+
+    private void openTableDesigner(JdbcSession target, SchemaItem item) {
+        if (target == null || !target.isOpen()) return;
+        if (target.profile().readOnly()) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("La conexión es de solo lectura; no se puede crear una tabla."), tr("Nueva tabla"), JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String database = item.catalog() != null && !item.catalog().isBlank() ? item.catalog() : item.schema();
+        if (database == null || database.isBlank()) database = item.name();
+        activateSession(target);
+        queryPanel.selectDatabase(database);
+        openQueryTool("designer");
+        setStatus(new Object[]{UiLanguage.key("Diseñador de tablas abierto para "), database});
+    }
+
+    private void createDatabase(JdbcSession target) {
+        if (target == null || !target.isOpen()) return;
+        if (target.profile().readOnly()) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("La conexión es de solo lectura; no se puede crear una base de datos."), tr("Nueva base de datos"), JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        DatabaseType type = target.profile().type();
+        if (type == DatabaseType.SQLITE || type == DatabaseType.MONGODB) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Este motor no crea bases de datos con CREATE DATABASE. En SQLite se crea un archivo; en MongoDB la base aparece al crear la primera colección."), tr("Nueva base de datos"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        if (type == DatabaseType.ORACLE) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Oracle crea bases de datos con herramientas de instancia y privilegios SYSDBA. Usa el editor SQL para ejecutar el procedimiento específico de tu instalación."), tr("Nueva base de datos"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        JTextField name = new JTextField(28);
+        JPanel form = new JPanel(new BorderLayout(8, 4));
+        form.add(new JLabel(tr("Nombre de la nueva base de datos:")), BorderLayout.NORTH);
+        form.add(name, BorderLayout.CENTER);
+        if (JOptionPane.showConfirmDialog(DialogPosition.owner(this), form, tr("Nueva base de datos"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+        String database = name.getText().trim();
+        if (!database.matches("[A-Za-z0-9_$.-]{1,128}")) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Usa un nombre de 1 a 128 caracteres: letras, números, punto, guion o guion bajo."), tr("Nueva base de datos"), JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String sql;
+        try { sql = createDatabaseSql(target, database); }
+        catch (Exception error) { showError(tr("Nueva base de datos"), error); return; }
+        if (!Confirmations.ask(this, tr("Nueva base de datos"), sql + "\n\n" + tr("¿Ejecutar esta operación en el servidor?"))) return;
+        setBusy(true);
+        final String created = database;
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                synchronized (target.connection()) {
+                    try (Statement statement = target.connection().createStatement()) { statement.execute(sql); }
+                }
+                return null;
+            }
+            @Override protected void done() {
+                setBusy(false);
+                try { get(); refreshConnectionObjects(target); setStatus(new Object[]{UiLanguage.key("Base de datos creada: "), created}); }
+                catch (Exception error) { showError(tr("No se pudo crear la base de datos"), rootCause(error)); }
+            }
+        }.execute();
+    }
+
+    private String createDatabaseSql(JdbcSession target, String name) throws SQLException {
+        String quote = target.connection().getMetaData().getIdentifierQuoteString();
+        quote = quote == null ? "" : quote.trim();
+        return switch (target.profile().type()) {
+            case MYSQL, MARIADB -> "CREATE DATABASE " + quoteMysqlIdentifier(name);
+            case SQLSERVER -> "CREATE DATABASE " + (quote.isBlank() ? "[" + name.replace("]", "]]" ) + "]" : quote + name.replace(quote, quote + quote) + quote);
+            case POSTGRESQL, H2, SNOWFLAKE -> "CREATE DATABASE " + (quote.isBlank() ? "\"" + name.replace("\"", "\"\"") + "\"" : quote + name.replace(quote, quote + quote) + quote);
+            default -> throw new SQLException(tr("El motor no admite creación de bases desde este diálogo."));
+        };
+    }
+
+    private static String quoteMysqlIdentifier(String name) { return "`" + name.replace("`", "``") + "`"; }
 
     private void bindObjectKey(int key,String name,Runnable action){objectTree.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key,0),name);objectTree.getActionMap().put(name,new AbstractAction(){public void actionPerformed(ActionEvent e){action.run();}});}
     private void selectedStoredAction(String action){Object selected=objectTree.getLastSelectedPathComponent();if(!(selected instanceof LazyNode node)||node.nodeSession()==null)return;JdbcSession target=node.nodeSession();SchemaItem item=node.item();var kind=StoredObjectService.objectKind(item.kind());if(kind==null||!StoredObjectService.supported(target.profile().type())||target.profile().readOnly())return;
@@ -2273,6 +2436,8 @@ public final class MainFrame extends JFrame {
                 IconFactory.Kind icon = switch (node.item().kind()) {
                     case ROOT -> IconFactory.Kind.DATABASE;
                     case SCHEMA -> IconFactory.Kind.SCHEMA;
+                    case SERVER_CATEGORY -> IconFactory.Kind.SCHEMA;
+                    case SERVER_ACTION -> IconFactory.Kind.COLUMN;
                     case TABLES, TABLE -> IconFactory.Kind.TABLE;
                     case VIEWS, VIEW -> IconFactory.Kind.VIEW;
                     case PROCEDURES, PROCEDURE -> IconFactory.Kind.PROCEDURE;
@@ -2285,6 +2450,34 @@ public final class MainFrame extends JFrame {
                 label.setBorder(new EmptyBorder(2, 3, 2, 4));
             }
             return label;
+        }
+    }
+
+    /** SSMS-style auto-hidden explorer tab. It keeps the workspace usable while
+     * leaving a discoverable vertical label at the edge of the window. */
+    private final class VerticalExplorerTab extends JComponent {
+        VerticalExplorerTab() {
+            setPreferredSize(new Dimension(31, 170));
+            setMinimumSize(new Dimension(31, 80));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setToolTipText(tr("Mostrar explorador de objetos"));
+        }
+        @Override protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g.setColor(ThemeManager.color(0xF4F7FB, 0x172333));
+                g.fillRect(0, 0, getWidth(), getHeight());
+                g.setColor(ThemeManager.color(0x475569, 0xCBD5E1));
+                g.setFont(getFont().deriveFont(Font.BOLD, 11f));
+                g.rotate(-Math.PI / 2);
+                String text = tr("Explorador de objetos");
+                int x = -getHeight() + Math.max(18, (getHeight() - g.getFontMetrics().stringWidth(text)) / 2);
+                int y = getWidth() / 2 + 4;
+                g.drawString(text, x, y);
+            } finally {
+                g.dispose();
+            }
         }
     }
 
