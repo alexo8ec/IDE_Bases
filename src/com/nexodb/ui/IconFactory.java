@@ -17,7 +17,7 @@ public final class IconFactory {
         ADD, CONNECT, DISCONNECT, REFRESH, PLAY, STOP, COMMIT, ROLLBACK, EXPORT,
         EDIT, DELETE, DATABASE, SCHEMA, TABLE, VIEW, COLUMN, SETTINGS, UPDATE,
         INFO, EXIT, SAVE, TEST, CANCEL, FOLDER, CONNECTIONS, OBJECTS,
-        KEY, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH,
+        KEY, PIN, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH,
         UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT
     }
 
@@ -56,7 +56,7 @@ public final class IconFactory {
 
     private static Color color(Kind kind) {
         return switch (kind) {
-            case ADD, CONNECT, PLAY, SAVE, CONNECTIONS, USER, SEARCH -> BLUE;
+            case ADD, CONNECT, PLAY, SAVE, CONNECTIONS, USER, SEARCH, PIN -> BLUE;
             case REFRESH, UPDATE, EXPORT, OBJECTS, COMPARE -> CYAN;
             case COMMIT, TEST, PROCEDURE -> GREEN;
             case ROLLBACK, EDIT, FOLDER -> AMBER;
@@ -174,6 +174,7 @@ public final class IconFactory {
                 }
                 case COLUMN -> { g.draw(new Rectangle2D.Double(3, 3, 4, 12)); g.draw(new Rectangle2D.Double(11, 3, 4, 12)); }
                 case KEY -> { g.draw(new Ellipse2D.Double(2.5, 3, 7, 7)); line(g, 8, 8.5, 15.5, 16); line(g, 12, 12.5, 14, 10.5); }
+                case PIN -> { g.draw(new RoundRectangle2D.Double(6, 2.5, 6, 7, 1.2, 1.2)); line(g, 4, 9.5, 14, 9.5); line(g, 9, 9.5, 9, 16); line(g, 6.5, 13.5, 11.5, 13.5); }
                 case SQL -> { line(g, 3, 4, 15, 4); line(g, 3, 9, 12, 9); line(g, 3, 14, 15, 14); }
                 case PROCEDURE -> { g.draw(new RoundRectangle2D.Double(2.5, 3, 13, 12, 2, 2)); line(g, 6, 6.5, 12, 6.5); line(g, 6, 10, 12, 10); }
                 case FUNCTION -> { line(g, 3, 14, 7, 4); line(g, 5, 9, 12, 9); line(g, 10, 4, 15, 4); }

@@ -142,8 +142,15 @@ public final class MainFrame extends JFrame {
         scheduleAutomaticUpdateCheck();
         if(recovery.unexpectedShutdown())SwingUtilities.invokeLater(()->{addToolTab(tr("Recuperación"),new WorkspaceRecoveryPanel(recovery));setStatus(tr("Se restauraron los borradores del cierre inesperado. Revisa las tareas interrumpidas."));});
         addWindowListener(new WindowAdapter() {
-            @Override public void windowClosing(WindowEvent e) { exitApplication(); }
+            @Override public void windowClosing(WindowEvent e) { requestExit(); }
         });
+    }
+
+    private void requestExit() {
+        int answer = JOptionPane.showConfirmDialog(DialogPosition.owner(this),
+                tr("¿Deseas salir de AdisDB?"), tr("Salir de AdisDB"),
+                JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (answer == JOptionPane.YES_OPTION) exitApplication();
     }
 
     private void loadApplicationIcons() {
@@ -199,6 +206,9 @@ public final class MainFrame extends JFrame {
     /** VS Code-style explorer shell: a compact vertical handle controls the navigator. */
     private JPanel buildExplorerShell() {
         JPanel shell = new JPanel(new BorderLayout(0, 0));
+        shell.setBackground(ThemeManager.color(0xA9C7DA, 0x172333));
+        navigatorBody.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
+        navigatorEmpty.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         shell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
         explorerToggle = new JButton(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
         explorerToggle.setFocusable(false);
@@ -243,6 +253,8 @@ public final class MainFrame extends JFrame {
         tools.setFloatable(false);
         tools.setOpaque(false);
         explorerPin = new JToggleButton("📌");
+        explorerPin.setIcon(IconFactory.of(IconFactory.Kind.PIN, 15));
+        explorerPin.setText("");
         explorerPin.setSelected(explorerPinned);
         explorerPin.setFocusable(false);
         explorerPin.setMargin(new Insets(2, 5, 2, 5));
@@ -396,6 +408,7 @@ public final class MainFrame extends JFrame {
 
     private JComponent buildProfilesPanel() {
         JPanel panel = new JPanel(new BorderLayout(6, 6));
+        panel.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
         profileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         profileList.setFixedCellHeight(52);
@@ -425,6 +438,7 @@ public final class MainFrame extends JFrame {
 
     private JComponent buildObjectsPanel() {
         JPanel panel = new JPanel(new BorderLayout(5, 5));
+        panel.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
         UiLanguage.placeholder(objectSearch, "Buscar objetos en la base activa…");
         objectSearch.putClientProperty("JTextField.leadingIcon", IconFactory.of(IconFactory.Kind.SEARCH, 16));
