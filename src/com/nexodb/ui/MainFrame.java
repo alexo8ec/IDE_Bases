@@ -87,6 +87,7 @@ public final class MainFrame extends JFrame {
     private JPanel workspaceEmpty;
     private JSplitPane mainSplit;
     private JPanel explorerShell;
+    private JComponent navigatorHeader;
     private JButton explorerToggle;
     private JToggleButton explorerPin;
     private JButton workspaceToggle;
@@ -96,7 +97,7 @@ public final class MainFrame extends JFrame {
     private JDialog floatingExplorer;
     private boolean explorerVisible = true;
     private boolean explorerPinned = true;
-    private int explorerWidth = 310;
+    private int explorerWidth = 0;
     private final JButton connectButton = UiLanguage.text(new JButton(tr("Conectar")), UiLanguage.key("Conectar"));
     private final JButton disconnectButton = UiLanguage.text(new JButton(tr("Desconectar")), UiLanguage.key("Desconectar"));
     private final JButton refreshButton = UiLanguage.text(new JButton(tr("Actualizar objetos")), UiLanguage.key("Actualizar objetos"));
@@ -200,6 +201,7 @@ public final class MainFrame extends JFrame {
         mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceHost);
         explorerShell.setMinimumSize(new Dimension(260, 0));
         workspaceHost.setMinimumSize(new Dimension(420, 0));
+        explorerWidth = defaultExplorerWidth();
         mainSplit.setDividerLocation(explorerWidth);
         mainSplit.setResizeWeight(0.0);
         mainSplit.setDividerSize(10);
@@ -378,10 +380,10 @@ public final class MainFrame extends JFrame {
     /** VS Code-style explorer shell: a compact vertical handle controls the navigator. */
     private JPanel buildExplorerShell() {
         JPanel shell = new JPanel(new BorderLayout(0, 0));
-        shell.setBackground(ThemeManager.color(0xEEF3F7, 0x172333));
+        shell.setBackground(ThemeManager.color(0xDCEAF3, 0x172333));
         navigatorBody.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         navigatorEmpty.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
-        shell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
+        shell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xB8CBD8, 0x334155)));
         explorerToggle = new JButton(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
         explorerToggle.setFocusable(false);
         explorerToggle.setPreferredSize(new Dimension(31, 0));
@@ -409,7 +411,8 @@ public final class MainFrame extends JFrame {
         navigatorEmpty.add(emptyLabel, BorderLayout.CENTER);
         navigatorBody.add(navigator, "tabs");
         navigatorBody.add(navigatorEmpty, "empty");
-        shell.add(buildNavigatorHeader(), BorderLayout.NORTH);
+        navigatorHeader = buildNavigatorHeader();
+        shell.add(navigatorHeader, BorderLayout.NORTH);
         shell.add(navigatorBody, BorderLayout.CENTER);
         installNavigatorTabs();
         return shell;
@@ -542,9 +545,10 @@ public final class MainFrame extends JFrame {
     /** Repaints colors created by the application itself after a live theme change. */
     void refreshTheme() {
         if (explorerShell != null) {
-            explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
+            explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xB8CBD8, 0x334155)));
+            explorerShell.setBackground(ThemeManager.color(explorerVisible ? 0xDCEAF3 : 0xC7DCE8, 0x172333));
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
-            if (handle != null) handle.setBackground(ThemeManager.color(0xF8FAFC, 0x172333));
+            if (handle != null) handle.setBackground(ThemeManager.color(explorerVisible ? 0xF8FAFC : 0xC7DCE8, 0x172333));
             if (explorerVerticalTab != null) explorerVerticalTab.repaint();
         }
         queryPanel.refreshTheme();
@@ -574,12 +578,19 @@ public final class MainFrame extends JFrame {
         }
         explorerVisible = visible;
         navigator.setVisible(visible);
+        navigatorBody.setVisible(visible);
+        if (navigatorHeader != null) navigatorHeader.setVisible(visible);
         explorerToggle.setVisible(visible);
         if (explorerVerticalTab != null) explorerVerticalTab.setVisible(!visible);
         Component handle = explorerToggle.getParent();
-        if (handle instanceof JComponent component) component.setPreferredSize(new Dimension(visible ? 0 : 31, 0));
+        if (handle instanceof JComponent component) {
+            component.setPreferredSize(new Dimension(visible ? 0 : 31, 0));
+            component.setBackground(ThemeManager.color(visible ? 0xF8FAFC : 0xC7DCE8, 0x172333));
+        }
         explorerToggle.setToolTipText(tr(visible ? "Ocultar explorador (Ctrl+B)" : "Mostrar explorador (Ctrl+B)"));
+        explorerShell.setMinimumSize(new Dimension(visible ? 260 : 31, 0));
         explorerShell.setPreferredSize(new Dimension(visible ? explorerWidth : 31, 0));
+        explorerShell.setBackground(ThemeManager.color(visible ? 0xDCEAF3 : 0xC7DCE8, 0x172333));
         mainSplit.setDividerLocation(visible ? explorerWidth : 31);
         explorerShell.revalidate();
         explorerShell.repaint();
@@ -1032,7 +1043,7 @@ public final class MainFrame extends JFrame {
         int savedWidth = layout.explorerWidth();
         // Older layouts could contain a nearly full-window explorer. Normalize those once
         // so the first opening is compact; later manual dragging is preserved normally.
-        boolean normalized = savedWidth > Math.max(700, getWidth() / 2);
+        boolean normalized = savedWidth < 300 || savedWidth > Math.max(700, getWidth() / 2);
         explorerWidth = normalized ? defaultExplorerWidth() : clampExplorerWidth(savedWidth);
         if (mainSplit != null && layout.explorerVisible() != explorerVisible) toggleExplorer();
         if (mainSplit != null && explorerVisible) mainSplit.setDividerLocation(explorerWidth);
@@ -2900,9 +2911,9 @@ public final class MainFrame extends JFrame {
             Graphics2D g = (Graphics2D) graphics.create();
             try {
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                g.setColor(ThemeManager.color(0xF4F7FB, 0x172333));
+                g.setColor(ThemeManager.color(0xC7DCE8, 0x172333));
                 g.fillRect(0, 0, getWidth(), getHeight());
-                g.setColor(ThemeManager.color(0x475569, 0xCBD5E1));
+                g.setColor(ThemeManager.color(0x3C566B, 0xCBD5E1));
                 g.setFont(getFont().deriveFont(Font.BOLD, 11f));
                 g.rotate(-Math.PI / 2);
                 String text = tr("Explorador de objetos");

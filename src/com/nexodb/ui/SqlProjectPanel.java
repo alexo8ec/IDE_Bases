@@ -91,7 +91,13 @@ public final class SqlProjectPanel extends JPanel {
     private void identity(){JTextField name=new JTextField(),email=new JTextField();JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel(tr("Nombre")));form.add(name);form.add(new JLabel(tr("Correo")));form.add(email);if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),form,tr("Identidad Git del proyecto"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;runGit(tr("Guardando identidad Git…"),()->project.configureIdentity(name.getText(),email.getText()),false);}
     private void connectGithub(){
         if(!LicenseGate.ensure(this))return;
-        if(!project.githubLoginAvailable()){showError(new IllegalStateException(tr("Instala Git Credential Manager o GitHub CLI para conectar la cuenta mediante el navegador.")));return;}
+        if(!project.githubLoginAvailable()){
+            runGit(tr("Instalando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
+                if(result.ok())connectGithub();
+                else showError(new IllegalStateException(result.output().isBlank()?tr("No se pudo preparar GitHub CLI."):result.output()));
+            });
+            return;
+        }
         if(!Confirmations.ask(this,"Conectar cuenta GitHub",tr("Se abrirá el inicio de sesión seguro de GitHub. AdisDB no verá ni guardará tu contraseña o token. ¿Continuar?")))return;
         // La autenticación se ejecuta en segundo plano y después se vuelve a leer el estado.
         // Antes se dejaba el panel en “sin repositorio” porque no se refrescaba la cuenta.
@@ -213,10 +219,10 @@ public final class SqlProjectPanel extends JPanel {
             if(name.getText().trim().isBlank()){name.requestFocusInWindow();return;}
             if(!project.githubCliAvailable()){
                 dialog.dispose();
-                try{if(Desktop.isDesktopSupported())Desktop.getDesktop().browse(URI.create("https://github.com/new"));}
-                catch(Exception error){showError(error);return;}
-                JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("GitHub CLI no está disponible en este equipo. Se abrió GitHub para crear el repositorio con la cuenta ya conectada. Cuando termines, pulsa «Usar repositorio existente» y pega la URL del repositorio; la cuenta seguirá guardada en el almacén seguro de Git."),tr("Crear repositorio GitHub"),JOptionPane.INFORMATION_MESSAGE);
-                configureRemote();
+                runGit(tr("Instalando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
+                    if(result.ok())gitCreateGithubAction();
+                    else showError(new IllegalStateException(result.output().isBlank()?tr("No se pudo instalar GitHub CLI. Puedes usar «Configurar repositorio existente» sin salir de AdisDB."):result.output()));
+                });
                 return;
             }
             dialog.dispose();

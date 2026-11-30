@@ -15,8 +15,13 @@ public final class SchemaObjectLister {
         // catalog directly so the explorer shows only objects created by the
         // user (the same behavior as SSMS' default object filter).
         if(session.profile().type()==DatabaseType.SQLSERVER && catalog!=null && !catalog.isBlank()
-                && readSqlServerUserObjects(session,catalog,schema,views,found))
+                && readSqlServerUserObjects(session,catalog,schema,views,found)) {
+            // A database can be created after the connection was opened or the
+            // login may see INFORMATION_SCHEMA but not every sys.* row. Merge
+            // both catalogs so a table such as dbo.usuarios is never hidden.
+            readSqlServerInformationSchema(session,catalog,schema,views,found);
             return found.values().stream().sorted(Comparator.comparing(Item::name,String.CASE_INSENSITIVE_ORDER)).toList();
+        }
         String[] preferred=views?new String[]{"VIEW","SYSTEM VIEW"}:new String[]{"TABLE","BASE TABLE","SYSTEM TABLE","GLOBAL TEMPORARY","LOCAL TEMPORARY"};
         read(metadata,catalog,schema,preferred,views,found);
         // Several MySQL/MariaDB and generic JDBC drivers ignore system tables when a type filter is supplied.
@@ -70,6 +75,20 @@ public final class SchemaObjectLister {
             }
             return true;
         }catch(SQLException error){ return false; }
+    }
+    private static void readSqlServerInformationSchema(JdbcSession session,String catalog,String schema,boolean views,Map<String,Item> found){
+        String sql="SELECT TABLE_SCHEMA,TABLE_NAME,TABLE_TYPE FROM "+quoteSqlServer(catalog)+".INFORMATION_SCHEMA.TABLES WHERE "+
+                (views?"TABLE_TYPE='VIEW'":"TABLE_TYPE='BASE TABLE'")+
+                (schema==null||schema.isBlank()?"":" AND TABLE_SCHEMA=?")+" ORDER BY TABLE_SCHEMA,TABLE_NAME";
+        try(PreparedStatement statement=session.connection().prepareStatement(sql)){
+            if(schema!=null&&!schema.isBlank())statement.setString(1,schema);
+            try(ResultSet rows=statement.executeQuery()){
+                while(rows.next()){
+                    String sch=Objects.toString(rows.getString(1),""),name=Objects.toString(rows.getString(2),"");
+                    if(!name.isBlank())found.putIfAbsent((catalog+"\0"+sch+"\0"+name).toLowerCase(Locale.ROOT),new Item(catalog,sch,name,""));
+                }
+            }
+        }catch(SQLException ignored){ }
     }
     private static String quoteSqlServer(String value){return "["+value.replace("]", "]]" )+"]";}
     private static void read(DatabaseMetaData metadata,String catalog,String schema,String[] types,boolean views,Map<String,Item> found)throws SQLException{

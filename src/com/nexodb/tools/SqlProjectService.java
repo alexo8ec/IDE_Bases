@@ -102,9 +102,21 @@ public final class SqlProjectService {
     public String conflictText(Path relative)throws IOException{Path target=resolveSql(relative,false);return Files.readString(target,StandardCharsets.UTF_8);}
     /** Guarda el texto editado y lo marca resuelto; nunca ejecuta SQL. */
     public GitResult resolveConflict(Path relative,String text)throws IOException{Path target=resolveSql(relative,false);Files.writeString(target,Objects.toString(text,""),StandardCharsets.UTF_8,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE);return stage(relative);}
-    public boolean githubLoginAvailable(){try{return runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8)).ok()||runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
-    public boolean githubCliAvailable(){try{return runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
-    public GitResult githubLogin()throws IOException{GitResult manager=runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8));if(manager.ok())return runGit(List.of("credential-manager","github","login"),root,Duration.ofMinutes(10));GitResult cli=runCommand(List.of("gh","--version"),root,Duration.ofSeconds(8));if(cli.ok())return runCommand(List.of("gh","auth","login","--web","--git-protocol","https","--hostname","github.com"),root,Duration.ofMinutes(10));return new GitResult(127,"Instala Git Credential Manager o GitHub CLI para autenticarte mediante el navegador.");}
+    public boolean githubLoginAvailable(){try{return runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8)).ok()||githubCliAvailable();}catch(Exception error){return false;}}
+    /** Detects the system CLI and the user-local location used by the in-app installer. */
+    public boolean githubCliAvailable(){try{return runCommand(githubCli(List.of("--version")),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
+    /** Installs GitHub CLI without opening an installer window. On Windows this
+     * uses WinGet in user scope; the rest of Git remains untouched. */
+    public GitResult installGithubCli()throws IOException{
+        if(githubCliAvailable())return new GitResult(0,"GitHub CLI ya está disponible en AdisDB.");
+        if(!System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))
+            return new GitResult(127,"La instalación silenciosa integrada está disponible en Windows. Instala GitHub CLI para tu sistema y vuelve a abrir AdisDB.");
+        GitResult winget=runCommand(List.of("winget","--version"),root,Duration.ofSeconds(8));
+        if(!winget.ok())return new GitResult(127,"WinGet no está disponible. Instala GitHub CLI una vez o usa Configurar repositorio existente; AdisDB conservará la cuenta y el remoto.");
+        GitResult installed=runCommand(List.of("winget","install","--id","GitHub.cli","--exact","--scope","user","--silent","--accept-source-agreements","--accept-package-agreements"),root,Duration.ofMinutes(5));
+        return githubCliAvailable()?new GitResult(0,"GitHub CLI quedó instalado y listo para usar."):installed;
+    }
+    public GitResult githubLogin()throws IOException{GitResult manager=runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8));if(manager.ok())return runGit(List.of("credential-manager","github","login"),root,Duration.ofMinutes(10));GitResult cli=runCommand(githubCli(List.of("auth","login","--web","--git-protocol","https","--hostname","github.com")),root,Duration.ofMinutes(10));if(cli.ok())return cli;return new GitResult(127,"No se pudo iniciar la autenticación de GitHub desde AdisDB.");}
     /** Creates a GitHub repository from this already initialized SQL project. */
     public GitResult githubCreateRepository(String name,String visibility,String description,boolean push)throws IOException{
         if(!isGitRepository())throw new IOException("Inicializa Git en el proyecto antes de crear el repositorio remoto.");
@@ -115,14 +127,14 @@ public final class SqlProjectService {
         // "No se encontró repo en el equipo" aunque la cuenta ya estuviera autenticada.
         List<String> command=new ArrayList<>(List.of("gh","repo","create",repository,"--"+mode,"--source",root.toString(),"--remote","origin"));
         if(description!=null&&!description.isBlank())command.addAll(List.of("--description",description.trim()));if(push)command.add("--push");
-        return runCommand(command,root,Duration.ofMinutes(5));
+        return runCommand(withGithubCli(command.subList(1,command.size())),root,Duration.ofMinutes(5));
     }
     public static GitResult configureGlobalIdentity(String name,String email)throws IOException{
         if(name==null||name.isBlank()||email==null||email.isBlank())throw new IOException("Nombre y correo Git son obligatorios.");
         GitResult first=runCommand(List.of("git","config","--global","user.name",name.trim()),Path.of("."),Duration.ofSeconds(10));
         return first.ok()?runCommand(List.of("git","config","--global","user.email",email.trim()),Path.of("."),Duration.ofSeconds(10)):first;
     }
-    public String githubAccounts(){try{GitResult manager=runGit(List.of("credential-manager","github","list"),root,Duration.ofSeconds(15));if(manager.ok())return manager.output().isBlank()?"Sin cuentas de GitHub registradas.":manager.output();GitResult cli=runCommand(List.of("gh","auth","status","--hostname","github.com"),root,Duration.ofSeconds(15));return cli.output().isBlank()?"No se encontró una cuenta GitHub configurada.":cli.output();}catch(Exception error){return "No se pudo consultar la cuenta GitHub: "+error.getMessage();}}
+    public String githubAccounts(){try{GitResult manager=runGit(List.of("credential-manager","github","list"),root,Duration.ofSeconds(15));if(manager.ok())return manager.output().isBlank()?"Sin cuentas de GitHub registradas.":manager.output();GitResult cli=runCommand(githubCli(List.of("auth","status","--hostname","github.com")),root,Duration.ofSeconds(15));return cli.output().isBlank()?"No se encontró una cuenta GitHub configurada.":cli.output();}catch(Exception error){return "No se pudo consultar la cuenta GitHub: "+error.getMessage();}}
     public String diff(Path relative)throws IOException{
         Path target=resolveSql(relative,false);String path=portable(root.relativize(target));GitResult work=git(List.of("diff","--no-ext-diff","--color=never","--",path)),staged=git(List.of("diff","--cached","--no-ext-diff","--color=never","--",path));String text=(staged.output()+System.lineSeparator()+work.output()).trim();if(text.isBlank()&&gitStatuses().containsKey(path))text="Archivo sin seguimiento: "+path+"\n\n"+Files.readString(target);return text;
     }
@@ -170,6 +182,26 @@ public final class SqlProjectService {
     private static List<String> parseCommand(String input)throws IOException{String text=Objects.toString(input,"").trim();List<String> result=new ArrayList<>();StringBuilder token=new StringBuilder();char quote=0;boolean escaped=false;for(int i=0;i<text.length();i++){char ch=text.charAt(i);if(escaped){token.append(ch);escaped=false;continue;}if(ch=='\\'&&quote!=0){escaped=true;continue;}if((ch=='\"'||ch=='\'')&&(quote==0||quote==ch)){quote=quote==0?ch:0;continue;}if(Character.isWhitespace(ch)&&quote==0){if(token.length()>0){result.add(token.toString());token.setLength(0);}continue;}token.append(ch);}if(escaped)token.append('\\');if(quote!=0)throw new IOException("Falta cerrar una comilla en el comando Git.");if(token.length()>0)result.add(token.toString());return result;}
     private static GitResult runGit(List<String> arguments,Path directory,Duration timeout)throws IOException{
         List<String> command=new ArrayList<>();command.add("git");command.addAll(arguments);return runCommand(command,directory,timeout);
+    }
+    private static List<String> githubCli(List<String> arguments){return withGithubCli(arguments);}
+    private static List<String> withGithubCli(Collection<String> arguments){
+        List<String> command=new ArrayList<>();command.add(githubCliExecutable());command.addAll(arguments);return command;
+    }
+    private static String githubCliExecutable(){
+        String os=System.getProperty("os.name","").toLowerCase(Locale.ROOT);
+        List<Path> candidates=new ArrayList<>();
+        if(os.contains("win")){
+            String local=System.getenv("LOCALAPPDATA"),programs=System.getenv("ProgramFiles");
+            if(local!=null)candidates.add(Path.of(local,"Programs","GitHub CLI","gh.exe"));
+            if(local!=null)candidates.add(Path.of(local,"Microsoft","WinGet","Links","gh.exe"));
+            if(programs!=null)candidates.add(Path.of(programs,"GitHub CLI","gh.exe"));
+        }else{
+            candidates.add(Path.of("/usr/local/bin/gh"));candidates.add(Path.of("/usr/bin/gh"));
+            candidates.add(Path.of(System.getProperty("user.home",""),".local","bin","gh"));
+            candidates.add(Path.of("/opt/homebrew/bin/gh"));
+        }
+        for(Path candidate:candidates)if(Files.isRegularFile(candidate))return candidate.toString();
+        return "gh";
     }
     private static GitResult runCommand(List<String> command,Path directory,Duration timeout)throws IOException{
         ProcessBuilder builder=new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true);builder.environment().put("GIT_TERMINAL_PROMPT","0");Process process;try{process=builder.start();}catch(IOException error){return new GitResult(127,"No se encontró "+command.get(0)+" en el equipo.");}ByteArrayOutputStream output=new ByteArrayOutputStream();Thread reader=new Thread(()->{try(InputStream input=process.getInputStream()){byte[] block=new byte[8192];int read,total=0;while((read=input.read(block))!=-1){int keep=Math.min(read,2_000_000-total);if(keep>0){output.write(block,0,keep);total+=keep;}}}catch(IOException ignored){}},"adisdb-git-output");reader.setDaemon(true);reader.start();
