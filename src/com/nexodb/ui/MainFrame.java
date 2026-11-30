@@ -2343,6 +2343,8 @@ public final class MainFrame extends JFrame {
         if(target!=null&&StoredObjectService.supported(target.profile().type())&&StoredObjectService.objectKind(item.kind())!=null
                 &&!(target.profile().type()==DatabaseType.SQLSERVER&&(item.kind()==SchemaItem.Kind.EVENT||item.kind()==SchemaItem.Kind.EVENTS))){storedObjectMenu(menu,node);return menu;}
         if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) {
+            addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                    e -> openEntityRelationshipDiagram(target, item));
             addMenu(menu, tr("Abrir datos"), IconFactory.Kind.TABLE, e -> openTable(target, item, TableWorkbenchPanel.DATA));
             addMenu(menu, tr("Ver estructura"), IconFactory.Kind.COLUMN, e -> openTable(target, item, TableWorkbenchPanel.COLUMNS));
             addMenu(menu, tr("Ver índices"), IconFactory.Kind.KEY, e -> openTable(target, item, TableWorkbenchPanel.INDEXES));
@@ -2373,6 +2375,10 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Copiar nombre completo"), IconFactory.Kind.SQL, e -> copyText(qualifiedName(target, item)));
         } else if (isGroup(item.kind())) {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
+            if (item.kind() == SchemaItem.Kind.TABLES || item.kind() == SchemaItem.Kind.VIEWS) {
+                addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                        e -> openEntityRelationshipDiagram(target, item));
+            }
             if (item.kind() != SchemaItem.Kind.COLUMN) {
                 addMenu(menu, tr("Filtrar…"), IconFactory.Kind.FILTER, e -> filterObjectGroup(item));
                 JMenu reports = new JMenu(tr("Informes"));
@@ -2399,6 +2405,10 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
             if ("databases".equalsIgnoreCase(item.detail())) {
                 addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
+                if (target != null && !queryPanel.activeDatabase().isBlank()) {
+                    addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                            e -> openEntityRelationshipDiagram(target, null));
+                }
             } else if ("security".equalsIgnoreCase(item.detail())) {
                 addMenu(menu, tr("Administrar usuarios y permisos…"), IconFactory.Kind.USER, e -> manageUsers());
             } else if ("administration".equalsIgnoreCase(item.detail()) || "agent".equalsIgnoreCase(item.detail())) {
@@ -2415,6 +2425,8 @@ public final class MainFrame extends JFrame {
         } else if (item.kind() == SchemaItem.Kind.SERVER_ACTION) {
             serverActionMenu(menu, node, target, item);
         } else if (item.kind() == SchemaItem.Kind.SCHEMA) {
+            addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                    e -> openEntityRelationshipDiagram(target, item));
             addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, item));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,item));
@@ -2424,6 +2436,8 @@ public final class MainFrame extends JFrame {
                     e -> chooseTableToCopy(target, item));
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         } else if (item.kind() == SchemaItem.Kind.ROOT && target != null) {
+            addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                    e -> openEntityRelationshipDiagram(target, null));
             addMenu(menu, tr("Nueva consulta"), IconFactory.Kind.SQL, e -> { activateSession(target); setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
             addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,null));
@@ -2514,6 +2528,27 @@ public final class MainFrame extends JFrame {
         queryPanel.selectDatabase(database);
         openQueryTool("designer");
         setStatus(new Object[]{UiLanguage.key("Diseñador de tablas abierto para "), database});
+    }
+
+    private void openEntityRelationshipDiagram(JdbcSession target, SchemaItem item) {
+        if (target == null || !target.isOpen()) return;
+        String database = item == null ? "" : item.catalog();
+        if (database == null || database.isBlank()) database = item == null ? "" : item.schema();
+        if (database == null || database.isBlank()) database = queryPanel.activeDatabase();
+        if (database == null || database.isBlank()) database = target.profile().database();
+        if (database == null || database.isBlank()) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Selecciona una base de datos antes de abrir el diagrama entidad-relación."),
+                    tr("Diagrama entidad-relación"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        activateSession(target);
+        queryPanel.selectDatabase(database);
+        VisualDatabasePanel diagram = new VisualDatabasePanel(target, database, true,
+                sql -> { activateSession(target); queryPanel.openNewQuery(sql); },
+                selected -> openTable(target, selected, TableWorkbenchPanel.COLUMNS),
+                () -> { if (session == target) refreshObjects(); else refreshConnectionObjects(target); });
+        addToolTab(tr("Diagrama ER") + " · " + database, diagram);
+        SwingUtilities.invokeLater(diagram::generateEntireDiagram);
     }
 
     private void createDatabase(JdbcSession target) {
