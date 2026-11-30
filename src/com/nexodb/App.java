@@ -1,6 +1,7 @@
 package com.nexodb;
 
 import com.nexodb.ui.MainFrame;
+import com.nexodb.ui.StartupSplash;
 import com.nexodb.ui.ThemeManager;
 import com.nexodb.util.AppSettings;
 import com.nexodb.util.I18n;
@@ -21,8 +22,10 @@ public final class App {
         I18n.initialize(AppSettings.get("language", "es"));
         ThemeManager.initialize();
         SwingUtilities.invokeLater(() -> {
-            if(!com.nexodb.ui.LicenseGate.start())return;
-            new MainFrame().setVisible(true);
+            StartupSplash.show(() -> {
+                if(!com.nexodb.ui.LicenseGate.start())return;
+                new MainFrame().setVisible(true);
+            });
         });
     }
 }
