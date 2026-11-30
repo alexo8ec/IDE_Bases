@@ -211,7 +211,14 @@ final class QueryResultPanel extends JPanel {
         try{
             mode.removeAllItems();mode.addItem("Solo lectura");
             for(QueryEditSupport.Target item:editTargets)mode.addItem(editTargets.size()==1?"Editar datos · "+item.qualifiedTable():item.qualifiedTable());
-            mode.setMaximumSize(new Dimension(editTargets.size()>1?260:210,28));mode.setSelectedIndex(0);
+            mode.setMaximumSize(new Dimension(editTargets.size()>1?260:210,28));
+            // Un SELECT simple con clave primaria identificada es editable.
+            // Activamos el modo de datos directamente para que Nueva fila y
+            // Guardar no queden bloqueados detrás de un selector que decía
+            // “Solo lectura” aunque el perfil permitiera escritura.
+            if(!editTargets.isEmpty()&&!origin.profile().readOnly()){
+                try{origin.setReadOnly(false);edit.setSelected(true);mode.setSelectedIndex(1);}catch(Exception ignored){mode.setSelectedIndex(0);}
+            }else mode.setSelectedIndex(0);
         }finally{updatingMode=false;}
         loadEnumEditors();
     }
@@ -505,7 +512,7 @@ final class QueryResultPanel extends JPanel {
         catch(Exception error){edit.setSelected(false);updateActions();showError(error,"No se pudo activar la edición");}
     }
     private boolean canWrite(){return available&&!saving&&!stale&&target!=null&&!origin.profile().readOnly()&&edit.isSelected();}
-    private boolean canEditSelectedCell(){int row=table.getSelectedRow(),column=table.getSelectedColumn();return canWrite()&&row>=0&&column>=0&&!model.isDeleted(table.convertRowIndexToModel(row))&&target.columns().get(table.convertColumnIndexToModel(column)).writable();}
+    private boolean canEditSelectedCell(){int row=table.getSelectedRow(),column=table.getSelectedColumn();int modelRow=row<0?-1:table.convertRowIndexToModel(row);return canWrite()&&row>=0&&column>=0&&(modelRow>=0&&model.isNewRow(modelRow)||!target.keys().isEmpty())&&!model.isDeleted(modelRow)&&target.columns().get(table.convertColumnIndexToModel(column)).writable();}
     private boolean enableEditing(){return canWrite();}
     private boolean hasReference(int column){return references.stream().anyMatch(r->r.contains(column));}
     private void loadReferences(){
@@ -578,7 +585,7 @@ final class QueryResultPanel extends JPanel {
         if(outcome.accepted()&&editable)model.setValueAt(outcome.value(),modelRow,modelColumn);
     }
     private void editCell(int row,int column,EventObject event){
-        if(row<0||column<0||!canWrite()||!target.columns().get(table.convertColumnIndexToModel(column)).writable()||model.isDeleted(table.convertRowIndexToModel(row))||!enableEditing())return;
+        int modelRow=row<0?-1:table.convertRowIndexToModel(row);if(row<0||column<0||!canWrite()||modelRow<0||(!model.isNewRow(modelRow)&&target.keys().isEmpty())||!target.columns().get(table.convertColumnIndexToModel(column)).writable()||model.isDeleted(modelRow)||!enableEditing())return;
         if(table.isEditing()&&table.getEditingRow()==row&&table.getEditingColumn()==column)return;
         if(!finishEditing())return;
         table.changeSelection(row,column,false,false);
@@ -600,7 +607,7 @@ final class QueryResultPanel extends JPanel {
         int row=model.insertRow(duplicate?table.convertRowIndexToModel(selected):null);grid.clearChecked();
         if(row>=0){int view=table.convertRowIndexToView(row);if(view>=0){table.setRowSelectionInterval(view,view);int column=0;while(column<table.getColumnCount()&&!model.isCellEditable(row,table.convertColumnIndexToModel(column)))column++;if(column<table.getColumnCount()){table.setColumnSelectionInterval(column,column);table.scrollRectToVisible(table.getCellRect(view,column,true));editCell(view,column,null);}}}
     }
-    private void deleteRows(){if(!finishEditing()||!enableEditing())return;List<Integer> rows=grid.selectedRows();if(rows.isEmpty()||!confirm.test("Marcar filas para eliminar",tr("Se marcarán %s filas para eliminar de %s. La eliminación se aplicará al pulsar Guardar. ¿Continuar?",rows.size(),target.qualifiedTable())))return;grid.clearChecked();model.deleteRows(rows);UiLanguage.text(status,UiLanguage.key("Filas marcadas para eliminar. Pulsa Guardar para aplicar o Cancelar para deshacer."));}
+    private void deleteRows(){if(!finishEditing()||!enableEditing())return;List<Integer> rows=grid.selectedRows();if(target.keys().isEmpty()&&rows.stream().anyMatch(row->!model.isNewRow(row))){UiLanguage.text(status,UiLanguage.key("La tabla no tiene clave primaria; solo puedes eliminar filas nuevas antes de guardarlas."));return;}if(rows.isEmpty()||!confirm.test("Marcar filas para eliminar",tr("Se marcarán %s filas para eliminar de %s. La eliminación se aplicará al pulsar Guardar. ¿Continuar?",rows.size(),target.qualifiedTable())))return;grid.clearChecked();model.deleteRows(rows);UiLanguage.text(status,UiLanguage.key("Filas marcadas para eliminar. Pulsa Guardar para aplicar o Cancelar para deshacer."));}
     private record SaveOutcome(QueryEditSupport.BatchSaved saved,QueryResult fresh,Exception refreshError){}
     private void save(){
         if(!LicenseGate.ensure(this))return;

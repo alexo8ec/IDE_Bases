@@ -92,8 +92,9 @@ public final class SqlProjectPanel extends JPanel {
     private void connectGithub(){
         if(!LicenseGate.ensure(this))return;
         if(!project.githubLoginAvailable()){
-            runGit(tr("Instalando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
-                if(result.ok())connectGithub();
+            runGit(tr("Preparando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
+                if(result.ok()&&project.githubCliAvailable())connectGithub();
+                else if(result.ok())JOptionPane.showMessageDialog(DialogPosition.owner(this),result.output(),tr("GitHub CLI"),JOptionPane.INFORMATION_MESSAGE);
                 else showError(new IllegalStateException(result.output().isBlank()?tr("No se pudo preparar GitHub CLI."):result.output()));
             });
             return;
@@ -219,8 +220,9 @@ public final class SqlProjectPanel extends JPanel {
             if(name.getText().trim().isBlank()){name.requestFocusInWindow();return;}
             if(!project.githubCliAvailable()){
                 dialog.dispose();
-                runGit(tr("Instalando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
-                    if(result.ok())gitCreateGithubAction();
+                runGit(tr("Preparando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
+                    if(result.ok()&&project.githubCliAvailable())gitCreateGithubAction();
+                    else if(result.ok())JOptionPane.showMessageDialog(DialogPosition.owner(this),result.output(),tr("GitHub CLI"),JOptionPane.INFORMATION_MESSAGE);
                     else showError(new IllegalStateException(result.output().isBlank()?tr("No se pudo instalar GitHub CLI. Puedes usar «Configurar repositorio existente» sin salir de AdisDB."):result.output()));
                 });
                 return;

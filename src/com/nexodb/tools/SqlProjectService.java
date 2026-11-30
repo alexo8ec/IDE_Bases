@@ -114,7 +114,17 @@ public final class SqlProjectService {
         GitResult winget=runCommand(List.of("winget","--version"),root,Duration.ofSeconds(8));
         if(!winget.ok())return new GitResult(127,"WinGet no está disponible. Instala GitHub CLI una vez o usa Configurar repositorio existente; AdisDB conservará la cuenta y el remoto.");
         GitResult installed=runCommand(List.of("winget","install","--id","GitHub.cli","--exact","--scope","user","--silent","--accept-source-agreements","--accept-package-agreements"),root,Duration.ofMinutes(5));
-        return githubCliAvailable()?new GitResult(0,"GitHub CLI quedó instalado y listo para usar."):installed;
+        if(githubCliAvailable())return new GitResult(0,"GitHub CLI quedó instalado y listo para usar.");
+        // WinGet devuelve texto de consola (licencias, descargas y avisos) que
+        // no debe terminar en la barra de estado. En algunos equipos también
+        // devuelve un código distinto de cero cuando el paquete ya estaba
+        // instalado y no hay una actualización disponible.
+        String output=Objects.toString(installed.output(),"");
+        String lower=output.toLowerCase(Locale.ROOT);
+        if(lower.contains("already installed")||lower.contains("no available upgrade")||lower.contains("no newer package versions"))
+            return new GitResult(0,"GitHub CLI ya está instalado. Cierra y vuelve a abrir AdisDB para actualizar la ruta del sistema.");
+        String detail=output.lines().map(String::trim).filter(line->!line.isBlank()).reduce((first,last)->last).orElse("WinGet no completó la instalación.");
+        return new GitResult(installed.exitCode(),"No se pudo preparar GitHub CLI. "+detail);
     }
     public GitResult githubLogin()throws IOException{GitResult manager=runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8));if(manager.ok())return runGit(List.of("credential-manager","github","login"),root,Duration.ofMinutes(10));GitResult cli=runCommand(githubCli(List.of("auth","login","--web","--git-protocol","https","--hostname","github.com")),root,Duration.ofMinutes(10));if(cli.ok())return cli;return new GitResult(127,"No se pudo iniciar la autenticación de GitHub desde AdisDB.");}
     /** Creates a GitHub repository from this already initialized SQL project. */

@@ -1,24 +1,24 @@
 {
   "product": "AdisDB",
-  "version": "0.19.26",
+  "version": "0.19.30",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
   "installer": {
     "file": "AdisDB-setup.exe",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "9b3d7379951888ed10a0679e0a55de6cb25417a43a17dc9fda843447d2a5713c"
+    "sha256": "a7435187573b8a32173fb574813e83cbd1cb980bc225c54578e7b7acdb89455a"
   },
   "portable": {
     "file": "AdisDB-win64.zip",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "06f90b2761f973ab298519303f08c2fed8d121942cb85f1143222f2bfd00a256"
+    "sha256": "c130f3f8eb1798166b4cb524f2750d93d69001c02ac2f93eba34345aaad80957"
   },
   "signing": {
     "required": false,
     "certificateConfigured": false,
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "9b3d7379951888ed10a0679e0a55de6cb25417a43a17dc9fda843447d2a5713c",
+      "sha256": "a7435187573b8a32173fb574813e83cbd1cb980bc225c54578e7b7acdb89455a",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -28,7 +28,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "fad42cdcb9502ba3e2c722098b9ec4a4d60066838f0b871c6f4d2aa4b91409ca",
+      "sha256": "17ee8560723c8b5c9ddb7c138642267835d83a980de7e230d2fecb472bdf6c55",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -38,7 +38,7 @@
     },
     "taskLauncher": {
       "file": "AdisDB Tasks.exe",
-      "sha256": "718bf511531e3f029d87c6c8e5313229e31f8b721f45d3b39296ace3257dfb43",
+      "sha256": "15174a814b04b0660ea87ac98a9c2dea9f00ec49ab221efffa199f0605385935",
       "signed": false,
       "status": "NotSigned",
       "signer": "",

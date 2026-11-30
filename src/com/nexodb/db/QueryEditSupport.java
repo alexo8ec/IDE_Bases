@@ -43,11 +43,14 @@ public final class QueryEditSupport {
         try {
             if (!editableSelect(sql)) return denied("La edición requiere un SELECT sin columnas calculadas, agrupaciones, subconsultas ni uniones de resultados.");
             int count=result.getColumnCount();
+            TableOrigin fallback=sourceOrigin(connection,type,sql);
             Map<TableOrigin,List<Integer>> origins=new LinkedHashMap<>();
             for(int i=1;i<=count;i++) {
                 String table=clean(result.getTableName(i));
-                if(table.isEmpty()) return denied("El controlador no identifica la tabla de origen de una o más columnas calculadas.");
                 String catalog=clean(result.getCatalogName(i)),schema=clean(result.getSchemaName(i));
+                if(fallback!=null&&type==DatabaseType.SQLSERVER&&fallback.table().equalsIgnoreCase(table)){catalog=fallback.catalog();schema=fallback.schema();}
+                if(table.isEmpty()&&fallback!=null){table=fallback.table();if(catalog.isEmpty())catalog=fallback.catalog();if(schema.isEmpty())schema=fallback.schema();}
+                if(table.isEmpty()) return denied("El controlador no identifica la tabla de origen de una o más columnas calculadas.");
                 if(catalog.isEmpty())catalog=clean(connection.getCatalog());
                 if(schema.isEmpty()&&type!=DatabaseType.MYSQL&&type!=DatabaseType.MARIADB&&type!=DatabaseType.SQLITE)schema=clean(connection.getSchema());
                 origins.computeIfAbsent(new TableOrigin(catalog,schema,table),key->new ArrayList<>()).add(i-1);
@@ -71,17 +74,37 @@ public final class QueryEditSupport {
     }
 
     private record TableOrigin(String catalog,String schema,String table) {}
+    /** Fallback origin for drivers (notably SQL Server) that omit table names
+     * from ResultSetMetaData even for a simple SELECT * FROM table. */
+    private static TableOrigin sourceOrigin(Connection connection,DatabaseType type,String sql)throws SQLException {
+        List<Token> tokens=tokenize(sql);int from=-1;
+        for(int i=0;i<tokens.size();i++)if(tokens.get(i).keyword("FROM")){from=i;break;}
+        if(from<0||from+1>=tokens.size()||!tokens.get(from+1).name())return null;
+        List<String> parts=new ArrayList<>();int index=from+1;parts.add(identifier(tokens.get(index++).value()));
+        while(index+1<tokens.size()&&tokens.get(index).value().equals(".")&&tokens.get(index+1).name()){
+            parts.add(identifier(tokens.get(index+1).value()));index+=2;
+        }
+        if(parts.stream().anyMatch(String::isBlank))return null;
+        String catalog=clean(connection.getCatalog()),schema=clean(connection.getSchema()),table=parts.get(parts.size()-1);
+        if(parts.size()>=3){catalog=parts.get(parts.size()-3);schema=parts.get(parts.size()-2);}
+        else if(parts.size()==2){if(type==DatabaseType.MYSQL||type==DatabaseType.MARIADB)catalog=parts.get(0);else schema=parts.get(0);}
+        if((type==DatabaseType.MYSQL||type==DatabaseType.MARIADB||type==DatabaseType.SQLSERVER)&&catalog.isBlank())catalog=clean(connection.getCatalog());
+        if(type!=DatabaseType.MYSQL&&type!=DatabaseType.MARIADB&&type!=DatabaseType.SQLITE&&schema.isBlank())schema=clean(connection.getSchema());
+        return new TableOrigin(catalog,schema,table);
+    }
     record Enrichment(String sql,int hiddenColumns) {}
     static Enrichment enrichMissingPrimaryKeys(Connection connection,DatabaseType type,String sql,ResultSetMetaData result,MetadataCache cache)throws SQLException{
         if(!simpleSelect(sql)||result.getColumnCount()==0)return null;
-        String table=clean(result.getTableName(1));if(table.isEmpty())return null;
+        TableOrigin fallback=sourceOrigin(connection,type,sql);
+        String table=clean(result.getTableName(1));if(table.isEmpty()&&fallback!=null)table=fallback.table();if(table.isEmpty())return null;
         String catalog=clean(result.getCatalogName(1)),schema=clean(result.getSchemaName(1));
+        if(fallback!=null){if(catalog.isEmpty())catalog=fallback.catalog();if(schema.isEmpty())schema=fallback.schema();}
         if(catalog.isEmpty())catalog=clean(connection.getCatalog());
         if(schema.isEmpty()&&type!=DatabaseType.MYSQL&&type!=DatabaseType.MARIADB&&type!=DatabaseType.SQLITE)schema=clean(connection.getSchema());
         TableOrigin origin=new TableOrigin(catalog,schema,table);
         Set<String> selected=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for(int column=1;column<=result.getColumnCount();column++){
-            if(!table.equalsIgnoreCase(clean(result.getTableName(column))))return null;
+            String reported=clean(result.getTableName(column));if(!reported.isEmpty()&&!table.equalsIgnoreCase(reported))return null;
             selected.add(clean(result.getColumnName(column)));
         }
         DatabaseMetaData metadata=connection.getMetaData();String escape=clean(metadata.getSearchStringEscape()),quote=clean(metadata.getIdentifierQuoteString());
@@ -104,7 +127,8 @@ public final class QueryEditSupport {
         List<Column> columns=new ArrayList<>();Map<String,Integer> indexes=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for(int i=1;i<=count;i++) {
             String source=clean(result.getColumnName(i));int jdbcType=result.getColumnType(i);
-            boolean belongs=origin.table().equalsIgnoreCase(clean(result.getTableName(i)))
+            String reportedTable=clean(result.getTableName(i));
+            boolean belongs=(reportedTable.isEmpty()||origin.table().equalsIgnoreCase(reportedTable))
                     && namespaceMatches(origin.catalog(),clean(result.getCatalogName(i)))
                     && namespaceMatches(origin.schema(),clean(result.getSchemaName(i)));
             String real=actual.get(source);boolean writable=belongs&&real!=null&&!generated.contains(real)&&supported(jdbcType);
@@ -112,7 +136,6 @@ public final class QueryEditSupport {
             boolean autoIncrement=false;try{autoIncrement=belongs&&result.isAutoIncrement(i);}catch(SQLException|AbstractMethodError ignored){}
             columns.add(new Column(quoted(real==null?source:real,quote),jdbcType,writable,real==null?source:real,autoIncrement));
         }
-        if(shape.primary().isEmpty())return null;
         List<Integer> keys=new ArrayList<>();
         for(String name:shape.primary().values()) {Integer index=indexes.get(name);if(index==null||!supported(columns.get(index).type()))return null;keys.add(index);}
         List<String> parts=new ArrayList<>();
@@ -141,6 +164,7 @@ public final class QueryEditSupport {
         return new TableShape(baseTable,Collections.unmodifiableMap(actual),Collections.unmodifiableSet(generated),Collections.unmodifiableSortedMap(primary));
     }
     private static boolean namespaceMatches(String resolved,String reported){return reported.isEmpty()||resolved.equalsIgnoreCase(reported);}
+    private static String identifier(String value){String text=clean(value).trim();if(text.length()>=2&&((text.startsWith("`")&&text.endsWith("`"))||(text.startsWith("\"")&&text.endsWith("\""))||(text.startsWith("[")&&text.endsWith("]"))))return text.substring(1,text.length()-1);return text;}
 
     public record Saved(Object value, boolean pendingCommit) {}
     public enum DefaultValue { INSTANCE; @Override public String toString(){return "(DEFAULT)";} }
@@ -157,9 +181,10 @@ public final class QueryEditSupport {
     }
     public static BatchSaved saveChanges(Connection connection, Target target, List<RowChange> changes) throws SQLException {
         List<RowChange> normalized=new ArrayList<>();
-        if(target==null||target.keys().isEmpty())throw new SQLException(tr("Este resultado es de solo lectura."));
+        if(target==null)throw new SQLException(tr("Este resultado es de solo lectura."));
         for(RowChange row:changes) {
             if(row.original().size()!=target.columns().size())throw new SQLException(tr("Este resultado es de solo lectura."));
+            if(target.keys().isEmpty()&&row.kind()!=ChangeKind.INSERT)throw new SQLException(tr("La tabla no tiene clave primaria; solo se pueden insertar filas nuevas."));
             Map<Integer,Object> values=new LinkedHashMap<>();
             for(var entry:row.values().entrySet()) {
                 int column=entry.getKey();
@@ -191,6 +216,7 @@ public final class QueryEditSupport {
         }
     }
     private static void updateRow(Connection connection,Target target,RowChange row)throws SQLException {
+        if(target.keys().isEmpty())throw new SQLException(tr("La tabla no tiene clave primaria; no se puede actualizar una fila existente de forma segura."));
         Map<Integer,Object> changed=new LinkedHashMap<>();
         for(var entry:row.values().entrySet())if(!equivalent(row.original().get(entry.getKey()),entry.getValue()))changed.put(entry.getKey(),entry.getValue());
         if(changed.isEmpty())return;
@@ -236,6 +262,7 @@ public final class QueryEditSupport {
         }
     }
     private static void deleteRow(Connection connection,Target target,RowChange row)throws SQLException {
+        if(target.keys().isEmpty())throw new SQLException(tr("La tabla no tiene clave primaria; no se puede eliminar una fila existente de forma segura."));
         Set<Integer> columns=new LinkedHashSet<>(target.keys());
         for(int index=0;index<target.columns().size();index++)if(target.columns().get(index).writable())columns.add(index);
         StringBuilder sql=new StringBuilder("DELETE FROM ").append(target.qualifiedTable()).append(" WHERE ");

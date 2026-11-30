@@ -1,45 +1,45 @@
 {
   "product": "AdisDB",
-  "desktopVersion": "0.19.26",
+  "desktopVersion": "0.19.30",
   "androidVersion": "0.18.33",
-  "generatedAtUtc": "2026-11-30T04:11:24.7638450+00:00",
+  "generatedAtUtc": "2026-11-30T04:48:12.1240753+00:00",
   "reproducibleBuild": true,
   "signaturesRequired": false,
   "artifacts": [
     {
       "file": "AdisDB-setup.exe",
       "bytes": 40599040,
-      "sha256": "9b3d7379951888ed10a0679e0a55de6cb25417a43a17dc9fda843447d2a5713c"
+      "sha256": "a7435187573b8a32173fb574813e83cbd1cb980bc225c54578e7b7acdb89455a"
     },
     {
       "file": "AdisDB-win64.zip",
-      "bytes": 39528175,
-      "sha256": "06f90b2761f973ab298519303f08c2fed8d121942cb85f1143222f2bfd00a256"
+      "bytes": 39529717,
+      "sha256": "c130f3f8eb1798166b4cb524f2750d93d69001c02ac2f93eba34345aaad80957"
     },
     {
       "file": "AdisDB-linux-x64.deb",
-      "bytes": 60983988,
-      "sha256": "3585268b4812bc76873947ce2942e5298e7e1c1116c2217728ca222ad1bc158c"
+      "bytes": 60985404,
+      "sha256": "296271287b143365a7bf61157a1dc178d7cb9fb6ef2b8475523d1f075ad6df19"
     },
     {
       "file": "AdisDB-linux-arm64.deb",
-      "bytes": 60367268,
-      "sha256": "7326a302ece03ebb263c2fb2a1c80e53a54b212d8e8014c30b60196ebadb3aa4"
+      "bytes": 60369140,
+      "sha256": "fee9aee9197c9f5f44c3e03e31421da93a5cd4e94d87cb2fd221a9e9d01c684b"
     },
     {
       "file": "AdisDB-macos-x64.zip",
-      "bytes": 52504056,
-      "sha256": "4233c918d70d19765c5e2375635ca2e4242fc6e88638a955c042e3511ad2cf4a"
+      "bytes": 52505737,
+      "sha256": "a2fcaa7c40a6bbc10958325e9a5141946c21f53dc5187ec566bd8f9d397ff7f0"
     },
     {
       "file": "AdisDB-macos-arm64.zip",
-      "bytes": 57662366,
-      "sha256": "02d0fc5a6fcb618cc89cd8f763fae8cf1ee76130ca14404841e9754c40d24b7c"
+      "bytes": 57664047,
+      "sha256": "4e0bf4d60db88f75052854de0c8640c7b5ff4b23df38e0f2b4bc0e0715e5a51c"
     },
     {
       "file": "AdisDB-android.apk",
-      "bytes": 7107955,
-      "sha256": "787cc9c4f81b2a71fdf79831c4cb12057030c46a537050f09c0024d4a928c3f6"
+      "bytes": 7108727,
+      "sha256": "3587ca0c9eabb0d957b30a867f9c2387e2ae5692e6d95fb7f2e85ff150fb94c2"
     }
   ]
 }

@@ -70,7 +70,7 @@ public final class ResultTableModel extends AbstractTableModel {
     }
     public int getRowCount(){return rows.size();}public int getColumnCount(){return result.visibleColumnCount();}public String getColumnName(int column){return result.columns().get(column);}
     public Object getValueAt(int row,int column){return rows.get(row).get(column);}
-    public boolean isCellEditable(int row,int column){return editable&&!deleted.contains(row)&&target!=null&&target.columns().get(column).writable()&&!(isNewRow(row)&&target.columns().get(column).autoIncrement());}
+    public boolean isCellEditable(int row,int column){return editable&&!deleted.contains(row)&&target!=null&&(isNewRow(row)||!target.keys().isEmpty())&&target.columns().get(column).writable()&&!(isNewRow(row)&&target.columns().get(column).autoIncrement());}
     public void setValueAt(Object value,int row,int column){if(isCellEditable(row,column)&&!Objects.equals(value,rows.get(row).get(column))){stage(value,row,column);fireTableCellUpdated(row,column);changed.run();}}
     public void setValues(List<Integer> rowIndexes,List<Integer> columnIndexes,Object value){for(int row:rowIndexes)for(int column:columnIndexes)if(isCellEditable(row,column))stage(value,row,column);fireTableDataChanged();changed.run();}
     private void stage(Object value,int row,int column){

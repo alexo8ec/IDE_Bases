@@ -274,7 +274,7 @@ public final class QueryPanel extends JPanel {
             if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel && panel.isShowing()) panel.finishEditing();
         this.session = session;
         requestedDatabase="";
-        readOnly.setSelected(true);
+        readOnly.setSelected(session == null || session.profile().readOnly());
         sqlKeywords=SqlVocabulary.base();for(SqlEditorPane pane:queryEditors){pane.setKeywords(sqlKeywords);pane.setDialect(session==null?com.nexodb.model.DatabaseType.GENERIC:session.profile().type());}if(splitPreview!=null){splitPreview.setKeywords(sqlKeywords);splitPreview.setDialect(session==null?DatabaseType.GENERIC:session.profile().type());syncSplitPreview();}
         completionGeneration++;completionCatalogGeneration++;
         if(columnWorker!=null)columnWorker.cancel(true);
@@ -696,8 +696,8 @@ public final class QueryPanel extends JPanel {
         outputTabs = output.tabs;
         messages = output.messages;
         messagesScroll = output.messagesScroll;
-        readOnly.setSelected(true);
-        resultPanels(outputTabs).forEach(QueryResultPanel::resetReadOnly);
+        if (session == null || session.profile().readOnly()) readOnly.setSelected(true);
+        if (session == null || session.profile().readOnly()) resultPanels(outputTabs).forEach(QueryResultPanel::resetReadOnly);
         outputLayout.show(outputHost, Integer.toString(document.number));
         updateSelectedResult();
     }
@@ -1185,7 +1185,8 @@ public final class QueryPanel extends JPanel {
             @Override protected List<String> doInBackground() throws Exception {
                 List<String> names = new ArrayList<>();
                 boolean catalog = target.profile().type() == com.nexodb.model.DatabaseType.MYSQL
-                        || target.profile().type() == com.nexodb.model.DatabaseType.MARIADB || postgres;
+                        || target.profile().type() == com.nexodb.model.DatabaseType.MARIADB
+                        || target.profile().type() == com.nexodb.model.DatabaseType.SQLSERVER || postgres;
                 try (ResultSet rs = target.connection().getMetaData().getTables(
                         catalog ? selectedDatabase : null, catalog ? null : selectedDatabase, "%", new String[]{"TABLE", "VIEW"})) {
                     while (rs.next()) {

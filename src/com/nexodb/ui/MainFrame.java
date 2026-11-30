@@ -1895,6 +1895,13 @@ public final class MainFrame extends JFrame {
     private void addSchemaGroups(LazyNode schemaNode, JdbcSession target) {
         SchemaItem schema = schemaNode.item();
         if (target.profile().type() == DatabaseType.SQLSERVER) {
+            // Keep the SSMS order: tables and views belong directly to the
+            // database, while programmable objects live under Programación.
+            for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS)) {
+                LazyNode group = new LazyNode(new SchemaItem(kind, schema.catalog(), schema.schema(), groupLabel(kind), ""), false, target);
+                group.add(placeholder(target));
+                schemaNode.add(group);
+            }
             LazyNode programming = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY,
                     schema.catalog(), schema.schema(), tr("Programación"), "programming"), false, target);
             programming.add(placeholder(target));
@@ -1914,7 +1921,7 @@ public final class MainFrame extends JFrame {
         if (!"databases".equalsIgnoreCase(category.detail())) {
             String key = category.detail();
             if ("programming".equalsIgnoreCase(key)) {
-                return List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS, SchemaItem.Kind.PROCEDURES,
+                return List.of(SchemaItem.Kind.PROCEDURES,
                                 SchemaItem.Kind.FUNCTIONS,
                                 SchemaItem.Kind.TRIGGERS, SchemaItem.Kind.EVENTS).stream()
                         .map(kind -> new SchemaItem(kind, category.catalog(), category.schema(), groupLabel(kind), ""))
