@@ -1,5 +1,6 @@
 package com.nexodb.db;
 
+import com.nexodb.model.DatabaseType;
 import java.io.*;
 import java.util.*;
 
@@ -7,13 +8,26 @@ import java.util.*;
 public final class StoredProgramScript {
     public record Body(String sql,int offset){}
     private StoredProgramScript(){}
-    public static String editor(SchemaItem item,String sql,boolean replacing){
+    public static String editor(SchemaItem item,String sql,boolean replacing){return editor(item,sql,replacing,DatabaseType.MYSQL);}
+    public static String editor(SchemaItem item,String sql,boolean replacing,DatabaseType type){
+        if(type==DatabaseType.SQLSERVER)return sql.stripTrailing()+"\n";
         if(item.kind()==SchemaItem.Kind.VIEW)return sql;
         String delimiter="$$";while(sql.contains(delimiter))delimiter="__NEXO_"+UUID.randomUUID().toString().replace("-","")+"__";
         return "DELIMITER "+delimiter+"\n\nUSE "+StoredObjectService.quote(StoredObjectService.namespace(item))+delimiter+"\n\n"+(replacing?"DROP "+item.kind()+" IF EXISTS "+StoredObjectService.qualified(item)+delimiter+"\n\n":"")+sql.stripTrailing()+"\n"+delimiter+"\n\nDELIMITER ;\n";
     }
     public static Body body(SchemaItem item,String script)throws IOException{
         return body(item,script,"");
+    }
+    public static Body body(SchemaItem item,String script,String sqlMode,DatabaseType type)throws IOException{
+        if(type==DatabaseType.SQLSERVER){
+            String raw=script.strip();
+            raw=raw.replaceFirst("(?is)\\s*GO\\s*$","").strip();
+            if(raw.isBlank())throw new IOException("Falta la definición T-SQL.");
+            StoredObjectService.Header header=StoredObjectService.header(raw,item.kind());
+            if(!header.name().equals(item.name()))throw new IOException("CREATE debe conservar el nombre del objeto abierto.");
+            return new Body(raw,script.indexOf(raw));
+        }
+        return body(item,script,sqlMode);
     }
     public static Body body(SchemaItem item,String script,String sqlMode)throws IOException{
         // A raw definition remains accepted, including internal semicolons without DELIMITER directives.

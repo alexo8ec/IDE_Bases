@@ -2,7 +2,7 @@
   {
     "platform": "linux-x64",
     "file": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\dist\\AdisDB-linux-x64.deb",
-    "sha256": "672c4f79f775a3b4d4921267df57cee496f587cb8c962ba41296f32a46c901f4",
+    "sha256": "b0cfc984e93167bdd8d92f93116d5baf69066d1c037e370cb2118e0b898c3aaa",
     "runtime": {
       "platform": "linux-x64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_x64_linux_hotspot_17.0.21_9.tar.gz",
@@ -14,7 +14,7 @@
   {
     "platform": "linux-arm64",
     "file": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\dist\\AdisDB-linux-arm64.deb",
-    "sha256": "94de9678a0348e89a9e51599185fe10776f39c530bfad437ada957b93fc4a5be",
+    "sha256": "9c301e4d238e8b913f0f88ea0e3caab2ddd8ea53063d5939deafca0c31668697",
     "runtime": {
       "platform": "linux-arm64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_aarch64_linux_hotspot_17.0.21_9.tar.gz",
@@ -26,7 +26,7 @@
   {
     "platform": "macos-x64",
     "file": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\dist\\AdisDB-macos-x64.zip",
-    "sha256": "27f10fb4c2dfdd955e46f8db20f97446a4aaebc33678f71a086e5c7d34d267a1",
+    "sha256": "ed67cd7ca453d814f8a479ba31531ad39252bea94a82b9a71233f198f8fd4142",
     "runtime": {
       "platform": "macos-x64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_x64_mac_hotspot_17.0.21_9.tar.gz",
@@ -38,7 +38,7 @@
   {
     "platform": "macos-arm64",
     "file": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\dist\\AdisDB-macos-arm64.zip",
-    "sha256": "d9f064a174cb79a240f1e3da19dc1d718e22b914f579974d73a327e222dfe6b3",
+    "sha256": "c35bd1270b9840b0c544847d82cf7299540dc7ae9fa46dac064e184c554bb408",
     "runtime": {
       "platform": "macos-arm64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_aarch64_mac_hotspot_17.0.21_9.tar.gz",

@@ -2,6 +2,8 @@ package com.nexodb.ui;
 
 import com.nexodb.util.I18n;
 import javax.swing.*;
+import javax.swing.plaf.basic.BasicSplitPaneDivider;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.*;
 
 /** Consistent semantic action icons and toolbar spacing, independent of the selected language. */
@@ -28,6 +30,7 @@ public final class UiDesign {
         return null;
     }
     public static void enhance(Component component){
+        if(component instanceof JSplitPane split) styleSplitPane(split);
         if(component instanceof JMenuBar bar)bar.setBorder(BorderFactory.createEmptyBorder(2,5,2,5));
         if(component instanceof JToolBar toolbar){toolbar.setFloatable(false);toolbar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7DCE2,0x333337)),BorderFactory.createEmptyBorder(5,7,5,7)));}
         if(component instanceof AbstractButton button&&!(button instanceof JCheckBox)&&!(button instanceof JRadioButton)&&button.getText()!=null){
@@ -37,5 +40,32 @@ public final class UiDesign {
         }
         if(component instanceof JMenu menu)for(Component child:menu.getMenuComponents())enhance(child);else if(component instanceof Container container)for(Component child:container.getComponents())enhance(child);
         if(component instanceof JFrame frame&&frame.getJMenuBar()!=null)enhance(frame.getJMenuBar());
+    }
+
+    /**
+     * Applies the common AdisDB split-pane treatment. The divider remains wide
+     * enough to grab with the mouse, but its fill and borders are intentionally
+     * quiet so it does not compete with the editor or object explorer.
+     */
+    private static void styleSplitPane(JSplitPane split) {
+        split.setDividerSize(6);
+        split.setContinuousLayout(true);
+        split.setBorder(null);
+        split.setOpaque(false);
+        Component divider = null;
+        if (split.getUI() instanceof BasicSplitPaneUI ui) divider = ui.getDivider();
+        if (divider == null && split.getComponentCount() > 2) divider = split.getComponent(2);
+        if (divider instanceof BasicSplitPaneDivider basic) {
+            Color fill = ThemeManager.color(0xEEF3F7, 0x252A31);
+            Color edge = ThemeManager.color(0xD7E0E8, 0x343B46);
+            basic.setBackground(fill);
+            basic.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1, edge));
+            basic.setCursor(Cursor.getPredefinedCursor(split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+                    ? Cursor.E_RESIZE_CURSOR : Cursor.S_RESIZE_CURSOR));
+        } else if (divider instanceof JComponent component) {
+            component.setBackground(ThemeManager.color(0xEEF3F7, 0x252A31));
+            component.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1,
+                    ThemeManager.color(0xD7E0E8, 0x343B46)));
+        }
     }
 }

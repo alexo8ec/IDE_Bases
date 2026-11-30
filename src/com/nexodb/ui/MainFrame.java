@@ -204,7 +204,7 @@ public final class MainFrame extends JFrame {
         explorerWidth = defaultExplorerWidth();
         mainSplit.setDividerLocation(explorerWidth);
         mainSplit.setResizeWeight(0.0);
-        mainSplit.setDividerSize(10);
+        mainSplit.setDividerSize(6);
         mainSplit.setContinuousLayout(true);
         mainSplit.setBorder(null);
         mainSplit.setOneTouchExpandable(false);
@@ -223,7 +223,7 @@ public final class MainFrame extends JFrame {
                 if (divider instanceof JComponent component) {
                     component.setToolTipText(tr("Arrastra para cambiar el ancho del explorador"));
                     component.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1,
-                            ThemeManager.color(0xCBD5E1, 0x475569)));
+                            ThemeManager.color(0xD7E0E8, 0x343B46)));
                 }
             }
         });
@@ -545,7 +545,7 @@ public final class MainFrame extends JFrame {
     /** Repaints colors created by the application itself after a live theme change. */
     void refreshTheme() {
         if (explorerShell != null) {
-            explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xB8CBD8, 0x334155)));
+            explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD7E0E8, 0x343B46)));
             explorerShell.setBackground(ThemeManager.color(explorerVisible ? 0xDCEAF3 : 0xC7DCE8, 0x172333));
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
             if (handle != null) handle.setBackground(ThemeManager.color(explorerVisible ? 0xF8FAFC : 0xC7DCE8, 0x172333));
@@ -2186,6 +2186,12 @@ public final class MainFrame extends JFrame {
             return items;
         }
         DatabaseMetaData metadata = target.connection().getMetaData();
+        if (functions && target.profile().type() == DatabaseType.SQLSERVER) {
+            for (var object : com.nexodb.db.SchemaObjectLister.listSqlServerFunctions(target, parent.catalog(), parent.schema(), false)) {
+                if (seen.add(object.name().toLowerCase(Locale.ROOT))) items.add(new SchemaItem(SchemaItem.Kind.FUNCTION, object.catalog(), object.schema(), object.name(), object.remarks()));
+            }
+            return items;
+        }
         if (functions) {
             try (ResultSet rs = metadata.getFunctions(parent.catalog(), parent.schema(), "%")) {
                 while (rs.next()) {
@@ -2208,6 +2214,13 @@ public final class MainFrame extends JFrame {
     }
 
     private List<SchemaItem> loadInformationSchemaObjects(JdbcSession target, SchemaItem parent, boolean triggers) throws SQLException {
+        if (target.profile().type() == DatabaseType.SQLSERVER) {
+            List<com.nexodb.db.SchemaObjectLister.Item> objects = triggers
+                    ? com.nexodb.db.SchemaObjectLister.listSqlServerTriggers(target, parent.catalog(), parent.schema())
+                    : com.nexodb.db.SchemaObjectLister.listSqlServerEvents(target, parent.catalog());
+            return objects.stream().map(object -> new SchemaItem(triggers ? SchemaItem.Kind.TRIGGER : SchemaItem.Kind.EVENT,
+                    object.catalog(), object.schema(), object.name(), object.remarks())).toList();
+        }
         if (target.profile().type() != DatabaseType.MYSQL && target.profile().type() != DatabaseType.MARIADB) return List.of();
         String database = parent.catalog() != null && !parent.catalog().isBlank() ? parent.catalog() : parent.schema();
         if (database == null || database.isBlank()) return List.of();
@@ -2257,7 +2270,8 @@ public final class MainFrame extends JFrame {
         SchemaItem item = node.item();
         JdbcSession target = node.nodeSession();
         JPopupMenu menu = new JPopupMenu();
-        if(target!=null&&StoredObjectService.supported(target.profile().type())&&StoredObjectService.objectKind(item.kind())!=null){storedObjectMenu(menu,node);return menu;}
+        if(target!=null&&StoredObjectService.supported(target.profile().type())&&StoredObjectService.objectKind(item.kind())!=null
+                &&!(target.profile().type()==DatabaseType.SQLSERVER&&(item.kind()==SchemaItem.Kind.EVENT||item.kind()==SchemaItem.Kind.EVENTS))){storedObjectMenu(menu,node);return menu;}
         if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) {
             addMenu(menu, tr("Abrir datos"), IconFactory.Kind.TABLE, e -> openTable(target, item, TableWorkbenchPanel.DATA));
             addMenu(menu, tr("Ver estructura"), IconFactory.Kind.COLUMN, e -> openTable(target, item, TableWorkbenchPanel.COLUMNS));
@@ -2281,9 +2295,9 @@ public final class MainFrame extends JFrame {
         } else if (isProgrammableObject(item.kind())) {
             addMenu(menu, tr("Abrir definición SQL"), IconFactory.Kind.SQL, e -> openDefinition(target, item));
             if (item.kind() == SchemaItem.Kind.PROCEDURE) {
-                addMenu(menu, tr("Preparar CALL"), IconFactory.Kind.PLAY, e -> insertTemplate(target, "CALL " + qualifiedName(target, item) + "();\n"));
+                addMenu(menu, tr("Preparar ejecución"), IconFactory.Kind.PLAY, e -> insertTemplate(target, procedureInvocation(target, item)));
             } else if (item.kind() == SchemaItem.Kind.FUNCTION) {
-                addMenu(menu, tr("Preparar SELECT"), IconFactory.Kind.PLAY, e -> insertTemplate(target, "SELECT " + qualifiedName(target, item) + "();\n"));
+                addMenu(menu, tr("Preparar SELECT"), IconFactory.Kind.PLAY, e -> insertTemplate(target, functionInvocation(target, item)));
             }
             menu.addSeparator();
             addMenu(menu, tr("Copiar nombre completo"), IconFactory.Kind.SQL, e -> copyText(qualifiedName(target, item)));
@@ -2302,6 +2316,14 @@ public final class MainFrame extends JFrame {
                         e -> openTableDesigner(target, item));
                 addMenu(menu, tr("Preparar CREATE TABLE"), IconFactory.Kind.ADD,
                         e -> insertTemplate(target, "CREATE TABLE " + qualifiedNamespace(target, item) + "nueva_tabla (\n    id INT NOT NULL PRIMARY KEY\n);\n"));
+            }
+            if (target != null && StoredObjectService.supported(target.profile().type())
+                    && List.of(SchemaItem.Kind.VIEWS, SchemaItem.Kind.PROCEDURES, SchemaItem.Kind.FUNCTIONS, SchemaItem.Kind.TRIGGERS).contains(item.kind())) {
+                addMenu(menu, tr("Nuevo objeto…"), IconFactory.Kind.ADD, e -> createStoredObject(target, item));
+            }
+            if (target != null && target.profile().type() == DatabaseType.SQLSERVER && item.kind() == SchemaItem.Kind.EVENTS) {
+                addMenu(menu, tr("Preparar notificación de eventos…"), IconFactory.Kind.EVENT,
+                        e -> insertTemplate(target, "-- SQL Server: notificación DDL mediante Service Broker\nCREATE EVENT NOTIFICATION [notificacion_nueva]\nON DATABASE\nFOR DDL_DATABASE_LEVEL_EVENTS\nTO SERVICE_BROKER (SERVICE_NAME = N'//TuServicio');\n"));
             }
         } else if (item.kind() == SchemaItem.Kind.SERVER_CATEGORY) {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
@@ -2499,13 +2521,19 @@ public final class MainFrame extends JFrame {
         if(kind==SchemaItem.Kind.VIEW||kind==SchemaItem.Kind.EVENT||kind==SchemaItem.Kind.TRIGGER){menu.addSeparator();var rename=objectMenuEntry(menu,"Renombrar…","object-rename",IconFactory.Kind.EDIT,KeyEvent.VK_F2,writable&&selected&&kind!=SchemaItem.Kind.TRIGGER,()->renameStoredObject(target,item));if(kind==SchemaItem.Kind.TRIGGER)UiLanguage.tooltip(rename,UiLanguage.key("MySQL/MariaDB no permiten renombrar un trigger directamente; modifica su definición y créalo con otro nombre."));}
         menu.addSeparator();objectMenuEntry(menu,"Exportar definición…","object-export",IconFactory.Kind.EXPORT,0,selected,()->exportStoredObject(target,item));objectMenuEntry(menu,"Guardar en proyecto Git…","object-git",IconFactory.Kind.HISTORY,0,selected,()->exportStoredObjectToProject(target,item));
         if(kind==SchemaItem.Kind.VIEW){objectMenuEntry(menu,"Ver datos","object-data",IconFactory.Kind.TABLE,0,selected,()->openTable(target,item,TableWorkbenchPanel.DATA));objectMenuEntry(menu,"Exportar datos…","object-export-data",IconFactory.Kind.EXPORT,0,selected,()->exportTable(target,item));}
-        if(kind==SchemaItem.Kind.PROCEDURE){objectMenuEntry(menu,"Depurar procedimiento…","object-debug",IconFactory.Kind.PLAY,0,writable&&selected,()->debugStoredProcedure(target,item));if(selected)objectMenuEntry(menu,"Preparar CALL","object-call",IconFactory.Kind.SQL,0,true,()->insertTemplate(target,"CALL "+StoredObjectService.qualified(item)+"();\n"));}
-        if(kind==SchemaItem.Kind.FUNCTION&&selected)objectMenuEntry(menu,"Preparar SELECT","object-select",IconFactory.Kind.SQL,0,true,()->insertTemplate(target,"SELECT "+StoredObjectService.qualified(item)+"();\n"));
+        if(kind==SchemaItem.Kind.PROCEDURE){
+            if(target.profile().type()==DatabaseType.SQLSERVER)objectMenuEntry(menu,"Ejecutar procedimiento…","object-execute",IconFactory.Kind.PLAY,0,selected,()->insertTemplate(target,procedureInvocation(target,item)));
+            else objectMenuEntry(menu,"Depurar procedimiento…","object-debug",IconFactory.Kind.PLAY,0,writable&&selected,()->debugStoredProcedure(target,item));
+            if(selected)objectMenuEntry(menu,"Preparar ejecución","object-call",IconFactory.Kind.SQL,0,true,()->insertTemplate(target,procedureInvocation(target,item)));
+        }
+        if(kind==SchemaItem.Kind.FUNCTION&&selected)objectMenuEntry(menu,"Preparar SELECT","object-select",IconFactory.Kind.SQL,0,true,()->insertTemplate(target,functionInvocation(target,item)));
         if(kind==SchemaItem.Kind.PROCEDURE)objectMenuEntry(menu,"Crear ejemplo de depuración…","object-debug-example",IconFactory.Kind.ADD,0,writable,()->{String name="sp_debug_ejemplo_"+Long.toString(System.currentTimeMillis(),36);SchemaItem example=new SchemaItem(SchemaItem.Kind.PROCEDURE,StoredObjectService.namespace(item),null,name,"");var panel=new StoredObjectEditorPanel(target,example,null,this::storedObjectsChanged);panel.setDraft(com.nexodb.debug.DebugExample.sql(StoredObjectService.qualified(example)));addToolTab(tr("Ejemplo de depuración")+" · "+name,panel);});
         menu.addSeparator();objectMenuEntry(menu,"Actualizar","object-refresh",IconFactory.Kind.REFRESH,0,true,()->{if(isGroup(item.kind()))refreshNode(node);else if(node.getParent() instanceof LazyNode parent)refreshNode(parent);});
     }
     private JMenuItem objectMenuEntry(JPopupMenu menu,String caption,String name,IconFactory.Kind icon,int key,boolean enabled,Runnable action){JMenuItem entry=UiLanguage.text(new JMenuItem(tr(caption),IconFactory.of(icon,16)),UiLanguage.key(caption));entry.setName(name);entry.setEnabled(enabled);if(key!=0)entry.setAccelerator(KeyStroke.getKeyStroke(key,0));entry.addActionListener(e->action.run());menu.add(entry);return entry;}
-    private void createStoredObject(JdbcSession target,SchemaItem parent){if(!LicenseGate.ensure(this))return;String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del nuevo objeto:"));if(name==null)return;try{StoredObjectService.quote(name);SchemaItem item=new SchemaItem(StoredObjectService.objectKind(parent.kind()),StoredObjectService.namespace(parent),null,name,"");addToolTab(tr("Crear objeto")+" · "+name,new StoredObjectEditorPanel(target,item,null,this::storedObjectsChanged));}catch(Exception error){showError(tr("Crear objeto"),error);}}
+    private String procedureInvocation(JdbcSession target,SchemaItem item){return target.profile().type()==DatabaseType.SQLSERVER?"EXEC "+StoredObjectService.qualified(item)+" @p_id = NULL;\n":"CALL "+StoredObjectService.qualified(item)+"();\n";}
+    private String functionInvocation(JdbcSession target,SchemaItem item){return target.profile().type()==DatabaseType.SQLSERVER?"SELECT "+StoredObjectService.qualified(item)+"(NULL) AS resultado;\n":"SELECT "+StoredObjectService.qualified(item)+"();\n";}
+    private void createStoredObject(JdbcSession target,SchemaItem parent){if(!LicenseGate.ensure(this))return;String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del nuevo objeto:"));if(name==null)return;try{if(target.profile().type()==DatabaseType.SQLSERVER)StoredObjectService.quoteSqlServer(name);else StoredObjectService.quote(name);SchemaItem.Kind kind=StoredObjectService.objectKind(parent.kind());String catalog=parent.catalog();String schema=null;if(target.profile().type()==DatabaseType.SQLSERVER){schema=target.connection().getSchema();if(schema==null||schema.isBlank())schema="dbo";}else if(catalog==null||catalog.isBlank())catalog=StoredObjectService.namespace(parent);SchemaItem item=new SchemaItem(kind,catalog,schema,name,"");addToolTab(tr("Crear objeto")+" · "+name,new StoredObjectEditorPanel(target,item,null,this::storedObjectsChanged));}catch(Exception error){showError(tr("Crear objeto"),error);}}
     private void storedObjectsChanged(JdbcSession target){if(target.isOpen()){refreshConnectionObjects(target);if(target==session)queryPanel.refreshCompletions();}}
     private void storedObjectDefinitionChanged(JdbcSession target){if(target.isOpen()&&target==session)queryPanel.refreshCompletions();}
     private void readStoredObject(JdbcSession target,SchemaItem item,java.util.function.Consumer<StoredObjectService.Definition> action){if(!LicenseGate.ensure(this)||!target.isOpen())return;setBusy(true);new SwingWorker<StoredObjectService.Definition,Void>(){protected StoredObjectService.Definition doInBackground()throws Exception{return StoredObjectService.read(target,item);}protected void done(){setBusy(false);try{action.accept(get());}catch(Exception error){showError(tr("No se pudo abrir la definición"),rootCause(error));}}}.execute();}
@@ -2513,8 +2541,8 @@ public final class MainFrame extends JFrame {
     private void runStoredDdl(JdbcSession target,String sql){if(!LicenseGate.ensure(this))return;try{StoredObjectService.requireWritable(target);}catch(Exception error){showError(tr("Modificar objeto"),error);return;}if(!Confirmations.ask(this,"Modificar objeto",target.profile().name()+"\n\n"+sql+"\n\n"+tr("Esta operación modifica la estructura y no se puede deshacer con Rollback. ¿Continuar?")))return;setBusy(true);new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{StoredObjectService.apply(target,sql);return null;}protected void done(){setBusy(false);try{get();storedObjectsChanged(target);setStatus(tr("Objeto actualizado."));}catch(Exception error){showError(tr("No se pudo modificar el objeto"),rootCause(error));}}}.execute();}
     private void dropStoredObject(JdbcSession target,SchemaItem item){runStoredDdl(target,StoredObjectService.dropSql(item));}
     private void renameStoredObject(JdbcSession target,SchemaItem item){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nuevo nombre:"),item.name());if(name==null||name.equals(item.name()))return;try{runStoredDdl(target,StoredObjectService.renameSql(item,name));}catch(Exception error){showError(tr("Renombrar"),error);}}
-    private void exportStoredObject(JdbcSession target,SchemaItem item){readStoredObject(target,item,definition->{JFileChooser chooser=new JFileChooser();chooser.setSelectedFile(new java.io.File(item.name()+".sql"));if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path path=chooser.getSelectedFile().toPath();if(java.nio.file.Files.exists(path)&&!Confirmations.ask(this,"Reemplazar archivo",path.toString()))return;try{java.nio.file.Files.writeString(path,StoredObjectService.exportSql(definition));setStatus(tr("Definición exportada: ")+path.getFileName());}catch(Exception error){showError(tr("Exportar definición"),error);}});}
-    private void exportStoredObjectToProject(JdbcSession target,SchemaItem item){List<SqlProjectPanel> projects=new ArrayList<>();for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project)projects.add(project);if(projects.isEmpty()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un Proyecto SQL desde el menú Archivo."),tr("Guardar en proyecto Git"),JOptionPane.INFORMATION_MESSAGE);return;}record Choice(SqlProjectPanel panel){@Override public String toString(){return panel.projectName()+" · "+panel.root();}}List<Choice> choices=projects.stream().map(Choice::new).toList();Choice selected=(Choice)JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Selecciona el proyecto que conservará la definición y su historial:"),tr("Guardar en proyecto Git"),JOptionPane.PLAIN_MESSAGE,null,choices.toArray(),choices.get(0));if(selected==null)return;readStoredObject(target,item,definition->{String database=safeProjectName(StoredObjectService.namespace(item)),kind=item.kind().name().toLowerCase(Locale.ROOT),name=safeProjectName(item.name());Path relative=Path.of("objetos",database,kind,name+".sql");selected.panel().importSql(relative,StoredObjectService.exportSql(definition));workspaceTabs.setSelectedComponent(selected.panel());setStatus(tr("Definición preparada para Git: ")+relative);});}
+    private void exportStoredObject(JdbcSession target,SchemaItem item){readStoredObject(target,item,definition->{JFileChooser chooser=new JFileChooser();chooser.setSelectedFile(new java.io.File(item.name()+".sql"));if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path path=chooser.getSelectedFile().toPath();if(java.nio.file.Files.exists(path)&&!Confirmations.ask(this,"Reemplazar archivo",path.toString()))return;try{java.nio.file.Files.writeString(path,StoredObjectService.exportSql(definition,target.profile().type()));setStatus(tr("Definición exportada: ")+path.getFileName());}catch(Exception error){showError(tr("Exportar definición"),error);}});}
+    private void exportStoredObjectToProject(JdbcSession target,SchemaItem item){List<SqlProjectPanel> projects=new ArrayList<>();for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project)projects.add(project);if(projects.isEmpty()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un Proyecto SQL desde el menú Archivo."),tr("Guardar en proyecto Git"),JOptionPane.INFORMATION_MESSAGE);return;}record Choice(SqlProjectPanel panel){@Override public String toString(){return panel.projectName()+" · "+panel.root();}}List<Choice> choices=projects.stream().map(Choice::new).toList();Choice selected=(Choice)JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Selecciona el proyecto que conservará la definición y su historial:"),tr("Guardar en proyecto Git"),JOptionPane.PLAIN_MESSAGE,null,choices.toArray(),choices.get(0));if(selected==null)return;readStoredObject(target,item,definition->{String database=safeProjectName(StoredObjectService.namespace(item)),kind=item.kind().name().toLowerCase(Locale.ROOT),name=safeProjectName(item.name());Path relative=Path.of("objetos",database,kind,name+".sql");selected.panel().importSql(relative,StoredObjectService.exportSql(definition,target.profile().type()));workspaceTabs.setSelectedComponent(selected.panel());setStatus(tr("Definición preparada para Git: ")+relative);});}
     private static String safeProjectName(String value){String safe=Objects.toString(value,"objeto").replaceAll("[^A-Za-z0-9._-]+","_");return safe.isBlank()?"objeto":safe;}
     private void debugStoredProcedure(JdbcSession target,SchemaItem item){readStoredObject(target,item,definition->{
         com.nexodb.debug.MysqlProcedure.compile(definition);char[] password=null;
@@ -2675,13 +2703,18 @@ public final class MainFrame extends JFrame {
 
     private void selectObjectDatabase(JdbcSession target,SchemaItem item){
         if(target==null||item==null||!target.isOpen())return;activateSession(target);
-        String database=item.kind()==SchemaItem.Kind.SCHEMA?item.name():(target.profile().type()==DatabaseType.MYSQL||target.profile().type()==DatabaseType.MARIADB)?item.catalog():item.schema()!=null&&!item.schema().isBlank()?item.schema():item.catalog();
+        String database=item.kind()==SchemaItem.Kind.SCHEMA?item.name():item.catalog()!=null&&!item.catalog().isBlank()?item.catalog():item.schema();
         if(database!=null&&!database.isBlank()){queryPanel.selectDatabase(database);setStatus(new Object[]{UiLanguage.key("Base activa: "),database});}
     }
 
     private void openDefinition(JdbcSession target, SchemaItem item) {
         if (target == null || !target.isOpen()) return;
         selectObjectDatabase(target,item);
+        if (target.profile().type() == DatabaseType.SQLSERVER && item.kind() == SchemaItem.Kind.EVENT) {
+            insertTemplate(target, "-- SQL Server: las notificaciones de eventos requieren Service Broker\nCREATE EVENT NOTIFICATION "
+                    + StoredObjectService.quoteSqlServer(item.name()) + "\nON DATABASE\nFOR DDL_DATABASE_LEVEL_EVENTS\nTO SERVICE_BROKER (SERVICE_NAME = N'//TuServicio');\n");
+            return;
+        }
         if(StoredObjectService.supported(target.profile().type())){editStoredObject(target,item);return;}
         activateSession(target);
         setStatus(new Object[]{UiLanguage.key("Leyendo definición de "), item.name(), "…"});

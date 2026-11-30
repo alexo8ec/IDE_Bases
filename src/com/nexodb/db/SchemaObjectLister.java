@@ -56,6 +56,21 @@ public final class SchemaObjectLister {
         }
         return List.copyOf(result);
     }
+    /** SQL Server scalar, inline-table and multi-statement table-valued functions. */
+    public static List<Item> listSqlServerFunctions(JdbcSession session,String catalog,String schema,boolean system)throws SQLException{
+        if(session.profile().type()!=DatabaseType.SQLSERVER||catalog==null||catalog.isBlank())return List.of();
+        String database=quoteSqlServer(catalog),sql="SELECT s.name,o.name FROM "+database+".sys.objects o JOIN "+database+".sys.schemas s ON s.schema_id=o.schema_id WHERE o.type IN ('FN','IF','TF','FS','FT') AND o.is_ms_shipped="+(system?"1":"0")+(schema==null||schema.isBlank()?"":" AND s.name=?")+" ORDER BY s.name,o.name";List<Item> result=new ArrayList<>();
+        try(PreparedStatement statement=session.connection().prepareStatement(sql)){if(schema!=null&&!schema.isBlank())statement.setString(1,schema);try(ResultSet rows=statement.executeQuery()){while(rows.next())result.add(new Item(catalog,rows.getString(1),rows.getString(2),system?"Función del sistema":""));}}return List.copyOf(result);
+    }
+    /** Database DML triggers and event notifications; server-scoped DDL triggers live under server objects. */
+    public static List<Item> listSqlServerTriggers(JdbcSession session,String catalog,String schema)throws SQLException{
+        if(session.profile().type()!=DatabaseType.SQLSERVER||catalog==null||catalog.isBlank())return List.of();String database=quoteSqlServer(catalog),sql="SELECT s.name,t.name,'Tabla' FROM "+database+".sys.triggers t JOIN "+database+".sys.objects o ON o.object_id=t.parent_id JOIN "+database+".sys.schemas s ON s.schema_id=o.schema_id WHERE t.parent_class=1 AND t.is_ms_shipped=0"+(schema==null||schema.isBlank()?"":" AND s.name=?")+" ORDER BY s.name,t.name";List<Item> result=new ArrayList<>();
+        try(PreparedStatement statement=session.connection().prepareStatement(sql)){if(schema!=null&&!schema.isBlank())statement.setString(1,schema);try(ResultSet rows=statement.executeQuery()){while(rows.next())result.add(new Item(catalog,rows.getString(1),rows.getString(2),"Tabla: "+Objects.toString(rows.getString(3),"")));}}return List.copyOf(result);
+    }
+    public static List<Item> listSqlServerEvents(JdbcSession session,String catalog)throws SQLException{
+        if(session.profile().type()!=DatabaseType.SQLSERVER||catalog==null||catalog.isBlank())return List.of();String database=quoteSqlServer(catalog),sql="SELECT name,parent_class_desc FROM "+database+".sys.event_notifications ORDER BY name";List<Item> result=new ArrayList<>();
+        try(PreparedStatement statement=session.connection().prepareStatement(sql);ResultSet rows=statement.executeQuery()){while(rows.next())result.add(new Item(catalog,"",rows.getString(1),"Notificación "+Objects.toString(rows.getString(2),"")));}catch(SQLException ignored){}return List.copyOf(result);
+    }
     private static boolean readSqlServerUserObjects(JdbcSession session,String catalog,String schema,boolean views,Map<String,Item> found){
         String database=quoteSqlServer(catalog);
         String sql="SELECT s.name AS TABLE_SCHEM, o.name AS TABLE_NAME FROM "+database+".sys."+(views?"views":"tables")+

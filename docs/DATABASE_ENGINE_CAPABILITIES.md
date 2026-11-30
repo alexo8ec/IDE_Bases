@@ -1,0 +1,49 @@
+# AdisDB — Matriz real de capacidades por motor
+
+Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
+
+Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFIED`.
+
+## Criterios de lectura
+
+- Las versiones y ediciones dependen del driver y de los permisos de la conexión; una fila no significa que la capacidad exista en todas las instalaciones.
+- `IMPLEMENTED` significa que existe una ruta de código comprobable en esta entrega; la prueba contra un servidor real se indica por separado.
+- No se ocultan limitaciones del motor. SQLite, por ejemplo, no expone usuarios, roles ni procedimientos almacenados nativos.
+
+## Matriz de cobertura actual
+
+| Motor | Funcionalidad | Versiones / ediciones | Dependencias | Permisos o condiciones | Estado actual | Prueba real | Archivos responsables | Pendiente |
+|---|---|---|---|---|---|---|---|---|
+| MySQL | Conexión, metadatos, tablas, vistas y edición de datos | 5.7+ / Community y comerciales | JDBC MySQL | `SELECT`; escritura para DML | `PARTIAL` | Parcial | `JdbcSession`, `SchemaObjectLister`, `TableWorkbenchPanel` | Matriz fina por versión y permisos |
+| MySQL | Procedimientos, funciones, triggers y eventos | 5.7+; eventos requieren Event Scheduler | JDBC MySQL | `SHOW`, `CREATE`, `ALTER`, `DROP` según objeto | `PARTIAL` | Parcial | `StoredObjectService`, `StoredProgramScript`, `MainFrame` | Diseñadores visuales y casos de parámetros |
+| MariaDB | Conexión, metadatos y objetos SQL compatibles | 10.x+ | JDBC MariaDB/MySQL | Depende de `INFORMATION_SCHEMA` y privilegios | `PARTIAL` | No verificada por versión | `JdbcSession`, `SchemaObjectLister` | Adaptador independiente y diferencias MariaDB/MySQL |
+| SQL Server | Bases, esquemas, tablas, vistas y explorador por categorías | 2016+ / Developer, Express, Standard, Enterprise | JDBC Microsoft SQL Server | `VIEW DEFINITION` y permisos del esquema | `PARTIAL` | Parcial | `SchemaObjectLister`, `MainFrame` | Pruebas por edición y caché diferida |
+| SQL Server | Procedimientos, funciones, triggers, `GO` y definición T-SQL | 2016+ | JDBC Microsoft SQL Server | `CREATE`/`ALTER` en esquema; `VIEW DEFINITION` | `PARTIAL` | Parcial | `StoredObjectService`, `StoredProgramScript`, `StoredObjectEditorPanel` | TVF completa, Agent, Service Broker guiado |
+| SQL Server | Query Store, sesiones, bloqueos y planes gráficos | Según edición y configuración | DMV / Query Store habilitado | Permisos DMV y configuración del servidor | `PARTIAL` | No verificada | `ServerMonitorPanel`, `ExecutionPlanPanel` | XML/gráfico completo y pruebas reales |
+| PostgreSQL | Conexión, esquemas, tablas, vistas y SQL | 12+ | JDBC PostgreSQL | `pg_catalog`, `information_schema` | `PARTIAL` | No verificada | `JdbcSession`, `SchemaObjectLister` | Explorador específico, RLS, extensiones y planes |
+| SQLite | Archivos, tablas, vistas, índices, triggers y edición segura | SQLite 3.x según driver | Driver SQLite | Archivo escribible; foreign keys según `PRAGMA` | `PARTIAL` | Parcial | `JdbcSession`, `TableWorkbenchPanel` | `table_xinfo`, WAL, FTS, backup consistente |
+| SQLite | Usuarios, roles, procedimientos almacenados y eventos de servidor | No nativo | — | No aplica | `UNSUPPORTED` | No aplica | Adaptador SQLite | No presentar estas opciones en el explorador |
+| MongoDB | Conexión documental, colecciones, CRUD y BSON | 5+ según driver | Driver MongoDB nativo | URI, TLS y roles MongoDB | `NOT_VERIFIED` | Pendiente | Adaptador MongoDB | Editor documental, agregaciones, Explain y vistas JSON/árbol |
+| Oracle | Conexión, esquemas, tablas, vistas, PL/SQL y paquetes | 19c+ según driver/licencia | JDBC Oracle | `USER_*`, `ALL_*`, `DBA_*` según permisos | `NOT_VERIFIED` | Pendiente | Adaptador Oracle | PDB, Data Pump, DBMS_XPLAN y Scheduler |
+
+## Capacidades transversales
+
+| Área | Estado | Evidencia / archivos | Pendiente de verificación |
+|---|---|---|---|
+| Conexiones, reconexión, perfiles y selección de base | `PARTIAL` | `ProfileStore`, `MainFrame`, `JdbcSession` | SSL/TLS y SSH por motor |
+| Explorador diferido, búsqueda, actualización y menús por motor | `PARTIAL` | `MainFrame`, `SchemaObjectLister` | Carga bajo demanda completa y cancelación por nodo |
+| Editor SQL, pestañas, historial, resultados y cancelación | `PARTIAL` | `QueryPanel`, `SqlEditor` | Separador procedural completo para todos los dialectos |
+| Edición directa, inserción, paginación y SQL seguro | `PARTIAL` | `TableWorkbenchPanel`, `DataEditorPanel` | Casos sin clave, tipos binarios, JSON/BSON y pruebas de concurrencia |
+| Temas, paneles redimensionables y áreas de trabajo | `IMPLEMENTED` | `ThemeManager`, `UiDesign`, `MainFrame` | Pruebas visuales automatizadas en todos los monitores |
+| Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `GitService` | CLI portable, repositorios remotos y credenciales persistentes |
+| Importación/exportación y respaldos | `PARTIAL` | `DataExporter`, paneles de herramientas | Detección/versionado de herramientas nativas |
+| Diagramas, comparación, migración y generador visual | `PARTIAL` | `VisualDatabasePanel`, servicios de comparación | Relaciones, scripts destructivos y mapeo entre motores |
+| Seguridad y confirmaciones destructivas | `PARTIAL` | `SecretStore`, `Confirmations` | Auditoría, TLS estricto y pruebas de permisos mínimos |
+
+## Plan de verificación
+
+1. Ejecutar la matriz contra instancias fijadas de MySQL, MariaDB, SQL Server Developer, PostgreSQL, SQLite, MongoDB y Oracle Free.
+2. Registrar versión, edición, driver, permisos y extensiones en cada conexión.
+3. Convertir una fila a `IMPLEMENTED` solo después de verificar lectura, creación, modificación, error esperado y liberación de recursos.
+4. Mantener las capacidades específicas detrás de adaptadores; el editor no debe inventar SQL de otro motor.
+
