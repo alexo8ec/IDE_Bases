@@ -63,6 +63,7 @@ public final class DataCompareDialog extends CenteredDialog {
     private final JButton cancelCompare = UiLanguage.text(new JButton(tr("Cancelar"), IconFactory.of(IconFactory.Kind.STOP, 16)), UiLanguage.key("Cancelar"));
     private final JButton generate = UiLanguage.text(new JButton(tr("Abrir script en editor"), IconFactory.of(IconFactory.Kind.SQL, 16)), UiLanguage.key("Abrir script en editor"));
     private final JButton saveScript = UiLanguage.text(new JButton(tr("Guardar .sql"), IconFactory.of(IconFactory.Kind.SAVE, 16)), UiLanguage.key("Guardar .sql"));
+    private final JButton saveSeed = UiLanguage.text(new JButton(tr("Guardar como seed"), IconFactory.of(IconFactory.Kind.SAVE, 16)), UiLanguage.key("Guardar como seed"));
     private Comparison comparison;
     private final ComparisonChoices choices;
     private final ComparisonDatabaseSelector databaseSelector;
@@ -125,14 +126,16 @@ public final class DataCompareDialog extends CenteredDialog {
         progress.setVisible(false);
         generate.setEnabled(false);
         saveScript.setEnabled(false);
+        saveSeed.setEnabled(false);
         JButton close = UiLanguage.text(new JButton(tr("Cerrar"), IconFactory.of(IconFactory.Kind.CANCEL, 16)), UiLanguage.key("Cerrar"));
         compare.addActionListener(e -> compare());
         cancelCompare.addActionListener(e -> requestComparisonCancel());
         generate.addActionListener(e -> generateScript());
         saveScript.addActionListener(e -> saveScript());
+        saveSeed.addActionListener(e -> saveSeed());
         close.addActionListener(e -> dispose());
         cancelCompare.setEnabled(false);
-        actions.add(progress); actions.add(compare); actions.add(cancelCompare); actions.add(generate); actions.add(saveScript); actions.add(close);
+        actions.add(progress); actions.add(compare); actions.add(cancelCompare); actions.add(generate); actions.add(saveScript); actions.add(saveSeed); actions.add(close);
         bottom.add(actions, BorderLayout.EAST);
         root.add(bottom, BorderLayout.SOUTH);
         return root;
@@ -235,7 +238,7 @@ public final class DataCompareDialog extends CenteredDialog {
                 Set.copyOf(selectedTables), tableSelectionConfigured, Map.copyOf(mappings));
         long request = selectionRevision;
         comparing = true; updateActions(); cancelCompare.setEnabled(true); generate.setEnabled(false); model.setRowCount(0);
-        saveScript.setEnabled(false); scriptPreview.setText(""); outputTabs.setSelectedIndex(0);
+        saveScript.setEnabled(false); saveSeed.setEnabled(false); scriptPreview.setText(""); outputTabs.setSelectedIndex(0);
         progress.setValue(0); progress.setString(tr("Preparando…")); progress.setVisible(true);
         UiLanguage.text(status, UiLanguage.key("Comparando "), sourceSession.profile().name(), "/", sourceDb, UiLanguage.key(" con "), targetSession.profile().name(), "/", targetDb, "…");
         ComparisonControl control = new ComparisonControl(); comparisonControl = control;
@@ -260,6 +263,7 @@ public final class DataCompareDialog extends CenteredDialog {
                     }
                     generate.setEnabled(!comparison.script().isBlank());
                     saveScript.setEnabled(!comparison.script().isBlank());
+                    saveSeed.setEnabled(!comparison.script().isBlank());
                     scriptPreview.setText(comparison.script());
                     scriptPreview.setCaretPosition(0);
                     long changedTables = comparison.tables().stream().filter(t -> !t.status().equals(tr("Igual"))).count();
@@ -542,6 +546,19 @@ public final class DataCompareDialog extends CenteredDialog {
         } catch (Exception error) {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), error.getMessage(), tr("No se pudo guardar el script"), JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    private void saveSeed() {
+        if (comparison == null || comparison.script().isBlank()) return;
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle(tr("Guardar seed de datos").toString());
+        chooser.setSelectedFile(new java.io.File("V" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + "__seed_datos.sql"));
+        if (chooser.showSaveDialog(DialogPosition.owner(this)) != JFileChooser.APPROVE_OPTION) return;
+        try {
+            String header = "-- AdisDB · seed generado desde filas/tablas seleccionadas\n-- Origen: " + source.getSelectedItem() + "\n-- Destino: " + target.getSelectedItem() + "\n-- Revisa claves, datos sensibles y orden antes de ejecutar.\n\n";
+            Files.writeString(chooser.getSelectedFile().toPath(), header + comparison.script(), StandardCharsets.UTF_8);
+            UiLanguage.text(status, UiLanguage.key("Seed guardado: "), chooser.getSelectedFile().getName());
+        } catch (Exception error) { JOptionPane.showMessageDialog(DialogPosition.owner(this), error.getMessage(), tr("No se pudo guardar el seed"), JOptionPane.ERROR_MESSAGE); }
     }
 
     private void chooseTables() {

@@ -60,6 +60,9 @@ public final class SqlProjectService {
     }
     public void delete(Path relative)throws IOException{Path target=resolve(relative,false);if(Files.isDirectory(target)){try(Stream<Path> children=Files.list(target)){if(children.findAny().isPresent())throw new IOException("La carpeta no está vacía.");}}Files.delete(target);}
     public boolean gitAvailable(){try{return runGit(List.of("--version"),root,Duration.ofSeconds(5)).ok();}catch(Exception error){return false;}}
+    public boolean gitLfsAvailable(){try{return runGit(List.of("lfs","version"),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
+    /** Enables Git LFS only after an explicit user action; it never uploads files. */
+    public GitResult configureGitLfs() throws IOException { if(!gitLfsAvailable())return new GitResult(127,"Git LFS no está instalado. Instálalo y vuelve a intentarlo."); GitResult init=runGit(List.of("lfs","install","--local"),root,Duration.ofSeconds(20));if(!init.ok())return init;GitResult zip=runGit(List.of("lfs","track","*.zip","*.db","*.bak"),root,Duration.ofSeconds(20));return zip; }
     public boolean isGitRepository(){return Files.exists(root.resolve(".git"));}
     public GitResult initGit()throws IOException{return runGit(List.of("init"),root,Duration.ofSeconds(20));}
     public String branch(){if(!isGitRepository())return "";try{GitResult result=git(List.of("branch","--show-current"));return result.ok()?result.output().trim():"";}catch(IOException error){return "";}}

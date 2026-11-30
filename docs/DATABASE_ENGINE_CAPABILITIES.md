@@ -37,7 +37,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | Edición directa, inserción, paginación y SQL seguro | `PARTIAL` | `TableWorkbenchPanel`, `DataEditorPanel`, `QueryResultPanel`, `QueryEditSupport` | Casos sin clave, tipos binarios, JSON/BSON y pruebas de concurrencia |
 | Diseñador visual de tablas y columnas | `PARTIAL` | `VisualDatabasePanel`, `TableDesignPanel`, `CreateTableDefinition` | Confirmar por motor la introspección de defaults, computed/generated, índices, claves y opciones de versión |
 | Temas, paneles redimensionables y áreas de trabajo | `IMPLEMENTED` | `ThemeManager`, `UiDesign`, `MainFrame` | Pruebas visuales automatizadas en todos los monitores |
-| Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `SqlProjectService`, `QueryPanel`, `GitProjectAutomation` | Migraciones/rollback desde cambios visuales, comparación automática BD/repositorio, panel unificado y CI/CD con secretos externos |
+| Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `SqlProjectService`, `QueryPanel`, `GitProjectAutomation`, `MigrationPanel`, `SchemaCompareDialog`, `DataCompareDialog` | Selección de filas individuales, comparación automática BD/repositorio normalizada, runner CI/CD por motor y pruebas remotas con permisos reales |
 | Importación/exportación y respaldos | `PARTIAL` | `DataExporter`, paneles de herramientas | Detección/versionado de herramientas nativas |
 | Diagramas, comparación, migración y generador visual | `PARTIAL` | `VisualDatabasePanel`, servicios de comparación | Relaciones, scripts destructivos y mapeo entre motores |
 | Seguridad y confirmaciones destructivas | `PARTIAL` | `SecretStore`, `Confirmations` | Auditoría, TLS estricto y pruebas de permisos mínimos |
