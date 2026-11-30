@@ -102,7 +102,17 @@ public final class SqlProjectService {
     public String conflictText(Path relative)throws IOException{Path target=resolveSql(relative,false);return Files.readString(target,StandardCharsets.UTF_8);}
     /** Guarda el texto editado y lo marca resuelto; nunca ejecuta SQL. */
     public GitResult resolveConflict(Path relative,String text)throws IOException{Path target=resolveSql(relative,false);Files.writeString(target,Objects.toString(text,""),StandardCharsets.UTF_8,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE);return stage(relative);}
-    public boolean githubLoginAvailable(){try{return runGit(List.of("credential-manager","github","--help"),root,Duration.ofSeconds(8)).ok()||githubCliAvailable();}catch(Exception error){return false;}}
+    /** Returns true only when GitHub has an authenticated account, not merely
+     * when the gh executable is installed. */
+    public boolean githubLoginAvailable(){
+        try{
+            GitResult cli=runCommand(githubCli(List.of("auth","status","--hostname","github.com")),root,Duration.ofSeconds(15));
+            if(cli.ok())return true;
+            GitResult manager=runGit(List.of("credential-manager","github","list"),root,Duration.ofSeconds(15));
+            String text=Objects.toString(manager.output(),"").toLowerCase(Locale.ROOT);
+            return manager.ok()&&!text.isBlank()&&!text.contains("no account")&&!text.contains("sin cuentas")&&!text.contains("not logged");
+        }catch(Exception error){return false;}
+    }
     /** Detects the system CLI and the user-local location used by the in-app installer. */
     public boolean githubCliAvailable(){try{return runCommand(githubCli(List.of("--version")),root,Duration.ofSeconds(8)).ok();}catch(Exception error){return false;}}
     /** Installs GitHub CLI without opening an installer window. On Windows this
@@ -130,6 +140,7 @@ public final class SqlProjectService {
     /** Creates a GitHub repository from this already initialized SQL project. */
     public GitResult githubCreateRepository(String name,String visibility,String description,boolean push)throws IOException{
         if(!isGitRepository())throw new IOException("Inicializa Git en el proyecto antes de crear el repositorio remoto.");
+        if(!githubLoginAvailable())return new GitResult(401,"La cuenta GitHub no está autenticada. Pulsa «Conectar GitHub…» y completa el inicio de sesión en el navegador.");
         String repository=Objects.toString(name,"").trim();if(repository.isBlank()||!repository.matches("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?"))throw new IOException("El nombre del repositorio no es válido.");
         String mode=Objects.toString(visibility,"private").trim().toLowerCase(Locale.ROOT);if(!Set.of("public","private","internal").contains(mode))mode="private";
         // GitHub CLI requiere el ejecutable "gh" delante de la suborden "repo create".

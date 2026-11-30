@@ -1902,10 +1902,20 @@ public final class MainFrame extends JFrame {
                 group.add(placeholder(target));
                 schemaNode.add(group);
             }
+            // Database-level folders exposed by SSMS. They are deliberately
+            // separate from the server-level folders so each database keeps
+            // the same visual hierarchy as Object Explorer.
+            addSqlServerDatabaseCategory(schemaNode, target, "Diagramas de base de datos", "database_diagrams");
+            addSqlServerDatabaseCategory(schemaNode, target, "Recursos externos", "external_resources");
+            addSqlServerDatabaseCategory(schemaNode, target, "Sinónimos", "synonyms");
             LazyNode programming = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY,
                     schema.catalog(), schema.schema(), tr("Programación"), "programming"), false, target);
             programming.add(placeholder(target));
             schemaNode.add(programming);
+            addSqlServerDatabaseCategory(schemaNode, target, "Almacén de consultas", "query_store");
+            addSqlServerDatabaseCategory(schemaNode, target, "Service Broker", "service_broker");
+            addSqlServerDatabaseCategory(schemaNode, target, "Almacenamiento", "storage");
+            addSqlServerDatabaseCategory(schemaNode, target, "Seguridad", "database_security");
             return;
         }
         for (SchemaItem.Kind kind : List.of(SchemaItem.Kind.TABLES, SchemaItem.Kind.VIEWS,
@@ -1915,6 +1925,13 @@ public final class MainFrame extends JFrame {
             group.add(placeholder(target));
             schemaNode.add(group);
         }
+    }
+
+    private void addSqlServerDatabaseCategory(LazyNode parent, JdbcSession target, String label, String key) {
+        LazyNode category = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY,
+                parent.item().catalog(), parent.item().schema(), tr(label), key), false, target);
+        category.add(placeholder(target));
+        parent.add(category);
     }
 
     private List<SchemaItem> loadSqlServerCategory(JdbcSession target, SchemaItem category) throws SQLException {
@@ -1927,18 +1944,75 @@ public final class MainFrame extends JFrame {
                         .map(kind -> new SchemaItem(kind, category.catalog(), category.schema(), groupLabel(kind), ""))
                         .toList();
             }
-            Map<String, List<String>> children = Map.of(
-                    "security", List.of("Inicios de sesión", "Roles de servidor", "Credenciales", "Proveedores de servicios criptográficos", "Auditorías", "Especificaciones de auditoría de servidor"),
-                    "server_objects", List.of("Dispositivos de copia de seguridad", "Puntos de conexión", "Servidores vinculados", "Desencadenadores"),
-                    "replication", List.of("Publicaciones locales", "Suscripciones locales"),
-                    "always_on", List.of("Grupos de disponibilidad", "Réplicas de disponibilidad", "Escuchas de grupo de disponibilidad"),
-                    "administration", List.of("Administración de directivas", "Recopilación de datos", "Resource Governor", "Eventos extendidos", "Planes de mantenimiento", "Registros de SQL Server", "Correo electrónico de base de datos", "Coordinador de transacciones distribuidas"),
-                    "agent", List.of("Trabajos", "Alertas", "Operadores", "Proxies"),
-                    "xevent", List.of("Estándar", "TSQL"));
+            if (key.endsWith("_tables")) return loadSqlServerTableCategory(target, category);
+            Map<String, List<String>> children = Map.ofEntries(
+                    Map.entry("database_diagrams", List.of()),
+                    Map.entry("external_resources", List.of("Orígenes de datos externos", "Formatos de archivo externos")),
+                    Map.entry("synonyms", List.of()),
+                    Map.entry("query_store", List.of("Registros de consultas", "Estadísticas de consultas", "Almacén de planes")),
+                    Map.entry("service_broker", List.of("Contratos de mensaje", "Tipos de mensaje", "Colas", "Servicios", "Rutas")),
+                    Map.entry("storage", List.of("Filegroups", "Particiones", "Archivos de base de datos")),
+                    Map.entry("database_security", List.of("Usuarios", "Roles de base de datos", "Esquemas")),
+                    Map.entry("security", List.of("Inicios de sesión", "Roles de servidor", "Credenciales", "Proveedores de servicios criptográficos", "Auditorías", "Especificaciones de auditoría de servidor")),
+                    Map.entry("server_objects", List.of("Dispositivos de copia de seguridad", "Puntos de conexión", "Servidores vinculados", "Desencadenadores")),
+                    Map.entry("replication", List.of("Publicaciones locales", "Suscripciones locales")),
+                    Map.entry("always_on", List.of("Grupos de disponibilidad", "Réplicas de disponibilidad", "Escuchas de grupo de disponibilidad")),
+                    Map.entry("administration", List.of("Administración de directivas", "Recopilación de datos", "Resource Governor", "Eventos extendidos", "Planes de mantenimiento", "Registros de SQL Server", "Correo electrónico de base de datos", "Coordinador de transacciones distribuidas")),
+                    Map.entry("agent", List.of("Trabajos", "Alertas", "Operadores", "Proxies")),
+                    Map.entry("xevent", List.of("Estándar", "TSQL")));
+            if ("synonyms".equalsIgnoreCase(key)) return loadSqlServerSynonyms(target, category);
             return children.getOrDefault(key, List.of()).stream()
                     .map(name -> new SchemaItem(SchemaItem.Kind.SERVER_ACTION, "", "", name, key)).toList();
         }
         return loadSchemas(target);
+    }
+
+    private List<SchemaItem> loadSqlServerSynonyms(JdbcSession target, SchemaItem category) {
+        String database = category.catalog();
+        if (database == null || database.isBlank()) {
+            try { database = target.connection().getCatalog(); } catch (SQLException ignored) { database = ""; }
+        }
+        if (database == null || database.isBlank()) return List.of();
+        String catalog = quoteIdentifier(target, database);
+        List<SchemaItem> result = new ArrayList<>();
+        String sql = "SELECT SCHEMA_NAME(schema_id), name FROM " + catalog + ".sys.synonyms ORDER BY name";
+        try (Statement statement = target.connection().createStatement(); ResultSet rs = statement.executeQuery(sql)) {
+            while (rs.next()) result.add(new SchemaItem(SchemaItem.Kind.SERVER_ACTION, database,
+                    rs.getString(1), rs.getString(2), "synonyms"));
+        } catch (SQLException ignored) {
+            // SQL Server editions without synonym metadata simply show an
+            // empty folder, matching SSMS when no synonyms exist.
+        }
+        return result;
+    }
+
+    private List<SchemaItem> loadSqlServerTableCategory(JdbcSession target, SchemaItem category) {
+        String database = category.catalog();
+        if (database == null || database.isBlank()) {
+            try { database = target.connection().getCatalog(); } catch (SQLException ignored) { database = ""; }
+        }
+        if (database == null || database.isBlank()) return List.of();
+        String catalog = quoteIdentifier(target, database);
+        String key = category.detail() == null ? "" : category.detail().toLowerCase(Locale.ROOT);
+        String predicate = switch (key) {
+            case "system_tables" -> "is_ms_shipped = 1";
+            case "file_tables" -> "is_filetable = 1";
+            case "external_tables" -> "is_external = 1";
+            case "graph_tables" -> "(is_node = 1 OR is_edge = 1)";
+            case "ledger_tables" -> "ledger_type <> 0";
+            default -> "1 = 0";
+        };
+        List<SchemaItem> result = new ArrayList<>();
+        String sql = "SELECT SCHEMA_NAME(schema_id), name FROM " + catalog + ".sys.tables WHERE " + predicate + " ORDER BY name";
+        try (Statement statement = target.connection().createStatement(); ResultSet rs = statement.executeQuery(sql)) {
+            while (rs.next()) result.add(new SchemaItem(SchemaItem.Kind.TABLE, database,
+                    rs.getString(1), rs.getString(2), tr("Tabla")));
+        } catch (SQLException ignored) {
+            // is_node/is_edge/ledger_type are version-specific; an unavailable
+            // feature remains an empty SSMS-style folder instead of breaking
+            // the whole explorer refresh.
+        }
+        return result;
     }
 
     private List<SchemaItem> loadSchemas(JdbcSession target) throws SQLException {
@@ -2064,6 +2138,20 @@ public final class MainFrame extends JFrame {
                                 item.catalog(), item.schema(), groupLabel(SchemaItem.Kind.SYSTEM_PROCEDURES), ""), false, target);
                         system.add(placeholder(target));
                         node.add(system);
+                    }
+                    if (item.kind() == SchemaItem.Kind.TABLES
+                            && target.profile().type() == DatabaseType.SQLSERVER) {
+                        for (String[] folder : new String[][]{
+                                {"Tablas del sistema", "system_tables"},
+                                {"Tablas de archivos", "file_tables"},
+                                {"Tablas externas", "external_tables"},
+                                {"Tablas de grafos", "graph_tables"},
+                                {"Tablas de libro de contabilidad", "ledger_tables"}}) {
+                            LazyNode special = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY,
+                                    item.catalog(), item.schema(), tr(folder[0]), folder[1]), false, target);
+                            special.add(placeholder(target));
+                            node.add(special);
+                        }
                     }
                     objectModel.reload(node);
                 } catch (Exception ex) {
@@ -2291,6 +2379,14 @@ public final class MainFrame extends JFrame {
         return switch (key == null ? "" : key.toLowerCase(Locale.ROOT)) {
             case "databases" -> IconFactory.Kind.DATABASE;
             case "programming" -> IconFactory.Kind.SQL;
+            case "database_diagrams" -> IconFactory.Kind.COMPARE;
+            case "external_resources" -> IconFactory.Kind.FOLDER;
+            case "synonyms" -> IconFactory.Kind.SQL;
+            case "query_store" -> IconFactory.Kind.HISTORY;
+            case "service_broker" -> IconFactory.Kind.CONNECT;
+            case "storage" -> IconFactory.Kind.DATABASE;
+            case "database_security" -> IconFactory.Kind.KEY;
+            case "system_tables", "file_tables", "external_tables", "graph_tables", "ledger_tables" -> IconFactory.Kind.TABLE;
             case "security" -> IconFactory.Kind.KEY;
             case "server_objects" -> IconFactory.Kind.TOOLS;
             case "replication" -> IconFactory.Kind.COMPARE;
