@@ -8,6 +8,10 @@ import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /** Safe local SQL project and Git adapter. It never executes SQL or stores Git credentials. */
@@ -131,11 +135,41 @@ public final class SqlProjectService {
         String detail=output.lines().map(String::trim).filter(line->!line.isBlank()).reduce((first,last)->last).orElse("WinGet no completó la instalación.");
         return new GitResult(installed.exitCode(),"No se pudo preparar GitHub CLI. "+detail);
     }
-    public GitResult githubLogin()throws IOException{
+    public GitResult githubLogin()throws IOException{return githubLogin(code -> {});}
+    /** Starts the browser/device flow and reports the one-time code to the UI. */
+    public GitResult githubLogin(Consumer<String> deviceCode)throws IOException{
         if(!githubCliAvailable())return new GitResult(127,"GitHub CLI no está disponible. Instálala y vuelve a abrir AdisDB.");
-        GitResult cli=runCommand(githubCli(List.of("auth","login","--web","--git-protocol","https","--hostname","github.com")),root,Duration.ofMinutes(10));
-        if(cli.ok())return new GitResult(0,"Autenticación de GitHub completada en AdisDB.");
-        return new GitResult(cli.exitCode(),"No se pudo completar la autenticación de GitHub. Abre Git → Conectar GitHub… para intentarlo de nuevo.");
+        List<String> command=githubCli(List.of("auth","login","--web","--git-protocol","https","--hostname","github.com"));
+        ProcessBuilder builder=new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true);
+        builder.environment().put("GIT_TERMINAL_PROMPT","0");
+        Process process;
+        try{process=builder.start();}catch(IOException error){return new GitResult(127,"No se encontró GitHub CLI en el equipo.");}
+        StringBuilder output=new StringBuilder();AtomicBoolean confirmed=new AtomicBoolean();
+        Thread reader=new Thread(()->{
+            Pattern pattern=Pattern.compile("\\b([A-Za-z0-9]{4,8}-[A-Za-z0-9]{4,8})\\b");
+            try(BufferedReader input=new BufferedReader(new InputStreamReader(process.getInputStream(),StandardCharsets.UTF_8))){
+                String line;
+                while((line=input.readLine())!=null){
+                    synchronized(output){output.append(line).append(System.lineSeparator());}
+                    Matcher matcher=pattern.matcher(line);
+                    if(!confirmed.get()&&matcher.find()){
+                        confirmed.set(true);
+                        try{deviceCode.accept(matcher.group(1));}catch(Exception ignored){}
+                        try(OutputStream stream=process.getOutputStream()){stream.write('\n');stream.flush();}catch(IOException ignored){}
+                    }
+                }
+            }catch(IOException ignored){}
+        },"adisdb-github-login");
+        reader.setDaemon(true);reader.start();
+        try{
+            if(!process.waitFor(Duration.ofMinutes(10).toMillis(),TimeUnit.MILLISECONDS)){
+                process.destroy();if(!process.waitFor(2,TimeUnit.SECONDS))process.destroyForcibly();
+                return new GitResult(124,"La autenticación de GitHub superó el tiempo límite. Puedes intentarlo nuevamente.");
+            }
+            reader.join(2_000);
+        }catch(InterruptedException error){Thread.currentThread().interrupt();process.destroyForcibly();return new GitResult(130,"Autenticación de GitHub interrumpida.");}
+        if(process.exitValue()==0)return new GitResult(0,"Autenticación de GitHub completada en AdisDB.");
+        return new GitResult(process.exitValue(),"No se pudo completar la autenticación de GitHub. Verifica el código en el navegador e inténtalo de nuevo.");
     }
     /** Creates a GitHub repository from this already initialized SQL project. */
     public GitResult githubCreateRepository(String name,String visibility,String description,boolean push)throws IOException{
@@ -254,8 +288,10 @@ public final class SqlProjectService {
         for(Path candidate:candidates)if(Files.isRegularFile(candidate))return candidate.toString();
         return "gh";
     }
-    private static GitResult runCommand(List<String> command,Path directory,Duration timeout)throws IOException{
+    private static GitResult runCommand(List<String> command,Path directory,Duration timeout)throws IOException{return runCommand(command,directory,timeout,null);}
+    private static GitResult runCommand(List<String> command,Path directory,Duration timeout,String stdin)throws IOException{
         ProcessBuilder builder=new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true);builder.environment().put("GIT_TERMINAL_PROMPT","0");Process process;try{process=builder.start();}catch(IOException error){return new GitResult(127,"No se encontró "+command.get(0)+" en el equipo.");}ByteArrayOutputStream output=new ByteArrayOutputStream();Thread reader=new Thread(()->{try(InputStream input=process.getInputStream()){byte[] block=new byte[8192];int read,total=0;while((read=input.read(block))!=-1){int keep=Math.min(read,2_000_000-total);if(keep>0){output.write(block,0,keep);total+=keep;}}}catch(IOException ignored){}},"adisdb-git-output");reader.setDaemon(true);reader.start();
+        if(stdin!=null){try(OutputStream stream=process.getOutputStream()){stream.write(stdin.getBytes(StandardCharsets.UTF_8));stream.flush();}catch(IOException ignored){}}
         try{if(!process.waitFor(timeout.toMillis(),TimeUnit.MILLISECONDS)){process.destroy();if(!process.waitFor(2,TimeUnit.SECONDS))process.destroyForcibly();throw new IOException("Git superó el tiempo límite de "+timeout.toSeconds()+" segundos.");}reader.join(2_000);}catch(InterruptedException error){Thread.currentThread().interrupt();process.destroyForcibly();throw new IOException("Operación Git interrumpida.",error);}String text=output.toString(StandardCharsets.UTF_8);return new GitResult(process.exitValue(),text.stripTrailing());
     }
 }

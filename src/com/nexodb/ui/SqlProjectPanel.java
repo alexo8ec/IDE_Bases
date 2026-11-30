@@ -9,6 +9,7 @@ import javax.swing.event.*;
 import javax.swing.tree.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.datatransfer.StringSelection;
 import java.io.IOException;
 import java.nio.file.*;
 import java.net.URI;
@@ -25,7 +26,7 @@ public final class SqlProjectPanel extends JPanel {
     private final SqlEditorPane editor=new SqlEditorPane();private final JTextArea diff=new JTextArea();private final GitHistoryPanel history;private final JTabbedPane details=new JTabbedPane();
     private final JTextArea consoleOutput=new JTextArea();private final JTextField consoleInput=new JTextField();
     private final JLabel status=new JLabel(" "),branch=new JLabel(),remote=new JLabel(),filePath=new JLabel("Ningún archivo abierto");private final JButton save=button("Guardar"),openQuery=button("Abrir en consulta"),refresh=button("Actualizar"),stage=button("Preparar"),unstage=button("Quitar de preparados"),fileHistory=button("Historial");
-    private Path current;private String diskHash="";private boolean loading,dirty,busy;
+    private Path current;private String diskHash="";private boolean loading,dirty,busy;private JDialog githubDeviceDialog;
 
     public SqlProjectPanel(SqlProjectService project,Consumer<Path> queryOpener){
         super(new BorderLayout(6,6));this.project=project;this.queryOpener=queryOpener;this.history=new GitHistoryPanel(project::commitDetails,project::commitChanges,project::commitPatch,project::fileAtCommit);setBorder(new EmptyBorder(8,8,8,8));
@@ -106,13 +107,35 @@ public final class SqlProjectPanel extends JPanel {
         if(!Confirmations.ask(this,"Conectar cuenta GitHub",tr("Se abrirá el inicio de sesión seguro de GitHub. AdisDB no verá ni guardará tu contraseña o token. ¿Continuar?")))return;
         // La autenticación se ejecuta en segundo plano y después se vuelve a leer el estado.
         // Antes se dejaba el panel en “sin repositorio” porque no se refrescaba la cuenta.
-        runGit(tr("Esperando autenticación de GitHub en el navegador…"),project::githubLogin,true,result->{
-            if(!result.ok())return;
-            Object[] options={tr("Crear repositorio GitHub…"),tr("Configurar repositorio existente…"),tr("Más tarde")};
-            int answer=JOptionPane.showOptionDialog(DialogPosition.owner(this),tr("La cuenta GitHub quedó conectada. Ahora puedes crear un repositorio remoto o asociar este proyecto a uno existente."),tr("GitHub conectado"),JOptionPane.DEFAULT_OPTION,JOptionPane.INFORMATION_MESSAGE,null,options,options[0]);
-            if(answer==0)gitCreateGithubAction();else if(answer==1)configureRemote();
-        });
+        setBusy(true,tr("Esperando autenticación de GitHub en el navegador…"));
+        new SwingWorker<SqlProjectService.GitResult,Void>(){
+            protected SqlProjectService.GitResult doInBackground()throws Exception{return project.githubLogin(code->SwingUtilities.invokeLater(()->showGithubDeviceCode(code)));}
+            protected void done(){
+                closeGithubDeviceCode();
+                try{
+                    SqlProjectService.GitResult result=get();
+                    if(!result.ok()){showError(new IOException(result.output()));return;}
+                    refresh();
+                    Object[] options={tr("Crear repositorio GitHub…"),tr("Configurar repositorio existente…"),tr("Más tarde")};
+                    int answer=JOptionPane.showOptionDialog(DialogPosition.owner(SqlProjectPanel.this),tr("La cuenta GitHub quedó conectada. Ahora puedes crear un repositorio remoto o asociar este proyecto a uno existente."),tr("GitHub conectado"),JOptionPane.DEFAULT_OPTION,JOptionPane.INFORMATION_MESSAGE,null,options,options[0]);
+                    if(answer==0)gitCreateGithubAction();else if(answer==1)configureRemote();
+                }catch(Exception error){showError(rootCause(error));}finally{setBusy(false,null);}
+            }
+        }.execute();
     }
+    private void showGithubDeviceCode(String code){
+        closeGithubDeviceCode();
+        JLabel title=new JLabel(tr("Código de autorización de GitHub"));title.setFont(title.getFont().deriveFont(Font.BOLD,15f));
+        JLabel note=new JLabel("<html>El navegador ya está abierto. Escribe este código en GitHub<br>para autorizar AdisDB. No compartas este código.</html>");
+        JTextField value=new JTextField(code);value.setEditable(false);value.setHorizontalAlignment(JTextField.CENTER);value.setFont(new Font(Font.MONOSPACED,Font.BOLD,24));
+        JButton copy=button("Copiar código");copy.addActionListener(e->{Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(code),null);copy.setText(tr("Código copiado"));});
+        JButton close=button("Ocultar",this::closeGithubDeviceCode);
+        JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT));actions.add(copy);actions.add(close);
+        JPanel content=new JPanel(new BorderLayout(10,12));content.setBorder(new EmptyBorder(16,18,12,18));content.add(title,BorderLayout.NORTH);content.add(note,BorderLayout.CENTER);content.add(value,BorderLayout.SOUTH);
+        JPanel root=new JPanel(new BorderLayout());root.add(content,BorderLayout.CENTER);root.add(actions,BorderLayout.SOUTH);
+        githubDeviceDialog=new JDialog(SwingUtilities.getWindowAncestor(this),tr("Autenticación de GitHub"));githubDeviceDialog.setContentPane(root);githubDeviceDialog.setModal(false);githubDeviceDialog.setAlwaysOnTop(true);githubDeviceDialog.pack();githubDeviceDialog.setLocationRelativeTo(this);githubDeviceDialog.setVisible(true);
+    }
+    private void closeGithubDeviceCode(){if(githubDeviceDialog!=null){githubDeviceDialog.dispose();githubDeviceDialog=null;}}
     private void showGithubConnection(){
         setBusy(true,tr("Consultando la conexión de GitHub…"));
         new SwingWorker<String,Void>(){
