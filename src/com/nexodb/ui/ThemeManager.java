@@ -72,7 +72,7 @@ public final class ThemeManager {
         UIManager.put("ProgressBar.foreground",accent);
         // Keep every splitter easy to drag without introducing heavy seams
         // between the explorer, editor, results and auxiliary workspaces.
-        UIManager.put("SplitPane.dividerSize", 6);
+        UIManager.put("SplitPane.dividerSize", 4);
         UIManager.put("SplitPane.background", new Color(dark?0x252A31:0xEEF3F7));
         UIManager.put("SplitPaneDivider.background", new Color(dark?0x252A31:0xEEF3F7));
         UIManager.put("SplitPaneDivider.border", BorderFactory.createMatteBorder(0, 1, 0, 1,

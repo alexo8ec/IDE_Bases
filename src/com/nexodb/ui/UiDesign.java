@@ -48,7 +48,10 @@ public final class UiDesign {
      * quiet so it does not compete with the editor or object explorer.
      */
     private static void styleSplitPane(JSplitPane split) {
-        split.setDividerSize(6);
+        // Four pixels keeps the grab target usable while matching the compact
+        // Git workspace splitters instead of leaving a heavy seam beside the
+        // object explorer.
+        split.setDividerSize(4);
         split.setContinuousLayout(true);
         split.setBorder(null);
         split.setOpaque(false);

@@ -1,4 +1,10 @@
-# Informe de estado de AdisDB 0.19.40
+# Informe de estado de AdisDB 0.19.41
+
+## Reinicio y cierre en macOS
+
+- El cambio de tema conserva la preferencia y relanza la aplicación usando el paquete `.app` real mediante `open -n`, incluso cuando el lanzador no expone la ruta de jpackage.
+- El cierre normal termina explícitamente el proceso después de cerrar sesiones, tareas y ventanas; esto evita que el proceso Java quede vivo aunque la ventana ya no sea visible.
+- Si existen cambios pendientes, la operación se detiene de forma segura y no pierde el trabajo.
 
 ## Diseñador visual de tablas
 
@@ -13,7 +19,8 @@
 
 ## Mejora visual de paneles
 
-- Los divisores entre explorador, editor, resultados y paneles auxiliares usan ahora un tratamiento común: seis píxeles de agarre, fondo discreto y bordes de bajo contraste.
+- Los divisores entre explorador, editor, resultados, Git y paneles auxiliares usan ahora un tratamiento común de cuatro píxeles de agarre, fondo discreto y bordes de bajo contraste.
+- El explorador ya no suma un borde adicional al separador principal, por lo que queda visualmente alineado con la división del área Git.
 - Se conserva el cursor de redimensionamiento y el diseño continuo, por lo que los paneles siguen siendo ampliables y reducibles con el mouse.
 - El estilo se aplica desde `UiDesign` y `ThemeManager` a todos los `JSplitPane` del marco y las pestañas; los diálogos reciben además el tamaño y colores globales del tema.
 - El explorador principal dejó de usar una línea intensa; el borde se adapta al tema claro u oscuro.

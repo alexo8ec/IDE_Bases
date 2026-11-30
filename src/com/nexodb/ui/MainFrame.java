@@ -37,6 +37,7 @@ import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.*;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.sql.DatabaseMetaData;
@@ -158,7 +159,12 @@ public final class MainFrame extends JFrame {
         int answer = JOptionPane.showConfirmDialog(DialogPosition.owner(this),
                 tr("¿Deseas salir de AdisDB?"), tr("Salir de AdisDB"),
                 JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (answer == JOptionPane.YES_OPTION) exitApplication();
+        if (answer == JOptionPane.YES_OPTION && exitApplication()) {
+            // On macOS the AWT event thread can remain alive after the last
+            // window is disposed. End the process only after all resources
+            // have been closed successfully.
+            System.exit(0);
+        }
     }
 
     private void loadApplicationIcons() {
@@ -204,7 +210,7 @@ public final class MainFrame extends JFrame {
         explorerWidth = defaultExplorerWidth();
         mainSplit.setDividerLocation(explorerWidth);
         mainSplit.setResizeWeight(0.0);
-        mainSplit.setDividerSize(6);
+        mainSplit.setDividerSize(4);
         mainSplit.setContinuousLayout(true);
         mainSplit.setBorder(null);
         mainSplit.setOneTouchExpandable(false);
@@ -383,7 +389,9 @@ public final class MainFrame extends JFrame {
         shell.setBackground(ThemeManager.color(0xDCEAF3, 0x172333));
         navigatorBody.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         navigatorEmpty.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
-        shell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xB8CBD8, 0x334155)));
+        // The splitter owns the only separator. A second shell border made
+        // the explorer seam wider than the Git workspace seam.
+        shell.setBorder(null);
         explorerToggle = new JButton(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
         explorerToggle.setFocusable(false);
         explorerToggle.setPreferredSize(new Dimension(31, 0));
@@ -545,7 +553,7 @@ public final class MainFrame extends JFrame {
     /** Repaints colors created by the application itself after a live theme change. */
     void refreshTheme() {
         if (explorerShell != null) {
-            explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD7E0E8, 0x343B46)));
+            explorerShell.setBorder(null);
             explorerShell.setBackground(ThemeManager.color(explorerVisible ? 0xDCEAF3 : 0xC7DCE8, 0x172333));
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
             if (handle != null) handle.setBackground(ThemeManager.color(explorerVisible ? 0xF8FAFC : 0xC7DCE8, 0x172333));
@@ -2938,17 +2946,41 @@ public final class MainFrame extends JFrame {
     void restartApplication() {
         if (!exitApplication()) return;
         try {
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             String packaged = System.getProperty("jpackage.app-path", "").trim();
-            if (!packaged.isBlank() && Files.isRegularFile(Path.of(packaged))) {
+            if (os.contains("mac")) {
+                Path app = findMacApplication(packaged);
+                if (app != null) new ProcessBuilder("/usr/bin/open", "-n", app.toString()).start();
+                else launchJavaFallback();
+            } else if (!packaged.isBlank() && Files.isRegularFile(Path.of(packaged))) {
                 new ProcessBuilder(packaged).start();
-            } else {
-                String java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
-                new ProcessBuilder(java, "-cp", System.getProperty("java.class.path", ""), "com.nexodb.App").start();
-            }
+            } else launchJavaFallback();
             System.exit(0);
         } catch (Exception error) {
             JOptionPane.showMessageDialog(null, tr("No se pudo reiniciar AdisDB. Ábrelo nuevamente para aplicar el tema."), tr("Reiniciar AdisDB"), JOptionPane.WARNING_MESSAGE);
         }
+    }
+    private static void launchJavaFallback() throws IOException {
+        String java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
+        new ProcessBuilder(java, "-cp", System.getProperty("java.class.path", ""), "com.nexodb.App").start();
+    }
+    private static Path findMacApplication(String configured) {
+        try {
+            if (!configured.isBlank()) {
+                Path current = Path.of(configured).toAbsolutePath().normalize();
+                while (current != null) {
+                    if (current.getFileName() != null && current.getFileName().toString().endsWith(".app") && Files.isDirectory(current)) return current;
+                    current = current.getParent();
+                }
+            }
+            var source = MainFrame.class.getProtectionDomain().getCodeSource().getLocation().toURI();
+            Path current = Path.of(source).toAbsolutePath().normalize();
+            while (current != null) {
+                if (current.getFileName() != null && current.getFileName().toString().endsWith(".app") && Files.isDirectory(current)) return current;
+                current = current.getParent();
+            }
+        } catch (Exception ignored) { }
+        return null;
     }
     private boolean confirmScheduledTaskHandoff(){List<com.nexodb.db.ScheduledTasks.Task> running=scheduledTasks.runningTasks();if(running.isEmpty())return true;String names=running.stream().map(com.nexodb.db.ScheduledTasks.Task::name).limit(5).collect(java.util.stream.Collectors.joining("\n• ","• ",running.size()>5?"\n…":""));com.nexodb.tools.ExternalTaskScheduler.Status external=com.nexodb.tools.ExternalTaskScheduler.configured().status();if(!external.installed()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Hay tareas todavía en ejecución:")+"\n"+names+"\n\n"+tr("AdisDB no se cerrará porque el ejecutor externo no está instalado. Espera a que terminen o actívalo desde Tareas programadas."),tr("Tareas en ejecución"),JOptionPane.WARNING_MESSAGE);return false;}return JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay tareas todavía en ejecución:")+"\n"+names+"\n\n"+tr("Al cerrar se interrumpirá la conexión actual y la tarea quedará pendiente. El ejecutor externo la reintentará en pocos minutos. ¿Cerrar ahora?"),tr("Continuar tareas con AdisDB cerrado"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION;}
     private boolean canCloseStoredWorkspaces(){for(Component component:workspaceTabs.getComponents()){if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return false;if(component instanceof StoredProcedureDebugPanel debug&&!debug.canClose())return false;}return true;}
