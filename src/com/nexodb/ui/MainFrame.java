@@ -71,6 +71,7 @@ public final class MainFrame extends JFrame {
     private final JTextField objectSearch = new JTextField();
     private final DefaultListModel<SchemaItem> searchResultModel = new DefaultListModel<>();
     private final JList<SchemaItem> searchResults = new JList<>(searchResultModel);
+    private JLabel connectionCountLabel;
     private final CardLayout objectCards = new CardLayout();
     private final JPanel objectCenter = new JPanel(objectCards);
     private final JLabel status = UiLanguage.text(new JLabel(tr("Listo")), UiLanguage.key("Listo"));
@@ -783,7 +784,16 @@ public final class MainFrame extends JFrame {
         JButton refresh = UiLanguage.text(new JButton(tr("Actualizar")), UiLanguage.key("Actualizar"));
         refresh.setIcon(IconFactory.of(IconFactory.Kind.REFRESH, 16));
         refresh.addActionListener(e -> refreshObjects());
-        panel.add(refresh, BorderLayout.SOUTH);
+        connectionCountLabel = UiLanguage.text(new JLabel(), UiLanguage.key("Conexiones: 0"));
+        connectionCountLabel.setIcon(IconFactory.of(IconFactory.Kind.CONNECTIONS, 15));
+        connectionCountLabel.setIconTextGap(5);
+        connectionCountLabel.setBorder(new EmptyBorder(2, 2, 2, 2));
+        JPanel footer = new JPanel(new BorderLayout(8, 0));
+        footer.setOpaque(false);
+        footer.add(connectionCountLabel, BorderLayout.WEST);
+        footer.add(refresh, BorderLayout.EAST);
+        panel.add(footer, BorderLayout.SOUTH);
+        updateConnectionCountLabel();
         return panel;
     }
 
@@ -1773,6 +1783,14 @@ public final class MainFrame extends JFrame {
                     type.displayName() + " (" + count + ")", group.item().detail()));
         }
         objectModel.reload(objectRoot);
+        updateConnectionCountLabel();
+    }
+
+    private void updateConnectionCountLabel() {
+        if (connectionCountLabel == null) return;
+        int count = sessions.size();
+        UiLanguage.text(connectionCountLabel, UiLanguage.key("Conexiones: " + count));
+        connectionCountLabel.setToolTipText(tr("Total de conexiones abiertas: ") + count);
     }
 
     private void removeConnectionNode(JdbcSession target) {
@@ -3297,6 +3315,7 @@ public final class MainFrame extends JFrame {
                         && node.item().detail().toLowerCase(Locale.ROOT).startsWith("engine:")) {
                     try { engine = DatabaseType.valueOf(node.item().detail().substring("engine:".length()).toUpperCase(Locale.ROOT)); }
                     catch (IllegalArgumentException ignored) { engine = DatabaseType.GENERIC; }
+                    label.setText(node.item().name());
                     label.setIcon(DatabaseExplorerIcons.engine(engine, 18));
                     label.setBorder(new EmptyBorder(2, 3, 2, 4));
                     return label;
