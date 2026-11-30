@@ -843,6 +843,7 @@ public final class MainFrame extends JFrame {
         git.add(gitActionItem("Identidad Git…",IconFactory.Kind.USER,p->p.gitIdentityAction()));
         git.add(toolMenuItem("Configuración global de Git…",IconFactory.Kind.SETTINGS,0,0,()->PreferencesDialog.showGit(this)));
         git.add(gitActionItem("Configuración del repositorio…",IconFactory.Kind.SETTINGS,p->p.gitRemoteAction()));
+        git.add(gitActionItem("Automatización del proyecto…",IconFactory.Kind.SETTINGS,p->p.gitAutomationAction()));
         git.add(toolMenuItem("Guardar consulta activa en Git…",IconFactory.Kind.SAVE,0,0,this::saveActiveQueryToGit));
         git.add(toolMenuItem("Guardar todas las consultas en el proyecto…",IconFactory.Kind.SAVE,0,0,this::saveAllQueriesToGit));
 
