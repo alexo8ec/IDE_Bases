@@ -3,6 +3,7 @@ package com.nexodb.ui;
 import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.JdbcDatabaseContext;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.QueryPaging;
 import com.nexodb.db.SqlColumnCompletion;
@@ -743,6 +744,10 @@ public final class QueryPanel extends JPanel {
         worker = new SwingWorker<>() {
             @Override protected List<StatementOutcome> doInBackground() throws Exception {
                 operation.awaitTurn();
+                // The combo box is only a view. Re-assert the catalog on the
+                // same JDBC connection immediately before executing so a
+                // previous tab/operation cannot leak another database context.
+                JdbcDatabaseContext.ensure(executingSession.connection(), executingSession.profile().type(), executionDatabase);
                 executingSession.setReadOnly(executeReadOnly);
                 List<StatementOutcome> outcomes = new ArrayList<>();
                 for (int i = 0; i < statements.size() && !isCancelled(); i++) {
@@ -1093,7 +1098,12 @@ public final class QueryPanel extends JPanel {
                 } catch (Exception ignored) {
                 }
                 updateActions();
-                if(!selectRequestedDatabase()&&(target.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL || target.profile().type() == com.nexodb.model.DatabaseType.SQLITE))changeDatabase();
+                boolean requested=selectRequestedDatabase();
+                // Selecting an item programmatically does not reliably fire a
+                // JComboBox event when it is already selected. Apply it
+                // explicitly so the JDBC catalog follows the visible choice.
+                if(requested || target.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL
+                        || target.profile().type() == com.nexodb.model.DatabaseType.SQLITE) changeDatabase();
             }
         }.execute();
     }
@@ -1113,7 +1123,7 @@ public final class QueryPanel extends JPanel {
                     && !selected.equals(session.connection().getCatalog())) {
                 throw new SQLException(tr("Para abrir otra base PostgreSQL, conecta de nuevo dejando Base vacía y selecciónala en la lista."));
             }
-            session.connection().setCatalog(selected);
+            JdbcDatabaseContext.ensure(session.connection(), session.profile().type(), selected);
             state.setText(session.profile().name() + " · " + selected);
             statusConsumer.accept(tr("Base activa: ") + selected);
             loadCompletionObjects(selected);

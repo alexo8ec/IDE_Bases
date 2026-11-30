@@ -489,7 +489,7 @@ final class QueryResultPanel extends JPanel {
         if(!finishEditing())return;
         start();UiLanguage.text(status,UiLanguage.key("Guardando la fila anterior…"));
         new SwingWorker<QueryEditSupport.BatchSaved,Void>(){
-            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{return QueryEditSupport.saveChanges(origin.connection(),target,changes);}
+            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{ensureTargetDatabase(origin);return QueryEditSupport.saveChanges(origin.connection(),target,changes);}
             protected void done(){
                 try{QueryEditSupport.BatchSaved saved=get();pendingCommit|=saved.pendingCommit();CellCursor cursor=currentCursor();model.accept(saved.rows());restoreCursor(cursor);UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));changed.accept(tr(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));}
                 catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se pudo guardar la fila; el cambio continúa pendiente."));showError(error,"No se pudo actualizar la fila");}
@@ -618,7 +618,7 @@ final class QueryResultPanel extends JPanel {
         boolean refresh=changes.stream().anyMatch(row->row.kind()!=QueryEditSupport.ChangeKind.UPDATE||row.values().containsValue(QueryEditSupport.DefaultValue.INSTANCE));
         start();UiLanguage.text(status,UiLanguage.key("Guardando cambios…"));
         new SwingWorker<SaveOutcome,Void>() {
-            protected SaveOutcome doInBackground()throws Exception{var saved=QueryEditSupport.saveChanges(origin.connection(),target,changes);if(refresh)try{String qualified=QueryEditSupport.qualifiedSelect(sql,target);return new SaveOutcome(saved,pagingRequested?executeViewPage(pageSize,pageOffset).result():origin.executeEditable(qualified,rowLimit.getAsInt()),null);}catch(Exception error){return new SaveOutcome(saved,null,error);}return new SaveOutcome(saved,null,null);}
+            protected SaveOutcome doInBackground()throws Exception{ensureTargetDatabase(origin);var saved=QueryEditSupport.saveChanges(origin.connection(),target,changes);if(refresh)try{String qualified=QueryEditSupport.qualifiedSelect(sql,target);return new SaveOutcome(saved,pagingRequested?executeViewPage(pageSize,pageOffset).result():origin.executeEditable(qualified,rowLimit.getAsInt()),null);}catch(Exception error){return new SaveOutcome(saved,null,error);}return new SaveOutcome(saved,null,null);}
             protected void done(){
                 try {
                     SaveOutcome outcome=get();QueryEditSupport.BatchSaved saved=outcome.saved();pendingCommit|=saved.pendingCommit();
@@ -642,7 +642,7 @@ final class QueryResultPanel extends JPanel {
         String replay=target==null?sql:QueryEditSupport.qualifiedSelect(sql,target);long offset=pageOffset;int size=pageSize,generation=++reloadGeneration;List<QueryPaging.Order> order=seekOrder();PageAnchor anchor=offset==0?new PageAnchor(order,List.of()):pageAnchors.get(new PageKey(offset,size));java.util.concurrent.atomic.AtomicBoolean loadedByKey=new java.util.concurrent.atomic.AtomicBoolean();startLocal();UiLanguage.text(status,UiLanguage.key("Recargando en una conexión auxiliar…"));
         BackgroundOperations.Operation operation=BackgroundOperations.create(report?BackgroundOperations.Kind.REPORT:BackgroundOperations.Kind.RELOAD,tr(report?"Actualizar reporte":"Recargar resultado"),origin.profile().name(),()->{SwingWorker<QueryResult,Void> active=reloadWorker;if(active!=null)active.cancel(true);cancelLease(reloadLease);},report?null:()->SwingUtilities.invokeLater(this::reload));reloadOperation=operation;
         reloadWorker=new SwingWorker<>() {
-            protected QueryResult doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(15_000)){reloadLease=lease;if(!pageable)return lease.session().executeEditable(replay,rowLimit.getAsInt());LoadedPage loaded=executePage(lease.session(),viewSql,List.copyOf(viewParameters),size,offset,order,anchor);loadedByKey.set(loaded.keyset());return loaded.result();}finally{reloadLease=null;}}
+            protected QueryResult doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(15_000)){reloadLease=lease;ensureTargetDatabase(lease.session());if(!pageable)return lease.session().executeEditable(replay,rowLimit.getAsInt());LoadedPage loaded=executePage(lease.session(),viewSql,List.copyOf(viewParameters),size,offset,order,anchor);loadedByKey.set(loaded.keyset());return loaded.result();}finally{reloadLease=null;}}
             protected void done(){
                 if(generation!=reloadGeneration||disposed)return;
                 try{QueryResult fresh=get();operation.complete(fresh.rows().size()+tr(" filas"));if(pageable)showPage(fresh,offset,size,loadedByKey.get());else{long renderStarted=System.nanoTime();String selected=target==null?null:target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(fresh));configureTargets(fresh,selected);stale=false;edit.setSelected(false);resize.accept(table);setHint(fresh);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);loadReferences();}completion.accept(fresh,null);}
@@ -657,6 +657,12 @@ final class QueryResultPanel extends JPanel {
     private void end(){saving=false;busy.accept(false);updateActions();schedulePrefetch();}
     private void startLocal(){saving=true;updateActions();}
     private void endLocal(){saving=false;updateActions();schedulePrefetch();}
+    private void ensureTargetDatabase(JdbcSession connection)throws java.sql.SQLException{
+        if(connection==null||target==null||target.table()==null)return;
+        String catalog=target.table().catalog();
+        if(catalog==null||catalog.isBlank())return;
+        JdbcDatabaseContext.ensure(connection.connection(),target.type(),catalog);
+    }
     private void showError(Throwable error,String title){while(error.getCause()!=null)error=error.getCause();JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr(title),JOptionPane.ERROR_MESSAGE);}
     private record ReferenceHeaderIcon(Icon base,Icon key) implements Icon{
         public int getIconWidth(){return key.getIconWidth()+(base==null?0:4+base.getIconWidth());}public int getIconHeight(){return Math.max(key.getIconHeight(),base==null?0:base.getIconHeight());}
