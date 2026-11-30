@@ -1,4 +1,15 @@
-# Informe de estado de AdisDB 0.19.39
+# Informe de estado de AdisDB 0.19.40
+
+## Diseñador visual de tablas
+
+- La cuadrícula de columnas incorpora edición directa del valor predeterminado SQL, con expresiones frecuentes por motor (por ejemplo `CURRENT_TIMESTAMP`, `GETDATE()` o `SYSDATE`) y entrada libre para funciones y literales propios.
+- Se añadió una guía visible para distinguir un valor SQL de texto literal y se reforzaron los encabezados, el ancho de columnas, la selección y el área de edición para una lectura más cercana a SQLyog.
+- El diseñador de tabla nueva conserva las opciones de clave primaria, NULL, identidad/autoincremento, índices, comentarios, columnas generadas, expresiones, charset, collation y valores ENUM/SET; las opciones exclusivas de MySQL/MariaDB permanecen deshabilitadas en SQL Server y otros motores.
+- La vista previa sigue siendo la fuente de confirmación: el SQL generado se valida antes de crear o modificar la tabla y no se ejecutan cambios hasta confirmar.
+
+## Ejecución por lotes de SQL Server
+
+- El editor reconoce `GO` y `GO n` únicamente cuando la conexión es SQL Server, sin partir palabras como `GOOSE` ni afectar `DELIMITER` de MySQL/MariaDB.
 
 ## Mejora visual de paneles
 

@@ -722,7 +722,7 @@ public final class QueryPanel extends JPanel {
         if (sql.isBlank()) return;
         List<String> statements;
         try {
-            statements = SqlText.executionStatements(sql);
+            statements = SqlText.executionStatements(sql, session.profile().type());
         } catch (java.io.IOException error) {
             var diagnostic=com.nexodb.db.SqlDiagnostic.analyze(error,sql,executedDocument,scriptOffset);appendMessage(tr("Error"),diagnostic.display());executedEditor.markError(diagnostic.line(),diagnostic.column(),diagnostic.explanation());addDiagnosticTab("Error",diagnostic,()->locateError(executedEditor,executedDocument,diagnostic));locateError(executedEditor,executedDocument,diagnostic);
             return;

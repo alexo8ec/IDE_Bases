@@ -1,5 +1,6 @@
 package com.nexodb.db;
 
+import com.nexodb.model.DatabaseType;
 import java.io.*;
 import java.util.regex.*;
 
@@ -10,9 +11,12 @@ public final class SqlScriptReader implements AutoCloseable {
     private String delimiter=";", dollar;
     private int line=1,state;
     private boolean lineStart=true,noBackslash;
+    private final boolean sqlServerBatches;
     private final java.util.Map<String,Boolean> savedModes=new java.util.HashMap<>();
-    public SqlScriptReader(Reader reader){input=new PushbackReader(new BufferedReader(reader),256);}
-    public SqlScriptReader(Reader reader,String sqlMode){this(reader);noBackslash=sqlMode!=null&&sqlMode.toUpperCase(java.util.Locale.ROOT).contains("NO_BACKSLASH_ESCAPES");}
+    public SqlScriptReader(Reader reader){this(reader,null,null);}
+    public SqlScriptReader(Reader reader,String sqlMode){this(reader,null,sqlMode);}
+    public SqlScriptReader(Reader reader, DatabaseType engine){this(reader,engine,null);}
+    public SqlScriptReader(Reader reader, DatabaseType engine, String sqlMode){input=new PushbackReader(new BufferedReader(reader),256);sqlServerBatches=engine==DatabaseType.SQLSERVER;noBackslash=sqlMode!=null&&sqlMode.toUpperCase(java.util.Locale.ROOT).contains("NO_BACKSLASH_ESCAPES");}
     private boolean follows(String text)throws IOException {
         char[] chars=new char[text.length()];int count=0;
         while(count<chars.length){int read=input.read(chars,count,chars.length-count);if(read<0)break;count+=read;}
@@ -27,6 +31,15 @@ public final class SqlScriptReader implements AutoCloseable {
             char c=(char)value;
             if(c=='\uFEFF'&&line==1&&sql.isEmpty()&&state==0)continue;
             if(sql.length()>32*1024*1024)throw new IOException("Una sentencia supera 32 MB. Genera INSERT más pequeños para importar este archivo.");
+            if(sqlServerBatches&&state==0&&lineStart&&(c=='G'||c=='g')&&followsIgnoreCase("O")){
+                consume(1);StringBuilder rest=new StringBuilder();int next;while((next=input.read())!=-1&&next!='\n')rest.append((char)next);
+                String suffix=rest.toString().trim();
+                if(suffix.isEmpty()||suffix.matches("\\d+")){
+                    if(next=='\n')line++;lineStart=true;String statement=sql.toString().trim();
+                    if(code){updateMode(statement);return new Statement(statement,start);}sql.setLength(0);start=line;continue;
+                }
+                sql.append("GO").append(rest);code=true;lineStart=false;if(next=='\n'){line++;lineStart=true;}continue;
+            }
             if(state==0&&lineStart&&!code&&(c=='D'||c=='d')&&followsIgnoreCase("ELIMITER")) {
                 consume(8);StringBuilder rest=new StringBuilder();int next;while((next=input.read())!=-1&&next!='\n')rest.append((char)next);
                 String configured=rest.toString().trim();if(configured.isEmpty()||configured.length()>32||configured.chars().anyMatch(Character::isWhitespace))throw new IOException("DELIMITER no válido en la línea "+line);

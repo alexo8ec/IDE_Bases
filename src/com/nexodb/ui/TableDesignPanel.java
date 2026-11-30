@@ -40,8 +40,15 @@ final class TableDesignPanel extends JPanel {
         JPanel heading=new JPanel(new GridLayout(0,4,10,6));heading.add(UiLanguage.label("Tabla"));JTextField name=new JTextField(table);name.setEditable(false);heading.add(name);heading.add(UiLanguage.label("Motor"));heading.add(engine);heading.add(UiLanguage.label("Base de datos"));JTextField db=new JTextField(database);db.setEditable(false);heading.add(db);heading.add(UiLanguage.label("Conjunto de caracteres"));heading.add(charset);heading.add(edit);heading.add(new JLabel());heading.add(new JLabel("Collation"));heading.add(collation);add(heading,BorderLayout.NORTH);
         for(JTable grid:List.of(columnGrid,indexGrid,keyGrid)){UiLanguage.headers(grid);grid.setRowHeight(27);grid.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);grid.getColumnModel().getColumn(0).setPreferredWidth(36);grid.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);for(int i=1;i<grid.getColumnCount();i++)grid.getColumnModel().getColumn(i).setPreferredWidth(i==1?165:125);}
         columnGrid.getColumnModel().getColumn(2).setCellEditor(new DefaultCellEditor(combo(new String[]{"INT","BIGINT","SMALLINT","TINYINT","DECIMAL","FLOAT","DOUBLE","VARCHAR","CHAR","TEXT","LONGTEXT","BLOB","DATE","TIME","DATETIME","TIMESTAMP","YEAR","JSON","ENUM","SET","BOOLEAN","BINARY","VARBINARY"},true)));
+        JComboBox<String> defaults=combo(new String[]{"","NULL","0","1","''","CURRENT_TIMESTAMP","CURRENT_TIMESTAMP(6)","CURRENT_DATE","UUID()"},true);
+        defaults.setToolTipText(tr("Es una expresión SQL: ejemplos NULL, 0, 'texto' o CURRENT_TIMESTAMP"));
+        columnGrid.getColumnModel().getColumn(4).setCellEditor(new DefaultCellEditor(defaults));
         columnGrid.getColumnModel().getColumn(12).setCellEditor(new DefaultCellEditor(combo(new String[]{"","VIRTUAL","STORED"},false)));
         int[] widths={36,160,105,115,160,45,80,85,100,80,165,190,100,220,110,170};for(int i=0;i<widths.length;i++)columnGrid.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        columnGrid.setFillsViewportHeight(true);columnGrid.setShowGrid(true);columnGrid.setIntercellSpacing(new Dimension(1,1));
+        columnGrid.setToolTipText(tr("El valor predeterminado se escribe como expresión SQL. Doble clic para editar una columna."));
+        columnGrid.getTableHeader().setToolTipText(tr("Opciones de la columna. Predeterminado SQL admite valores y funciones del motor."));
+        columnGrid.getColumnModel().getColumn(4).setHeaderValue(tr("Predeterminado SQL"));
         indexGrid.getColumnModel().getColumn(3).setCellEditor(new DefaultCellEditor(combo(new String[]{"INDEX","UNIQUE","PRIMARY","FULLTEXT","SPATIAL"},false)));
         for(int col:new int[]{6,7})keyGrid.getColumnModel().getColumn(col).setCellEditor(new DefaultCellEditor(combo(new String[]{"RESTRICT","NO ACTION","CASCADE","SET NULL"},false)));
         UiLanguage.addTab(tabs,new Object[]{UiLanguage.key("Columnas")},IconFactory.of(IconFactory.Kind.COLUMN,16),gridSection(columnGrid,()->addColumn(),this::editColumn,()->removeRows(columnGrid),true));

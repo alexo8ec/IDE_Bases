@@ -34,6 +34,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | Explorador diferido, búsqueda, actualización y menús por motor | `PARTIAL` | `MainFrame`, `SchemaObjectLister` | Carga bajo demanda completa y cancelación por nodo |
 | Editor SQL, pestañas, historial, resultados y cancelación | `PARTIAL` | `QueryPanel`, `SqlEditor` | Separador procedural completo para todos los dialectos |
 | Edición directa, inserción, paginación y SQL seguro | `PARTIAL` | `TableWorkbenchPanel`, `DataEditorPanel` | Casos sin clave, tipos binarios, JSON/BSON y pruebas de concurrencia |
+| Diseñador visual de tablas y columnas | `PARTIAL` | `VisualDatabasePanel`, `TableDesignPanel`, `CreateTableDefinition` | Confirmar por motor la introspección de defaults, computed/generated, índices, claves y opciones de versión |
 | Temas, paneles redimensionables y áreas de trabajo | `IMPLEMENTED` | `ThemeManager`, `UiDesign`, `MainFrame` | Pruebas visuales automatizadas en todos los monitores |
 | Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `GitService` | CLI portable, repositorios remotos y credenciales persistentes |
 | Importación/exportación y respaldos | `PARTIAL` | `DataExporter`, paneles de herramientas | Detección/versionado de herramientas nativas |

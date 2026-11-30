@@ -1,5 +1,6 @@
 package com.nexodb.db;
 
+import com.nexodb.model.DatabaseType;
 import java.io.*;
 import java.util.*;
 
@@ -12,6 +13,8 @@ public final class SqlScriptReaderTest {
         equal(1,read("\uFEFFSELECT 1;").size());
         equal(3,read("SET SQL_MODE='NO_BACKSLASH_ESCAPES'; INSERT INTO t VALUES('SQL_MODE=''ANSI_QUOTES'''); SELECT 'abc\\';").size());
         equal(4,read("SET SQL_MODE='NO_BACKSLASH_ESCAPES'; SET @old=@@SQL_MODE, SQL_MODE=''; SET SQL_MODE=@old; SELECT 'abc\\';").size());
+        equal(List.of("SELECT 1", "SELECT 2"),read("SELECT 1\nGO\nSELECT 2\nGO 2\n",DatabaseType.SQLSERVER));
+        equal(List.of("SELECT 1\nGOOSE"),read("SELECT 1\nGOOSE",DatabaseType.SQLSERVER));
         try{read("SELECT 'open");throw new AssertionError("Unclosed string accepted");}catch(IOException expected){}
         equal("new",SqlScriptTools.databaseDirective("/*!50001 CREATE DATABASE IF NOT EXISTS `new` */"));
         equal(Set.of("source"),SqlScriptTools.referencedDatabases("CREATE VIEW `v` AS SELECT a.id FROM `source`.`t` a"));
@@ -31,5 +34,6 @@ public final class SqlScriptReaderTest {
         System.out.println("SqlScriptReaderTest: OK (SQLyog editor scripts, directives, SQL modes, exact source mapping and diagnostic explanations)");
     }
     private static List<String> read(String text)throws Exception{List<String> result=new ArrayList<>();try(SqlScriptReader reader=new SqlScriptReader(new StringReader(text))){SqlScriptReader.Statement s;while((s=reader.next())!=null)result.add(s.sql());}return result;}
+    private static List<String> read(String text,DatabaseType engine)throws Exception{List<String> result=new ArrayList<>();try(SqlScriptReader reader=new SqlScriptReader(new StringReader(text),engine)){SqlScriptReader.Statement s;while((s=reader.next())!=null)result.add(s.sql());}return result;}
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError("Expected ["+expected+"] got ["+actual+"]");}
 }

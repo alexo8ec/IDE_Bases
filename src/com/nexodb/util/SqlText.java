@@ -1,5 +1,6 @@
 package com.nexodb.util;
 
+import com.nexodb.model.DatabaseType;
 import javax.swing.*;
 import javax.swing.text.JTextComponent;
 import java.util.ArrayList;
@@ -16,8 +17,13 @@ public final class SqlText {
     }
 
     public static List<String> executionStatements(String sql) throws java.io.IOException {
+        return executionStatements(sql, null);
+    }
+
+    /** Splits using the client batch rules of the selected engine. */
+    public static List<String> executionStatements(String sql, DatabaseType engine) throws java.io.IOException {
         List<String> statements = new ArrayList<>();
-        try (var reader = new com.nexodb.db.SqlScriptReader(new java.io.StringReader(sql))) {
+        try (var reader = new com.nexodb.db.SqlScriptReader(new java.io.StringReader(sql), engine)) {
             for (var statement = reader.next(); statement != null; statement = reader.next()) statements.add(statement.sql());
         }
         return List.copyOf(statements);
