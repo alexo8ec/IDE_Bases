@@ -9,6 +9,7 @@ import javax.swing.table.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.*;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.List;
 import java.util.function.*;
@@ -223,7 +224,13 @@ public final class VisualDatabasePanel extends JPanel {
             columns.addRow(row("id",features.types().get(0),true,false));UiLanguage.headers(columnGrid);columnGrid.setRowHeight(27);columnGrid.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);int[] widths={155,170,90,100,115,90,145,175};for(int i=0;i<widths.length;i++)columnGrid.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
             JComboBox<String> types=new JComboBox<>(features.types().toArray(String[]::new));types.setEditable(true);columnGrid.getColumnModel().getColumn(TYPE).setCellEditor(new DefaultCellEditor(types));JComboBox<String> collations=new JComboBox<>(new String[]{""});collations.setEditable(true);columnGrid.getColumnModel().getColumn(COLLATION).setCellEditor(new DefaultCellEditor(collations));
             while(columnGrid.getColumnModel().getColumnCount()>8)columnGrid.removeColumn(columnGrid.getColumnModel().getColumn(8));
-            JPanel left=new JPanel(new BorderLayout(5,5));JToolBar actions=new JToolBar();actions.setFloatable(false);actions.add(add);actions.add(remove);left.add(actions,BorderLayout.NORTH);left.add(new JScrollPane(columnGrid));
+            add.setIcon(IconFactory.of(IconFactory.Kind.ADD, 16));
+            remove.setIcon(IconFactory.of(IconFactory.Kind.MINUS, 16));
+            add.setToolTipText(tr("Agregar una columna nueva"));
+            remove.setToolTipText(tr("Quitar la columna seleccionada"));
+            add.putClientProperty("JButton.buttonType", "toolBarButton");
+            remove.putClientProperty("JButton.buttonType", "toolBarButton");
+            JPanel left=new JPanel(new BorderLayout(5,5));JToolBar actions=new JToolBar();actions.setFloatable(false);actions.setBorderPainted(false);actions.add(add);actions.add(remove);left.add(actions,BorderLayout.NORTH);left.add(new JScrollPane(columnGrid));
             JPanel properties=propertiesPanel();JSplitPane columnsSplit=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,left,new JScrollPane(properties));columnsSplit.setResizeWeight(.72);columnsSplit.setDividerLocation(760);
             sqlPreview.setEditable(false);JPanel previewPanel=new JPanel(new BorderLayout(4,4));previewPanel.setBorder(UiLanguage.border("Vista previa SQL"));previewPanel.add(new JScrollPane(sqlPreview));JSplitPane center=new JSplitPane(JSplitPane.VERTICAL_SPLIT,columnsSplit,previewPanel);center.setResizeWeight(.68);center.setDividerLocation(410);add(center);
             JPanel buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(create);buttons.add(cancel);JPanel footer=new JPanel(new BorderLayout());footer.add(state);footer.add(buttons,BorderLayout.EAST);add(footer,BorderLayout.SOUTH);
@@ -257,9 +264,30 @@ public final class VisualDatabasePanel extends JPanel {
         private void stopEditing(){if(columnGrid.isEditing())columnGrid.getCellEditor().stopCellEditing();storeProperties();}
         private void setBusy(boolean value){busy=value;create.setEnabled(!value);cancel.setEnabled(!value);add.setEnabled(!value);remove.setEnabled(!value);columnGrid.setEnabled(!value);enumValues.setEnabled(!value&&selected()>=0&&isEnum(selected()));}
         private void apply(){stopEditing();final String script,created=tableName.getText().trim();try{script=script();}catch(Exception error){state.setText(error.getMessage());JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("No se pudo crear la tabla"),JOptionPane.WARNING_MESSAGE);return;}setBusy(true);state.setText(tr("Creando tabla…"));
-            new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{ForeignKeyDefinition.apply(session,script);return null;}protected void done(){try{get();pendingCreatedTable=created;filter.setText("");load();schemaChanged.run();dispose();}catch(Exception error){setBusy(false);Throwable root=error;while(root.getCause()!=null)root=root.getCause();preview();state.setText(tr("No se creó la tabla. El formulario conserva todos los datos."));JOptionPane.showMessageDialog(DialogPosition.owner(NewTableDialog.this),root.getMessage(),tr("No se pudo crear la tabla"),JOptionPane.ERROR_MESSAGE);}}}.execute();
+            new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{applyCreateTable(session, database, script);return null;}protected void done(){try{get();pendingCreatedTable=created;filter.setText("");load();schemaChanged.run();dispose();}catch(Exception error){setBusy(false);Throwable root=error;while(root.getCause()!=null)root=root.getCause();preview();state.setText(tr("No se creó la tabla. El formulario conserva todos los datos."));JOptionPane.showMessageDialog(DialogPosition.owner(NewTableDialog.this),root.getMessage(),tr("No se pudo crear la tabla"),JOptionPane.ERROR_MESSAGE);}}}.execute();
         }
         private void loadCollations(JComboBox<String> gridEditor){new SwingWorker<List<String>,Void>(){protected List<String> doInBackground(){return CreateTableDefinition.collations(session);}protected void done(){try{List<String> values=get();if(values.isEmpty())return;DefaultComboBoxModel<String> model=new DefaultComboBoxModel<>();model.addElement("");values.forEach(model::addElement);collation.setModel(model);DefaultComboBoxModel<String> gridModel=new DefaultComboBoxModel<>();gridModel.addElement("");values.forEach(gridModel::addElement);gridEditor.setModel(gridModel);}catch(Exception ignored){}}}.execute();}
+    }
+
+    /** SQL Server connections often open on master even when the designer is
+     * showing another catalog. Switch the JDBC catalog for the DDL and restore
+     * it afterwards so CREATE TABLE is never sent to master accidentally. */
+    private static void applyCreateTable(JdbcSession session,String database,String script)throws Exception{
+        if(session.profile().type()!=DatabaseType.SQLSERVER||database==null||database.isBlank()){
+            ForeignKeyDefinition.apply(session,script);return;
+        }
+        synchronized(session.connection()){
+            String previous=null;boolean switched=false;
+            try{
+                previous=session.connection().getCatalog();
+                if(previous==null||!database.equalsIgnoreCase(previous)){
+                    session.connection().setCatalog(database);switched=true;
+                }
+                ForeignKeyDefinition.apply(session,script);
+            }finally{
+                if(switched&&previous!=null&&!previous.isBlank())try{session.connection().setCatalog(previous);}catch(SQLException ignored){}
+            }
+        }
     }
     private Properties layoutState(){Properties p=new Properties();p.setProperty("database",database);p.setProperty("grid",Boolean.toString(graphPaper.isSelected()));int i=0;for(Card card:cards.values()){p.setProperty(i+".table",card.name);p.setProperty(i+".x",""+card.getX());p.setProperty(i+".y",""+card.getY());p.setProperty(i+".width",""+card.getWidth());p.setProperty(i+".height",""+card.getHeight());p.setProperty(i+".color",String.format("%06x",card.tint.getRGB()&0xffffff));i++;}p.setProperty("count",""+i);return p;}
     private void restoreLayout(Properties p){if(!database.equals(p.getProperty("database")))throw new IllegalArgumentException(tr("El diagrama corresponde a otra base de datos."));int count=Integer.parseInt(p.getProperty("count","0"));if(count<0||count>1000)throw new IllegalArgumentException("Invalid diagram");graphPaper.setSelected(Boolean.parseBoolean(p.getProperty("grid","true")));for(String name:new ArrayList<>(cards.keySet()))removeTable(name);for(int i=0;i<count;i++){String name=p.getProperty(i+".table");addTable(name);Card card=cards.get(name);if(card!=null)card.setBounds(clamp(Integer.parseInt(p.getProperty(i+".x","0")),0,20000),clamp(Integer.parseInt(p.getProperty(i+".y","0")),0,20000),clamp(Integer.parseInt(p.getProperty(i+".width",""+card.getWidth())),190,3000),clamp(Integer.parseInt(p.getProperty(i+".height",""+card.getHeight())),85,4000));if(card!=null){String color=p.getProperty(i+".color");if(color!=null&&color.matches("[0-9a-fA-F]{6}"))card.setTint(new Color(Integer.parseInt(color,16)));}}growCanvas();canvas.repaint();}

@@ -1,55 +1,36 @@
 package com.nexodb.ui;
 
+import com.nexodb.tools.SqlProjectService;
 import com.nexodb.util.AppSettings;
-import com.nexodb.util.I18n;
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeModel;
 import java.awt.*;
+import java.nio.file.Path;
 import static com.nexodb.util.I18n.tr;
 
+/** SSMS/Visual Studio-style options dialog with global Git preferences. */
 final class PreferencesDialog {
-    private record Option(String id, String label) { public String toString() { return tr(label); } }
-    private PreferencesDialog() {}
-    static void show(Window owner) {
-        JComboBox<Option> language = new JComboBox<>(new Option[]{new Option("es", "Español"),
-                new Option("en", "English"), new Option("system", "Según el sistema")});
-        JComboBox<Option> theme = new JComboBox<>(new Option[]{new Option("system", "Según el sistema"),
-                new Option("light", "Claro"), new Option("dark", "Oscuro")});
-        select(language, AppSettings.get("language", "es"));
-        select(theme, ThemeManager.preference());
-        String previousTheme = ThemeManager.preference();
-        JPanel fields = new JPanel(new GridLayout(0, 2, 12, 12));
-        fields.add(UiLanguage.text(new JLabel(tr("Idioma")), UiLanguage.key("Idioma"))); fields.add(language);
-        fields.add(UiLanguage.text(new JLabel(tr("Apariencia")), UiLanguage.key("Apariencia"))); fields.add(theme);
-        JPanel content = new JPanel(new BorderLayout(12, 18));
-        content.add(fields, BorderLayout.CENTER);
-        content.add(UiLanguage.text(new JLabel(tr("El idioma se aplica al guardar; el cambio de tema solicitará reiniciar AdisDB.")), UiLanguage.key("El idioma se aplica al guardar; el cambio de tema solicitará reiniciar AdisDB.")), BorderLayout.SOUTH);
-        if (JOptionPane.showConfirmDialog(DialogPosition.owner(owner), content, tr("Preferencias"), JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            try {
-                String selectedTheme = ((Option) theme.getSelectedItem()).id();
-                String selectedLanguage = ((Option) language.getSelectedItem()).id();
-                AppSettings.put("language", selectedLanguage);
-                UiLanguage.change(selectedLanguage);
-                if (!previousTheme.equals(selectedTheme) && owner instanceof MainFrame frame) {
-                    int restart = JOptionPane.showConfirmDialog(DialogPosition.owner(owner),
-                            tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),
-                            tr("Reiniciar AdisDB"), JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
-                    if (restart == JOptionPane.YES_OPTION) {
-                        ThemeManager.saveForRestart(selectedTheme);
-                        SwingUtilities.invokeLater(frame::restartApplication);
-                    }
-                }
-            } catch (IllegalStateException error) {
-                JOptionPane.showMessageDialog(DialogPosition.owner(owner), error.getMessage(), tr("Preferencias"), JOptionPane.WARNING_MESSAGE);
-            }
-        }
+    private record Option(String id,String label){public String toString(){return tr(label);}}
+    private PreferencesDialog(){}
+    static void show(Window owner){
+        JDialog dialog=new JDialog(owner,tr("Opciones"),Dialog.ModalityType.APPLICATION_MODAL);dialog.setLayout(new BorderLayout());
+        JPanel header=new JPanel(new BorderLayout(8,0));header.setBorder(new EmptyBorder(8,10,8,10));JTextField search=new JTextField();search.putClientProperty("JTextField.placeholderText",tr("Buscar configuración"));header.add(search,BorderLayout.WEST);header.add(new JLabel(tr("Configura AdisDB y Git para este usuario.")),BorderLayout.CENTER);dialog.add(header,BorderLayout.NORTH);
+        DefaultMutableTreeNode root=new DefaultMutableTreeNode(tr("Todas las configuraciones")),environment=new DefaultMutableTreeNode(tr("Entorno")),source=new DefaultMutableTreeNode(tr("Control de código fuente")),git=new DefaultMutableTreeNode(tr("Configuración de Git"));source.add(git);root.add(environment);root.add(source);JTree tree=new JTree(new DefaultTreeModel(root));tree.setRootVisible(true);tree.setShowsRootHandles(true);tree.setRowHeight(26);tree.setPreferredSize(new Dimension(245,0));
+        JPanel cards=new JPanel(new CardLayout());cards.add(generalPage(),"general");JPanel gitPage=gitPage();cards.add(gitPage,"git");JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(tree),cards);split.setDividerLocation(260);split.setResizeWeight(0);dialog.add(split,BorderLayout.CENTER);tree.addTreeSelectionListener(e->{Object selected=tree.getLastSelectedPathComponent();((CardLayout)cards.getLayout()).show(cards,selected==git?"git":"general");});tree.setSelectionPath(new javax.swing.tree.TreePath(git.getPath()));
+        JPanel footer=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,8));JButton cancel=new JButton(tr("Cancelar")),ok=new JButton(tr("Aceptar"));footer.add(cancel);footer.add(ok);dialog.add(footer,BorderLayout.SOUTH);cancel.addActionListener(e->dialog.dispose());ok.addActionListener(e->{try{saveGit(gitPage);String selectedTheme=selected(gitPage,"theme",ThemeManager.preference());String previousTheme=ThemeManager.preference();AppSettings.put("language",selected(gitPage,"language",AppSettings.get("language","es")));UiLanguage.change(AppSettings.get("language","es"));dialog.dispose();if(!previousTheme.equals(selectedTheme)&&owner instanceof MainFrame frame){int restart=JOptionPane.showConfirmDialog(DialogPosition.owner(owner),tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),tr("Reiniciar AdisDB"),JOptionPane.YES_NO_OPTION,JOptionPane.INFORMATION_MESSAGE);if(restart==JOptionPane.YES_OPTION){ThemeManager.saveForRestart(selectedTheme);SwingUtilities.invokeLater(frame::restartApplication);}}}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(owner),error.getMessage(),tr("Opciones"),JOptionPane.WARNING_MESSAGE);}});dialog.setMinimumSize(new Dimension(900,600));dialog.setSize(980,650);dialog.setLocationRelativeTo(owner);dialog.setVisible(true);
     }
-    static void apply(String language, String theme, Component... roots) {
-        AppSettings.put("language", language);
-        ThemeManager.select(theme);
-        UiLanguage.change(language, roots);
-    }
-    private static void select(JComboBox<Option> box, String id) {
-        for (int i = 0; i < box.getItemCount(); i++) if (box.getItemAt(i).id().equals(id)) box.setSelectedIndex(i);
-    }
+    private static JPanel generalPage(){JPanel page=page(tr("Entorno"),tr("Idioma y apariencia"));page.add(label("Idioma"),gbc(0,2));page.add(combo("language",new Option[]{new Option("es","Español"),new Option("en","English"),new Option("system","Según el sistema")},AppSettings.get("language","es")),gbc(1,2));page.add(label("Apariencia"),gbc(0,3));page.add(combo("theme",new Option[]{new Option("system","Según el sistema"),new Option("light","Claro"),new Option("dark","Oscuro")},ThemeManager.preference()),gbc(1,3));return page;}
+    private static JPanel gitPage(){JPanel page=page(tr("Todas las configuraciones > Control de código fuente > Configuración de Git"),tr("Configuración global de Git"));JTextField location=text("git.defaultLocation",AppSettings.get("git.defaultLocation",Path.of(System.getProperty("user.home","."),"source","repos").toString()));JButton browse=new JButton("…");browse.addActionListener(e->{JFileChooser chooser=new JFileChooser(location.getText());chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);if(chooser.showOpenDialog(page)==JFileChooser.APPROVE_OPTION)location.setText(chooser.getSelectedFile().toPath().toString());});JPanel path=new JPanel(new BorderLayout(4,0));path.add(location,BorderLayout.CENTER);path.add(browse,BorderLayout.EAST);addRow(page,tr("Ubicación predeterminada"),path,2);addRow(page,tr("Nombre de usuario Git"),text("git.userName",AppSettings.get("git.userName","")),3);addRow(page,tr("Correo electrónico Git"),text("git.userEmail",AppSettings.get("git.userEmail","")),4);addRow(page,tr("Rama predeterminada"),text("git.defaultBranch",AppSettings.get("git.defaultBranch","main")),5);addCheck(page,tr("Activar automáticamente varios repositorios"),"git.autoActivate",true,6);addCheck(page,tr("Cerrar espacios que no sean Git al abrir un repositorio"),"git.closeNonGit",true,7);addCheck(page,tr("Aplicar commit a los cambios después de merge"),"git.commitAfterMerge",true,8);addCheck(page,tr("Permitir push --force-with-lease"),"git.forceWithLease",false,9);addCheck(page,tr("Abrir el explorador al abrir un repositorio Git"),"git.openExplorer",true,10);addCheck(page,tr("Cargar automáticamente el proyecto al abrir un repositorio"),"git.autoLoadProject",true,11);addCheck(page,tr("Restaurar la ventana Git al reiniciar"),"git.restoreWindow",false,12);page.putClientProperty("git.location",location);return page;}
+    private static JPanel page(String title,String subtitle){JPanel page=new JPanel(new GridBagLayout());page.setBorder(new EmptyBorder(20,34,20,34));JLabel heading=new JLabel(title);heading.setFont(heading.getFont().deriveFont(Font.BOLD,18f));page.add(heading,gbc(0,0,2));JLabel note=new JLabel(subtitle);note.setForeground(ThemeManager.color(0x526575,0xA8B4C2));page.add(note,gbc(0,1,2));return page;}
+    private static JLabel label(String text){return new JLabel(tr(text));}
+    private static JTextField text(String key,String value){JTextField field=new JTextField(value,28);field.putClientProperty("adisdb.key",key);return field;}
+    private static JComboBox<Option> combo(String key,Option[] values,String selected){JComboBox<Option> box=new JComboBox<>(values);for(int i=0;i<values.length;i++)if(values[i].id().equals(selected))box.setSelectedIndex(i);box.putClientProperty("adisdb.key",key);return box;}
+    private static void addRow(JPanel page,String caption,JComponent input,int row){page.add(label(caption),gbc(0,row));page.add(input,gbc(1,row));}
+    private static void addCheck(JPanel page,String caption,String key,boolean defaultValue,int row){JCheckBox check=new JCheckBox(tr(caption),Boolean.parseBoolean(AppSettings.get(key,Boolean.toString(defaultValue))));check.putClientProperty("adisdb.key",key);page.add(check,gbc(0,row,2));}
+    private static GridBagConstraints gbc(int x,int y){return gbc(x,y,1);}private static GridBagConstraints gbc(int x,int y,int width){GridBagConstraints g=new GridBagConstraints();g.gridx=x;g.gridy=y;g.gridwidth=width;g.insets=new Insets(7,0,7,14);g.anchor=GridBagConstraints.WEST;g.fill=x==1?GridBagConstraints.HORIZONTAL:GridBagConstraints.NONE;g.weightx=x==1?1:0;return g;}
+    private static String selected(JPanel page,String key,String fallback){for(Component component:page.getComponents())if(component instanceof JComponent c&&key.equals(c.getClientProperty("adisdb.key"))){if(c instanceof JComboBox<?> box&&box.getSelectedItem() instanceof Option option)return option.id();if(c instanceof JTextField field)return field.getText();}return fallback;}
+    private static void saveGit(JPanel page)throws Exception{for(Component component:page.getComponents())if(component instanceof JComponent c){Object key=c.getClientProperty("adisdb.key");if(!(key instanceof String name))continue;if(c instanceof JCheckBox check)AppSettings.put(name,Boolean.toString(check.isSelected()));else if(c instanceof JTextField field)AppSettings.put(name,field.getText().trim());}Object location=page.getClientProperty("git.location");if(location instanceof JTextField field)AppSettings.put("git.defaultLocation",field.getText().trim());String user=AppSettings.get("git.userName","").trim(),email=AppSettings.get("git.userEmail","").trim();if(!user.isBlank()&&!email.isBlank()){SqlProjectService.GitResult result=SqlProjectService.configureGlobalIdentity(user,email);if(!result.ok())throw new IllegalStateException(result.output());}}
+    static void apply(String language,String theme,Component... roots){AppSettings.put("language",language);ThemeManager.select(theme);UiLanguage.change(language,roots);}
 }

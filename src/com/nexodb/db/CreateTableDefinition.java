@@ -76,7 +76,13 @@ public final class CreateTableDefinition {
             definitions.add(sql.toString());
         }
         if(!keys.isEmpty())definitions.add("    PRIMARY KEY ("+String.join(", ",keys)+")");
-        return "CREATE TABLE "+VisualQuery.qualified(namespace,table,quote)+" (\n"+String.join(",\n",definitions)+"\n);";
+        // SQL Server distinguishes a catalog (database) from a schema.  The
+        // explorer passes the selected catalog here; qualify it explicitly
+        // with dbo so the statement cannot fall back to master.dbo.
+        String qualified = engine==DatabaseType.SQLSERVER && namespace!=null && !namespace.isBlank()
+                ? VisualQuery.quote(namespace,quote)+"."+VisualQuery.quote("dbo",quote)+"."+VisualQuery.quote(table,quote)
+                : VisualQuery.qualified(namespace,table,quote);
+        return "CREATE TABLE "+qualified+" (\n"+String.join(",\n",definitions)+"\n);";
     }
 
     private static String identity(DatabaseType type){

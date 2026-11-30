@@ -168,6 +168,15 @@ public final class SqlProjectPanel extends JPanel {
     public void gitReviewMergeAction(){reviewMerge();}
     public void gitResolveConflictsAction(){resolveConflicts();}
     public void gitIdentityAction(){identity();}
+    public void gitGithubLoginAction(){if(!LicenseGate.ensure(this))return;if(!project.gitAvailable()){status.setText(tr("Git no está instalado en el equipo."));return;}runGit(tr("Abriendo autenticación segura de GitHub…"),project::githubLogin,true);}
+    public void gitCreateGithubAction(){
+        if(!LicenseGate.ensure(this)||!project.isGitRepository()){status.setText(tr("Inicializa Git en el proyecto primero."));return;}
+        JTextField name=new JTextField(project.name(),28),description=new JTextField("");
+        JComboBox<String> visibility=new JComboBox<>(new String[]{"private","public","internal"});JCheckBox push=new JCheckBox(tr("Enviar el commit actual al crear el repositorio"),true);
+        JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel(tr("Nombre del repositorio")));form.add(name);form.add(new JLabel(tr("Descripción")));form.add(description);form.add(new JLabel(tr("Visibilidad")));form.add(visibility);form.add(new JLabel());form.add(push);
+        if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),form,tr("Crear repositorio GitHub"),JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
+        runGit(tr("Creando repositorio remoto en GitHub…"),()->project.githubCreateRepository(name.getText(),Objects.toString(visibility.getSelectedItem(),"private"),description.getText(),push.isSelected()),true);
+    }
     public void gitRemoteAction(){configureRemote();}
     public void gitConsoleAction(){details.setSelectedIndex(3);}
     public boolean gitRepository(){return project.isGitRepository();}

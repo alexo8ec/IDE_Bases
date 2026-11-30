@@ -53,7 +53,7 @@ public final class ThemeManager {
         // blue-gray desktop with crisp white work surfaces and a single
         // Windows-blue accent. Dark mode keeps the existing VS-style palette.
         Color accent=new Color(dark?0x3794FF:0x0078D4),surface=new Color(dark?0x252526:0xF8FBFD),field=new Color(dark?0x1E1E1E:0xFFFFFF),foreground=new Color(dark?0xD4D4D4:0x17212B),muted=new Color(dark?0x858585:0x526575);
-        Color workspace=new Color(dark?0x252526:0xA9C7DA),toolbar=new Color(dark?0x252526:0xD6E5EE),border=new Color(dark?0x3A3A3D:0x8FB0C1);
+        Color workspace=new Color(dark?0x252526:0xEEF3F7),toolbar=new Color(dark?0x252526:0xF6F8FA),border=new Color(dark?0x3A3A3D:0xC7D2DE);
         UIManager.put("Component.accentColor",accent);
         UIManager.put("Button.margin",new Insets(5,9,5,9));
         UIManager.put("Button.iconTextGap",7);
@@ -61,7 +61,7 @@ public final class ThemeManager {
         UIManager.put("MenuItem.minimumIconSize",new Dimension(18,18));
         UIManager.put("TabbedPane.tabHeight",31);
         UIManager.put("TabbedPane.selectedBackground",field);
-        UIManager.put("TabbedPane.background",dark?surface:new Color(0xC7DCE8));
+        UIManager.put("TabbedPane.background",dark?surface:new Color(0xE8EEF4));
         UIManager.put("TabbedPane.foreground",muted);
         UIManager.put("TabbedPane.selectedForeground",foreground);
         UIManager.put("TabbedPane.underlineColor",accent);
@@ -71,7 +71,7 @@ public final class ThemeManager {
         UIManager.put("Component.focusColor",accent);
         UIManager.put("ProgressBar.foreground",accent);
         UIManager.put("Panel.background",workspace);
-        UIManager.put("MenuBar.background",dark?new Color(0x181818):new Color(0xDCEAF2));
+        UIManager.put("MenuBar.background",dark?new Color(0x181818):new Color(0xF2F5F8));
         UIManager.put("ToolBar.background",toolbar);
         UIManager.put("Label.foreground",foreground);
         UIManager.put("Label.disabledForeground",muted);
@@ -90,14 +90,14 @@ public final class ThemeManager {
         UIManager.put("ComboBox.background",field);UIManager.put("ComboBox.foreground",foreground);
         UIManager.put("Viewport.background",surface);UIManager.put("ScrollPane.background",surface);
         UIManager.put("ScrollPane.border",BorderFactory.createLineBorder(border));
-        UIManager.put("OptionPane.background",dark?new Color(0x252526):new Color(0xEAF3F7));UIManager.put("OptionPane.messageForeground",foreground);
+        UIManager.put("OptionPane.background",dark?new Color(0x252526):new Color(0xF3F7FA));UIManager.put("OptionPane.messageForeground",foreground);
         UIManager.put("TitledBorder.titleColor",foreground);
         UIManager.put("Table.alternateRowColor",new Color(dark?0x243341:0xF7FAFC));
-        UIManager.put("Table.selectionBackground",new Color(dark?0x264F78:0xB9DCF0));
+        UIManager.put("Table.selectionBackground",new Color(dark?0x264F78:0xD8EAF8));
         UIManager.put("Table.selectionForeground",new Color(dark?0xFFFFFF:0x102A43));
-        UIManager.put("List.selectionBackground",new Color(dark?0x264F78:0xB9DCF0));
+        UIManager.put("List.selectionBackground",new Color(dark?0x264F78:0xD8EAF8));
         UIManager.put("List.selectionForeground",new Color(dark?0xFFFFFF:0x102A43));
-        UIManager.put("Tree.selectionBackground",new Color(dark?0x264F78:0xB9DCF0));
+        UIManager.put("Tree.selectionBackground",new Color(dark?0x264F78:0xD8EAF8));
         UIManager.put("Tree.selectionForeground",new Color(dark?0xFFFFFF:0x102A43));
         UIManager.put("ScrollBar.thumbArc", 999);
         UIManager.put("TabbedPane.showTabSeparators", true);

@@ -48,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -86,6 +87,9 @@ public final class MainFrame extends JFrame {
     private JPanel explorerShell;
     private JButton explorerToggle;
     private JToggleButton explorerPin;
+    private JButton workspaceToggle;
+    /** Compact Visual Studio-style repository picker in the status bar. */
+    private JButton repositorySelector;
     private VerticalExplorerTab explorerVerticalTab;
     private boolean explorerVisible = true;
     private boolean explorerPinned = true;
@@ -181,8 +185,10 @@ public final class MainFrame extends JFrame {
         navigator.setPreferredSize(new Dimension(310, 0));
 
         UiLanguage.addTab(workspaceTabs, new Object[]{UiLanguage.key("Consulta SQL")}, IconFactory.of(IconFactory.Kind.SQL, 16), queryPanel);
+        workspaceTabs.setTabComponentAt(0, workspaceHeader());
         workspaceTabs.putClientProperty("JTabbedPane.tabType", "card");
         workspaceTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+        workspaceTabs.addChangeListener(e -> updateRepositorySelector());
         explorerShell = buildExplorerShell();
         mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceTabs);
         mainSplit.setDividerLocation(explorerWidth);
@@ -203,10 +209,126 @@ public final class MainFrame extends JFrame {
         return root;
     }
 
+    private JButton createRepositorySelector() {
+        JButton selector = new JButton();
+        selector.setFocusable(false);
+        selector.setBorder(new EmptyBorder(3, 8, 3, 4));
+        selector.putClientProperty("JButton.buttonType", "toolBarButton");
+        selector.setIcon(IconFactory.of(IconFactory.Kind.HISTORY, 15));
+        selector.addActionListener(e -> showRepositorySwitcher());
+        repositorySelector = selector;
+        updateRepositorySelector();
+        return selector;
+    }
+
+    private void updateRepositorySelector() {
+        if (repositorySelector == null) return;
+        SqlProjectPanel active = activeSqlProject();
+        String label = active == null ? tr("Seleccionar repositorio") : active.projectName();
+        repositorySelector.setText(label);
+        repositorySelector.setToolTipText(active == null ? tr("Cambiar o abrir un repositorio Git") : active.root().toString());
+    }
+
+    private record RepositoryChoice(String label, Path path, SqlProjectPanel panel, boolean active) {
+        @Override public String toString() { return label; }
+    }
+
+    /** Opens a searchable picker with active workspaces and recently opened repositories. */
+    private void showRepositorySwitcher() {
+        JTextField filter = new JTextField();
+        filter.putClientProperty("JTextField.placeholderText", tr("Filtrar repositorios"));
+        DefaultListModel<RepositoryChoice> model = new DefaultListModel<>();
+        JList<RepositoryChoice> list = new JList<>(model);
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setCellRenderer((j, value, index, selected, focus) -> {
+            JLabel row = new JLabel(value.label(), IconFactory.of(value.active() ? IconFactory.Kind.CONNECT : IconFactory.Kind.FOLDER, 16), JLabel.LEADING);
+            row.setBorder(new EmptyBorder(7, 9, 7, 9));
+            if (selected) { row.setOpaque(true); row.setBackground(ThemeManager.color(0xDCEBFA, 0x243B53)); }
+            return row;
+        });
+        List<RepositoryChoice> choices = repositoryChoices();
+        Runnable reload = () -> {
+            String needle = filter.getText().trim().toLowerCase(Locale.ROOT);
+            model.clear();
+            for (RepositoryChoice choice : choices) {
+                if (needle.isBlank() || choice.label().toLowerCase(Locale.ROOT).contains(needle)
+                        || choice.path().toString().toLowerCase(Locale.ROOT).contains(needle)) model.addElement(choice);
+            }
+            if (!model.isEmpty()) list.setSelectedIndex(0);
+        };
+        filter.getDocument().addDocumentListener(new DocumentListener() {
+            private void changed() { reload.run(); }
+            @Override public void insertUpdate(DocumentEvent e) { changed(); }
+            @Override public void removeUpdate(DocumentEvent e) { changed(); }
+            @Override public void changedUpdate(DocumentEvent e) { changed(); }
+        });
+        JButton select = new JButton(tr("Abrir"), IconFactory.of(IconFactory.Kind.CONNECT, 15));
+        JButton more = new JButton(IconFactory.of(IconFactory.Kind.SETTINGS, 15));
+        more.setToolTipText(tr("Más opciones de repositorio"));
+        JPopupMenu menu = new JPopupMenu();
+        menu.add(toolMenuItem("Clonar repositorio…", IconFactory.Kind.FOLDER, 0, 0, () -> { closeDialog(more); cloneGitRepository(); }));
+        menu.add(toolMenuItem("Crear repositorio local…", IconFactory.Kind.ADD, 0, 0, () -> { closeDialog(more); createGitRepository(); }));
+        menu.add(toolMenuItem("Abrir repositorio local…", IconFactory.Kind.FOLDER, 0, 0, () -> { closeDialog(more); openSqlProject(false); }));
+        more.addActionListener(e -> menu.show(more, 0, more.getHeight()));
+        JPanel top = new JPanel(new BorderLayout(5, 0)); top.add(filter, BorderLayout.CENTER); top.add(more, BorderLayout.EAST);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0)); buttons.add(select);
+        JPanel content = new JPanel(new BorderLayout(8, 8)); content.setBorder(new EmptyBorder(10, 10, 10, 10));
+        content.add(top, BorderLayout.NORTH); content.add(new JScrollPane(list), BorderLayout.CENTER); content.add(buttons, BorderLayout.SOUTH);
+        JDialog dialog = new JDialog(this, tr("Repositorios"), Dialog.ModalityType.MODELESS);
+        select.addActionListener(e -> { RepositoryChoice choice = list.getSelectedValue(); if (choice != null) { try { openRepositoryChoice(choice); dialog.dispose(); } catch (Exception error) { showError(tr("Repositorio"), error); } } });
+        list.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { if (e.getClickCount() == 2) select.doClick(); } });
+        dialog.setContentPane(content); dialog.setSize(430, 390); dialog.setLocationRelativeTo(repositorySelector); reload.run(); dialog.setVisible(true); filter.requestFocusInWindow();
+    }
+
+    private static void closeDialog(Component component) { Window window = SwingUtilities.getWindowAncestor(component); if (window != null) window.dispose(); }
+
+    private List<RepositoryChoice> repositoryChoices() {
+        List<RepositoryChoice> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Component component : workspaceTabs.getComponents()) if (component instanceof SqlProjectPanel project) {
+            Path path = project.root().toAbsolutePath().normalize(); seen.add(path.toString().toLowerCase(Locale.ROOT));
+            result.add(new RepositoryChoice(project.projectName(), path, project, true));
+        }
+        String recent = AppSettings.get("sqlProject.recentPaths", "");
+        for (String raw : recent.split("\\|")) { if (raw.isBlank()) continue; try {
+            Path path = Path.of(raw).toAbsolutePath().normalize(); String key = path.toString().toLowerCase(Locale.ROOT);
+            if (seen.add(key) && Files.isDirectory(path)) result.add(new RepositoryChoice(path.getFileName() == null ? path.toString() : path.getFileName().toString(), path, null, false));
+        } catch (Exception ignored) {} }
+        return result;
+    }
+
+    private void openRepositoryChoice(RepositoryChoice choice) throws Exception {
+        if (choice.panel() != null) workspaceTabs.setSelectedComponent(choice.panel());
+        else openSqlProjectService(SqlProjectService.open(choice.path()));
+        updateRepositorySelector();
+    }
+
+    private void rememberRepository(Path path) {
+        if (path == null) return;
+        String value = path.toAbsolutePath().normalize().toString();
+        LinkedHashSet<String> paths = new LinkedHashSet<>(); paths.add(value);
+        for (String raw : AppSettings.get("sqlProject.recentPaths", "").split("\\|")) if (!raw.isBlank() && !raw.equalsIgnoreCase(value)) paths.add(raw);
+        AppSettings.put("sqlProject.recentPaths", paths.stream().limit(12).collect(java.util.stream.Collectors.joining("|")));
+    }
+
+    private Component workspaceHeader() {
+        JPanel tab = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        tab.setOpaque(false);
+        tab.add(new JLabel(tr("Consulta SQL")));
+        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CANCEL, 13));
+        close.setFocusable(false);
+        close.setMargin(new Insets(1, 2, 1, 2));
+        close.putClientProperty("JButton.buttonType", "toolBarButton");
+        close.setToolTipText(tr("Cerrar área de trabajo"));
+        close.addActionListener(e -> setWorkspaceVisible(false));
+        tab.add(close);
+        return tab;
+    }
+
     /** VS Code-style explorer shell: a compact vertical handle controls the navigator. */
     private JPanel buildExplorerShell() {
         JPanel shell = new JPanel(new BorderLayout(0, 0));
-        shell.setBackground(ThemeManager.color(0xA9C7DA, 0x172333));
+        shell.setBackground(ThemeManager.color(0xEEF3F7, 0x172333));
         navigatorBody.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         navigatorEmpty.setBackground(ThemeManager.color(0xF8FBFD, 0x1F2937));
         shell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
@@ -221,7 +343,8 @@ public final class MainFrame extends JFrame {
         explorerToggle.addActionListener(e -> toggleExplorer());
         JPanel handle = new JPanel(new BorderLayout());
         handle.setOpaque(true);
-        handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
+        handle.setBackground(ThemeManager.color(0xF8FAFC, 0x172333));
+        handle.setPreferredSize(new Dimension(0, 0));
         explorerVerticalTab = new VerticalExplorerTab();
         explorerVerticalTab.setVisible(false);
         explorerVerticalTab.addMouseListener(new MouseAdapter() {
@@ -245,16 +368,22 @@ public final class MainFrame extends JFrame {
     /** Compact SSMS-style controls: each explorer tab can be collapsed independently. */
     private JComponent buildNavigatorHeader() {
         JPanel header = new JPanel(new BorderLayout(4, 0));
-        header.setBorder(new EmptyBorder(4, 5, 4, 5));
-        JLabel title = new JLabel(tr("Explorador"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
+        header.setBorder(new EmptyBorder(5, 7, 5, 5));
+        JLabel title = new JLabel(tr("Explorador de objetos"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
         title.setFont(title.getFont().deriveFont(Font.BOLD));
         header.add(title, BorderLayout.WEST);
         JToolBar tools = new JToolBar();
         tools.setFloatable(false);
         tools.setOpaque(false);
-        explorerPin = new JToggleButton("📌");
+        JButton options = new JButton(IconFactory.of(IconFactory.Kind.DOWN, 15));
+        options.setFocusable(false);
+        options.setMargin(new Insets(2, 4, 2, 4));
+        options.putClientProperty("JButton.buttonType", "toolBarButton");
+        options.setToolTipText(tr("Opciones del explorador"));
+        options.addActionListener(e -> explorerPanelMenu(options));
+        tools.add(options);
+        explorerPin = new JToggleButton();
         explorerPin.setIcon(IconFactory.of(IconFactory.Kind.PIN, 15));
-        explorerPin.setText("");
         explorerPin.setSelected(explorerPinned);
         explorerPin.setFocusable(false);
         explorerPin.setMargin(new Insets(2, 5, 2, 5));
@@ -262,17 +391,19 @@ public final class MainFrame extends JFrame {
         UiLanguage.tooltip(explorerPin, UiLanguage.key("Anclar explorador"));
         explorerPin.addActionListener(e -> setExplorerPinned(explorerPin.isSelected()));
         tools.add(explorerPin);
+        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CANCEL, 15));
+        close.setFocusable(false);
+        close.setMargin(new Insets(2, 4, 2, 4));
+        close.putClientProperty("JButton.buttonType", "toolBarButton");
+        close.setToolTipText(tr("Cerrar explorador"));
+        close.addActionListener(e -> setExplorerVisible(false));
+        tools.add(close);
         connectionsToggle = explorerToggleButton(tr("Conexiones"), IconFactory.Kind.CONNECTIONS);
         objectsToggle = explorerToggleButton(tr("Objetos"), IconFactory.Kind.OBJECTS);
         connectionsToggle.setSelected(connectionsVisible);
         objectsToggle.setSelected(objectsVisible);
         connectionsToggle.addActionListener(e -> { connectionsVisible = connectionsToggle.isSelected(); installNavigatorTabs(); });
         objectsToggle.addActionListener(e -> { objectsVisible = objectsToggle.isSelected(); installNavigatorTabs(); });
-        tools.add(connectionsToggle); tools.add(objectsToggle);
-        JButton menu = new JButton("…");
-        menu.setFocusable(false); menu.setToolTipText(tr("Opciones del explorador"));
-        menu.addActionListener(e -> explorerPanelMenu(menu));
-        tools.add(menu);
         header.add(tools, BorderLayout.EAST);
         return header;
     }
@@ -326,7 +457,7 @@ public final class MainFrame extends JFrame {
         if (explorerShell != null) {
             explorerShell.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.color(0xD5DCE7, 0x334155)));
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
-            if (handle != null) handle.setBackground(ThemeManager.color(0xF4F7FB, 0x172333));
+            if (handle != null) handle.setBackground(ThemeManager.color(0xF8FAFC, 0x172333));
             if (explorerVerticalTab != null) explorerVerticalTab.repaint();
         }
         queryPanel.refreshTheme();
@@ -358,11 +489,23 @@ public final class MainFrame extends JFrame {
         navigator.setVisible(visible);
         explorerToggle.setVisible(visible);
         if (explorerVerticalTab != null) explorerVerticalTab.setVisible(!visible);
+        Component handle = explorerToggle.getParent();
+        if (handle instanceof JComponent component) component.setPreferredSize(new Dimension(visible ? 0 : 31, 0));
         explorerToggle.setToolTipText(tr(visible ? "Ocultar explorador (Ctrl+B)" : "Mostrar explorador (Ctrl+B)"));
         explorerShell.setPreferredSize(new Dimension(visible ? explorerWidth : 31, 0));
         mainSplit.setDividerLocation(visible ? explorerWidth : 31);
         explorerShell.revalidate();
         explorerShell.repaint();
+    }
+
+    private void setWorkspaceVisible(boolean visible) {
+        workspaceTabs.setVisible(visible);
+        if (workspaceToggle != null) {
+            workspaceToggle.setIcon(IconFactory.of(visible ? IconFactory.Kind.CANCEL : IconFactory.Kind.SQL, 17));
+            workspaceToggle.setToolTipText(tr(visible ? "Cerrar área de trabajo" : "Mostrar área de trabajo"));
+        }
+        mainSplit.revalidate();
+        mainSplit.repaint();
     }
 
     private JComponent buildMainToolbar() {
@@ -381,6 +524,12 @@ public final class MainFrame extends JFrame {
         explorer.putClientProperty("JButton.buttonType", "toolBarButton");
         explorer.setToolTipText(tr("Mostrar u ocultar conexiones y bases (Ctrl+B)"));
         explorer.addActionListener(e -> toggleExplorer());
+        workspaceToggle = new JButton(IconFactory.of(IconFactory.Kind.CANCEL, 17));
+        workspaceToggle.setFocusable(false);
+        workspaceToggle.setMargin(new Insets(5, 8, 5, 8));
+        workspaceToggle.putClientProperty("JButton.buttonType", "toolBarButton");
+        workspaceToggle.setToolTipText(tr("Cerrar área de trabajo"));
+        workspaceToggle.addActionListener(e -> setWorkspaceVisible(!workspaceTabs.isVisible()));
         add.addActionListener(e -> newConnection());
         connectButton.addActionListener(e -> connectSelected());
         disconnectButton.addActionListener(e -> disconnect());
@@ -396,7 +545,11 @@ public final class MainFrame extends JFrame {
         toolbar.add(compareButton);
         toolbar.addSeparator();
         toolbar.add(explorer);
+        toolbar.add(workspaceToggle);
         toolbar.add(Box.createHorizontalGlue());
+        if (repositorySelector == null) repositorySelector = createRepositorySelector();
+        toolbar.add(repositorySelector);
+        toolbar.addSeparator();
         operationsButton.setIcon(IconFactory.of(IconFactory.Kind.HISTORY,16));operationsButton.addActionListener(e->openOperations());operationsButton.setFocusable(false);toolbar.add(operationsButton);toolbar.addSeparator();
         busyBar.setIndeterminate(true);
         busyBar.setPreferredSize(new Dimension(150, 14));
@@ -537,8 +690,15 @@ public final class MainFrame extends JFrame {
 
         JMenu git=UiLanguage.text(new JMenu(tr("Git")),UiLanguage.key("Git"));
         git.setIcon(IconFactory.of(IconFactory.Kind.HISTORY,16));
-        git.add(toolMenuItem("Clonar repositorio…",IconFactory.Kind.FOLDER,0,0,this::cloneGitRepository));
-        git.add(toolMenuItem("Crear repositorio GIT…",IconFactory.Kind.ADD,0,0,this::createGitRepository));
+        JMenu start=UiLanguage.text(new JMenu(tr("Empezar con Git")),UiLanguage.key("Empezar con Git"));
+        start.setIcon(IconFactory.of(IconFactory.Kind.ADD,16));
+        start.add(toolMenuItem("Clonar repositorio…",IconFactory.Kind.FOLDER,0,0,this::cloneGitRepository));
+        start.add(toolMenuItem("Crear repositorio local…",IconFactory.Kind.ADD,0,0,this::createGitRepository));
+        start.add(toolMenuItem("Abrir repositorio local…",IconFactory.Kind.FOLDER,0,0,()->openSqlProject(false)));
+        git.add(start);
+        git.add(gitActionItem("Conectar cuenta GitHub…",IconFactory.Kind.CONNECT,p->p.gitGithubLoginAction()));
+        git.add(gitActionItem("Crear repositorio remoto GitHub…",IconFactory.Kind.ADD,p->p.gitCreateGithubAction()));
+        git.addSeparator();
         JMenu local=UiLanguage.text(new JMenu(tr("Repositorios locales")),UiLanguage.key("Repositorios locales"));
         local.add(toolMenuItem("Abrir repositorio local…",IconFactory.Kind.FOLDER,0,0,()->openSqlProject(false)));
         String lastRepository=AppSettings.get("sqlProject.lastPath","");
@@ -799,7 +959,7 @@ public final class MainFrame extends JFrame {
     private void openLastGitRepository(String raw){try{Path path=Path.of(raw);if(!Files.isDirectory(path)){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El último repositorio ya no existe."),tr("Git"),JOptionPane.INFORMATION_MESSAGE);return;}openSqlProjectService(SqlProjectService.open(path));}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Git"),JOptionPane.ERROR_MESSAGE);}}
     private void cloneGitRepository(){
         if(!LicenseGate.ensure(this))return;
-        JTextField url=new JTextField("",38),folder=new JTextField("",38);JButton choose=new JButton(tr("Elegir…"));
+        JTextField url=new JTextField("",38),folder=new JTextField(AppSettings.get("git.defaultLocation",""),38);JButton choose=new JButton(tr("Elegir…"));
         JPanel destination=new JPanel(new BorderLayout(6,0));destination.add(folder,BorderLayout.CENTER);destination.add(choose,BorderLayout.EAST);
         choose.addActionListener(e->{JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr("Selecciona la carpeta destino del repositorio"));if(chooser.showSaveDialog(DialogPosition.owner(this))==JFileChooser.APPROVE_OPTION)folder.setText(chooser.getSelectedFile().toPath().toString());});
         JPanel form=new JPanel(new GridLayout(0,1,6,6));form.add(new JLabel(tr("URL HTTPS o SSH del repositorio:")));form.add(url);form.add(new JLabel(tr("Carpeta destino:")));form.add(destination);
@@ -808,7 +968,7 @@ public final class MainFrame extends JFrame {
         try{openSqlProjectService(SqlProjectService.cloneRepository(Path.of(folder.getText().trim()),url.getText().trim()));}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Git"),JOptionPane.ERROR_MESSAGE);}
     }
     private void createGitRepository(){
-        if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr("Selecciona dónde crear el repositorio Git"));if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;
+        if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser(AppSettings.get("git.defaultLocation",""));chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr("Selecciona dónde crear el repositorio Git"));if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;
         String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del repositorio:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\")){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Escribe un nombre sin rutas."),tr("Git"),JOptionPane.WARNING_MESSAGE);return;}
         try{Path root=chooser.getSelectedFile().toPath().resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta ya existe y no está vacía."));SqlProjectService service=SqlProjectService.create(root,name);SqlProjectService.GitResult result=service.initGit();if(!result.ok())throw new java.io.IOException(result.output());openSqlProjectService(service);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Git"),JOptionPane.ERROR_MESSAGE);}
     }
@@ -822,7 +982,7 @@ public final class MainFrame extends JFrame {
         if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr(create?"Selecciona la carpeta donde crear el proyecto":"Abrir proyecto SQL"));String last=AppSettings.get("sqlProject.lastPath","");if(!last.isBlank()){Path previous=Path.of(last),folder=Files.isDirectory(previous)?previous:previous.getParent();if(folder!=null&&Files.isDirectory(folder))chooser.setCurrentDirectory(folder.toFile());}
         if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path selected=chooser.getSelectedFile().toPath();try{SqlProjectService service;if(create){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del proyecto SQL:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\"))throw new java.io.IOException(tr("Escribe un nombre de proyecto sin rutas."));Path root=selected.resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta del proyecto ya existe y no está vacía."));service=SqlProjectService.create(root,name);}else service=SqlProjectService.open(selected);openSqlProjectService(service);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Proyecto SQL"),JOptionPane.ERROR_MESSAGE);}
     }
-    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);});addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());}
+    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);updateRepositorySelector();return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);});addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());rememberRepository(service.root());updateRepositorySelector();}
     private static boolean nonEmptyDirectory(Path path)throws java.io.IOException{if(!Files.isDirectory(path))return false;try(var entries=Files.list(path)){return entries.findAny().isPresent();}}
     private void openManual(){for(Component component:workspaceTabs.getComponents())if(component instanceof HelpManualPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Manual de uso"),new HelpManualPanel());}
     private void updateOperationsIndicator(){if(!SwingUtilities.isEventDispatchThread()){SwingUtilities.invokeLater(this::updateOperationsIndicator);return;}int active=BackgroundOperations.activeCount(),queued=BackgroundOperations.queuedCount();operationsButton.setText(Integer.toString(active));UiLanguage.tooltip(operationsButton,UiLanguage.caption(active==0?tr("Sin operaciones en segundo plano"):tr("Operaciones activas: ")+active+(queued>0?tr(" · En espera: ")+queued:"")));}
@@ -831,6 +991,7 @@ public final class MainFrame extends JFrame {
         if(tool.equals("reports")){openReports();return;}
         if(tool.equals("ai")){openAi();return;}
         if(tool.equals("plan")){openPlan();return;}
+        setWorkspaceVisible(true);
         if(!requireDatabase())return;JdbcSession origin=session;String database=queryPanel.activeDatabase();
         if(origin.profile().type()==DatabaseType.MONGODB||origin.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El diseñador visual requiere un motor relacional reconocido. El editor SQL sigue disponible para esta conexión."));return;}
         java.util.function.Consumer<String> open=sql->insertTemplate(origin,sql);
@@ -1885,11 +2046,17 @@ public final class MainFrame extends JFrame {
                 addMenu(menu, tr("Administrar usuarios y permisos…"), IconFactory.Kind.USER, e -> manageUsers());
             } else if ("administration".equalsIgnoreCase(item.detail()) || "agent".equalsIgnoreCase(item.detail())) {
                 addMenu(menu, tr("Abrir tareas y mantenimiento…"), IconFactory.Kind.SETTINGS, e -> openTasks(null));
+                addMenu(menu, tr("Monitor del servidor…"), IconFactory.Kind.TOOLS, e -> openServerMonitor());
+            } else if ("server_objects".equalsIgnoreCase(item.detail())) {
+                addMenu(menu, tr("Abrir administración del motor…"), IconFactory.Kind.TOOLS, e -> openEngineAdministration());
+            } else if ("replication".equalsIgnoreCase(item.detail()) || "always_on".equalsIgnoreCase(item.detail())) {
+                addMenu(menu, tr("Abrir monitor del servidor…"), IconFactory.Kind.COMPARE, e -> openServerMonitor());
+            } else if ("xevent".equalsIgnoreCase(item.detail())) {
+                addMenu(menu, tr("Preparar sesión de eventos…"), IconFactory.Kind.EVENT,
+                        e -> insertTemplate(target, "-- Sesión de Extended Events\n-- Revisa y ejecuta el script en SQL Server\nCREATE EVENT SESSION [nueva_sesion] ON SERVER\nADD EVENT sqlserver.sql_statement_completed\nADD TARGET package0.event_file (SET filename = N'eventos.xel');\nALTER EVENT SESSION [nueva_sesion] ON SERVER STATE = START;\n"));
             }
         } else if (item.kind() == SchemaItem.Kind.SERVER_ACTION) {
-            addMenu(menu, tr("Abrir en una consulta"), IconFactory.Kind.SQL,
-                    e -> insertTemplate(target, "-- " + item.name() + "\n"));
-            addMenu(menu, tr("Actualizar servidor"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
+            serverActionMenu(menu, node, target, item);
         } else if (item.kind() == SchemaItem.Kind.SCHEMA) {
             addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, item));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
@@ -1907,6 +2074,56 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         }
         return menu;
+    }
+
+    private void serverActionMenu(JPopupMenu menu, LazyNode node, JdbcSession target, SchemaItem item) {
+        String key = item.detail() == null ? "" : item.detail().toLowerCase(Locale.ROOT);
+        IconFactory.Kind icon = serverActionIcon(key, item.name());
+        addMenu(menu, tr("Abrir en una consulta"), icon,
+                e -> insertTemplate(target, "-- " + item.name() + "\n"));
+        switch (key) {
+            case "security" -> addMenu(menu, tr("Administrar usuarios y permisos…"), IconFactory.Kind.USER, e -> manageUsers());
+            case "server_objects" -> {
+                addMenu(menu, tr("Abrir administración del motor…"), IconFactory.Kind.TOOLS, e -> openEngineAdministration());
+                addMenu(menu, tr("Actualizar objetos del servidor"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
+            }
+            case "administration", "agent" -> {
+                addMenu(menu, tr("Abrir tareas y mantenimiento…"), IconFactory.Kind.SETTINGS, e -> openTasks(null));
+                addMenu(menu, tr("Monitor del servidor…"), IconFactory.Kind.TOOLS, e -> openServerMonitor());
+            }
+            case "replication", "always_on" -> addMenu(menu, tr("Abrir monitor del servidor…"), IconFactory.Kind.COMPARE, e -> openServerMonitor());
+            case "xevent" -> addMenu(menu, tr("Preparar sesión de eventos…"), IconFactory.Kind.EVENT,
+                    e -> insertTemplate(target, "-- Configura aquí filtros y destinos de Extended Events\n"));
+            default -> { }
+        }
+        menu.addSeparator();
+        addMenu(menu, tr("Actualizar servidor"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
+    }
+
+    private static IconFactory.Kind serverCategoryIcon(String key) {
+        return switch (key == null ? "" : key.toLowerCase(Locale.ROOT)) {
+            case "databases" -> IconFactory.Kind.DATABASE;
+            case "security" -> IconFactory.Kind.KEY;
+            case "server_objects" -> IconFactory.Kind.TOOLS;
+            case "replication" -> IconFactory.Kind.COMPARE;
+            case "always_on" -> IconFactory.Kind.CONNECT;
+            case "administration" -> IconFactory.Kind.SETTINGS;
+            case "agent" -> IconFactory.Kind.PLAY;
+            case "xevent" -> IconFactory.Kind.EVENT;
+            default -> IconFactory.Kind.SCHEMA;
+        };
+    }
+
+    private static IconFactory.Kind serverActionIcon(String key, String name) {
+        String text = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (text.contains("usuario") || text.contains("inicio") || text.contains("rol") || text.contains("credencial")) return IconFactory.Kind.USER;
+        if (text.contains("auditor") || text.contains("seguridad")) return IconFactory.Kind.KEY;
+        if (text.contains("trabaj") || text.contains("alert") || text.contains("operador") || text.contains("proxy")) return IconFactory.Kind.PLAY;
+        if (text.contains("evento") || key.equals("xevent")) return IconFactory.Kind.EVENT;
+        if (key.equals("replication")) return IconFactory.Kind.COMPARE;
+        if (key.equals("server_objects")) return IconFactory.Kind.TOOLS;
+        if (key.equals("always_on")) return IconFactory.Kind.CONNECT;
+        return IconFactory.Kind.SQL;
     }
 
     private void openTableDesigner(JdbcSession target, SchemaItem item) {
@@ -2160,6 +2377,7 @@ public final class MainFrame extends JFrame {
     }
 
     private void insertTemplate(String sql) {
+        setWorkspaceVisible(true);
         workspaceTabs.setSelectedIndex(0);
         queryPanel.insertSql(sql);
     }
@@ -2450,8 +2668,8 @@ public final class MainFrame extends JFrame {
                 IconFactory.Kind icon = switch (node.item().kind()) {
                     case ROOT -> IconFactory.Kind.DATABASE;
                     case SCHEMA -> IconFactory.Kind.SCHEMA;
-                    case SERVER_CATEGORY -> IconFactory.Kind.SCHEMA;
-                    case SERVER_ACTION -> IconFactory.Kind.COLUMN;
+                    case SERVER_CATEGORY -> serverCategoryIcon(node.item().detail());
+                    case SERVER_ACTION -> serverActionIcon(node.item().detail(), node.item().name());
                     case TABLES, TABLE -> IconFactory.Kind.TABLE;
                     case VIEWS, VIEW -> IconFactory.Kind.VIEW;
                     case PROCEDURES, PROCEDURE -> IconFactory.Kind.PROCEDURE;

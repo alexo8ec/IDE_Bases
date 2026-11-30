@@ -10,6 +10,13 @@ public final class SchemaObjectLister {
     private SchemaObjectLister(){}
     public static List<Item> list(JdbcSession session,String catalog,String schema,boolean views)throws SQLException{
         LinkedHashMap<String,Item> found=new LinkedHashMap<>();DatabaseMetaData metadata=session.connection().getMetaData();
+        // SQL Server's JDBC metadata may expose trace_xe_* and other
+        // Microsoft-shipped objects as ordinary TABLE rows. Query the engine
+        // catalog directly so the explorer shows only objects created by the
+        // user (the same behavior as SSMS' default object filter).
+        if(session.profile().type()==DatabaseType.SQLSERVER && catalog!=null && !catalog.isBlank()
+                && readSqlServerUserObjects(session,catalog,schema,views,found))
+            return found.values().stream().sorted(Comparator.comparing(Item::name,String.CASE_INSENSITIVE_ORDER)).toList();
         String[] preferred=views?new String[]{"VIEW","SYSTEM VIEW"}:new String[]{"TABLE","BASE TABLE","SYSTEM TABLE","GLOBAL TEMPORARY","LOCAL TEMPORARY"};
         read(metadata,catalog,schema,preferred,views,found);
         // Several MySQL/MariaDB and generic JDBC drivers ignore system tables when a type filter is supplied.
@@ -17,6 +24,27 @@ public final class SchemaObjectLister {
         if(found.isEmpty()&&(session.profile().type()==DatabaseType.MYSQL||session.profile().type()==DatabaseType.MARIADB))readMysqlInformationSchema(session,catalog!=null&&!catalog.isBlank()?catalog:schema,views,found);
         List<Item> result=new ArrayList<>(found.values());result.sort(Comparator.comparing(Item::name,String.CASE_INSENSITIVE_ORDER));return List.copyOf(result);
     }
+    private static boolean readSqlServerUserObjects(JdbcSession session,String catalog,String schema,boolean views,Map<String,Item> found){
+        String database=quoteSqlServer(catalog);
+        String sql="SELECT s.name AS TABLE_SCHEM, o.name AS TABLE_NAME FROM "+database+".sys."+(views?"views":"tables")+
+                " o JOIN "+database+".sys.schemas s ON s.schema_id=o.schema_id WHERE "+(views?"o.is_ms_shipped=0":"o.is_ms_shipped=0")+
+                (schema==null||schema.isBlank()?"":" AND s.name=?")+" ORDER BY s.name,o.name";
+        try{
+            synchronized(session.connection()){
+                try(PreparedStatement statement=session.connection().prepareStatement(sql)){
+                    if(schema!=null&&!schema.isBlank())statement.setString(1,schema);
+                    try(ResultSet rows=statement.executeQuery()){
+                        while(rows.next()){
+                            String sch=Objects.toString(rows.getString("TABLE_SCHEM"),""),name=Objects.toString(rows.getString("TABLE_NAME"),"");
+                            if(!name.isBlank())found.putIfAbsent((catalog+"\0"+sch+"\0"+name).toLowerCase(Locale.ROOT),new Item(catalog,sch,name,""));
+                        }
+                    }
+                }
+            }
+            return true;
+        }catch(SQLException error){ return false; }
+    }
+    private static String quoteSqlServer(String value){return "["+value.replace("]", "]]" )+"]";}
     private static void read(DatabaseMetaData metadata,String catalog,String schema,String[] types,boolean views,Map<String,Item> found)throws SQLException{
         try(ResultSet rows=metadata.getTables(catalog,schema,"%",types)){while(rows.next()){String type=optional(rows,"TABLE_TYPE"),name=optional(rows,"TABLE_NAME");if(name.isBlank()||!wanted(type,views))continue;String cat=optional(rows,"TABLE_CAT"),sch=optional(rows,"TABLE_SCHEM");found.putIfAbsent((cat+"\0"+sch+"\0"+name).toLowerCase(Locale.ROOT),new Item(cat,sch,name,optional(rows,"REMARKS")));}}
     }

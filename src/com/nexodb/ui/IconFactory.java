@@ -14,11 +14,11 @@ import java.awt.geom.RoundRectangle2D;
 
 public final class IconFactory {
     public enum Kind {
-        ADD, CONNECT, DISCONNECT, REFRESH, PLAY, STOP, COMMIT, ROLLBACK, EXPORT,
+        ADD, MINUS, CONNECT, DISCONNECT, REFRESH, PLAY, STOP, COMMIT, ROLLBACK, EXPORT,
         EDIT, DELETE, DATABASE, SCHEMA, TABLE, VIEW, COLUMN, SETTINGS, UPDATE,
         INFO, EXIT, SAVE, TEST, CANCEL, FOLDER, CONNECTIONS, OBJECTS,
         KEY, PIN, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH,
-        UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT
+        UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT, DOWN
     }
 
     public static final Color BLUE = new Color(0x2563EB);
@@ -57,6 +57,7 @@ public final class IconFactory {
     private static Color color(Kind kind) {
         return switch (kind) {
             case ADD, CONNECT, PLAY, SAVE, CONNECTIONS, USER, SEARCH, PIN -> BLUE;
+            case MINUS -> RED;
             case REFRESH, UPDATE, EXPORT, OBJECTS, COMPARE -> CYAN;
             case COMMIT, TEST, PROCEDURE -> GREEN;
             case ROLLBACK, EDIT, FOLDER -> AMBER;
@@ -115,6 +116,10 @@ public final class IconFactory {
                     g.draw(new Ellipse2D.Double(2, 2, 14, 14));
                     line(g, 9, 5.5, 9, 12.5); line(g, 5.5, 9, 12.5, 9);
                 }
+                case MINUS -> {
+                    g.draw(new Ellipse2D.Double(2, 2, 14, 14));
+                    line(g, 5.5, 9, 12.5, 9);
+                }
                 case CONNECT -> {
                     g.draw(new Ellipse2D.Double(2, 5, 6, 6)); g.draw(new Ellipse2D.Double(10, 5, 6, 6));
                     line(g, 7.8, 8, 10.2, 8); line(g, 9, 3, 9, 13);
@@ -146,6 +151,7 @@ public final class IconFactory {
                 }
                 case HISTORY -> {g.draw(new Arc2D.Double(3,2.5,13,13,-25,295,Arc2D.OPEN));line(g,2,3,2,8);line(g,2,8,7,8);line(g,9.5,5,9.5,9.5);line(g,9.5,9.5,12.5,11);}
                 case FORMAT -> {line(g,3,4,15,4);line(g,3,9,12,9);line(g,3,14,15,14);line(g,13,2,13,6);line(g,11,4,13,4);line(g,13,4,15,4);}
+                case DOWN -> {line(g,4,6,9,11);line(g,9,11,14,6);}
                 case COMMIT -> { line(g, 3, 9, 7, 13); line(g, 7, 13, 15, 4); }
                 case ROLLBACK -> {
                     g.draw(new Arc2D.Double(3, 3, 12, 12, 70, 245, Arc2D.OPEN));
