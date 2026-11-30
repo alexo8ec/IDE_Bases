@@ -34,6 +34,7 @@ public final class SqlProjectPanel extends JPanel {
         editor.getDocument().addDocumentListener(new DocumentListener(){private void changed(){if(!loading){dirty=true;updateActions();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
         int shortcut=GraphicsEnvironment.isHeadless()?KeyEvent.CTRL_DOWN_MASK:Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();editor.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_S,shortcut),"save-project-sql");editor.getActionMap().put("save-project-sql",new AbstractAction(){public void actionPerformed(ActionEvent e){save();}});
         diff.setEditable(false);diff.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));JButton code=button("Código",()->details.setSelectedIndex(0));fileHistory.addActionListener(e->loadFileHistory());JToolBar fileBar=new JToolBar();fileBar.setFloatable(false);filePath.setFont(filePath.getFont().deriveFont(Font.BOLD));fileBar.add(filePath);fileBar.add(Box.createHorizontalGlue());fileBar.add(code);fileBar.add(fileHistory);JPanel sqlView=new JPanel(new BorderLayout());sqlView.add(fileBar,BorderLayout.NORTH);sqlView.add(new JScrollPane(editor));details.addTab("SQL",sqlView);details.addTab(tr("Cambios Git"),new JScrollPane(diff));details.addTab(tr("Historial Git"),history);details.addTab(tr("Consola Git"),gitConsole());JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(tree),details);split.setDividerLocation(285);split.setResizeWeight(.18);add(split);
+        remote.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));remote.setToolTipText(tr("Ver cuenta y conexión de GitHub"));remote.addMouseListener(new MouseAdapter(){@Override public void mouseClicked(MouseEvent e){showGithubConnection();}});
         JToolBar git=new JToolBar();git.setFloatable(false);git.add(new JLabel("Git: "));git.add(branch);git.add(new JLabel("   GitHub: "));git.add(remote);git.addSeparator();git.add(button("Inicializar Git",this::initGit));git.add(stage);git.add(unstage);git.add(button("Preparar todo",this::stageAll));git.add(button("Commit…",this::commit));git.add(button("Identidad Git…",this::identity));git.add(button("Ver historial",this::loadHistory));git.add(button("Historial del archivo",this::loadFileHistory));git.add(button("Consola Git",()->details.setSelectedIndex(3)));JToolBar online=new JToolBar();online.setFloatable(false);online.add(button("Conectar GitHub…",this::connectGithub));online.add(button("Repositorio…",this::configureRemote));online.add(button("Ramas…",this::manageBranches));online.add(button("Traer",this::pull));online.add(button("Enviar",this::push));online.add(button("Sincronizar",this::sync));online.add(button("Revisar fusión…",this::reviewMerge));online.add(button("Resolver conflictos…",this::resolveConflicts));JPanel bars=new JPanel(new GridLayout(0,1));bars.add(git);bars.add(online);JPanel footer=new JPanel(new BorderLayout(6,4));footer.add(bars,BorderLayout.NORTH);footer.add(status);add(footer,BorderLayout.SOUTH);
         refresh.addActionListener(e->refresh());save.addActionListener(e->save());openQuery.addActionListener(e->openInQuery());stage.addActionListener(e->gitForSelected(true));unstage.addActionListener(e->gitForSelected(false));refresh();
     }
@@ -91,14 +92,17 @@ public final class SqlProjectPanel extends JPanel {
     private void identity(){JTextField name=new JTextField(),email=new JTextField();JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel(tr("Nombre")));form.add(name);form.add(new JLabel(tr("Correo")));form.add(email);if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),form,tr("Identidad Git del proyecto"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;runGit(tr("Guardando identidad Git…"),()->project.configureIdentity(name.getText(),email.getText()),false);}
     private void connectGithub(){
         if(!LicenseGate.ensure(this))return;
-        if(!project.githubLoginAvailable()){
+        if(!project.githubCliAvailable()){
             runGit(tr("Preparando GitHub CLI dentro de AdisDB…"),project::installGithubCli,true,result->{
-                if(result.ok()&&project.githubCliAvailable())connectGithub();
+                if(result.ok()&&project.githubCliAvailable())authenticateGithub();
                 else if(result.ok())JOptionPane.showMessageDialog(DialogPosition.owner(this),result.output(),tr("GitHub CLI"),JOptionPane.INFORMATION_MESSAGE);
                 else showError(new IllegalStateException(result.output().isBlank()?tr("No se pudo preparar GitHub CLI."):result.output()));
             });
             return;
         }
+        authenticateGithub();
+    }
+    private void authenticateGithub(){
         if(!Confirmations.ask(this,"Conectar cuenta GitHub",tr("Se abrirá el inicio de sesión seguro de GitHub. AdisDB no verá ni guardará tu contraseña o token. ¿Continuar?")))return;
         // La autenticación se ejecuta en segundo plano y después se vuelve a leer el estado.
         // Antes se dejaba el panel en “sin repositorio” porque no se refrescaba la cuenta.
@@ -108,6 +112,23 @@ public final class SqlProjectPanel extends JPanel {
             int answer=JOptionPane.showOptionDialog(DialogPosition.owner(this),tr("La cuenta GitHub quedó conectada. Ahora puedes crear un repositorio remoto o asociar este proyecto a uno existente."),tr("GitHub conectado"),JOptionPane.DEFAULT_OPTION,JOptionPane.INFORMATION_MESSAGE,null,options,options[0]);
             if(answer==0)gitCreateGithubAction();else if(answer==1)configureRemote();
         });
+    }
+    private void showGithubConnection(){
+        setBusy(true,tr("Consultando la conexión de GitHub…"));
+        new SwingWorker<String,Void>(){
+            protected String doInBackground(){return project.githubConnectionSummary();}
+            protected void done(){
+                try{
+                    StringBuilder message=new StringBuilder(get());
+                    message.append("\n\nRepositorio local: ").append(project.root());
+                    String remoteUrl=project.remoteUrl();
+                    message.append("\nRemoto origin: ").append(remoteUrl.isBlank()?tr("No configurado"):remoteUrl);
+                    message.append("\nRama actual: ").append(project.branch().isBlank()?tr("Sin rama"):project.branch());
+                    JTextArea area=new JTextArea(message.toString(),10,62);area.setEditable(false);area.setOpaque(false);area.setLineWrap(true);area.setWrapStyleWord(true);area.setBorder(new EmptyBorder(4,4,4,4));
+                    JOptionPane.showMessageDialog(DialogPosition.owner(SqlProjectPanel.this),area,tr("Cuenta y conexión de GitHub"),JOptionPane.INFORMATION_MESSAGE);
+                }catch(Exception error){showError(rootCause(error));}finally{setBusy(false,null);}
+            }
+        }.execute();
     }
     private void configureRemote(){if(!LicenseGate.ensure(this))return;if(!project.isGitRepository()){status.setText(tr("Inicializa Git primero."));return;}JTextField url=new JTextField(project.remoteUrl(),34),target=new JTextField(project.branch().isBlank()?"main":project.branch(),14);JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel(tr("URL del repositorio")));form.add(url);form.add(new JLabel(tr("Rama")));form.add(target);JTextArea note=new JTextArea(project.githubAccounts());note.setEditable(false);note.setOpaque(false);note.setRows(3);note.setLineWrap(true);note.setWrapStyleWord(true);form.add(new JLabel(tr("Cuenta GitHub")));form.add(note);if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),form,tr("Configurar repositorio GitHub"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;runGit(tr("Configurando repositorio remoto…"),()->project.configureRemote(url.getText(),target.getText()),true);}
     private void pull(){if(!readyForNetwork())return;runGit(tr("Descargando cambios de GitHub…"),project::pull,true);}
