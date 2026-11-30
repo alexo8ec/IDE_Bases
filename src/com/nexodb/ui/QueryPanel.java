@@ -91,7 +91,7 @@ public final class QueryPanel extends JPanel {
     }
     private final java.util.Map<SqlEditorPane,DocumentState> documents=new java.util.IdentityHashMap<>();
     private Consumer<String> toolHandler=name->{};
-    private final JButton newQueryButton=new JButton("+");
+    private final JButton newQueryButton=new JButton(IconFactory.of(IconFactory.Kind.NEW_TAB,17));
     private final JButton openSqlButton=new JButton(IconFactory.of(IconFactory.Kind.FOLDER,17));
     private final JButton saveSqlButton=new JButton(IconFactory.of(IconFactory.Kind.SAVE,17));
     private final JButton undoButton=new JButton(IconFactory.of(IconFactory.Kind.UNDO,17)),redoButton=new JButton(IconFactory.of(IconFactory.Kind.REDO,17));
@@ -221,7 +221,7 @@ public final class QueryPanel extends JPanel {
         UiLanguage.addTab(queryTabs,new Object[]{UiLanguage.key("Consulta")," ",number},IconFactory.of(IconFactory.Kind.SQL,14),new SqlEditorSearchPanel(pane));
         JPanel label=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));label.setOpaque(false);
         label.add(info.label);
-        JButton close=new JButton("×");close.setMargin(new Insets(0,4,0,4));close.setFocusable(false);
+        JButton close=new JButton(IconFactory.of(IconFactory.Kind.CLOSE,13));close.setMargin(new Insets(1,3,1,3));close.setFocusable(false);close.putClientProperty("JButton.buttonType","toolBarButton");
         UiLanguage.tooltip(close,UiLanguage.key("Cerrar consulta"));close.addActionListener(event->closeQuery(pane));label.add(close);
         queryTabs.setTabComponentAt(queryEditors.size()-1,label);
         pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();if(pane==QueryPanel.this.editor)syncSplitPreview();}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});

@@ -83,6 +83,8 @@ public final class MainFrame extends JFrame {
     private boolean connectionsVisible = true;
     private boolean objectsVisible = true;
     private final JTabbedPane workspaceTabs = new JTabbedPane();
+    private JPanel workspaceHost;
+    private JPanel workspaceEmpty;
     private JSplitPane mainSplit;
     private JPanel explorerShell;
     private JButton explorerToggle;
@@ -91,6 +93,7 @@ public final class MainFrame extends JFrame {
     /** Compact Visual Studio-style repository picker in the status bar. */
     private JButton repositorySelector;
     private VerticalExplorerTab explorerVerticalTab;
+    private JDialog floatingExplorer;
     private boolean explorerVisible = true;
     private boolean explorerPinned = true;
     private int explorerWidth = 310;
@@ -190,10 +193,21 @@ public final class MainFrame extends JFrame {
         workspaceTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         workspaceTabs.addChangeListener(e -> updateRepositorySelector());
         explorerShell = buildExplorerShell();
-        mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceTabs);
+        workspaceHost = new JPanel(new CardLayout());
+        workspaceEmpty = buildWorkspaceEmpty();
+        workspaceHost.add(workspaceTabs, "workspace");
+        workspaceHost.add(workspaceEmpty, "empty");
+        mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceHost);
         mainSplit.setDividerLocation(explorerWidth);
         mainSplit.setResizeWeight(0.0);
+        mainSplit.setDividerSize(6);
         mainSplit.setOneTouchExpandable(false);
+        mainSplit.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, e -> {
+            if (explorerVisible && floatingExplorer == null) {
+                int location = mainSplit.getDividerLocation();
+                if (location > 0) explorerWidth = Math.min(620, Math.max(250, location));
+            }
+        });
         root.add(mainSplit, BorderLayout.CENTER);
         getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK), "toggle-explorer");
@@ -207,6 +221,25 @@ public final class MainFrame extends JFrame {
         });
 
         return root;
+    }
+
+    private JPanel buildWorkspaceEmpty() {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setBackground(ThemeManager.color(0xEEF3F7, 0x172333));
+        JPanel card = new JPanel(new GridBagLayout());
+        card.setBorder(new EmptyBorder(22, 28, 22, 28));
+        card.setOpaque(false);
+        GridBagConstraints c = new GridBagConstraints(); c.insets = new Insets(5, 5, 5, 5); c.gridx = 0; c.gridy = 0;
+        JLabel title = new JLabel(tr("Área de trabajo cerrada"), IconFactory.of(IconFactory.Kind.SQL, 22), JLabel.CENTER);
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 16f)); card.add(title, c);
+        c.gridy++; JLabel note = new JLabel(tr("Abre una consulta existente o crea una nueva área de trabajo.")); card.add(note, c);
+        c.gridy++; JPanel actions = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4)); actions.setOpaque(false);
+        JButton open = new JButton(tr("Abrir área de trabajo"), IconFactory.of(IconFactory.Kind.CONNECT, 16));
+        JButton create = new JButton(tr("Nueva consulta"), IconFactory.of(IconFactory.Kind.ADD, 16));
+        open.addActionListener(e -> setWorkspaceVisible(true));
+        create.addActionListener(e -> { setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
+        actions.add(open); actions.add(create); card.add(actions, c);
+        panel.add(card); return panel;
     }
 
     private JButton createRepositorySelector() {
@@ -315,7 +348,7 @@ public final class MainFrame extends JFrame {
         JPanel tab = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
         tab.setOpaque(false);
         tab.add(new JLabel(tr("Consulta SQL")));
-        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CANCEL, 13));
+        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 13));
         close.setFocusable(false);
         close.setMargin(new Insets(1, 2, 1, 2));
         close.putClientProperty("JButton.buttonType", "toolBarButton");
@@ -391,7 +424,7 @@ public final class MainFrame extends JFrame {
         UiLanguage.tooltip(explorerPin, UiLanguage.key("Anclar explorador"));
         explorerPin.addActionListener(e -> setExplorerPinned(explorerPin.isSelected()));
         tools.add(explorerPin);
-        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CANCEL, 15));
+        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 15));
         close.setFocusable(false);
         close.setMargin(new Insets(2, 4, 2, 4));
         close.putClientProperty("JButton.buttonType", "toolBarButton");
@@ -443,6 +476,14 @@ public final class MainFrame extends JFrame {
         objects.addActionListener(e -> { objectsVisible = objects.isSelected(); installNavigatorTabs(); });
         pin.addActionListener(e -> setExplorerPinned(pin.isSelected()));
         menu.add(pin); menu.add(connections); menu.add(objects); menu.addSeparator();
+        JMenuItem docking = new JMenuItem(floatingExplorer == null ? tr("Desacoplar explorador…") : tr("Acoplar explorador"),
+                IconFactory.of(floatingExplorer == null ? IconFactory.Kind.OBJECTS : IconFactory.Kind.CONNECT, 16));
+        docking.addActionListener(e -> { if (floatingExplorer == null) detachExplorer(); else dockExplorer(); });
+        menu.add(docking);
+        JMenuItem resize = new JMenuItem(tr("Restablecer ancho del explorador"), IconFactory.of(IconFactory.Kind.REFRESH, 16));
+        resize.addActionListener(e -> { explorerWidth = 310; if (mainSplit != null && floatingExplorer == null) mainSplit.setDividerLocation(explorerWidth); });
+        menu.add(resize);
+        menu.addSeparator();
         JMenuItem both = new JMenuItem(tr("Mostrar ambos"));
         both.addActionListener(e -> { connectionsVisible = true; objectsVisible = true; installNavigatorTabs(); });
         menu.add(both);
@@ -450,6 +491,35 @@ public final class MainFrame extends JFrame {
         collapse.addActionListener(e -> toggleExplorer());
         menu.add(collapse);
         menu.show(invoker, 0, invoker.getHeight());
+    }
+
+    /** Detaches the Object Explorer into a movable/resizable SSMS-style tool window. */
+    private void detachExplorer() {
+        if (floatingExplorer != null || explorerShell == null || mainSplit == null) return;
+        floatingExplorer = new JDialog(this, tr("Explorador de objetos"), Dialog.ModalityType.MODELESS);
+        Container parent = explorerShell.getParent();
+        if (parent != null) parent.remove(explorerShell);
+        JPanel placeholder = new JPanel(); placeholder.setMinimumSize(new Dimension(0, 0));
+        mainSplit.setLeftComponent(placeholder); mainSplit.setDividerLocation(0);
+        floatingExplorer.setContentPane(explorerShell);
+        floatingExplorer.setSize(Math.max(310, explorerWidth), Math.min(760, getHeight() - 100));
+        floatingExplorer.setLocation(getX() + 35, getY() + 95);
+        floatingExplorer.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent e) { dockExplorer(); }
+        });
+        floatingExplorer.setVisible(true);
+        setStatus(tr("Explorador desacoplado; puedes moverlo o cambiar su tamaño."));
+    }
+
+    private void dockExplorer() {
+        if (floatingExplorer == null || mainSplit == null) return;
+        explorerWidth = Math.min(620, Math.max(250, floatingExplorer.getWidth()));
+        floatingExplorer.setVisible(false);
+        floatingExplorer.getContentPane().remove(explorerShell);
+        mainSplit.setLeftComponent(explorerShell);
+        mainSplit.setDividerLocation(explorerWidth);
+        floatingExplorer.dispose(); floatingExplorer = null;
+        setStatus(tr("Explorador acoplado."));
     }
 
     /** Repaints colors created by the application itself after a live theme change. */
@@ -500,12 +570,14 @@ public final class MainFrame extends JFrame {
 
     private void setWorkspaceVisible(boolean visible) {
         workspaceTabs.setVisible(visible);
+        if (workspaceHost != null) {
+            ((CardLayout) workspaceHost.getLayout()).show(workspaceHost, visible ? "workspace" : "empty");
+        }
         if (workspaceToggle != null) {
             workspaceToggle.setIcon(IconFactory.of(visible ? IconFactory.Kind.CANCEL : IconFactory.Kind.SQL, 17));
             workspaceToggle.setToolTipText(tr(visible ? "Cerrar área de trabajo" : "Mostrar área de trabajo"));
         }
-        mainSplit.revalidate();
-        mainSplit.repaint();
+        if (mainSplit != null) { mainSplit.revalidate(); mainSplit.repaint(); }
     }
 
     private JComponent buildMainToolbar() {
@@ -678,7 +750,7 @@ public final class MainFrame extends JFrame {
         file.add(connect);
         file.add(disconnect);
         file.addSeparator();
-        file.add(toolMenuItem("Nueva consulta",IconFactory.Kind.ADD,KeyEvent.VK_T,KeyEvent.CTRL_DOWN_MASK,()->{workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery("");}));
+        file.add(toolMenuItem("Nueva consulta",IconFactory.Kind.ADD,KeyEvent.VK_T,KeyEvent.CTRL_DOWN_MASK,()->{setWorkspaceVisible(true);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery("");}));
         file.add(toolMenuItem("Abrir archivo SQL…",IconFactory.Kind.FOLDER,KeyEvent.VK_O,KeyEvent.CTRL_DOWN_MASK,queryPanel::openSqlFile));
         file.add(toolMenuItem("Guardar consulta SQL…",IconFactory.Kind.SAVE,KeyEvent.VK_S,KeyEvent.CTRL_DOWN_MASK,()->queryPanel.saveSqlFile(false)));
         file.add(toolMenuItem("Guardar SQL como…",IconFactory.Kind.SAVE,KeyEvent.VK_S,KeyEvent.CTRL_DOWN_MASK|KeyEvent.SHIFT_DOWN_MASK,()->queryPanel.saveSqlFile(true)));
@@ -756,7 +828,7 @@ public final class MainFrame extends JFrame {
         query.setIcon(IconFactory.of(IconFactory.Kind.SQL, 16));
         JMenuItem newQuery=UiLanguage.text(new JMenuItem(tr("Nueva consulta"),IconFactory.of(IconFactory.Kind.ADD)),UiLanguage.key("Nueva consulta"));
         newQuery.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N,KeyEvent.CTRL_DOWN_MASK));
-        newQuery.addActionListener(e->{workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery("");});
+        newQuery.addActionListener(e->{setWorkspaceVisible(true);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery("");});
         query.add(newQuery);query.addSeparator();
         query.add(toolMenuItem("Constructor visual de consultas",IconFactory.Kind.TABLE,KeyEvent.VK_K,KeyEvent.CTRL_DOWN_MASK,()->openQueryTool("builder")));
         query.add(toolMenuItem("Diseñador de esquemas",IconFactory.Kind.SCHEMA,KeyEvent.VK_D,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,()->openQueryTool("designer")));
@@ -810,6 +882,10 @@ public final class MainFrame extends JFrame {
         JMenuItem explorer = UiLanguage.text(new JMenuItem(tr("Mostrar / ocultar explorador"), IconFactory.of(IconFactory.Kind.OBJECTS)), UiLanguage.key("Mostrar / ocultar explorador"));
         explorer.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK));
         explorer.addActionListener(e -> toggleExplorer());
+        JMenuItem workspaceOpen = UiLanguage.text(new JMenuItem(tr("Abrir área de trabajo"), IconFactory.of(IconFactory.Kind.SQL)), UiLanguage.key("Abrir área de trabajo"));
+        workspaceOpen.addActionListener(e -> setWorkspaceVisible(true));
+        JMenuItem workspaceNew = UiLanguage.text(new JMenuItem(tr("Nueva área de trabajo"), IconFactory.of(IconFactory.Kind.ADD)), UiLanguage.key("Nueva área de trabajo"));
+        workspaceNew.addActionListener(e -> { setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
         JMenuItem preferences = UiLanguage.text(new JMenuItem(com.nexodb.util.I18n.tr("Idioma y apariencia…"), IconFactory.of(IconFactory.Kind.SETTINGS)), UiLanguage.key("Idioma y apariencia…"));
         preferences.addActionListener(e -> PreferencesDialog.show(this));
         JMenuItem saveWorkspace = UiLanguage.text(new JMenuItem(tr("Guardar espacio de trabajo…"), IconFactory.of(IconFactory.Kind.SAVE)), UiLanguage.key("Guardar espacio de trabajo…"));
@@ -818,6 +894,8 @@ public final class MainFrame extends JFrame {
         restoreWorkspace.addActionListener(e -> restoreWorkspaceDialog());
         view.add(commandCenter);
         view.add(explorer);
+        view.add(workspaceOpen);
+        view.add(workspaceNew);
         view.addSeparator();
         view.add(saveWorkspace);
         view.add(restoreWorkspace);
@@ -2032,6 +2110,14 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Copiar nombre completo"), IconFactory.Kind.SQL, e -> copyText(qualifiedName(target, item)));
         } else if (isGroup(item.kind())) {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
+            if (item.kind() != SchemaItem.Kind.COLUMN) {
+                addMenu(menu, tr("Filtrar…"), IconFactory.Kind.FILTER, e -> filterObjectGroup(item));
+                JMenu reports = new JMenu(tr("Informes"));
+                reports.setIcon(IconFactory.of(IconFactory.Kind.TABLE, 16));
+                JMenuItem list = new JMenuItem(tr("Lista de objetos"), IconFactory.of(IconFactory.Kind.TABLE, 16));
+                list.addActionListener(e -> insertTemplate(target, "-- Lista de objetos\n" + (item.kind() == SchemaItem.Kind.TABLES ? "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME;\n" : "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME;\n")));
+                reports.add(list); menu.add(reports);
+            }
             if (item.kind() == SchemaItem.Kind.TABLES) {
                 addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD,
                         e -> openTableDesigner(target, item));
@@ -2067,6 +2153,7 @@ public final class MainFrame extends JFrame {
                     e -> chooseTableToCopy(target, item));
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         } else if (item.kind() == SchemaItem.Kind.ROOT && target != null) {
+            addMenu(menu, tr("Nueva consulta"), IconFactory.Kind.SQL, e -> { activateSession(target); setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
             addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,null));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,null));
@@ -2074,6 +2161,15 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         }
         return menu;
+    }
+
+    /** SSMS-like filter entry point; the existing asynchronous search is reused safely. */
+    private void filterObjectGroup(SchemaItem group) {
+        String value = JOptionPane.showInputDialog(DialogPosition.owner(this),
+                tr("Escribe parte del nombre o esquema para filtrar ") + group.name() + ":", objectSearch.getText());
+        if (value == null) return;
+        objectSearch.setText(value.trim());
+        if (value.trim().isBlank()) objectSearch.requestFocusInWindow();
     }
 
     private void serverActionMenu(JPopupMenu menu, LazyNode node, JdbcSession target, SchemaItem item) {
@@ -2338,11 +2434,10 @@ public final class MainFrame extends JFrame {
         JPanel tab = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
         tab.setOpaque(false);
         tab.add(new JLabel(title));
-        JButton close = new JButton("×");
+        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 13));
         close.setFocusable(false);
-        close.setMargin(new Insets(0, 4, 0, 4));
-        close.setBorderPainted(false);
-        close.setContentAreaFilled(false);
+        close.setMargin(new Insets(1, 3, 1, 3));
+        close.putClientProperty("JButton.buttonType", "toolBarButton");
         UiLanguage.tooltip(close, UiLanguage.key("Cerrar pestaña"));
         close.addActionListener(e -> {if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;if(component instanceof SqlProjectPanel project&&!project.canClose())return;if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return;if(component instanceof StoredProcedureDebugPanel debug){if(!debug.canClose())return;debug.dispose();}if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;if(component instanceof AiAssistantPanel ai)ai.dispose();if(component instanceof DataQualityPanel quality)quality.disposePanel();if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();if(component instanceof DataLineagePanel lineage)lineage.disposePanel();if(component instanceof MigrationPanel migrations)migrations.disposePanel();if(component instanceof BackgroundOperationsPanel operations)operations.disposePanel();if(component instanceof ServerMonitorPanel monitor)monitor.disposePanel();if(component instanceof EngineAdministrationPanel engine)engine.disposePanel();if(component instanceof AuditPanel audit)audit.disposePanel();if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report){if(!report.canClose())return;report.dispose();}workspaceTabs.remove(component);});
         tab.add(close);

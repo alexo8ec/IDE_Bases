@@ -17,7 +17,7 @@ public final class IconFactory {
         ADD, MINUS, CONNECT, DISCONNECT, REFRESH, PLAY, STOP, COMMIT, ROLLBACK, EXPORT,
         EDIT, DELETE, DATABASE, SCHEMA, TABLE, VIEW, COLUMN, SETTINGS, UPDATE,
         INFO, EXIT, SAVE, TEST, CANCEL, FOLDER, CONNECTIONS, OBJECTS,
-        KEY, PIN, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH,
+        KEY, PIN, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH, CLOSE, NEW_TAB,
         UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT, DOWN
     }
 
@@ -56,12 +56,12 @@ public final class IconFactory {
 
     private static Color color(Kind kind) {
         return switch (kind) {
-            case ADD, CONNECT, PLAY, SAVE, CONNECTIONS, USER, SEARCH, PIN -> BLUE;
+            case ADD, CONNECT, PLAY, SAVE, CONNECTIONS, USER, SEARCH, PIN, NEW_TAB -> BLUE;
             case MINUS -> RED;
             case REFRESH, UPDATE, EXPORT, OBJECTS, COMPARE -> CYAN;
             case COMMIT, TEST, PROCEDURE -> GREEN;
             case ROLLBACK, EDIT, FOLDER -> AMBER;
-            case DISCONNECT, STOP, DELETE, CANCEL, EXIT -> RED;
+            case DISCONNECT, STOP, DELETE, CANCEL, CLOSE, EXIT -> RED;
             default -> SLATE;
         };
     }
@@ -200,6 +200,8 @@ public final class IconFactory {
                 case SAVE -> { g.draw(new RoundRectangle2D.Double(3, 2.5, 12, 13, 1.5, 1.5)); g.drawRect(6, 3, 6, 4); g.draw(new Ellipse2D.Double(6.5, 10, 5, 5)); }
                 case TEST -> { Path2D bolt = new Path2D.Double(); bolt.moveTo(10, 1.5); bolt.lineTo(4.5, 10); bolt.lineTo(8.7, 10); bolt.lineTo(7.5, 16.5); bolt.lineTo(14, 7.5); bolt.lineTo(9.8, 7.5); bolt.closePath(); g.fill(bolt); }
                 case CANCEL -> { line(g, 4, 4, 14, 14); line(g, 14, 4, 4, 14); }
+                case CLOSE -> { g.draw(new Ellipse2D.Double(2, 2, 14, 14)); line(g, 5.5, 5.5, 12.5, 12.5); line(g, 12.5, 5.5, 5.5, 12.5); }
+                case NEW_TAB -> { g.draw(new Ellipse2D.Double(2, 2, 14, 14)); line(g, 9, 5.5, 9, 12.5); line(g, 5.5, 9, 12.5, 9); }
                 case FOLDER -> { Path2D p = new Path2D.Double(); p.moveTo(2, 5); p.lineTo(7, 5); p.lineTo(8.5, 7); p.lineTo(16, 7); p.lineTo(15, 15); p.lineTo(2, 15); p.closePath(); g.draw(p); }
                 case CONNECTIONS -> { paintDatabase(g, false); g.fill(new Ellipse2D.Double(12, 11, 5, 5)); }
                 case OBJECTS -> { g.draw(new Rectangle2D.Double(2.5, 3, 5, 5)); g.draw(new Rectangle2D.Double(10.5, 10, 5, 5)); line(g, 7.5, 5.5, 11, 5.5); line(g, 11, 5.5, 11, 10); }
