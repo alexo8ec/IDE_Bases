@@ -844,6 +844,7 @@ public final class MainFrame extends JFrame {
         git.add(toolMenuItem("Configuración global de Git…",IconFactory.Kind.SETTINGS,0,0,()->PreferencesDialog.showGit(this)));
         git.add(gitActionItem("Configuración del repositorio…",IconFactory.Kind.SETTINGS,p->p.gitRemoteAction()));
         git.add(toolMenuItem("Guardar consulta activa en Git…",IconFactory.Kind.SAVE,0,0,this::saveActiveQueryToGit));
+        git.add(toolMenuItem("Guardar todas las consultas en el proyecto…",IconFactory.Kind.SAVE,0,0,this::saveAllQueriesToGit));
 
         JMenu edit=UiLanguage.text(new JMenu(tr("Editar")),UiLanguage.key("Editar"));
         edit.add(toolMenuItem("Deshacer",IconFactory.Kind.ROLLBACK,KeyEvent.VK_Z,KeyEvent.CTRL_DOWN_MASK,queryPanel::undoCurrent));
@@ -1109,7 +1110,31 @@ public final class MainFrame extends JFrame {
         SqlProjectPanel project=activeSqlProject();if(project==null){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre primero un proyecto SQL desde Git."),tr("Guardar consulta en Git"),JOptionPane.INFORMATION_MESSAGE);return;}
         String sql=queryPanel.currentSql();if(sql.isBlank()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("La consulta activa está vacía."),tr("Guardar consulta en Git"),JOptionPane.INFORMATION_MESSAGE);return;}
         String engine=queryPanel.currentSession()==null?"generico":queryPanel.currentSession().profile().type().name().toLowerCase(Locale.ROOT);String prefix=queryPanel.activeDatabase().isBlank()?engine:engine+"-"+safeProjectName(queryPanel.activeDatabase());String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del archivo SQL:"),"consulta-"+prefix+".sql");if(name==null||name.isBlank())return;
-        Path relative=Path.of("consultas",engine,safeProjectName(name));if(!relative.toString().toLowerCase(Locale.ROOT).endsWith(".sql"))relative=Path.of(relative.toString()+".sql");project.importSql(relative,sql);
+        Path relative=Path.of("consultas",engine,safeProjectName(name));if(!relative.toString().toLowerCase(Locale.ROOT).endsWith(".sql"))relative=Path.of(relative.toString()+".sql");
+        saveProjectQuery(project,queryPanel.currentProjectQuery(),relative);
+    }
+    private void saveAllQueriesToGit(){
+        SqlProjectPanel project=activeSqlProject();if(project==null){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un proyecto SQL desde Git."),tr("Guardar consultas en proyecto"),JOptionPane.INFORMATION_MESSAGE);return;}
+        List<QueryPanel.ProjectQuery> queries=queryPanel.projectQueries().stream().filter(item->!item.text().isBlank()).toList();
+        if(queries.isEmpty()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("No hay consultas con contenido para guardar."),tr("Guardar consultas en proyecto"),JOptionPane.INFORMATION_MESSAGE);return;}
+        if(!Confirmations.ask(this,tr("Guardar todas las consultas en el proyecto"),tr("Se guardarán las pestañas SQL con contenido como archivos del proyecto. Las credenciales, resultados y borradores privados no se copiarán. ¿Continuar?")))return;
+        Set<Path> used=new HashSet<>();int saved=0;
+        for(int i=0;i<queries.size();i++){QueryPanel.ProjectQuery query=queries.get(i);Path relative=projectRelativePath(project,query,i+1,used);if(saveProjectQuery(project,query,relative))saved++;}
+        setStatus(tr("%s consultas guardadas en el proyecto. Revisa Cambios Git antes de crear el commit.",saved));
+    }
+    private boolean saveProjectQuery(SqlProjectPanel project,QueryPanel.ProjectQuery query,Path relative){
+        if(query==null||query.text().isBlank())return false;Path destination=project.root().resolve(relative).normalize();
+        try{
+            if(Files.exists(destination)&&(!Files.isRegularFile(destination)||!Files.readString(destination).equals(query.text()))){
+                int answer=JOptionPane.showConfirmDialog(this,tr("El archivo ya existe y tiene cambios externos:")+"\n"+relative+"\n\n"+tr("¿Reemplazarlo con el contenido de la pestaña?"),tr("Conflicto de archivo Git"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE);if(answer!=JOptionPane.YES_OPTION)return false;
+            }
+            String hash=project.writeProjectFile(relative,query.text());queryPanel.markSaved(query.pane(),destination,query.text(),hash);return true;
+        }catch(Exception error){JOptionPane.showMessageDialog(this,error.getMessage(),tr("Guardar consulta en proyecto"),JOptionPane.ERROR_MESSAGE);return false;}
+    }
+    private Path projectRelativePath(SqlProjectPanel project,QueryPanel.ProjectQuery query,int ordinal,Set<Path> used){
+        Path relative=null;try{if(query.path()!=null){Path path=query.path().toAbsolutePath().normalize();Path root=project.root().toAbsolutePath().normalize();if(path.startsWith(root)&&!path.equals(root))relative=root.relativize(path);}}catch(Exception ignored){}
+        if(relative==null||relative.toString().isBlank()||!relative.toString().toLowerCase(Locale.ROOT).endsWith(".sql")){String title=safeProjectName(query.title().isBlank()?"consulta-"+ordinal:query.title());if(!title.toLowerCase(Locale.ROOT).endsWith(".sql"))title+=".sql";relative=Path.of("consultas",title);}
+        Path candidate=relative;int suffix=2;while(used.contains(candidate)){String file=candidate.getFileName().toString();int dot=file.lastIndexOf('.');String base=dot>0?file.substring(0,dot):file;String ext=dot>0?file.substring(dot):".sql";candidate=candidate.resolveSibling(base+"-"+suffix+++ext);}used.add(candidate);return candidate;
     }
     private void openSqlProject(boolean create){
         if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr(create?"Selecciona la carpeta donde crear el proyecto":"Abrir proyecto SQL"));String last=AppSettings.get("sqlProject.lastPath","");if(!last.isBlank()){Path previous=Path.of(last),folder=Files.isDirectory(previous)?previous:previous.getParent();if(folder!=null&&Files.isDirectory(folder))chooser.setCurrentDirectory(folder.toFile());}

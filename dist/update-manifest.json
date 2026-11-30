@@ -1,28 +1,28 @@
 {
-  "version": "0.19.42",
+  "version": "0.19.43",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "66507563aff77fbeea3862a6f617dc6ffeb8647e8c85138b11fadf36383ecf16",
-  "notes": "AdisDB 0.19.42: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura.",
+  "sha256": "cf957c66316e2f93f687daf12854fadde1b91e54390191dd679e39d792443ab3",
+  "notes": "AdisDB 0.19.43: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "66507563aff77fbeea3862a6f617dc6ffeb8647e8c85138b11fadf36383ecf16"
+      "sha256": "cf957c66316e2f93f687daf12854fadde1b91e54390191dd679e39d792443ab3"
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "9a801e7090a0c5e93f867981af09e02c24c383bf928c5c79883455201e1470c6"
+      "sha256": "c2649ada3c62d4b348dac22a03b49023337f155902377a8676e9617b0f057ea1"
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "10ae3e7fd1d6f1758a1ec5609b11d81d0ee835b7ad0ce3dad1688e9cda78222d"
+      "sha256": "f1c2e69f7cf2f4262b5a7bb1ea3905b6151ea21f35cc08f94b60644634fdfefd"
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "b613f5b4aef8172baea703fe4cd61e470975bf937ed905f29b435ac3d8036cf4"
+      "sha256": "5285307b006f22a886768641103bbcaba6de8febbe2b2f10e7bd0f04c1523106"
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "0d36079898f2df2c16b65c073f6945e7c131475df792e896495f19532adaa209"
+      "sha256": "01c4c64682d0522c4782a9bca1d4a2ecfc2a78bb9afd267a982824d5652acca2"
     }
   }
 }

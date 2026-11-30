@@ -52,6 +52,8 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 public final class QueryPanel extends JPanel {
+    /** A query tab that can be persisted as a project file without copying text manually. */
+    record ProjectQuery(SqlEditorPane pane, Path path, String title, String text, String diskHash) {}
     private Set<String> sqlKeywords = SqlVocabulary.base();
     private static final String SELECT_DATABASE = "Seleccione una base…";
     private static final String RESULT_PROPERTY = "nexodb.queryResult";
@@ -435,6 +437,12 @@ public final class QueryPanel extends JPanel {
         if(!openNewQuery(loaded.text()))return false;DocumentState d=documents.get(editor);d.path=loaded.path();d.savedHash=SqlFiles.hash(editor.getText());d.diskHash=loaded.diskHash();refreshTitle(editor);scheduleDraft();return true;
     }
     public void saveSqlFile(boolean saveAs){if(editor!=null)saveSql(editor,saveAs,()->{});}
+    List<ProjectQuery> projectQueries(){
+        return queryEditors.stream().map(pane->{DocumentState state=documents.get(pane);return new ProjectQuery(pane,state.path,state.title,pane.getText(),state.diskHash);}).toList();
+    }
+    ProjectQuery currentProjectQuery(){
+        if(editor==null)return null;DocumentState state=documents.get(editor);return new ProjectQuery(editor,state.path,state.title,editor.getText(),state.diskHash);
+    }
     private void saveSql(SqlEditorPane pane,boolean saveAs,Runnable after){
         if(fileBusy)return;DocumentState d=documents.get(pane);Path target=d.path;
         if(saveAs||target==null){JFileChooser chooser=sqlChooser();chooser.setSelectedFile(new File(d.path!=null?d.path.toString():(d.title.isBlank()?"consulta":d.title)+".sql"));if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;target=SqlFiles.withExtension(chooser.getSelectedFile().toPath()).toAbsolutePath();
