@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import static com.nexodb.util.I18n.tr;
@@ -83,6 +84,7 @@ final class QueryResultPanel extends JPanel {
     private int activeModelRow=-1;
     private long renderMillis;
     private List<PerformanceDiagnosis.Finding> latestDiagnosis=List.of();
+    private String lastWriteFailure="";private long lastWriteFailureAt;
     private final Set<Integer> autoSaveRows=new LinkedHashSet<>();
     private boolean autoSaveScheduled;
     private record PageKey(long offset,int size) {}
@@ -492,7 +494,7 @@ final class QueryResultPanel extends JPanel {
             protected QueryEditSupport.BatchSaved doInBackground()throws Exception{ensureTargetDatabase(origin);return QueryEditSupport.saveChanges(origin.connection(),target,changes);}
             protected void done(){
                 try{QueryEditSupport.BatchSaved saved=get();pendingCommit|=saved.pendingCommit();CellCursor cursor=currentCursor();model.accept(saved.rows());restoreCursor(cursor);UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));changed.accept(tr(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));}
-                catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se pudo guardar la fila; el cambio continúa pendiente."));showError(error,"No se pudo actualizar la fila");}
+                catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se pudo guardar la fila; el cambio continúa pendiente."));handleWriteError(error);}
                 finally{autoSaveRows.remove(row);end();SwingUtilities.invokeLater(()->flushAutoSave());}
             }
         }.execute();
@@ -627,7 +629,7 @@ final class QueryResultPanel extends JPanel {
                     else model.accept(saved.rows());
                     UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Cambio aplicado · pendiente de Commit":"Cambio guardado"));
                     changed.accept(tr(saved.pendingCommit()?"Cambio aplicado · pendiente de Commit":"Cambio guardado"));
-                }catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se guardaron los cambios. Puedes corregirlos o descartarlos."));showError(error,"No se pudo actualizar la fila");}
+                }catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se guardaron los cambios. Puedes corregirlos o descartarlos."));handleWriteError(error);}
                 finally{end();}
             }
         }.execute();
@@ -663,6 +665,7 @@ final class QueryResultPanel extends JPanel {
         if(catalog==null||catalog.isBlank())return;
         JdbcDatabaseContext.ensure(connection.connection(),target.type(),catalog);
     }
+    private void handleWriteError(Throwable error){Throwable cause=root(error);String message=Objects.toString(cause.getMessage(),cause.toString());String normalized=message.toLowerCase(java.util.Locale.ROOT);boolean permission=normalized.contains("denied")||normalized.contains("permission")||normalized.contains("privilege")||normalized.contains("not authorized")||normalized.contains("solo lectura")||normalized.contains("read-only")||normalized.contains("read only");if(permission){cancelEditing();edit.setSelected(false);model.setEditable(false);updateActions();UiLanguage.text(status,UiLanguage.key("No tienes permisos para modificar esta tabla. El cambio queda pendiente; puedes descartarlo."));long now=System.currentTimeMillis();if(!message.equals(lastWriteFailure)||now-lastWriteFailureAt>10_000){lastWriteFailure=message;lastWriteFailureAt=now;JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El servidor rechazó el cambio por permisos insuficientes. Se desactivó la edición para evitar reintentos automáticos. Puedes descartar el cambio pendiente o solicitar permisos de escritura."),tr("Permisos insuficientes"),JOptionPane.WARNING_MESSAGE);}return;}showError(error,"No se pudo actualizar la fila");}
     private void showError(Throwable error,String title){while(error.getCause()!=null)error=error.getCause();JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr(title),JOptionPane.ERROR_MESSAGE);}
     private record ReferenceHeaderIcon(Icon base,Icon key) implements Icon{
         public int getIconWidth(){return key.getIconWidth()+(base==null?0:4+base.getIconWidth());}public int getIconHeight(){return Math.max(key.getIconHeight(),base==null?0:base.getIconHeight());}
