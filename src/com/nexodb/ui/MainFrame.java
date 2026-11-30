@@ -89,6 +89,8 @@ public final class MainFrame extends JFrame {
     private JSplitPane mainSplit;
     private JPanel explorerShell;
     private JComponent navigatorHeader;
+    private JLabel explorerTitle;
+    private JLabel explorerEngineBadge;
     private JButton explorerToggle;
     private JToggleButton explorerPin;
     private JButton workspaceToggle;
@@ -430,9 +432,14 @@ public final class MainFrame extends JFrame {
     private JComponent buildNavigatorHeader() {
         JPanel header = new JPanel(new BorderLayout(4, 0));
         header.setBorder(new EmptyBorder(5, 7, 5, 5));
-        JLabel title = new JLabel(tr("Explorador de objetos"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
-        title.setFont(title.getFont().deriveFont(Font.BOLD));
-        header.add(title, BorderLayout.WEST);
+        explorerTitle = new JLabel(tr("Explorador de objetos"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
+        explorerTitle.setFont(explorerTitle.getFont().deriveFont(Font.BOLD));
+        header.add(explorerTitle, BorderLayout.WEST);
+        explorerEngineBadge = new JLabel(tr("Sin conexión"));
+        explorerEngineBadge.setBorder(new EmptyBorder(2, 8, 2, 8));
+        explorerEngineBadge.setForeground(ThemeManager.color(0x64748B, 0x94A3B8));
+        explorerEngineBadge.setIconTextGap(5);
+        header.add(explorerEngineBadge, BorderLayout.CENTER);
         JToolBar tools = new JToolBar();
         tools.setFloatable(false);
         tools.setOpaque(false);
@@ -1700,6 +1707,7 @@ public final class MainFrame extends JFrame {
             activateSession(session);
             setStatus(new Object[]{UiLanguage.key("Conexión activa: "), session.profile().name()});
         }
+        updateExplorerEngine(session);
         updateConnectionActions();
     }
 
@@ -1753,6 +1761,7 @@ public final class MainFrame extends JFrame {
         if (target == null || !target.isOpen()) return;
         boolean changed = session != target;
         session = target;
+        updateExplorerEngine(target);
         if (changed) {
             searchGeneration++;
             objectSearch.setText("");
@@ -1761,6 +1770,22 @@ public final class MainFrame extends JFrame {
         selectProfile(target.profile().id());
         setTitle("AdisDB — " + target.profile().name());
         updateConnectionActions();
+    }
+
+    private void updateExplorerEngine(JdbcSession target) {
+        if (explorerEngineBadge == null) return;
+        if (target == null || !target.isOpen()) {
+            explorerEngineBadge.setText(tr("Sin conexión"));
+            explorerEngineBadge.setIcon(IconFactory.of(IconFactory.Kind.CONNECT, 14));
+            explorerEngineBadge.setToolTipText(null);
+            return;
+        }
+        DatabaseType type = target.profile().type();
+        explorerEngineBadge.setText(type.displayName());
+        explorerEngineBadge.setIcon(DatabaseExplorerIcons.engine(type, 16));
+        String endpoint = target.profile().host();
+        if (target.profile().port() > 0) endpoint += ":" + target.profile().port();
+        explorerEngineBadge.setToolTipText(endpoint.isBlank() ? type.displayName() : type.displayName() + " · " + endpoint);
     }
 
     private void refreshObjects() {
@@ -1802,16 +1827,22 @@ public final class MainFrame extends JFrame {
                         addServerCategory(finalConnectionNode, target, "Agente SQL Server", "agent");
                         addServerCategory(finalConnectionNode, target, "Generador de eventos XEvent", "xevent");
                     } else {
-                        for (SchemaItem schema : schemas) {
-                            LazyNode schemaNode = new LazyNode(schema, true, target);
-                            addSchemaGroups(schemaNode, target);
-                            finalConnectionNode.add(schemaNode);
-                        }
+                        // Match the native explorers: catalogs are grouped
+                        // under a first-level "Bases de datos" branch for
+                        // every engine, including SQLite's single main file.
+                        LazyNode databases = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY,
+                                "", "", tr("Bases de datos"), "databases"), false, target);
+                        databases.add(placeholder(target));
+                        finalConnectionNode.add(databases);
                     }
                     objectRoot.setUserObject(new SchemaItem(SchemaItem.Kind.ROOT, "", "", tr("Conexiones activas (") + sessions.size() + ")", ""));
                     objectModel.reload(finalConnectionNode);
                     objectTree.expandRow(0);
                     objectTree.expandPath(new TreePath(finalConnectionNode.getPath()));
+                    if (finalConnectionNode.getChildCount() > 0
+                            && finalConnectionNode.getChildAt(0) instanceof LazyNode databases) {
+                        objectTree.expandPath(new TreePath(databases.getPath()));
+                    }
                     setStatus(new Object[]{(target.profile().name()), " · ", schemas.size(), UiLanguage.key(" esquemas cargados")});
                 } catch (Exception ex) {
                     finalConnectionNode.removeAllChildren();
@@ -3073,24 +3104,16 @@ public final class MainFrame extends JFrame {
                     label.setText(tr("Conexiones activas") + (count == 0 ? "" : " (" + count + ")"));
                 }
                 if (node.item().kind() == SchemaItem.Kind.ROOT && node.nodeSession() != null) {
-                    label.setIcon(IconFactory.database(node.nodeSession().profile().type(), 17));
+                    label.setIcon(DatabaseExplorerIcons.engine(node.nodeSession().profile().type(), 18));
                     label.setBorder(new EmptyBorder(2, 3, 2, 4));
                     return label;
                 }
-                IconFactory.Kind icon = switch (node.item().kind()) {
-                    case ROOT -> IconFactory.Kind.DATABASE;
-                    case SCHEMA -> IconFactory.Kind.SCHEMA;
-                    case SERVER_CATEGORY -> serverCategoryIcon(node.item().detail());
-                    case SERVER_ACTION -> serverActionIcon(node.item().detail(), node.item().name());
-                    case TABLES, TABLE -> IconFactory.Kind.TABLE;
-                    case VIEWS, VIEW -> IconFactory.Kind.VIEW;
-                    case PROCEDURES, SYSTEM_PROCEDURES, PROCEDURE -> IconFactory.Kind.PROCEDURE;
-                    case FUNCTIONS, FUNCTION -> IconFactory.Kind.FUNCTION;
-                    case TRIGGERS, TRIGGER -> IconFactory.Kind.TRIGGER;
-                    case EVENTS, EVENT -> IconFactory.Kind.EVENT;
-                    case COLUMN -> IconFactory.Kind.COLUMN;
-                };
-                label.setIcon(IconFactory.of(icon, 17));
+                DatabaseType engine = node.nodeSession() == null
+                        ? DatabaseType.GENERIC : node.nodeSession().profile().type();
+                String iconDetail = node.item().kind() == SchemaItem.Kind.SERVER_ACTION
+                        ? Objects.toString(node.item().detail(), "") + " " + Objects.toString(node.item().name(), "")
+                        : node.item().detail();
+                label.setIcon(DatabaseExplorerIcons.object(engine, node.item().kind(), iconDetail, 17));
                 label.setBorder(new EmptyBorder(2, 3, 2, 4));
             }
             return label;
