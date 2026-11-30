@@ -903,6 +903,7 @@ public final class MainFrame extends JFrame {
         }));
         power.add(toolMenuItem("Comparación visual de datos…",IconFactory.Kind.TABLE,KeyEvent.VK_Q,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,this::compareData));
         power.add(toolMenuItem("Sincronizar esquemas…",IconFactory.Kind.COMPARE,KeyEvent.VK_Q,KeyEvent.CTRL_DOWN_MASK,this::compareSchemas));
+        power.add(toolMenuItem("Database DevOps…",IconFactory.Kind.COMPARE,0,0,this::openDatabaseDevOps));
         power.add(toolMenuItem("Migraciones versionadas",IconFactory.Kind.HISTORY,0,0,this::openMigrations));power.addSeparator();
         power.add(toolMenuItem("Importar datos externos…",IconFactory.Kind.DATABASE,KeyEvent.VK_O,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,this::importExternal));
         power.add(toolMenuItem("Calidad, enmascaramiento y datos de prueba",IconFactory.Kind.SEARCH,0,0,this::openDataQuality));
@@ -1080,6 +1081,10 @@ public final class MainFrame extends JFrame {
     private void openDataLineage(){if(!requireDatabase())return;if(session.profile().type()==DatabaseType.MONGODB||session.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El linaje requiere un motor relacional reconocido."));return;}JdbcSession origin=session;String database=queryPanel.activeDatabase();for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel panel&&panel.origin()==origin&&panel.database().equalsIgnoreCase(database)){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Linaje")+" · "+database,new DataLineagePanel(origin,database));}
     private void openMigrations(){
         if(!requireDatabase())return;if(!com.nexodb.db.MigrationService.supported(session.profile().type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Las migraciones versionadas requieren un motor SQL relacional reconocido."));return;}JdbcSession origin=session;for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel panel&&panel.origin()==origin){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Migraciones")+" · "+session.profile().name(),new MigrationPanel(origin,sql->{activateSession(origin);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery(sql);}));
+    }
+    private void openDatabaseDevOps(){
+        if(!requireDatabase())return;SqlProjectPanel project=activeSqlProject();if(project==null){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un proyecto SQL desde Git > Repositorios locales."),tr("Database DevOps"),JOptionPane.INFORMATION_MESSAGE);return;}
+        try{JdbcSession origin=session;String database=queryPanel.activeDatabase();for(Component component:workspaceTabs.getComponents())if(component instanceof DatabaseDevOpsPanel panel&&panel.origin()==origin&&panel.database().equalsIgnoreCase(database)&&panel.projectRoot().equals(project.root())){workspaceTabs.setSelectedComponent(panel);return;}addToolTab(tr("Database DevOps")+" · "+database,new DatabaseDevOpsPanel(origin,database,SqlProjectService.open(project.root()),sql->{activateSession(origin);queryPanel.openNewQuery(sql);}));}catch(Exception error){showError(tr("Database DevOps"),error);}
     }
     private JMenuItem gitActionItem(String text,IconFactory.Kind icon,java.util.function.Consumer<SqlProjectPanel> action){
         JMenuItem item=UiLanguage.text(new JMenuItem(tr(text),IconFactory.of(icon,16)),UiLanguage.key(text));
