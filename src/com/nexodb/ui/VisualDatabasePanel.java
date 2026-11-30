@@ -23,7 +23,7 @@ public final class VisualDatabasePanel extends JPanel {
     private final JCheckBox graphPaper=UiLanguage.text(new JCheckBox("",true),UiLanguage.key("Cuadrícula"));
     private final Map<String,Card> cards=new LinkedHashMap<>();private final Map<String,SchemaMetadataReader.DbObject> metadata=new LinkedHashMap<>();
     private final List<VisualQuery.Join> joins=new ArrayList<>();private final SqlEditorPane preview=new SqlEditorPane();private VisualQuery.Join selectedJoin;
-    private final Map<String,ForeignKeyDefinition> foreignKeys=new LinkedHashMap<>();
+    private final Map<String,ForeignKeyDefinition> foreignKeys=new LinkedHashMap<>();private int relationshipLoadGeneration;
     private Card dragCard;private String dragColumn;private Point dragPoint;private ColumnHit dropTarget;
     private record ColumnHit(Card card,String column) {}
     private final DefaultTableModel fields=new DefaultTableModel(new Object[]{"✓",tr("Tabla"),tr("Columna"),tr("Agregado"),"Alias",tr("Orden"),tr("Criterio")},0){public Class<?> getColumnClass(int col){return col==0?Boolean.class:String.class;}public boolean isCellEditable(int r,int c){return c!=1&&c!=2;}};
@@ -36,7 +36,7 @@ public final class VisualDatabasePanel extends JPanel {
     public VisualDatabasePanel(JdbcSession session,String database,boolean designer,Consumer<String> sqlConsumer,Consumer<SchemaItem> structureConsumer,Runnable schemaChanged){
         super(new BorderLayout(8,8));this.session=session;this.database=database;this.designer=designer;this.sqlConsumer=sqlConsumer;this.structureConsumer=structureConsumer;this.schemaChanged=schemaChanged;setBorder(new EmptyBorder(10,10,10,10));VisualQuery.joinTypes(session.profile().type()).forEach(joinType::addItem);
         JToolBar bar=new JToolBar();bar.setFloatable(false);bar.add(new JLabel(session.profile().name()+" · "+database+"   "));JButton add=button("Agregar tabla"),remove=button("Quitar tabla"),send=button("Abrir SQL en consulta nueva"),refresh=button("Actualizar");bar.add(add);bar.add(remove);bar.add(refresh);
-        if(designer){JButton create=button("Nueva tabla…"),structure=button("Editar estructura…"),save=button("Guardar diagrama…"),load=button("Abrir diagrama…"),generate=button("Generar ER completo"),image=button("Exportar imagen…");bar.add(create);bar.add(structure);bar.add(save);bar.add(load);bar.add(generate);bar.add(image);bar.add(UiLanguage.text(link,UiLanguage.key("Crear clave foránea")));create.addActionListener(e->createTable());structure.addActionListener(e->openStructure());save.addActionListener(e->saveLayout());load.addActionListener(e->loadLayout());generate.addActionListener(e->generateErDiagram());image.addActionListener(e->exportDiagramImage());}
+        if(designer){JButton create=button("Nueva tabla…"),structure=button("Editar estructura…"),save=button("Guardar diagrama…"),load=button("Abrir diagrama…"),generate=button("Generar ER completo");JMenu image=UiLanguage.text(new JMenu(tr("Exportar imagen…")),UiLanguage.key("Exportar imagen…"));for(String format:new String[]{"PNG","JPG","PDF"}){JMenuItem option=UiLanguage.text(new JMenuItem(format),UiLanguage.key("Exportar "+format));option.addActionListener(e->exportDiagramImage(format));image.add(option);}bar.add(create);bar.add(structure);bar.add(save);bar.add(load);bar.add(generate);bar.add(image);bar.add(UiLanguage.text(link,UiLanguage.key("Crear clave foránea")));create.addActionListener(e->createTable());structure.addActionListener(e->openStructure());save.addActionListener(e->saveLayout());load.addActionListener(e->loadLayout());generate.addActionListener(e->generateErDiagram());}
         else{bar.addSeparator();bar.add(UiLanguage.text(link,UiLanguage.key("Relacionar columnas")));bar.add(joinType);bar.add(distinct);bar.add(UiLanguage.label("Límite: "));bar.add(limit);bar.add(send);}add(bar,BorderLayout.NORTH);
         bar.addSeparator();bar.add(graphPaper);graphPaper.addActionListener(e->canvas.repaint());
         JPanel list=new JPanel(new BorderLayout(4,5));UiLanguage.placeholder(filter,"Buscar tablas…");list.add(filter,BorderLayout.NORTH);list.add(new JScrollPane(tables));tables.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
@@ -73,8 +73,8 @@ public final class VisualDatabasePanel extends JPanel {
                 for(String name:new ArrayList<>(cards.keySet()))if(!metadata.containsKey(name))removeTable(name);
                 for(Card card:new ArrayList<>(cards.values())){SchemaMetadataReader.DbObject object=metadata.get(card.name);if(object!=null)card.refreshColumns(object);}
                 joins.removeIf(join->!joinStillValid(join));selectedJoin=joins.contains(selectedJoin)?selectedJoin:null;pruneFields();cancelRelation();
-                if(designer){foreignKeys.values().removeIf(key->!metadata.containsKey(key.table()));for(Card card:new ArrayList<>(cards.values()))loadForeignKeys(card);}
-                String created=pendingCreatedTable;pendingCreatedTable=null;if(created!=null&&metadata.containsKey(created)){addTable(created);tables.setSelectedValue(created,true);status.setText(tr("Tabla %s creada y agregada al diagrama.",created));}else status.setText(tr("%s tablas disponibles",names.size()));growCanvas();
+                if(designer)foreignKeys.values().removeIf(key->!metadata.containsKey(key.table()));
+                String created=pendingCreatedTable;pendingCreatedTable=null;if(created!=null&&metadata.containsKey(created)){addTable(created);tables.setSelectedValue(created,true);status.setText(tr("Tabla %s creada y agregada al diagrama.",created));}else status.setText(tr("%s tablas disponibles",names.size()));growCanvas();if(designer&&created==null)loadForeignKeys();
                 if(pendingFullDiagram){pendingFullDiagram=false;SwingUtilities.invokeLater(VisualDatabasePanel.this::generateErDiagram);}
             }catch(Exception error){status.setText(error.getCause()==null?error.getMessage():error.getCause().getMessage());}}
         }.execute();
@@ -82,7 +82,7 @@ public final class VisualDatabasePanel extends JPanel {
     private boolean joinStillValid(VisualQuery.Join join){Card left=byAlias(join.left()),right=byAlias(join.right());return left!=null&&right!=null&&left.hasColumn(join.leftColumn())&&right.hasColumn(join.rightColumn());}
     private void pruneFields(){for(int i=fields.getRowCount()-1;i>=0;i--){Card card=byAlias(value(i,1));if(card==null||!card.hasColumn(value(i,2)))fields.removeRow(i);}}
     private void addTable(String name){
-        if(cards.containsKey(name)||!metadata.containsKey(name))return;Card card=new Card(metadata.get(name),SqlTableAliases.next(name,cards.values().stream().map(c->c.alias).toList()));cards.put(name,card);canvas.add(card);int index=cards.size()-1;card.setBounds(40+(index%4)*300,35+(index/4)*300,255,Math.min(260,65+card.columns.getModel().getSize()*23));canvas.revalidate();canvas.repaint();if(designer)loadForeignKeys(card);generate();
+        if(cards.containsKey(name)||!metadata.containsKey(name))return;Card card=new Card(metadata.get(name),SqlTableAliases.next(name,cards.values().stream().map(c->c.alias).toList()));cards.put(name,card);canvas.add(card);int index=cards.size()-1;card.setBounds(40+(index%4)*300,35+(index/4)*300,255,Math.min(320,78+card.columns.getModel().getSize()*25));canvas.revalidate();canvas.repaint();if(designer&&generationTimer==null)loadForeignKeys();generate();
     }
     private void removeTable(String name){Card removed=cards.remove(name);if(removed==null)return;canvas.remove(removed);foreignKeys.values().removeIf(k->k.table().equals(name));joins.removeIf(j->j.left().equals(removed.alias)||j.right().equals(removed.alias)||designer&&(j.left().equals(name)||j.right().equals(name)));for(int i=fields.getRowCount()-1;i>=0;i--)if(fields.getValueAt(i,1).equals(removed.alias))fields.removeRow(i);if(Objects.equals(pendingAlias,removed.alias)||dragCard==removed)cancelRelation();canvas.repaint();generate();}
     private void chooseColumn(Card card,String column){
@@ -100,11 +100,16 @@ public final class VisualDatabasePanel extends JPanel {
         preview.restoreText(VisualQuery.select(session.profile().type(),quote,database,from,joins,selected,distinct.isSelected(),((Number)limit.getValue()).intValue()));status.setText(tr("SQL listo para revisar. No se ha ejecutado."));
     }catch(Exception error){preview.restoreText("");status.setText(error.getMessage());}}
     private String value(int row,int col){return Objects.toString(fields.getValueAt(row,col),"").trim();}
-    private void loadForeignKeys(Card card){
-        int generation=++card.fkReadGeneration;
-        new SwingWorker<List<ForeignKeyDefinition>,Void>(){protected List<ForeignKeyDefinition> doInBackground()throws Exception{
-            synchronized(session.connection()){return ForeignKeyDefinition.read(session.connection(),session.profile().type(),database,card.name);}
-        }protected void done(){try{if(cards.get(card.name)!=card||generation!=card.fkReadGeneration)return;var read=get();foreignKeys.values().removeIf(k->k.table().equals(card.name));for(var key:read)foreignKeys.put(key.key(),key);joins.clear();for(var key:foreignKeys.values())for(var pair:key.columns())joins.add(new VisualQuery.Join(key.table(),pair.local(),key.parentTable(),pair.referenced(),"FK"));canvas.repaint();}catch(Exception error){status.setText(tr("No se pudieron leer algunas relaciones."));}}}.execute();
+    private void loadForeignKeys(){
+        if(!designer)return;
+        int generation=++relationshipLoadGeneration;List<Card> snapshot=new ArrayList<>(cards.values());int total=snapshot.size();
+        if(total==0){foreignKeys.clear();joins.clear();canvas.repaint();return;}
+        status.setText(tr("Leyendo relaciones: 0/")+total+tr(" tablas…"));
+        new SwingWorker<List<ForeignKeyDefinition>,Integer>(){
+            protected List<ForeignKeyDefinition> doInBackground()throws Exception{List<ForeignKeyDefinition> all=new ArrayList<>();for(int index=0;index<snapshot.size()&&!isCancelled();index++){Card card=snapshot.get(index);synchronized(session.connection()){all.addAll(ForeignKeyDefinition.read(session.connection(),session.profile().type(),database,card.name));}publish(index+1);}return all;}
+            protected void process(List<Integer> progress){if(generation!=relationshipLoadGeneration||progress.isEmpty())return;int current=progress.get(progress.size()-1);status.setText(tr("Leyendo relaciones: ")+current+"/"+total+tr(" tablas…"));}
+            protected void done(){try{if(generation!=relationshipLoadGeneration)return;List<ForeignKeyDefinition> read=get();foreignKeys.clear();for(var key:read)if(cards.containsKey(key.table())&&cards.containsKey(key.parentTable()))foreignKeys.put(key.key(),key);joins.clear();for(var key:foreignKeys.values())for(var pair:key.columns())joins.add(new VisualQuery.Join(key.table(),pair.local(),key.parentTable(),pair.referenced(),"FK"));canvas.repaint();status.setText(tr("Relaciones cargadas: ")+read.size());}catch(Exception error){if(generation==relationshipLoadGeneration)status.setText(tr("No se pudieron leer algunas relaciones."));}}
+        }.execute();
     }
     private Card byAlias(String alias){return designer?cards.get(alias):cards.values().stream().filter(c->c.alias.equals(alias)).findFirst().orElse(null);}
     private void paintGrid(Graphics2D g){if(!graphPaper.isSelected())return;Rectangle clip=g.getClipBounds();if(clip==null)clip=new Rectangle(0,0,canvas.getWidth(),canvas.getHeight());for(int x=Math.max(0,clip.x/10*10);x<clip.x+clip.width;x+=10){g.setColor(x%50==0?ThemeManager.color(0xD8E1EB,0x3A4653):ThemeManager.color(0xEAF0F5,0x2E3844));g.drawLine(x,clip.y,x,clip.y+clip.height);}for(int y=Math.max(0,clip.y/10*10);y<clip.y+clip.height;y+=10){g.setColor(y%50==0?ThemeManager.color(0xD8E1EB,0x3A4653):ThemeManager.color(0xEAF0F5,0x2E3844));g.drawLine(clip.x,y,clip.x+clip.width,y);}}
@@ -183,7 +188,7 @@ public final class VisualDatabasePanel extends JPanel {
         apply.addActionListener(e->{try{
             DdlChange approved=change.get();String script=approved.sql();if(!LicenseGate.ensure(dialog)||!Confirmations.ask(dialog,title,database+" · "+child+"\n\n"+script+"\n"+tr("¿Aplicar este cambio en la base de datos?")))return;
             apply.setEnabled(false);generate.setEnabled(false);close.setEnabled(false);dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);state.setText(tr("Aplicando cambio de estructura…"));
-            new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{approved.apply().run();return null;}protected void done(){try{get();dialog.dispose();Card card=cards.get(child);if(card!=null)loadForeignKeys(card);status.setText(tr("Relaciones actualizadas."));}catch(Exception error){apply.setEnabled(!session.profile().readOnly());generate.setEnabled(true);close.setEnabled(true);dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);state.setText(tr("No se aplicó el cambio"));Throwable shown=error.getCause()==null?error:error.getCause();String message=shown.getMessage();if(shown.getCause()!=null&&shown.getCause().getMessage()!=null&&!shown.getCause().getMessage().equals(message))message+="\n\n"+tr("Detalle del servidor:")+" "+shown.getCause().getMessage();JOptionPane.showMessageDialog(DialogPosition.owner(dialog),message,tr(title),JOptionPane.ERROR_MESSAGE);}}}.execute();
+            new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{approved.apply().run();return null;}protected void done(){try{get();dialog.dispose();Card card=cards.get(child);if(card!=null)loadForeignKeys();status.setText(tr("Relaciones actualizadas."));}catch(Exception error){apply.setEnabled(!session.profile().readOnly());generate.setEnabled(true);close.setEnabled(true);dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);state.setText(tr("No se aplicó el cambio"));Throwable shown=error.getCause()==null?error:error.getCause();String message=shown.getMessage();if(shown.getCause()!=null&&shown.getCause().getMessage()!=null&&!shown.getCause().getMessage().equals(message))message+="\n\n"+tr("Detalle del servidor:")+" "+shown.getCause().getMessage();JOptionPane.showMessageDialog(DialogPosition.owner(dialog),message,tr(title),JOptionPane.ERROR_MESSAGE);}}}.execute();
         }catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(dialog),error.getMessage(),tr(title),JOptionPane.WARNING_MESSAGE);}});
         dialog.pack();dialog.setVisible(true);
     }
@@ -329,19 +334,18 @@ public final class VisualDatabasePanel extends JPanel {
             status.setText(tr("Generando diagrama ER: ")+added[0]+"/"+total+tr(" tablas. Leyendo relaciones…"));
             if(!pending.hasNext()){
                 generationTimer.stop();generationTimer=null;tables.clearSelection();growCanvas();
-                status.setText(tr("Diagrama ER generado: ")+total+tr(" tablas. Las relaciones se están cargando…"));
+                status.setText(tr("Diagrama ER generado: ")+total+tr(" tablas. Las relaciones se están cargando…"));loadForeignKeys();
             }
         });
         generationTimer.setRepeats(true);generationTimer.start();
     }
-    private void exportDiagramImage(){
+    private void exportDiagramImage(String format){
         if(!designer||cards.isEmpty()){status.setText(tr("Agrega tablas antes de exportar el diagrama."));return;}
+        String extension=safeExportFormat(format);
         JFileChooser chooser=new JFileChooser();
-        var pngFilter=new javax.swing.filechooser.FileNameExtensionFilter("Imagen PNG (*.png)","png");
-        var jpgFilter=new javax.swing.filechooser.FileNameExtensionFilter("Imagen JPG (*.jpg, *.jpeg)","jpg","jpeg");
-        var pdfFilter=new javax.swing.filechooser.FileNameExtensionFilter("Documento PDF (*.pdf)","pdf");
-        chooser.addChoosableFileFilter(pngFilter);chooser.addChoosableFileFilter(jpgFilter);chooser.addChoosableFileFilter(pdfFilter);chooser.setFileFilter(pngFilter);
-        chooser.setSelectedFile(new java.io.File("diagrama-er-"+safeFileName(database)+".png"));
+        String description="pdf".equals(extension)?"Documento PDF (*.pdf)":"jpg".equals(extension)?"Imagen JPG (*.jpg, *.jpeg)":"Imagen PNG (*.png)";
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(description,extension,"jpg".equals(extension)?"jpeg":extension));
+        chooser.setSelectedFile(new java.io.File("diagrama-er-"+safeFileName(database)+"."+extension));
         if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;
         java.awt.Dimension before=canvas.getSize();
         java.awt.Dimension preferred=canvas.getPreferredSize();
@@ -358,11 +362,9 @@ public final class VisualDatabasePanel extends JPanel {
                 canvas.printAll(graphics);
             }finally{graphics.dispose();}
             java.io.File selected=chooser.getSelectedFile();
-            String extension=extension(selected.getName());
-            if(extension.isBlank()){
-                extension=chooser.getFileFilter()==jpgFilter?"jpg":chooser.getFileFilter()==pdfFilter?"pdf":"png";
-                selected=new java.io.File(selected.getParentFile(),selected.getName()+"."+extension);
-            }
+            String typedExtension=extension(selected.getName());
+            if(typedExtension.isBlank())selected=new java.io.File(selected.getParentFile(),selected.getName()+"."+extension);
+            else if(!typedExtension.equals(extension)&&!("jpg".equals(extension)&&"jpeg".equals(typedExtension)))selected=new java.io.File(selected.getParentFile(),selected.getName()+"."+extension);
             if("pdf".equals(extension))writeDiagramPdf(image,selected.toPath());
             else {
                 java.awt.image.BufferedImage output=image;
@@ -389,6 +391,7 @@ public final class VisualDatabasePanel extends JPanel {
         int dot=name.lastIndexOf('.');
         return dot>0&&dot<name.length()-1?name.substring(dot+1).toLowerCase(Locale.ROOT):"";
     }
+    private static String safeExportFormat(String format){return switch(Objects.toString(format,"").toLowerCase(Locale.ROOT)){case "jpg","jpeg"->"jpg";case "pdf"->"pdf";default->"png";};}
     /** Writes one-page, self-contained PDF with the same diagram bitmap. */
     private static void writeDiagramPdf(java.awt.image.BufferedImage source,java.nio.file.Path path)throws java.io.IOException{
         java.awt.image.BufferedImage rgb=new java.awt.image.BufferedImage(source.getWidth(),source.getHeight(),java.awt.image.BufferedImage.TYPE_INT_RGB);
