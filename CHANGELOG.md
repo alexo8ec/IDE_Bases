@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.99 — catálogo nativo y DevOps estable
+
+- Los adaptadores JDBC enumeran esquemas mediante `DatabaseMetaData.getSchemas()` y conservan un orden determinista para MySQL/MariaDB, PostgreSQL, Oracle y SQL Server.
+- MySQL/MariaDB incorporan al catálogo normalizado rutinas, triggers y eventos; SQLite recupera triggers de usuario desde `sqlite_master` sin presentar objetos internos.
+- Database DevOps separa los mensajes, la selección y las acciones de la tabla para que la comparación y la revisión de tres vías no se superpongan al redimensionar la ventana.
+- La compilación incluye pruebas de contrato para los catálogos nativos y una prueba de interfaz que verifica que los estados inferiores permanezcan separados.
+
 ## 0.19.98 — campana con contador superpuesto
 
 - La campana de notificaciones conserva únicamente el icono cuando no hay novedades.

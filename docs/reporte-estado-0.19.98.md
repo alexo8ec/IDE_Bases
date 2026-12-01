@@ -19,7 +19,10 @@
 - `AppearanceTest`: correcto.
 - `LanguageSwitchTest`: correcto.
 - `DatabaseDevOpsPanelTest`: correcto.
+- `AiClientTest`: correcto con servidor HTTP local; valida el contrato de Vicky, OpenAI, API compatible y Ollama sin exponer credenciales.
+- `QueryPagingUiTest` y `WorkbenchToolsWindowTest`: correctos; las flechas de paginación y el menú de herramientas verifican iconos/acciones reales.
 - `PackagedVersionTest`: correcto para el JAR generado con 0.19.98.
+- `test.ps1`: terminó con código 0 usando JDK 17 y loopback habilitado.
 - La verificación visual de la insignia debe repetirse en Windows con tema claro, oscuro y escalas HiDPI.
 - `package.ps1 -Channel STABLE`: paquete Windows y `dist/update-manifest.json` generados localmente.
 
@@ -27,6 +30,9 @@
 
 - No se hizo `git add`, `commit`, `push` ni publicación remota; el paquete queda preparado para que el usuario lo incorpore al repositorio.
 - La insignia es visual y representa la cantidad de notificaciones que actualmente mantiene AdisDB; la persistencia de múltiples noticias editoriales sigue pendiente.
+- El endpoint privado de Vicky (`100.106.113.53:43110`) fue alcanzable por Tailscale y respondió `401 No autorizado` sin token; la prueba no ejecutó una consulta ni envió esquema o credenciales.
+- Después de guardar la clave en el almacén seguro de Windows, se realizó una comprobación controlada desde el entorno local: Vicky respondió correctamente. La clave no se mostró ni se incorporó al repositorio.
+- `AppearanceTest` deja un `NullPointerException` asíncrono de `BasicTabbedPaneUI` en modo headless después de completar sus aserciones; requiere una sesión gráfica para cerrar la verificación visual definitiva.
 
 SHA-256 del paquete: `aafdadc300fe37d6da35eed6af739db4b6b27647f63545f7124f2b0a198344af`; debe coincidir con `dist/update-manifest.json` después de ejecutar el empaquetado.
 

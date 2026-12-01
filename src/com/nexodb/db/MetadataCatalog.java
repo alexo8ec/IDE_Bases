@@ -427,18 +427,23 @@ public final class MetadataCatalog {
         List<NativeObject> result = new ArrayList<>();
         Map<String, Coverage> coverage = new LinkedHashMap<>();
         List<DatabaseAdapter.ObjectGroup> groups = switch (type) {
+            case MYSQL, MARIADB -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES,
+                    DatabaseAdapter.ObjectGroup.FUNCTIONS, DatabaseAdapter.ObjectGroup.TRIGGERS,
+                    DatabaseAdapter.ObjectGroup.EVENTS, DatabaseAdapter.ObjectGroup.SCHEMAS);
+            case SQLITE -> List.of(DatabaseAdapter.ObjectGroup.TRIGGERS);
             case POSTGRESQL -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
                     DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
                     DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.TYPES,
                     DatabaseAdapter.ObjectGroup.DOMAINS, DatabaseAdapter.ObjectGroup.EXTENSIONS,
-                    DatabaseAdapter.ObjectGroup.FOREIGN_TABLES);
+                    DatabaseAdapter.ObjectGroup.FOREIGN_TABLES, DatabaseAdapter.ObjectGroup.SCHEMAS);
             case ORACLE -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
                     DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
                     DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.TYPES,
                     DatabaseAdapter.ObjectGroup.PACKAGES, DatabaseAdapter.ObjectGroup.SYNONYMS,
-                    DatabaseAdapter.ObjectGroup.JOBS);
+                    DatabaseAdapter.ObjectGroup.JOBS, DatabaseAdapter.ObjectGroup.SCHEMAS);
             case SQLSERVER -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
-                    DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.EVENTS);
+                    DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.EVENTS,
+                    DatabaseAdapter.ObjectGroup.SCHEMAS);
             default -> List.of();
         };
         if (groups.isEmpty()) return new NativeRead(List.of(), Map.of());
@@ -461,7 +466,7 @@ public final class MetadataCatalog {
             }
             try {
                 String catalog = type == DatabaseType.SQLSERVER ? database : "";
-                String namespace = type == DatabaseType.SQLSERVER ? "" : schema;
+                String namespace = group == DatabaseAdapter.ObjectGroup.SCHEMAS || type == DatabaseType.SQLSERVER ? "" : schema;
                 for (SchemaObjectLister.Item item : adapter.listObjects(catalog, namespace, group)) {
                     String nativeType = nativeType(group);
                     String key = SchemaMetadataReader.key(nativeType, item.name());
@@ -516,7 +521,7 @@ public final class MetadataCatalog {
             case MATERIALIZED_VIEWS -> "MATERIALIZED_VIEW"; case SEQUENCES -> "SEQUENCE";
             case TYPES -> "TYPE"; case DOMAINS -> "DOMAIN"; case EXTENSIONS -> "EXTENSION";
             case FOREIGN_TABLES -> "FOREIGN_TABLE"; case PACKAGES -> "PACKAGE";
-            case SYNONYMS -> "SYNONYM"; case JOBS -> "JOB";
+            case SYNONYMS -> "SYNONYM"; case JOBS -> "JOB"; case SCHEMAS -> "SCHEMA";
         };
     }
 
@@ -759,6 +764,7 @@ public final class MetadataCatalog {
                 case "PACKAGE" -> result.add(Capability.PACKAGES);
                 case "SYNONYM" -> result.add(Capability.SYNONYMS);
                 case "JOB" -> result.add(Capability.JOBS);
+                case "SCHEMA" -> result.add(Capability.SCHEMAS);
                 default -> { }
             }
         }

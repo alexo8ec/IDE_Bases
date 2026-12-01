@@ -74,19 +74,23 @@ public final class ThreeWayReviewPanel extends JPanel {
         sources.add(source("Repositorio / HEAD", repositoryText));
         sources.add(source("Espacio local", localText));
 
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        actions.add(status);
-        actions.add(useBase);
-        actions.add(useRepository);
-        actions.add(useLocal);
+        JPanel actions = new JPanel(new BorderLayout(8, 0));
+        actions.add(status, BorderLayout.CENTER);
+        JPanel resolutionButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        resolutionButtons.add(useBase);
+        resolutionButtons.add(useRepository);
+        resolutionButtons.add(useLocal);
+        actions.add(resolutionButtons, BorderLayout.EAST);
         useBase.addActionListener(event -> resolve(Resolution.BASE));
         useRepository.addActionListener(event -> resolve(Resolution.REPOSITORY));
         useLocal.addActionListener(event -> resolve(Resolution.LOCAL));
         setActionsEnabled(false);
 
         JPanel bottom = new JPanel(new BorderLayout(8, 8));
+        bottom.setMinimumSize(new Dimension(500, 150));
         bottom.add(sources, BorderLayout.CENTER);
         bottom.add(actions, BorderLayout.SOUTH);
+        setMinimumSize(new Dimension(500, 320));
         add(new JLabel("Comparación de tres vías · revisión explícita, sin aplicar cambios"), BorderLayout.NORTH);
         add(new JScrollPane(changes), BorderLayout.CENTER);
         add(bottom, BorderLayout.SOUTH);

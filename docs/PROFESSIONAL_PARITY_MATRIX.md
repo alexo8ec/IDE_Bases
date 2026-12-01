@@ -2,7 +2,7 @@
 
 La comparación describe alcance funcional observable, no una medición de rendimiento. No se atribuyen capacidades a otros productos sin una prueba reproducible con el mismo servidor, dataset y hardware.
 
-| Capacidad | AdisDB 0.19.98 | DBeaver | DataGrip | Navicat/dbForge | Estado de AdisDB |
+| Capacidad | AdisDB 0.19.99 | DBeaver | DataGrip | Navicat/dbForge | Estado de AdisDB |
 |---|---|---|---|---|---|
 | Conectores relacionales | MySQL/MariaDB, SQL Server, PostgreSQL, Oracle, SQLite, H2 | Amplios | Amplios | Amplios | PARTIAL; adaptadores por motor en consolidación |
 | MongoDB/Redis | Explorador nativo con lectura MQL inicial | Extensiones/conectores | Conectores según edición | Soporte según producto | PARTIAL; Mongo CRUD, Explain y edición documental pendientes |

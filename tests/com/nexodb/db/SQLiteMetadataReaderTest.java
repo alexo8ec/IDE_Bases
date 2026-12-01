@@ -29,6 +29,8 @@ public final class SQLiteMetadataReaderTest {
             try (Statement statement = session.connection().createStatement()) {
                 statement.execute("DROP TABLE IF EXISTS generated");
                 statement.execute("CREATE TABLE generated (id INTEGER PRIMARY KEY, raw TEXT, normalized TEXT GENERATED ALWAYS AS (lower(raw)) STORED)");
+                statement.execute("DROP TRIGGER IF EXISTS generated_trigger");
+                statement.execute("CREATE TRIGGER generated_trigger AFTER INSERT ON generated BEGIN SELECT 1; END");
             }
             var schema = SchemaMetadataReader.read(session, "");
             var table = schema.objects().get("table:generated");
@@ -38,7 +40,11 @@ public final class SQLiteMetadataReaderTest {
                 throw new AssertionError("table_xinfo no conservó la columna generada como visible");
             if (!table.columns().containsKey("id") || !table.columns().containsKey("raw"))
                 throw new AssertionError("table_xinfo omitió columnas ordinarias");
+            var triggers = SchemaObjectLister.listSqliteTriggers(session, "main");
+            if (triggers.stream().noneMatch(trigger -> "generated_trigger".equals(trigger.name())
+                    && trigger.remarks().toLowerCase(java.util.Locale.ROOT).contains("generated")))
+                throw new AssertionError("sqlite_master no devolvió el trigger creado en el archivo de prueba");
         }
-        System.out.println("SQLiteMetadataReaderTest: OK (table_xinfo conserva columnas generadas y visibles)");
+        System.out.println("SQLiteMetadataReaderTest: OK (table_xinfo y triggers nativos conservan metadatos visibles)");
     }
 }

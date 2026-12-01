@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.98, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.99, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -182,6 +182,16 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Probar el paquete generado en versiones y permisos reales de cada motor.
 
 ## Orden de trabajo siguiente
+
+### Trabajo de catálogo entregado en 0.19.99 (publicación remota pendiente)
+
+- El adaptador JDBC de MySQL/MariaDB ya recorre procedimientos, funciones, triggers y eventos mediante `INFORMATION_SCHEMA` cuando se solicita un snapshot distinto de `FAST`; el filtro usa la base/esquema efectivo de la conexión y conserva el estado de cobertura del grupo.
+- SQLite ya recorre sus triggers de usuario desde `sqlite_master` en snapshots no `FAST`; se excluyen nombres internos `sqlite_%` y el resultado conserva un orden determinista.
+- Los adaptadores JDBC ya exponen el grupo `SCHEMAS` mediante `DatabaseMetaData.getSchemas()` y lo incorporan a snapshots de MySQL/MariaDB, PostgreSQL, Oracle y SQL Server; un controlador que no implemente la sobrecarga moderna usa el fallback JDBC sin inventar esquemas.
+- `MysqlNativeCatalogTest` comprueba el contrato SQL y la frontera de capacidades sin presentar un servidor simulado como evidencia de producción. Falta ejecutar el recorrido contra MySQL y MariaDB reales con usuarios de solo lectura, permisos de rutina y Event Scheduler habilitado/deshabilitado.
+- `SqliteNativeCatalogTest` comprueba la consulta nativa de triggers; falta verificar archivos reales con triggers temporales, bases adjuntas y permisos de lectura.
+- `SchemaCatalogAdapterTest` verifica la normalización y el ordenamiento de los esquemas devueltos por JDBC.
+- Esta mejora forma parte del paquete local `0.19.99`; la publicación remota queda pendiente de la revisión y del `add/commit/push` del usuario.
 
 La siguiente secuencia es deliberada y coincide con las prioridades del producto:
 

@@ -30,6 +30,35 @@ public final class SchemaObjectLister {
         List<Item> result=new ArrayList<>(found.values());result.sort(Comparator.comparing(Item::name,String.CASE_INSENSITIVE_ORDER));return List.copyOf(result);
     }
 
+    /** Enumerates schemas through JDBC metadata without assuming an engine-specific catalog view. */
+    public static List<Item> listSchemas(JdbcSession session, String catalog, String schema) throws SQLException {
+        DatabaseMetaData metadata = session.connection().getMetaData();
+        ResultSet rows;
+        try {
+            rows = metadata.getSchemas(blankToNull(catalog), blankToNull(schema));
+        } catch (AbstractMethodError | SQLFeatureNotSupportedException unsupported) {
+            rows = metadata.getSchemas();
+        }
+        if (rows == null) return List.of();
+        ResultSet resultSet = rows;
+        List<Item> result = new ArrayList<>();
+        try (resultSet) {
+            while (resultSet.next()) {
+                String name = Objects.toString(resultSet.getString(1), "").trim();
+                if (name.isBlank()) continue;
+                String rowCatalog = "";
+                try { rowCatalog = Objects.toString(resultSet.getString(2), "").trim(); }
+                catch (SQLException ignored) { }
+                result.add(new Item(rowCatalog.isBlank() ? Objects.toString(catalog, "") : rowCatalog,
+                        "", name, "Esquema"));
+            }
+        }
+        result.sort(Comparator.comparing(Item::name, String.CASE_INSENSITIVE_ORDER));
+        return List.copyOf(result);
+    }
+
+    private static String blankToNull(String value) { return value == null || value.isBlank() ? null : value; }
+
     /** Lists SQL Server stored procedures while keeping Microsoft-shipped code
      * separate from user procedures, as SSMS does. */
     public static List<Item> listSqlServerProcedures(JdbcSession session, String catalog, String schema,
@@ -70,6 +99,66 @@ public final class SchemaObjectLister {
     public static List<Item> listSqlServerEvents(JdbcSession session,String catalog)throws SQLException{
         if(session.profile().type()!=DatabaseType.SQLSERVER||catalog==null||catalog.isBlank())return List.of();String database=quoteSqlServer(catalog),sql="SELECT name,parent_class_desc FROM "+database+".sys.event_notifications ORDER BY name";List<Item> result=new ArrayList<>();
         try(PreparedStatement statement=session.connection().prepareStatement(sql);ResultSet rows=statement.executeQuery()){while(rows.next())result.add(new Item(catalog,"",rows.getString(1),"Notificación "+Objects.toString(rows.getString(2),"")));}catch(SQLException ignored){}return List.copyOf(result);
+    }
+
+    /** MySQL/MariaDB routines are exposed through INFORMATION_SCHEMA rather than JDBC metadata. */
+    public static List<Item> listMysqlRoutines(JdbcSession session, String database, String schema,
+                                               boolean procedures) throws SQLException {
+        if (session.profile().type() != DatabaseType.MYSQL && session.profile().type() != DatabaseType.MARIADB)
+            return List.of();
+        String owner = effectiveMysqlSchema(database, schema);
+        return queryItems(session, mysqlRoutineSql(owner, procedures), owner,
+                procedures ? "Procedimiento" : "Función", 3);
+    }
+
+    static String mysqlRoutineSql(String schema, boolean procedures) {
+        String filter = schema == null || schema.isBlank() ? "" : " WHERE ROUTINE_SCHEMA=?";
+        return "SELECT ROUTINE_SCHEMA, ROUTINE_NAME, DATA_TYPE FROM information_schema.ROUTINES"
+                + filter + (filter.isBlank() ? " WHERE" : " AND")
+                + " ROUTINE_TYPE='" + (procedures ? "PROCEDURE" : "FUNCTION") + "'"
+                + " ORDER BY ROUTINE_SCHEMA, ROUTINE_NAME";
+    }
+
+    /** DML triggers and scheduled events share the same portable catalog boundary in both engines. */
+    public static List<Item> listMysqlTriggers(JdbcSession session, String database, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.MYSQL && session.profile().type() != DatabaseType.MARIADB)
+            return List.of();
+        String owner = effectiveMysqlSchema(database, schema);
+        return queryItems(session, mysqlTriggersSql(owner), owner, "Trigger", 3);
+    }
+
+    static String mysqlTriggersSql(String schema) {
+        return "SELECT TRIGGER_SCHEMA, TRIGGER_NAME, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS"
+                + (schema == null || schema.isBlank() ? "" : " WHERE TRIGGER_SCHEMA=?")
+                + " ORDER BY TRIGGER_SCHEMA, TRIGGER_NAME";
+    }
+
+    public static List<Item> listMysqlEvents(JdbcSession session, String database, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.MYSQL && session.profile().type() != DatabaseType.MARIADB)
+            return List.of();
+        String owner = effectiveMysqlSchema(database, schema);
+        return queryItems(session, mysqlEventsSql(owner), owner, "Evento", 3);
+    }
+
+    static String mysqlEventsSql(String schema) {
+        return "SELECT EVENT_SCHEMA, EVENT_NAME, EVENT_TYPE FROM information_schema.EVENTS"
+                + (schema == null || schema.isBlank() ? "" : " WHERE EVENT_SCHEMA=?")
+                + " ORDER BY EVENT_SCHEMA, EVENT_NAME";
+    }
+
+    private static String effectiveMysqlSchema(String database, String schema) {
+        return schema == null || schema.isBlank() ? Objects.toString(database, "") : schema;
+    }
+
+    /** SQLite keeps triggers in the schema catalog; JDBC does not expose them through getTables(). */
+    public static List<Item> listSqliteTriggers(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.SQLITE) return List.of();
+        return queryItems(session, sqliteTriggersSql(), null, "Trigger", 3);
+    }
+
+    static String sqliteTriggersSql() {
+        return "SELECT 'main', name, tbl_name FROM sqlite_master"
+                + " WHERE type='trigger' AND name NOT LIKE 'sqlite_%' ORDER BY name";
     }
 
     /** PostgreSQL native catalog objects that JDBC does not expose consistently. */

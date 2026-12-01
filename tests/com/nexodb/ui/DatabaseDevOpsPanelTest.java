@@ -60,6 +60,10 @@ public final class DatabaseDevOpsPanelTest {
                 if (changes.getRowCount() != 2) throw new AssertionError("Expected the catalog rows to remain visible");
                 JTextArea preview = (JTextArea) field(panel, "preview");
                 if (preview.getText().contains("Selecciona un objeto")) throw new AssertionError("The migration preview remained empty after comparison");
+                JLabel status = (JLabel) field(panel, "status");
+                JLabel selectionHint = (JLabel) field(panel, "selectionHint");
+                if (status.getParent() == selectionHint.getParent() && status.getBounds().intersects(selectionHint.getBounds()))
+                    throw new AssertionError("The DevOps footer status overlaps the selection hint");
             });
         } finally {
             session.close();

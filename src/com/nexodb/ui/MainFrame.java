@@ -370,15 +370,14 @@ public final class MainFrame extends JFrame {
         header.add(headerActions, BorderLayout.EAST);
         content.add(header, BorderLayout.NORTH);
 
-        JPanel items = new JPanel();
-        items.setOpaque(true);
-        items.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
-        items.setLayout(new BoxLayout(items, BoxLayout.Y_AXIS));
         if (pendingUpdateNotification == null) {
             JLabel empty = new JLabel(tr("No hay notificaciones nuevas."), IconFactory.of(IconFactory.Kind.INFO, 16), JLabel.LEADING);
             empty.setBorder(new EmptyBorder(22, 13, 26, 13));
             empty.setForeground(ThemeManager.color(0x616161, 0xC8C8C8));
-            items.add(empty);
+            JPanel emptyState = new JPanel(new BorderLayout());
+            emptyState.setOpaque(false);
+            emptyState.add(empty, BorderLayout.NORTH);
+            content.add(emptyState, BorderLayout.CENTER);
         } else {
             UpdateService.UpdateInfo update = pendingUpdateNotification;
             JPanel card = new JPanel(new BorderLayout(7, 5));
@@ -404,17 +403,13 @@ public final class MainFrame extends JFrame {
             body.setEditable(false); body.setLineWrap(true); body.setWrapStyleWord(true);
             body.setRows(5); body.setColumns(32); body.setOpaque(false);
             body.setBorder(new EmptyBorder(4, 0, 2, 0));
-            // Keep the action row reachable when the release notes are long.
-            // The previous unbounded text area expanded the card past the
-            // dialog viewport, leaving "Actualizar ahora" below the window.
             JScrollPane notesScroll = new JScrollPane(body);
             notesScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.color(0xD6D6DC, 0x4A4A50)));
             notesScroll.setOpaque(false);
             notesScroll.getViewport().setOpaque(false);
             notesScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
             notesScroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
-            notesScroll.setPreferredSize(new Dimension(340, 112));
-            notesScroll.setMinimumSize(new Dimension(240, 84));
+            body.setCaretPosition(0);
             card.add(notesScroll, BorderLayout.CENTER);
             JLabel time = new JLabel(tr("Actualización disponible"));
             time.setFont(time.getFont().deriveFont(Font.PLAIN, 11f));
@@ -429,40 +424,36 @@ public final class MainFrame extends JFrame {
             }
             details.setForeground(ThemeManager.color(0x6558D3, 0xB3A8FF));
             install.setForeground(ThemeManager.color(0x6558D3, 0xB3A8FF));
-            details.addActionListener(e -> showUpdateDetails(pendingUpdateNotification));
-            install.addActionListener(e -> { UpdateService.UpdateInfo value = pendingUpdateNotification; dialog.dispose(); downloadAndInstall(value); });
+            details.addActionListener(e -> { dialog.dispose(); showUpdateDetails(update); });
+            install.addActionListener(e -> { dialog.dispose(); downloadAndInstall(update); });
             actions.add(details);
             actions.add(install);
             JPanel footer = new JPanel(new BorderLayout());
             footer.setOpaque(false);
+            footer.setBorder(new EmptyBorder(3, 12, 9, 12));
             footer.add(time, BorderLayout.NORTH);
             footer.add(actions, BorderLayout.SOUTH);
-            card.add(footer, BorderLayout.SOUTH);
-            items.add(card);
+            content.add(card, BorderLayout.CENTER);
+            content.add(footer, BorderLayout.SOUTH);
         }
-        JScrollPane itemScroll = new JScrollPane(items);
-        itemScroll.setBorder(null);
-        itemScroll.setOpaque(false);
-        itemScroll.getViewport().setOpaque(false);
-        itemScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        itemScroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
-        content.add(itemScroll, BorderLayout.CENTER);
         dialog.setContentPane(content);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        int panelWidth = 430;
-        int panelHeight = pendingUpdateNotification == null ? 180 : 520;
         Rectangle workArea = usableScreenBounds();
-        panelHeight = Math.min(panelHeight, Math.max(220, workArea.height - 36));
-        dialog.setSize(panelWidth, panelHeight);
+        workArea.grow(-8, -8);
+        int width = Math.min(430, workArea.width);
+        int height = Math.min(pendingUpdateNotification == null ? 180 : 350, workArea.height);
+        int maxX = workArea.x + workArea.width - width;
+        int maxY = workArea.y + workArea.height - height;
+        int x = maxX;
+        int y = maxY;
         try {
             Point origin = getLocationOnScreen();
             int right = origin.x + getWidth() - 16;
             int bottom = origin.y + getHeight() - 46;
-            dialog.setLocation(Math.max(workArea.x + 8, right - dialog.getWidth()),
-                    Math.max(workArea.y + 8, bottom - dialog.getHeight()));
-        } catch (IllegalComponentStateException ignored) {
-            dialog.setLocationRelativeTo(this);
-        }
+            x = Math.max(workArea.x, Math.min(maxX, right - width));
+            y = Math.max(workArea.y, Math.min(maxY, bottom - height));
+        } catch (IllegalComponentStateException ignored) {}
+        dialog.setBounds(x, y, width, height);
         dialog.setVisible(true);
     }
 

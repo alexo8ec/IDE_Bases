@@ -1,7 +1,7 @@
 {
-  "version": "0.19.98",
+  "version": "0.19.99",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.98-win64.zip",
-  "sha256": "aafdadc300fe37d6da35eed6af739db4b6b27647f63545f7124f2b0a198344af",
-  "notes": "AdisDB 0.19.98: La campana de notificaciones conserva únicamente el icono cuando no hay novedades. Cuando existe una actualización, el contador aparece como una insignia circular sobre la esquina de la campana, sin desplazar el texto ni ocupar espacio adicional en la barra de estado. Los contadores de más de 99 avisos se resumen como 99+ y mantienen contraste en los temas claro y oscuro. El comportamiento de apertura del panel, sus acciones y el anclaje inferior derecho se conserva sin bloquear el espacio de trabajo."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.99-win64.zip",
+  "sha256": "94640319396a1f1d4eebc4c8a6b7d20154f8a0dbe353bcb20fb6213f3583fcd5",
+  "notes": "AdisDB 0.19.99: Los adaptadores JDBC enumeran esquemas mediante DatabaseMetaData.getSchemas() y conservan un orden determinista para MySQL/MariaDB, PostgreSQL, Oracle y SQL Server. MySQL/MariaDB incorporan al catálogo normalizado rutinas, triggers y eventos; SQLite recupera triggers de usuario desde sqlite_master sin presentar objetos internos. Database DevOps separa los mensajes, la selección y las acciones de la tabla para que la comparación y la revisión de tres vías no se superpongan al redimensionar la ventana. La compilación incluye pruebas de contrato para los catálogos nativos y una prueba de interfaz que verifica que los estados inferiores permanezcan separados."
 }

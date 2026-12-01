@@ -92,6 +92,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seleccion de bases PostgreSQL f
 if ($LASTEXITCODE -ne 0) { throw 'La prueba del adaptador de rutinas PostgreSQL falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.OracleRoutineAdapterTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba del adaptador de rutinas Oracle falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.MysqlNativeCatalogTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo nativo MySQL/MariaDB falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.SqliteNativeCatalogTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo nativo SQLite falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.SchemaCatalogAdapterTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo de esquemas falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.CompletionInteractionTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de autocompletado fallo.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ResultCellEditorDialogTest

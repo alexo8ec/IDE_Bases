@@ -34,25 +34,32 @@ public final class JdbcDatabaseAdapter implements DatabaseAdapter {
             case TABLES -> SchemaObjectLister.list(session, database, schema, false);
             case VIEWS -> SchemaObjectLister.list(session, database, schema, true);
             case PROCEDURES -> switch (type) {
+                case MYSQL, MARIADB -> SchemaObjectLister.listMysqlRoutines(session, database, schema, true);
                 case SQLSERVER -> SchemaObjectLister.listSqlServerProcedures(session, database, schema, false);
                 case POSTGRESQL -> SchemaObjectLister.listPostgresRoutines(session, schema, true);
                 case ORACLE -> SchemaObjectLister.listOracleRoutines(session, schema, false);
                 default -> unsupported(group);
             };
             case FUNCTIONS -> switch (type) {
+                case MYSQL, MARIADB -> SchemaObjectLister.listMysqlRoutines(session, database, schema, false);
                 case SQLSERVER -> SchemaObjectLister.listSqlServerFunctions(session, database, schema, false);
                 case POSTGRESQL -> SchemaObjectLister.listPostgresRoutines(session, schema, false);
                 case ORACLE -> SchemaObjectLister.listOracleRoutines(session, schema, true);
                 default -> unsupported(group);
             };
             case TRIGGERS -> switch (type) {
+                case MYSQL, MARIADB -> SchemaObjectLister.listMysqlTriggers(session, database, schema);
+                case SQLITE -> SchemaObjectLister.listSqliteTriggers(session, schema);
                 case SQLSERVER -> SchemaObjectLister.listSqlServerTriggers(session, database, schema);
                 case POSTGRESQL -> SchemaObjectLister.listPostgresTriggers(session, schema);
                 case ORACLE -> SchemaObjectLister.listOracleTriggers(session, schema);
                 default -> unsupported(group);
             };
-            case EVENTS -> type == DatabaseType.SQLSERVER
-                    ? SchemaObjectLister.listSqlServerEvents(session, database) : unsupported(group);
+            case EVENTS -> switch (type) {
+                case MYSQL, MARIADB -> SchemaObjectLister.listMysqlEvents(session, database, schema);
+                case SQLSERVER -> SchemaObjectLister.listSqlServerEvents(session, database);
+                default -> unsupported(group);
+            };
             case MATERIALIZED_VIEWS -> switch (type) {
                 case POSTGRESQL -> SchemaObjectLister.listPostgresMaterializedViews(session, schema);
                 case ORACLE -> SchemaObjectLister.listOracleMaterializedViews(session, schema);
@@ -80,6 +87,7 @@ public final class JdbcDatabaseAdapter implements DatabaseAdapter {
                     ? SchemaObjectLister.listOracleSynonyms(session, schema) : unsupported(group);
             case JOBS -> type == DatabaseType.ORACLE
                     ? SchemaObjectLister.listOracleJobs(session, schema) : unsupported(group);
+            case SCHEMAS -> SchemaObjectLister.listSchemas(session, database, schema);
         };
     }
 
