@@ -73,12 +73,12 @@ public final class MetadataDependencyReader {
     static Query query(DatabaseType type, String database) {
         String owner = database == null ? "" : database.trim();
         return switch (type) {
-            case MYSQL, MARIADB -> new Query("SELECT TABLE_SCHEMA,TABLE_NAME,REFERENCED_TABLE_SCHEMA,REFERENCED_TABLE_NAME,"
+            case MYSQL, MARIADB -> new Query("SELECT VIEW_SCHEMA,VIEW_NAME,TABLE_SCHEMA,TABLE_NAME,"
                     + "'VIEW','TABLE','VIEW_TABLE_USAGE','' FROM information_schema.VIEW_TABLE_USAGE"
-                    + " WHERE TABLE_SCHEMA=? AND REFERENCED_TABLE_NAME IS NOT NULL"
-                    + " ORDER BY TABLE_SCHEMA,TABLE_NAME,REFERENCED_TABLE_SCHEMA,REFERENCED_TABLE_NAME", true, owner);
+                    + " WHERE VIEW_SCHEMA=? AND TABLE_NAME IS NOT NULL"
+                    + " ORDER BY VIEW_SCHEMA,VIEW_NAME,TABLE_SCHEMA,TABLE_NAME", true, owner);
             case SQLSERVER -> new Query("SELECT OBJECT_SCHEMA_NAME(d.referencing_id),OBJECT_NAME(d.referencing_id),"
-                    + "OBJECT_SCHEMA_NAME(d.referenced_id),OBJECT_NAME(d.referenced_id),"
+                    + "d.referenced_schema_name,d.referenced_entity_name,"
                     + "CASE WHEN o.type IN ('V') THEN 'VIEW' WHEN o.type IN ('P','PC') THEN 'PROCEDURE' "
                     + "WHEN o.type IN ('FN','IF','TF','FS','FT') THEN 'FUNCTION' ELSE o.type_desc END,"
                     + "CASE WHEN ro.type IN ('U','V') THEN CASE WHEN ro.type='V' THEN 'VIEW' ELSE 'TABLE' END "
