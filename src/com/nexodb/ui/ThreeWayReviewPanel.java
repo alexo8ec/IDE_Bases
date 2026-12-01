@@ -40,11 +40,16 @@ public final class ThreeWayReviewPanel extends JPanel {
     private final Map<String, SchemaRepositoryReader.Entry> localByKey = new LinkedHashMap<>();
     private final Map<String, Resolution> resolutions = new LinkedHashMap<>();
     private MetadataCatalog.Snapshot base;
+    private Runnable resolutionChanged = () -> { };
 
     public ThreeWayReviewPanel() {
         super(new BorderLayout(8, 8));
         setBorder(new EmptyBorder(8, 8, 8, 8));
         build();
+    }
+
+    public void setResolutionChanged(Runnable listener) {
+        resolutionChanged = listener == null ? () -> { } : listener;
     }
 
     private void build() {
@@ -127,6 +132,24 @@ public final class ThreeWayReviewPanel extends JPanel {
         return resolutions.getOrDefault(Objects.toString(key, ""), Resolution.UNRESOLVED);
     }
 
+    public boolean isResolved(String key) {
+        return resolutionFor(key) != Resolution.UNRESOLVED;
+    }
+
+    /** Returns the SQL selected for a repository/local resolution. */
+    public String sourceScript(String key, Resolution source) {
+        String normalized = Objects.toString(key, "");
+        if (source == Resolution.REPOSITORY) {
+            SchemaRepositoryReader.Entry entry = repositoryByKey.get(normalized);
+            return entry == null ? "" : entry.script();
+        }
+        if (source == Resolution.LOCAL) {
+            SchemaRepositoryReader.Entry entry = localByKey.get(normalized);
+            return entry == null ? "" : entry.script();
+        }
+        return "";
+    }
+
     public Map<String, Resolution> resolutions() {
         return Map.copyOf(resolutions);
     }
@@ -164,6 +187,7 @@ public final class ThreeWayReviewPanel extends JPanel {
         if (selected == null) return;
         resolutions.put(selected.key(), resolution);
         status.setText(selected.name() + " · origen seleccionado: " + resolutionLabel(resolution));
+        resolutionChanged.run();
     }
 
     private void renderSelected() {

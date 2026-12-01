@@ -1,4 +1,4 @@
-# AdisDB 0.19.69 — Matriz real de capacidades por motor
+# AdisDB 0.19.71 — Matriz real de capacidades por motor
 
 **Corte:** 30 de noviembre de 2026. Esta matriz corresponde al paquete Windows publicado en `dist/AdisDB-win64.zip`.
 
@@ -40,7 +40,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | Diseñador visual de tablas y columnas | `PARTIAL` | `VisualDatabasePanel`, `TableDesignPanel`, `CreateTableDefinition` | Confirmar por motor la introspección de defaults, computed/generated, índices, claves y opciones de versión |
 | Temas, paneles redimensionables y áreas de trabajo | `IMPLEMENTED` | `ThemeManager`, `UiDesign`, `MainFrame` | Pruebas visuales automatizadas en todos los monitores |
 | Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `SqlProjectService`, `QueryPanel`, `GitProjectAutomation`, `MigrationPanel`, `SchemaCompareDialog`, `DataCompareDialog` | Selección de filas individuales, resolución visual de conflictos, runner CI/CD por motor y pruebas remotas con permisos reales |
-| Database DevOps | `PARTIAL` | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `SchemaMetadataReader`, `MetadataCatalog`, `ThreeWaySchemaDiff`, `SqlProjectService` | Aplicar resoluciones al diseño de migración, DDL normalizado por dialecto, selección individual de filas y ejecución controlada por ambiente |
+| Database DevOps | `PARTIAL` | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `SchemaMetadataReader`, `MetadataCatalog`, `ThreeWaySchemaDiff`, `SqlProjectService` | Confirmación final integrada al despliegue, DDL normalizado por dialecto y ejecución controlada por ambiente |
 | Importación/exportación y respaldos | `PARTIAL` | `DataExporter`, paneles de herramientas | Detección/versionado de herramientas nativas |
 | Diagramas, comparación, migración y generador visual | `PARTIAL` | `VisualDatabasePanel`, `DiagramLayout`, servicios de comparación | Auto-organización y navegación para más de 500 tablas, relaciones completas, scripts destructivos y mapeo entre motores |
 | Actualizaciones, licencias y notificaciones | `PARTIAL` | `UpdateService`, `NotificationCenter`, `LicenseDialog`, `ThemeManager` | Firma verificable del manifiesto, actualización completa por sistema operativo y preferencias editoriales persistentes |
@@ -49,7 +49,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 ## Plan de verificación
 
 1. Ejecutar la matriz contra instancias fijadas de MySQL, MariaDB, SQL Server Developer, PostgreSQL, SQLite, MongoDB y Oracle Free.
-2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.69 todavía no declara esa matriz como cerrada.
+2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.71 todavía no declara esa matriz como cerrada.
 3. Convertir una fila a `IMPLEMENTED` solo después de verificar lectura, creación, modificación, error esperado y liberación de recursos.
 4. Mantener las capacidades específicas detrás de adaptadores; el editor no debe inventar SQL de otro motor.
 5. Repetir las pruebas con permisos de solo lectura, DDL, DML y administración para distinguir “no soportado” de “sin permiso”.

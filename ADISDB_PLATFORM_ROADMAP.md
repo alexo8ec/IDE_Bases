@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.69, compilado y publicado para Windows el 30 de noviembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.71, compilado y publicado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -23,7 +23,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.69
+### Entregado hasta 0.19.71
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -49,7 +49,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Las definiciones de procedimientos, vistas y otros objetos permanecen como revisión de DDL hasta que exista introspección comparable por motor.
 - Las diferencias de alto riesgo no generan `DROP` automático.
 
-### Entregado hasta 0.19.69
+### Entregado hasta 0.19.71
 
 - La comparación normaliza columnas, valores predeterminados, claves e índices en el modo soportado por cada catálogo.
 - El lector del repositorio reconoce los objetos declarados en `schema/` y calcula huellas estructurales.
@@ -81,13 +81,14 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - La lectura de `HEAD` es de solo lectura y no hace checkout, merge ni ejecución SQL.
 - Database DevOps incorpora la señal de tres vías cuando el proyecto tiene Git inicializado.
 - Database DevOps incorpora una pestaña de revisión con tres fuentes visibles: base conectada, repositorio/`HEAD` y espacio local.
+- La comparación conserva los resultados mientras actualiza, muestra progreso de lectura y mantiene visible la tabla de selección junto al SQL/rollback mediante un área dividida.
 - La revisión permite registrar por objeto si se usará la base, el repositorio o el espacio local; esta decisión todavía no ejecuta SQL ni modifica el repositorio.
+- Las resoluciones registradas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y un conflicto sin resolver no entra en el diseño.
 - Las eliminaciones se atribuyen al repositorio o al espacio local solo cuando el otro lado aún coincide con la base; si ambos lados divergen, el estado queda como conflicto de revisión.
 
 ### Pendiente de esta fase
 
-- Resolver conflictos mediante una vista de tres paneles con selección explícita de origen.
-- Aplicar la resolución seleccionada al generador de migraciones, manteniendo una confirmación final y un diff revisable.
+- Integrar la confirmación final con el despliegue controlado y el diff revisable por ambiente.
 - Comparar cambios locales de procedimientos, vistas y funciones con introspección específica por motor.
 - Añadir una prueba de integración por rama y merge; la clasificación de archivo eliminado ya cuenta con cobertura unitaria para eliminación local, eliminación del repositorio y conflicto.
 
