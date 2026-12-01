@@ -1,18 +1,19 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.68**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.69**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.68.md](docs/reporte-estado-0.19.68.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.69.md](docs/reporte-estado-0.19.69.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.68
+## Estado verificable actual — 0.19.69
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
 - **Fase 1 · núcleo y catálogo (iniciada):** `MetadataCatalog` ofrece snapshots inmutables con identidad del motor, versión de producto/controlador, modo de solo lectura, capacidades, advertencias y huella SHA-256. La lectura adaptativa evita consultas por tabla en catálogos grandes; los snapshots se reutilizan durante 15 segundos por sesión y el botón de comparación puede invalidarlos explícitamente.
 - **Fase 2 · base ↔ repositorio (iniciada):** se normalizan tablas, columnas, claves e índices del repositorio y se generan paquetes revisables de migración con `up.sql`, `down.sql`, `verify.sql` y `metadata.json`. Los cambios destructivos no se aplican automáticamente.
 - **Fase 3 · tres vías (iniciada):** `ThreeWaySchemaDiff` compara base conectada, `HEAD` y espacio de trabajo local, marca conflictos y evita diseñar migraciones desde conflictos.
+- **Fase 3 · revisión visual:** Database DevOps incorpora una pestaña de tres vías con las definiciones de base, repositorio y espacio local; permite registrar una resolución explícita sin ejecutar SQL ni modificar Git.
 - **Fase 3.1 · diagramas ER:** el layout por alturas reales evita que las tarjetas se monten; la verificación cubre 901 tablas sin intersecciones.
 - **Fase 3.2 · entrega y licenciamiento:** el centro de notificaciones, el detalle central de actualización, la licencia visible y la paleta clara/oscura ya están integrados. Los botones estándar y deshabilitados conservan contraste legible sin depender del hover.
 - **Fase 4 · migraciones (iniciada):** el descubridor reconoce migraciones por carpeta y planas, valida dependencias, checksum, cancelación y rollback revisable.
@@ -25,7 +26,7 @@ Paquete Windows publicado: [AdisDB-win64.zip](https://raw.githubusercontent.com/
 
 ### Lo que todavía falta
 
-Siguen pendientes la lectura explícita de edición y permisos efectivos por conexión, dependencias derivadas de vistas/procedimientos/funciones, resolución visual de conflictos en tres paneles, sandbox de `verify.sql`, pruebas reales por versión y permisos de cada motor, adaptadores específicos completos para PostgreSQL/MongoDB/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
+Siguen pendientes la aplicación de resoluciones de tres vías al diseño de migraciones, la lectura explícita de edición y permisos efectivos por conexión, dependencias derivadas de vistas/procedimientos/funciones, sandbox de `verify.sql`, pruebas reales por versión y permisos de cada motor, adaptadores específicos completos para PostgreSQL/MongoDB/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
 
 ## Automatización Git por proyecto — 0.19.46
 
