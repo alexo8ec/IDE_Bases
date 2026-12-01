@@ -1,4 +1,4 @@
-# AdisDB 0.19.72 — Matriz real de capacidades por motor
+# AdisDB 0.19.73 — Matriz real de capacidades por motor
 
 **Corte:** 30 de noviembre de 2026. Esta matriz corresponde al paquete Windows publicado en `dist/AdisDB-win64.zip`.
 
@@ -22,7 +22,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | SQL Server | Bases, esquemas, tablas, vistas y explorador por categorías | 2016+ / Developer, Express, Standard, Enterprise | JDBC Microsoft SQL Server | `VIEW DEFINITION` y permisos del esquema | `PARTIAL` | Parcial | `SchemaObjectLister`, `MainFrame` | Pruebas por edición y caché diferida |
 | SQL Server | Procedimientos, funciones, triggers, `GO` y definición T-SQL | 2016+ | JDBC Microsoft SQL Server | `CREATE`/`ALTER` en esquema; `VIEW DEFINITION` | `PARTIAL` | Parcial | `StoredObjectService`, `StoredProgramScript`, `StoredObjectEditorPanel` | TVF completa, Agent, Service Broker guiado |
 | SQL Server | Query Store, sesiones, bloqueos y planes gráficos | Según edición y configuración | DMV / Query Store habilitado | Permisos DMV y configuración del servidor | `PARTIAL` | No verificada | `ServerMonitorPanel`, `ExecutionPlanPanel` | XML/gráfico completo y pruebas reales |
-| PostgreSQL | Conexión, esquemas, tablas, vistas, vistas materializadas, secuencias, tipos, dominios, extensiones y triggers | 12+ | JDBC PostgreSQL | `pg_catalog`, `information_schema` | `PARTIAL` | No verificada | `JdbcSession`, `SchemaObjectLister`, `MainFrame` | RLS, publicaciones, mantenimiento y pruebas reales por permisos |
+| PostgreSQL | Conexión, esquemas, tablas, vistas, vistas materializadas, secuencias, tipos, dominios, extensiones, triggers, funciones y procedimientos con firma | 12+ | JDBC PostgreSQL + `pg_catalog` | `pg_catalog`, `information_schema` | `PARTIAL` | SQL del adaptador y compilación verificadas; servidor real pendiente | `JdbcSession`, `PostgresSupport`, `SchemaObjectLister`, `MainFrame` | RLS, publicaciones, mantenimiento y pruebas reales por permisos |
 | SQLite | Archivos, tablas, vistas, índices, triggers y edición segura | SQLite 3.x según driver | Driver SQLite | Archivo escribible; foreign keys según `PRAGMA` | `PARTIAL` | Parcial | `JdbcSession`, `TableWorkbenchPanel` | `table_xinfo`, WAL, FTS, backup consistente |
 | SQLite | Usuarios, roles, procedimientos almacenados y eventos de servidor | No nativo | — | No aplica | `UNSUPPORTED` | No aplica | Adaptador SQLite | No presentar estas opciones en el explorador |
 | MongoDB | Conexión documental, colecciones, lectura BSON y explorador nativo separado | 5+ según driver | Driver MongoDB nativo / Atlas SQL JDBC | URI, TLS y roles MongoDB | `PARTIAL` | Pendiente | `MongoNativeClient`, `NativeDataExplorerPanel`, `JdbcSession` | Integrarlo al árbol de conexiones, CRUD, agregaciones, Explain y pruebas reales |
@@ -49,7 +49,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 ## Plan de verificación
 
 1. Ejecutar la matriz contra instancias fijadas de MySQL, MariaDB, SQL Server Developer, PostgreSQL, SQLite, MongoDB y Oracle Free.
-2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.72 todavía no declara esa matriz como cerrada.
+2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.73 todavía no declara esa matriz como cerrada.
 3. Convertir una fila a `IMPLEMENTED` solo después de verificar lectura, creación, modificación, error esperado y liberación de recursos.
 4. Mantener las capacidades específicas detrás de adaptadores; el editor no debe inventar SQL de otro motor.
 5. Repetir las pruebas con permisos de solo lectura, DDL, DML y administración para distinguir “no soportado” de “sin permiso”.

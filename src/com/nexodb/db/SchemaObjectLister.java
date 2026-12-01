@@ -132,6 +132,26 @@ public final class SchemaObjectLister {
         return queryItems(session, sql, schema, "Trigger", 3);
     }
 
+    /** Lists PostgreSQL routines from pg_proc with their identity arguments.
+     * JDBC drivers do not expose procedures consistently, and functions can
+     * be overloaded, so the native catalog is the authoritative adapter path. */
+    public static List<Item> listPostgresRoutines(JdbcSession session, String schema, boolean procedures) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        return queryItems(session, postgresRoutineSql(schema, procedures), schema,
+                procedures ? "Procedimiento" : "Función", 3);
+    }
+
+    static String postgresRoutineSql(String schema, boolean procedures) {
+        String kind = procedures ? "p" : "f";
+        String filter = schema == null || schema.isBlank()
+                ? "n.nspname NOT IN ('pg_catalog','information_schema')"
+                : "n.nspname=?";
+        return "SELECT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) "
+                + "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace "
+                + "WHERE p.prokind='" + kind + "' AND " + filter
+                + " ORDER BY n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)";
+    }
+
     /** Oracle ALL_* views are available to ordinary users; DBA_* is intentionally not required. */
     public static List<Item> listOracleMaterializedViews(JdbcSession session, String owner) throws SQLException {
         if (session.profile().type() != DatabaseType.ORACLE) return List.of();
