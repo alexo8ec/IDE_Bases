@@ -1,6 +1,7 @@
 param(
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
     [string]$CertificateThumbprint = $env:NEXODB_SIGN_CERT_THUMBPRINT,
+    [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$RequireWindowsSigning
 )
 
@@ -39,6 +40,7 @@ if ($readme -notmatch ('escritorio es \*\*' + [regex]::Escape($desktopVersion) +
 $installerArguments = @{
     DownloadBaseUrl = $DownloadBaseUrl
     CertificateThumbprint = $CertificateThumbprint
+    Channel = $Channel
     RequireSigning = $RequireWindowsSigning
 }
 & (Join-Path $root 'installer.ps1') @installerArguments
@@ -65,6 +67,7 @@ $macArmPackage = Join-Path $root "dist\AdisDB-$desktopVersion-macos-arm64.zip"
     --linux-arm64 $linuxArmPackage `
     --macos-x64 $macIntelPackage `
     --macos-arm64 $macArmPackage `
+    --channel $Channel `
     --notes "AdisDB ${desktopVersion}: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura."
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar el manifiesto multiplataforma.' }
 & python (Join-Path $root 'tools\verify-platforms.py')
@@ -88,6 +91,7 @@ $manifest = Get-Content -LiteralPath (Join-Path $root 'dist\update-manifest.json
 if ($manifest.version -ne $desktopVersion -or -not $manifest.downloadUrl -or -not $manifest.sha256) {
     throw 'El manifiesto de escritorio no contiene versión, URL pública y SHA-256 coherentes.'
 }
+if ($manifest.channel -ne $Channel) { throw "El manifiesto de escritorio no declara el canal $Channel." }
 foreach ($platform in @('windows-x64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64')) {
     $asset = $manifest.platforms.$platform
     if (-not $asset -or -not $asset.downloadUrl -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') {
@@ -98,6 +102,8 @@ $mobile = Get-Content -LiteralPath (Join-Path $root 'dist\android-update-manifes
 if ($mobile.version -ne $androidVersion -or -not $mobile.downloadUrl -or -not $mobile.sha256) {
     throw 'El manifiesto Android no contiene versión, URL pública y SHA-256 coherentes.'
 }
+$mobile.channel = $Channel
+[IO.File]::WriteAllText((Join-Path $root 'dist\android-update-manifest.json'), ($mobile | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 
 $releaseFiles = @(
     (Join-Path $root "dist\installer\AdisDB-$desktopVersion.exe"),

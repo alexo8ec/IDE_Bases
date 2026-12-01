@@ -2,6 +2,7 @@ param(
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
     [string]$UpdateManifestUrl = '',
     [string]$CertificateThumbprint = $env:NEXODB_SIGN_CERT_THUMBPRINT,
+    [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$RequireSigning
 )
 
@@ -33,7 +34,7 @@ if (-not (Test-Path (Join-Path $wixRoot 'candle.exe'))) {
     Expand-Archive -LiteralPath $wixArchive -DestinationPath $wixRoot -Force
 }
 
-& (Join-Path $projectRoot 'package.ps1') -UpdateBaseUrl $DownloadBaseUrl -UpdateManifestUrl $embeddedManifestUrl -CertificateThumbprint $CertificateThumbprint -RequireSigning:$RequireSigning
+& (Join-Path $projectRoot 'package.ps1') -UpdateBaseUrl $DownloadBaseUrl -UpdateManifestUrl $embeddedManifestUrl -CertificateThumbprint $CertificateThumbprint -Channel $Channel -RequireSigning:$RequireSigning
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $staging = Join-Path $projectRoot 'build\installer-input'

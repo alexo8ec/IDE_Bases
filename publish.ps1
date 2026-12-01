@@ -1,5 +1,6 @@
 param(
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
+    [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$SkipTests
 )
 
@@ -9,6 +10,7 @@ $desktopVersion = (Get-Content -Raw -LiteralPath (Join-Path $root 'VERSION')).Tr
 $androidVersion = (Get-Content -Raw -LiteralPath (Join-Path $root 'android\VERSION')).Trim()
 
 Write-Host "Publicación reproducible de AdisDB $desktopVersion"
+Write-Host "Canal de publicación: $Channel"
 Write-Host "Firma pública: desactivada para esta entrega"
 
 if (-not $SkipTests) {
@@ -20,12 +22,21 @@ if (-not $SkipTests) {
 }
 
 Write-Host 'Generando paquetes multiplataforma…'
-& (Join-Path $root 'release.ps1') -DownloadBaseUrl $DownloadBaseUrl
+$channelBaseUrl = if ($Channel -eq 'STABLE') { $DownloadBaseUrl } else {
+    $normalizedBase = $DownloadBaseUrl.TrimEnd('/')
+    $channelSuffix = '/channels/' + $Channel.ToLowerInvariant()
+    if ($normalizedBase.EndsWith($channelSuffix, [StringComparison]::OrdinalIgnoreCase)) {
+        $normalizedBase
+    } else {
+        $normalizedBase + $channelSuffix
+    }
+}
+& (Join-Path $root 'release.ps1') -DownloadBaseUrl $channelBaseUrl -Channel $Channel
 if ($LASTEXITCODE -ne 0) { throw 'La generación multiplataforma falló.' }
 
-& (Join-Path $root 'tools\promote-latest-release.ps1') -DesktopVersion $desktopVersion -AndroidVersion $androidVersion -DownloadBaseUrl $DownloadBaseUrl
+& (Join-Path $root 'tools\promote-latest-release.ps1') -DesktopVersion $desktopVersion -AndroidVersion $androidVersion -DownloadBaseUrl $channelBaseUrl -Channel $Channel
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron promover los paquetes a nombres estables.' }
 
-& (Join-Path $root 'tools\verify-release-artifacts.ps1') -Version $desktopVersion -AndroidVersion $androidVersion
+& (Join-Path $root 'tools\verify-release-artifacts.ps1') -Version $desktopVersion -AndroidVersion $androidVersion -Channel $Channel
 if ($LASTEXITCODE -ne 0) { throw 'La verificación final de artefactos falló.' }
 Write-Host 'Publicación completada sin firma pública.'

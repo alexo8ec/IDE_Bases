@@ -2,6 +2,7 @@ param(
     [string]$UpdateBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
     [string]$UpdateManifestUrl = '',
     [string]$CertificateThumbprint = $env:NEXODB_SIGN_CERT_THUMBPRINT,
+    [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$RequireSigning
 )
 
@@ -126,6 +127,7 @@ $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerIn
 $downloadUrl = if ($UpdateBaseUrl) { $UpdateBaseUrl.TrimEnd('/') + '/' + $zipPath.Split([IO.Path]::DirectorySeparatorChar)[-1] } else { '' }
 $manifest = [ordered]@{
     version = $version
+    channel = $Channel
     downloadUrl = $downloadUrl
     sha256 = $zipHash
     notes = "AdisDB ${version}: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura."

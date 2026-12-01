@@ -144,6 +144,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 **Estado: iniciada.**
 
 - Las actualizaciones automáticas se anuncian en un centro de notificaciones no modal con contador en la barra inferior y acciones para revisar, descartar o instalar.
+- La publicación distingue los canales `NIGHTLY`, `BETA` y `STABLE`; cada manifiesto declara su canal y los dos canales de prueba se aíslan en `dist/channels`. La promoción remota y las pruebas de aceptación por canal siguen pendientes.
 - La licencia activa se presenta como información de cliente, identificador, inicio, vencimiento y tiempo restante; cargar una licencia nueva queda como acción explícita y admite archivo o código.
 - El actualizador mantiene la verificación SHA-256 y el flujo de instalación existente.
 - La apariencia general adopta una paleta inspirada en Visual Studio 2026 para modo claro y oscuro, sin cambiar la distribución de paneles, pestañas ni divisores.

@@ -778,7 +778,7 @@ La versión 0.10.4 añade MongoDB mediante su **Atlas SQL Interface** y el contr
 
 La versión 0.10.5 corrige la descarga bajo demanda de controladores JDBC. Usa el servidor canónico de Maven Central, reintenta con TLS 1.2 y, si Java es bloqueado por el proxy o antivirus, utiliza la conexión HTTPS nativa de Windows. PostgreSQL no se incluye previamente: se descarga al pulsar **Verificar / descargar driver** o al iniciar la primera conexión, y se valida con SHA-256 antes de usarlo.
 
-Canal estable de actualizaciones: `https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json`. El manifiesto, los paquetes por plataforma y el EXE vigente se publican desde `dist` en el repositorio público. Los demás archivos generados permanecen excluidos de Git.
+Canal estable de actualizaciones: `https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json`. El workflow de publicación admite `STABLE`, `BETA` y `NIGHTLY`: el canal estable conserva esta URL y los canales de prueba se escriben en `dist/channels/beta` y `dist/channels/nightly`, con un campo `channel` obligatorio en cada manifiesto. La selección y validación están implementadas; todavía debe ejecutarse el workflow y revisar sus artefactos antes de declarar una publicación remota. Los demás archivos generados permanecen excluidos de Git.
 
 La versión 0.10.3 añadió en el formulario de conexión el botón **Verificar / descargar driver**. Comprueba el archivo, su firma y la clase JDBC sin abrir una conexión; si falta, lo descarga y muestra el progreso. También diferencia los errores de controlador de los rechazos SSL/TLS del servidor.
 

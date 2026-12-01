@@ -16,6 +16,8 @@ parser.add_argument('--macos-x64', type=Path)
 parser.add_argument('--macos-arm64', type=Path)
 parser.add_argument('--output', type=Path, default=root/'dist/update-manifest.json')
 parser.add_argument('--notes', default='AdisDB: idiomas, temas y mejoras del actualizador HTTPS.')
+parser.add_argument('--channel', choices=('NIGHTLY', 'BETA', 'STABLE'), default='STABLE',
+                    help='Canal explícito del manifiesto; no cambia la verificación de hashes')
 args = parser.parse_args()
 url = urlparse(args.base_url)
 if url.scheme != 'https' or not url.hostname or url.username or url.password:
@@ -28,7 +30,7 @@ for key in ('windows-x64','windows-arm64','linux-x64','linux-arm64','macos-x64',
     platforms[key] = {'downloadUrl': args.base_url.rstrip('/') + '/' + quote(file.name),
                       'sha256': hashlib.sha256(file.read_bytes()).hexdigest()}
 if not platforms: parser.error('Supply at least one real platform package')
-manifest = {'version': (root/'VERSION').read_text().strip()}
+manifest = {'version': (root/'VERSION').read_text().strip(), 'channel': args.channel}
 # Keep root Windows fields for installed clients older than 0.11.
 if 'windows-x64' in platforms: manifest.update(platforms['windows-x64'])
 manifest.update(notes=args.notes, platforms=platforms)

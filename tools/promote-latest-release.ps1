@@ -1,22 +1,33 @@
 param(
     [Parameter(Mandatory)][string]$DesktopVersion,
     [Parameter(Mandatory)][string]$AndroidVersion,
-    [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist'
+    [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
+    [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $dist = Join-Path $root 'dist'
+$publishDist = if ($Channel -eq 'STABLE') { $dist } else {
+    $channelDir = Join-Path $dist ('channels\' + $Channel.ToLowerInvariant())
+    New-Item -ItemType Directory -Path $channelDir -Force | Out-Null
+    $channelDir
+}
 $installerDir = Join-Path $dist 'installer'
+$publishInstallerDir = if ($Channel -eq 'STABLE') { $installerDir } else {
+    $channelInstallerDir = Join-Path $publishDist 'installer'
+    New-Item -ItemType Directory -Path $channelInstallerDir -Force | Out-Null
+    $channelInstallerDir
+}
 
 $artifacts = @(
-    @{ Source = Join-Path $installerDir "AdisDB-$DesktopVersion.exe"; Stable = Join-Path $installerDir 'AdisDB-setup.exe' },
-    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-win64.zip"; Stable = Join-Path $dist 'AdisDB-win64.zip' },
-    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-linux-x64.deb"; Stable = Join-Path $dist 'AdisDB-linux-x64.deb' },
-    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-linux-arm64.deb"; Stable = Join-Path $dist 'AdisDB-linux-arm64.deb' },
-    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-macos-x64.zip"; Stable = Join-Path $dist 'AdisDB-macos-x64.zip' },
-    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-macos-arm64.zip"; Stable = Join-Path $dist 'AdisDB-macos-arm64.zip' },
-    @{ Source = Join-Path $dist "AdisDB-$AndroidVersion-android.apk"; Stable = Join-Path $dist 'AdisDB-android.apk' }
+    @{ Source = Join-Path $installerDir "AdisDB-$DesktopVersion.exe"; Stable = Join-Path $publishInstallerDir 'AdisDB-setup.exe' },
+    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-win64.zip"; Stable = Join-Path $publishDist 'AdisDB-win64.zip' },
+    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-linux-x64.deb"; Stable = Join-Path $publishDist 'AdisDB-linux-x64.deb' },
+    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-linux-arm64.deb"; Stable = Join-Path $publishDist 'AdisDB-linux-arm64.deb' },
+    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-macos-x64.zip"; Stable = Join-Path $publishDist 'AdisDB-macos-x64.zip' },
+    @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-macos-arm64.zip"; Stable = Join-Path $publishDist 'AdisDB-macos-arm64.zip' },
+    @{ Source = Join-Path $dist "AdisDB-$AndroidVersion-android.apk"; Stable = Join-Path $publishDist 'AdisDB-android.apk' }
 )
 
 foreach ($item in $artifacts) {
@@ -57,29 +68,34 @@ $stableNames = @{
 }
 foreach ($platform in $stableNames.Keys) {
     $asset = $desktopManifest.platforms.$platform
-    $stablePath = Join-Path $dist $stableNames[$platform]
+    $stablePath = Join-Path $publishDist $stableNames[$platform]
     $asset.downloadUrl = "$base/$($stableNames[$platform])"
     $asset.sha256 = (Get-FileHash -LiteralPath $stablePath -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+$desktopManifest.channel = $Channel
 $desktopManifest.downloadUrl = "$base/$($stableNames['windows-x64'])"
 $desktopManifest.sha256 = $desktopManifest.platforms.'windows-x64'.sha256
+$desktopManifestPath = Join-Path $publishDist 'update-manifest.json'
 [IO.File]::WriteAllText($desktopManifestPath, ($desktopManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 
 $androidManifestPath = Join-Path $dist 'android-update-manifest.json'
 $androidManifest = Get-Content -Raw -LiteralPath $androidManifestPath | ConvertFrom-Json
+$androidManifest.channel = $Channel
 $androidManifest.downloadUrl = "$base/AdisDB-android.apk"
-$androidManifest.sha256 = (Get-FileHash -LiteralPath (Join-Path $dist 'AdisDB-android.apk') -Algorithm SHA256).Hash.ToLowerInvariant()
+$androidManifest.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-android.apk') -Algorithm SHA256).Hash.ToLowerInvariant()
+$androidManifestPath = Join-Path $publishDist 'android-update-manifest.json'
 [IO.File]::WriteAllText($androidManifestPath, ($androidManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 
 $releaseManifestPath = Join-Path $dist 'release-manifest.json'
 $releaseManifest = Get-Content -Raw -LiteralPath $releaseManifestPath | ConvertFrom-Json
 $releaseManifest.installer.file = 'AdisDB-setup.exe'
 $releaseManifest.installer.url = "$base/installer/AdisDB-setup.exe"
-$releaseManifest.installer.sha256 = (Get-FileHash -LiteralPath (Join-Path $installerDir 'AdisDB-setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+$releaseManifest.installer.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishInstallerDir 'AdisDB-setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
 $releaseManifest.signing.installer.file = 'AdisDB-setup.exe'
 $releaseManifest.portable.file = 'AdisDB-win64.zip'
 $releaseManifest.portable.url = "$base/AdisDB-win64.zip"
-$releaseManifest.portable.sha256 = (Get-FileHash -LiteralPath (Join-Path $dist 'AdisDB-win64.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+$releaseManifest.portable.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-win64.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+$releaseManifestPath = Join-Path $publishDist 'release-manifest.json'
 [IO.File]::WriteAllText($releaseManifestPath, ($releaseManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 
 # Los manifiestos auxiliares también deben apuntar al único alias estable.
@@ -93,8 +109,8 @@ if (Test-Path -LiteralPath $platformPackagesPath) {
     foreach ($package in $platformPackages) {
         if ($stableByPlatform.ContainsKey([string]$package.platform)) {
             $stableName = $stableByPlatform[[string]$package.platform]
-            $package.file = Join-Path $dist $stableName
-            $package.sha256 = (Get-FileHash -LiteralPath (Join-Path $dist $stableName) -Algorithm SHA256).Hash.ToLowerInvariant()
+            $package.file = Join-Path $publishDist $stableName
+            $package.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist $stableName) -Algorithm SHA256).Hash.ToLowerInvariant()
         }
     }
     [IO.File]::WriteAllText($platformPackagesPath, ($platformPackages | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
@@ -107,10 +123,10 @@ if (Test-Path -LiteralPath $securityManifestPath) {
     [IO.File]::WriteAllText($securityManifestPath, ($securityManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 }
 
-$sumFiles = @((Join-Path $installerDir 'AdisDB-setup.exe')) + @(
-    (Join-Path $dist 'AdisDB-win64.zip'), (Join-Path $dist 'AdisDB-linux-x64.deb'),
-    (Join-Path $dist 'AdisDB-linux-arm64.deb'), (Join-Path $dist 'AdisDB-macos-x64.zip'),
-    (Join-Path $dist 'AdisDB-macos-arm64.zip'), (Join-Path $dist 'AdisDB-android.apk')
+$sumFiles = @((Join-Path $publishInstallerDir 'AdisDB-setup.exe')) + @(
+    (Join-Path $publishDist 'AdisDB-win64.zip'), (Join-Path $publishDist 'AdisDB-linux-x64.deb'),
+    (Join-Path $publishDist 'AdisDB-linux-arm64.deb'), (Join-Path $publishDist 'AdisDB-macos-x64.zip'),
+    (Join-Path $publishDist 'AdisDB-macos-arm64.zip'), (Join-Path $publishDist 'AdisDB-android.apk')
 )
 $lines = foreach ($file in $sumFiles) { "$( (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() )  $([IO.Path]::GetFileName($file))" }
 [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))

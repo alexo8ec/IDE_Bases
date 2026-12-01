@@ -35,8 +35,10 @@ Esta matriz separa el estado de implementación del nivel de evidencia. Una comp
 
 | Canal | Criterio | Estado |
 |---|---|---|
-| NIGHTLY | Suite amplia, benchmarks y pruebas de laboratorio disponibles | PLANIFICADO |
-| BETA | Quality gate P0, pruebas de integración y paquete reproducible | PARCIAL |
-| STABLE | Ninguna prueba crítica fallida o saltada, artefactos y hashes verificados | PARCIAL |
+| NIGHTLY | Suite amplia, benchmarks y pruebas de laboratorio disponibles; manifiesto aislado por canal | CONTRATO EN WORKFLOW |
+| BETA | Quality gate P0, pruebas de integración, paquete reproducible y manifiesto aislado por canal | CONTRATO EN WORKFLOW |
+| STABLE | Ninguna prueba crítica fallida o saltada, artefactos y hashes verificados en `dist` | PARCIAL |
+
+La selección de canal está implementada en `.github/workflows/publish.yml` mediante `workflow_dispatch.channel` y se valida en el manifiesto (`channel`). `STABLE` conserva las rutas históricas; `BETA` y `NIGHTLY` se publican bajo `dist/channels/beta` y `dist/channels/nightly`. Esto no equivale todavía a una matriz de pruebas reales por canal ni a una publicación remota: el workflow debe ejecutarse y sus artefactos deben revisarse antes de promocionar una entrega.
 
 Una ejecución bloqueada se conserva como `BLOCKED`; no se convierte en aprobada por omisión.
