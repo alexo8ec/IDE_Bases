@@ -22,6 +22,7 @@
 
 - `build.ps1`: correcto con JDK 17.
 - `SQLiteMetadataReaderTest`: correcto con `build/sqlite-test.jar`.
+- Contratos dirigidos con JDK 17: `DatabaseAdapterTest`, `PostgresRoutineAdapterTest`, `OracleRoutineAdapterTest`, `MongoNativeClientTest` y `MongoCatalogSupportTest` correctos.
 - La prueba SQLite usa un archivo local creado previamente por el controlador; la aplicación no crea archivos faltantes por sí misma.
 - La verificación contra todas las versiones SQLite y todos los controladores compatibles sigue `NOT_VERIFIED`.
 - La suite completa y las pruebas gráficas no se declaran aprobadas por esta entrega; las pruebas headless no sustituyen una sesión UI real.

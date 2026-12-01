@@ -42,6 +42,5 @@ public final class DatabaseAdapterTest {
             throw new AssertionError("La matriz MySQL no llegó al adaptador");
         session.close();
         System.out.println("DatabaseAdapterTest: OK (fachada JDBC, identidad y catálogo normalizado)");
-        System.exit(0);
     }
 }
