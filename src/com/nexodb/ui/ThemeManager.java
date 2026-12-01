@@ -55,6 +55,7 @@ public final class ThemeManager {
         // and primary actions.  No component is moved; only its visual role is
         // changed so the same layout remains familiar in both themes.
         Color accent=new Color(dark?0x9B8AFB:0x6558D3), accentStrong=new Color(dark?0xB3A8FF:0x5144C7);
+        Color buttonAccent=new Color(dark?0x5B4BC7:0x5144C7);
         Color surface=new Color(dark?0x252526:0xFFFFFF),field=new Color(dark?0x1F1F1F:0xFFFFFF),foreground=new Color(dark?0xF1F1F1:0x242424),muted=new Color(dark?0xA0A0A0:0x616161);
         Color workspace=new Color(dark?0x1E1E1E:0xF7F7F8),toolbar=new Color(dark?0x1E1E1E:0xF5F5F6),border=new Color(dark?0x3F3F46:0xD7D7DB);
         Color hover=new Color(dark?0x2D2D30:0xEEEEF2),pressed=new Color(dark?0x49494F:0xDCD9F4),selection=new Color(dark?0x3E3E42:0xE8E6F8);
@@ -67,8 +68,16 @@ public final class ThemeManager {
         UIManager.put("Button.foreground",foreground);
         UIManager.put("Button.hoverBackground",hover);
         UIManager.put("Button.pressedBackground",pressed);
-        UIManager.put("Button.focusedBackground",hover);
-        UIManager.put("Button.default.background",accentStrong);
+        // Keep the label readable when a dialog's default button owns the
+        // keyboard focus. FlatLaf otherwise derives a very pale focused fill
+        // in the light theme while retaining a white label.
+        UIManager.put("Button.focusedBackground",buttonAccent);
+        UIManager.put("Button.focusedForeground",Color.WHITE);
+        UIManager.put("Button.default.focusedBackground",buttonAccent);
+        UIManager.put("Button.default.focusedForeground",Color.WHITE);
+        UIManager.put("Button.default.hoverForeground",Color.WHITE);
+        UIManager.put("Button.default.pressedForeground",Color.WHITE);
+        UIManager.put("Button.default.background",buttonAccent);
         UIManager.put("Button.default.foreground",Color.WHITE);
         UIManager.put("MenuItem.margin",new Insets(5,9,5,9));
         UIManager.put("MenuItem.minimumIconSize",new Dimension(18,18));

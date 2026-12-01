@@ -93,6 +93,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - La licencia activa se presenta como información de cliente, identificador, inicio, vencimiento y tiempo restante; cargar una licencia nueva queda como acción explícita y admite archivo o código.
 - El actualizador mantiene la verificación SHA-256 y el flujo de instalación existente.
 - La apariencia general adopta una paleta inspirada en Visual Studio 2026 para modo claro y oscuro, sin cambiar la distribución de paneles, pestañas ni divisores.
+- Los botones de confirmación conservan contraste legible cuando reciben el foco del teclado, tanto en modo claro como oscuro.
 - El centro de notificaciones se presenta como un panel lateral flotante y el detalle de una actualización como una ventana central con novedades, integridad y acciones de instalación.
 
 ### Pendiente
