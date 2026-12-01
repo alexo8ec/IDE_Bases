@@ -41,7 +41,7 @@ public final class MetadataCatalog {
     private record CachedSnapshot(long capturedNanos, Snapshot snapshot) {}
 
     public enum Capability {
-        TABLES, VIEWS, COLUMNS, PRIMARY_KEYS, FOREIGN_KEYS, INDEXES,
+        TABLES, VIEWS, COLUMNS, PRIMARY_KEYS, FOREIGN_KEYS, INDEXES, DEPENDENCIES,
         PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, SCHEMAS, USERS, ROLES
     }
 
@@ -107,6 +107,16 @@ public final class MetadataCatalog {
     public record Index(String name, String table, String column, int sequence,
                         boolean unique, boolean primary) {}
 
+    /** Normalized dependency edge, including views/routines when exposed by the engine. */
+    public record Dependency(String sourceType, String source, String targetType,
+                             String target, String kind, String detail) {
+        public Dependency {
+            sourceType = clean(sourceType); source = clean(source); targetType = clean(targetType);
+            target = clean(target); kind = clean(kind); detail = clean(detail);
+        }
+        private static String clean(String value) { return value == null ? "" : value.trim(); }
+    }
+
     public record Relations(Map<String, List<PrimaryKey>> primaryKeys,
                             Map<String, List<ForeignKey>> foreignKeys,
                             Map<String, List<Index>> indexes) {
@@ -127,15 +137,25 @@ public final class MetadataCatalog {
 
     public record Snapshot(String database, EngineIdentity engine, Instant capturedAt,
                            SchemaMetadataReader.SchemaDef schema,
-                           Relations relations, boolean relationsComplete,
+                           Relations relations, List<Dependency> dependencies, boolean relationsComplete,
                            Set<Capability> capabilities, List<String> warnings,
                            String fingerprint) {
+        /** Source-compatible constructor for integrations created before the dependency catalog. */
+        public Snapshot(String database, EngineIdentity engine, Instant capturedAt,
+                        SchemaMetadataReader.SchemaDef schema, Relations relations,
+                        boolean relationsComplete, Set<Capability> capabilities,
+                        List<String> warnings, String fingerprint) {
+            this(database, engine, capturedAt, schema, relations, List.of(), relationsComplete,
+                    capabilities, warnings, fingerprint);
+        }
+
         public Snapshot {
             database = database == null ? "" : database;
             engine = Objects.requireNonNull(engine, "engine");
             capturedAt = Objects.requireNonNull(capturedAt, "capturedAt");
             schema = Objects.requireNonNull(schema, "schema");
             relations = relations == null ? Relations.empty() : relations;
+            dependencies = List.copyOf(dependencies == null ? List.of() : dependencies);
             capabilities = Collections.unmodifiableSet(EnumSet.copyOf(
                     capabilities == null || capabilities.isEmpty()
                             ? EnumSet.noneOf(Capability.class) : capabilities));
@@ -222,10 +242,39 @@ public final class MetadataCatalog {
         else if (options.relationTableLimit() > 0 && !tables.isEmpty())
             warnings.add("Relaciones e índices omitidos en modo rápido: " + tables.size()
                     + " tablas superan el límite de " + options.relationTableLimit() + ".");
+        List<Dependency> dependencies = readDependencies(session, selectedDatabase, selected, relations, warnings);
         EnumSet<Capability> capabilities = capabilities(session.profile().type(), schema, relations);
-        String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, relationsComplete);
-        return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, relationsComplete,
+        if (!dependencies.isEmpty()) capabilities.add(Capability.DEPENDENCIES);
+        String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, dependencies, relationsComplete);
+        return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, dependencies, relationsComplete,
                 capabilities, warnings, fingerprint);
+    }
+
+    private static List<Dependency> readDependencies(JdbcSession session, String database, Set<String> selected,
+                                                      Relations relations, List<String> warnings) {
+        List<Dependency> result = new ArrayList<>();
+        try {
+            for (MetadataDependencyReader.Dependency dependency : MetadataDependencyReader.read(session, database, selected))
+                result.add(new Dependency(dependency.sourceType(), dependency.source(), dependency.targetType(),
+                        dependency.target(), dependency.kind(), dependency.detail()));
+        } catch (SQLException error) {
+            warnings.add("Dependencias programables no disponibles para este usuario: " + error.getMessage());
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            warnings.add("Lectura de dependencias cancelada.");
+        } catch (RuntimeException | AssertionError error) {
+            // Metadata is optional. An older driver/proxy that does not
+            // implement the native query must not break the base snapshot.
+            warnings.add("El controlador no expone dependencias programables.");
+        }
+        relations.foreignKeys().values().stream().flatMap(List::stream).forEach(foreign ->
+                result.add(new Dependency("TABLE", foreign.table(), "TABLE", foreign.referencedTable(),
+                        "FOREIGN_KEY", foreign.name() + ": " + foreign.column() + " → " + foreign.referencedColumn())));
+        return result.stream().distinct()
+                .sorted(java.util.Comparator.comparing(Dependency::source, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(Dependency::target, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(Dependency::kind, String.CASE_INSENSITIVE_ORDER))
+                .toList();
     }
 
     /** Returns a short-lived immutable snapshot for repeated comparison reads. */
@@ -415,7 +464,7 @@ public final class MetadataCatalog {
     }
 
     private static String fingerprint(String database, DatabaseType type, SchemaMetadataReader.SchemaDef schema,
-                                      Relations relations, boolean relationsComplete) {
+                                      Relations relations, List<Dependency> dependencies, boolean relationsComplete) {
         StringBuilder normalized = new StringBuilder(type.name()).append('|').append(database.toLowerCase(Locale.ROOT))
                 .append("|relations=").append(relationsComplete ? "complete" : "partial");
         schema.objects().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
@@ -435,6 +484,12 @@ public final class MetadataCatalog {
                 entry.getValue().forEach(value -> normalized.append("|idx:").append(entry.getKey()).append(':')
                         .append(value.name()).append(':').append(value.sequence()).append(':').append(value.column())
                         .append(':').append(value.unique())));
+        dependencies.stream().sorted(java.util.Comparator.comparing(Dependency::source, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(Dependency::target, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(Dependency::kind, String.CASE_INSENSITIVE_ORDER)).forEach(value ->
+                normalized.append("|dep:").append(value.sourceType()).append(':').append(value.source())
+                        .append("->").append(value.targetType()).append(':').append(value.target())
+                        .append(':').append(value.kind()).append(':').append(value.detail()));
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(normalized.toString().getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder(digest.length * 2);

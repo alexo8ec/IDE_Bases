@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.84, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.85, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -17,6 +17,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - La huella es determinista para comparar snapshots y detectar cambios estructurales.
 - La identidad normalizada conserva usuario, edición detectable, versión del producto y controlador por conexión.
 - El snapshot expone permisos observados sin escritura: lectura de catálogo/objetos, solo lectura efectiva y evidencia de cada observación; la capacidad de escritura queda como `UNKNOWN` cuando no se puede comprobar de forma segura.
+- El snapshot expone dependencias estructurales normalizadas. Las claves foráneas se registran cuando la lectura de relaciones está completa; vistas y rutinas se consultan mediante una lectura nativa por catálogo en MySQL/MariaDB, SQL Server, PostgreSQL y Oracle cuando el usuario tiene permisos.
 
 ### Criterios verificados
 
@@ -25,7 +26,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.84
+### Entregado hasta 0.19.85
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -48,12 +49,14 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `MetadataCatalog.EngineIdentity` conserva usuario, edición reconocida en versiones de SQL Server, versión del producto, controlador y estado de permisos sin romper el constructor anterior.
 - Las conexiones de solo lectura se registran como `DENIED` para escritura; las conexiones editables no se anuncian como autorizadas para escribir sin un permiso verificable, evitando falsos positivos.
 - Database DevOps conserva visible el selector de cambios cuando el layout se calcula después de una lectura asíncrona; la prueba `DatabaseDevOpsPanelTest` cubre el divisor y las filas cargadas.
+- `MetadataCatalog.Snapshot.dependencies()` expone edges inmutables con origen, destino, tipo, motor y detalle; las dependencias participan en la huella del catálogo.
+- `MetadataDependencyReader` realiza consultas set-based por motor y degrada a advertencia cuando el controlador o los permisos no exponen el catálogo nativo.
 
 ### Pendiente real de esta fase
 
 - Registrar versión, edición y permisos reales por conexión.
 - Completar cancelación visible y recuperación de catálogos grandes.
-- Añadir dependencias derivadas de vistas, procedimientos y funciones.
+- Ampliar la cobertura de dependencias de vistas, procedimientos y funciones con pruebas reales por versión y permisos; la ruta set-based ya está disponible para los motores compatibles.
 
 ## Fase 2 — Comparación base ↔ repositorio
 
