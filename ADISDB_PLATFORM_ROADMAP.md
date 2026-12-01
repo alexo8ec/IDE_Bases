@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.75, compilado y publicado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.76, compilado y publicado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -23,7 +23,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.75
+### Entregado hasta 0.19.76
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -34,6 +34,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - PostgreSQL enumera funciones y procedimientos desde `pg_catalog.pg_proc`, conservando la firma de argumentos en el detalle del objeto.
 - Oracle enumera funciones y procedimientos desde `ALL_PROCEDURES`; los miembros de packages se clasifican con `ALL_ARGUMENTS`, conservando propietario, subprograma y sobrecarga.
 - MongoDB centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa en el adaptador nativo.
+- El menú contextual de las conexiones MongoDB abre el explorador nativo con los datos no secretos precargados.
 
 ### Pendiente real de esta fase
 
@@ -53,7 +54,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Las definiciones de procedimientos, vistas y otros objetos permanecen como revisión de DDL hasta que exista introspección comparable por motor.
 - Las diferencias de alto riesgo no generan `DROP` automático.
 
-### Entregado hasta 0.19.75
+### Entregado hasta 0.19.76
 
 - La comparación normaliza columnas, valores predeterminados, claves e índices en el modo soportado por cada catálogo.
 - El lector del repositorio reconoce los objetos declarados en `schema/` y calcula huellas estructurales.

@@ -2882,6 +2882,10 @@ public final class MainFrame extends JFrame {
         } else if (item.kind() == SchemaItem.Kind.ROOT && target != null) {
             addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
                     e -> openEntityRelationshipDiagram(target, null));
+            if (target.profile().type() == DatabaseType.MONGODB) {
+                addMenu(menu, tr("Explorar MongoDB nativo"), IconFactory.Kind.DATABASE,
+                        e -> openNativeDataExplorer(target));
+            }
             addMenu(menu, tr("Nueva consulta"), IconFactory.Kind.SQL, e -> { activateSession(target); setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
             addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,null));
@@ -2890,6 +2894,12 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         }
         return menu;
+    }
+
+    private void openNativeDataExplorer(JdbcSession target) {
+        if (target == null || !target.isOpen() || target.profile().type() != DatabaseType.MONGODB) return;
+        addToolTab(tr("MongoDB nativo") + " · " + target.profile().name(),
+                new NativeDataExplorerPanel(target.profile()));
     }
 
     /** SSMS-like filter entry point; the existing asynchronous search is reused safely. */
