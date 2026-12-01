@@ -38,4 +38,4 @@
 - Los adaptadores de PostgreSQL, Oracle, MongoDB y SQL Server continúan parcialmente cubiertos y requieren laboratorios por versión, edición y permisos antes de marcar capacidades como verificadas.
 - La selección de canal está comprobada por sintaxis y por generación de un manifiesto sintético; todavía no se ha ejecutado un workflow remoto ni se declara publicada ninguna carpeta de canal.
 
-SHA-256 del paquete: `64c4a8416a25017830564951078cb599f0cd9948c41b8e21061e5ba51837a45c` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.
+SHA-256 del paquete: `f489b76fb08004378720093b20bbb1c42387d29c6412f00cac53eb5c60248d4a` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.

@@ -356,6 +356,8 @@ public final class MetadataCatalog {
                 // A missing engine-specific group is an explicit capability boundary.
             } catch (SQLException error) {
                 warnings.add("No se pudieron leer objetos nativos " + group + ": " + error.getMessage());
+            } catch (RuntimeException | AssertionError error) {
+                warnings.add("El controlador no expone objetos nativos " + group + ".");
             }
         }
         return result.stream().distinct().sorted(java.util.Comparator.comparing(NativeObject::type)
@@ -367,7 +369,7 @@ public final class MetadataCatalog {
         try {
             String schema = session.connection().getSchema();
             if (schema != null && !schema.isBlank()) return schema.trim();
-        } catch (SQLException | RuntimeException ignored) { }
+        } catch (SQLException | RuntimeException | AssertionError ignored) { }
         return type == DatabaseType.ORACLE ? session.profile().username() : "";
     }
 
