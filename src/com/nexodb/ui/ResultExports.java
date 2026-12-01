@@ -11,7 +11,7 @@ import static com.nexodb.util.I18n.tr;
 final class ResultExports {
     private ResultExports(){}
     static JButton button(Component owner,String name,Consumer<DataExporter.Format> action){
-        JButton button=UiLanguage.button("Exportar…");button.setName("result-export");
+        JButton button=UiLanguage.button("Exportar…");button.setIcon(IconFactory.of(IconFactory.Kind.EXPORT,16));button.setName("result-export");
         button.addActionListener(e->{JPopupMenu menu=new JPopupMenu();for(var format:DataExporter.Format.values()){JMenuItem item=new JMenuItem(format.toString()+"…");item.addActionListener(a->action.accept(format));menu.add(item);}menu.show(button,0,button.getHeight());});return button;
     }
     static JButton button(Component owner,Supplier<QueryResult> result,String name,Consumer<String> status){

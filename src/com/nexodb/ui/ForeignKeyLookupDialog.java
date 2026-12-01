@@ -20,7 +20,7 @@ final class ForeignKeyLookupDialog extends CenteredDialog {
     private final JComboBox<String> column = new JComboBox<>();
     private final JCheckBox limit = new JCheckBox(tr("Limitar filas"),true), others = new JCheckBox(tr("Filtrar por las otras claves de la fila"),true);
     private final JSpinner size = new JSpinner(new SpinnerNumberModel(25,1,10000,1)), offset = new JSpinner(new SpinnerNumberModel(0,0,Integer.MAX_VALUE,25));
-    private final JButton find = UiLanguage.button("Buscar"), select = UiLanguage.button("Seleccionar referencia"), previous = new JButton("‹"), next = new JButton("›");
+    private final JButton find = UiLanguage.button("Buscar"), select = UiLanguage.button("Seleccionar referencia"), previous = new JButton(), next = new JButton();
     private final JLabel status = new JLabel(" ");
     private final DefaultTableModel rows = new DefaultTableModel(){public boolean isCellEditable(int r,int c){return false;}};
     private final JTable table = new JTable(rows);
@@ -32,6 +32,7 @@ final class ForeignKeyLookupDialog extends CenteredDialog {
         super(owner,tr("Registro relacionado")+" · "+reference.parentTable(),ModalityType.APPLICATION_MODAL);
         this.session=session;this.reference=reference;this.child=new ArrayList<>(child);this.clicked=clicked;this.writable=writable&&reference.complete();
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);setMinimumSize(new Dimension(720,430));setSize(960,570);
+        previous.setIcon(IconFactory.of(IconFactory.Kind.PREVIOUS_PAGE,16));next.setIcon(IconFactory.of(IconFactory.Kind.NEXT_PAGE,16));UiLanguage.tooltip(previous,UiLanguage.key("Página anterior"));UiLanguage.tooltip(next,UiLanguage.key("Página siguiente"));
         JPanel root=new JPanel(new BorderLayout(10,12));root.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));
         JPanel header=new JPanel(new BorderLayout(8,10));JLabel heading=new JLabel(reference.childTable()+" → "+reference.parentTable(),IconFactory.of(IconFactory.Kind.KEY,22),JLabel.LEFT);heading.setFont(heading.getFont().deriveFont(Font.BOLD,16));
         header.add(heading,BorderLayout.NORTH);

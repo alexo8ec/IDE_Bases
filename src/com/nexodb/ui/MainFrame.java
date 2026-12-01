@@ -868,10 +868,14 @@ public final class MainFrame extends JFrame {
         explorerShell.repaint();
     }
 
-    /** Keeps the initial explorer close to one quarter of the window while allowing manual resizing. */
+    /**
+     * Keeps the initial explorer compact so the workspace starts with the same
+     * proportions as the reference layout. Users can still drag the divider
+     * whenever they need more room for the object tree.
+     */
     private int defaultExplorerWidth() {
         int viewport = getWidth() > 0 ? getWidth() : 1320;
-        return Math.max(300, Math.min(480, viewport / 4));
+        return Math.max(260, Math.min(280, viewport / 6));
     }
 
     private int clampExplorerWidth(int width) {
@@ -979,7 +983,8 @@ public final class MainFrame extends JFrame {
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
         UiLanguage.placeholder(objectSearch, "Buscar objetos en la base activa…");
         objectSearch.putClientProperty("JTextField.leadingIcon", IconFactory.of(IconFactory.Kind.SEARCH, 16));
-        JButton clearSearch = new JButton("×");
+        JButton clearSearch = new JButton();
+        clearSearch.setIcon(IconFactory.of(IconFactory.Kind.CLOSE, 15));
         UiLanguage.tooltip(clearSearch, UiLanguage.key("Limpiar búsqueda (Esc)"));
         clearSearch.setFocusable(false);
         clearSearch.setBorderPainted(false);
@@ -1325,9 +1330,10 @@ public final class MainFrame extends JFrame {
     }
     private void applyWorkspace(WorkspaceLayoutStore.Layout layout) {
         int savedWidth = layout.explorerWidth();
-        // Older layouts could contain a nearly full-window explorer. Normalize those once
-        // so the first opening is compact; later manual dragging is preserved normally.
-        boolean normalized = savedWidth < 300 || savedWidth > Math.max(700, getWidth() / 2);
+        // Older layouts could contain the previous wide explorer. Normalize
+        // those saved widths so the application opens compact; users can still
+        // enlarge the splitter manually for the current workspace.
+        boolean normalized = savedWidth < 300 || savedWidth > 360;
         explorerWidth = normalized ? defaultExplorerWidth() : clampExplorerWidth(savedWidth);
         if (mainSplit != null && layout.explorerVisible() != explorerVisible) toggleExplorer();
         if (mainSplit != null && explorerVisible) mainSplit.setDividerLocation(explorerWidth);

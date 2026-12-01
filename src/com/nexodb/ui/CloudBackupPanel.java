@@ -51,7 +51,9 @@ public final class CloudBackupPanel extends JPanel {
     private JPanel fileField(JTextField field, boolean directory) {
         JPanel panel = new JPanel(new BorderLayout(6, 0));
         panel.add(field, BorderLayout.CENTER);
-        JButton browse = new JButton("…");
+        JButton browse = new JButton();
+        browse.setIcon(IconFactory.of(IconFactory.Kind.FOLDER, 16));
+        UiLanguage.tooltip(browse, UiLanguage.key("Seleccionar archivo"));
         browse.addActionListener(e -> {
             JFileChooser chooser = new JFileChooser();
             chooser.setFileSelectionMode(directory ? JFileChooser.DIRECTORIES_ONLY : JFileChooser.FILES_ONLY);

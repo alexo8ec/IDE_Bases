@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.90, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.91, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -26,7 +26,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.90
+### Entregado hasta 0.19.91
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -58,6 +58,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Los resultados de consulta verifican que el catálogo actual coincida con el catálogo en el que fueron obtenidos; conteos, filtros, paginación y precarga se cancelan al cambiar de base y muestran una indicación clara para volver a ejecutar.
 - Las páginas virtuales pendientes se cancelan al retirar una cuadrícula, evitando que una consulta antigua conserve la conexión ocupada mientras se abre otra.
 - El diagnóstico de rendimiento usa `IconFactory.INFO`, evitando glifos dependientes de la fuente que aparecían como rectángulos.
+- Los controles de paginación, acciones de resultados, búsquedas y selección de archivos usan iconos vectoriales semánticos; Database DevOps muestra iconos específicos para tablas, vistas, índices y objetos programables.
+- El Explorador de objetos abre con un ancho compacto de 260–280 px; el usuario puede ampliarlo arrastrando el separador y los espacios antiguos se normalizan al abrirse.
 - El divisor de Database DevOps se recupera si una carga asíncrona o un cambio de tamaño colapsa la tabla de cambios; el ajuste manual del usuario se conserva cuando ambos paneles siguen visibles.
 - La primera página de una consulta truncada no se vuelve a cargar automáticamente: las páginas siguientes se solicitan bajo demanda, evitando duplicar lecturas y reduciendo la contención de la conexión.
 - `QuerySafetyTest` pasa cinco veces consecutivas tras el ajuste, además de `QueryGridIntegrationTest` y `DatabaseDevOpsPanelTest`.

@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.90**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.91**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.90.md](docs/reporte-estado-0.19.90.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.91.md](docs/reporte-estado-0.19.91.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.90
+## Estado verificable actual — 0.19.91
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -32,6 +32,8 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Consultas · diagnóstico legible:** el enlace de diagnóstico usa un icono vectorial estable en lugar de un carácter que podía aparecer como rectángulo según la fuente instalada.
 - **Consultas · limpieza al cerrar:** los trabajadores de consulta, paginación, precarga y borradores se liberan al cerrar la pestaña o la aplicación.
 - **Consultas · primera página sin duplicación:** una consulta inicial ya no vuelve a ejecutarse automáticamente para preparar la paginación; la siguiente página se carga bajo demanda, reduciendo bloqueos y lecturas duplicadas en resultados grandes.
+- **Interfaz · iconografía consistente:** paginación, acciones de resultados, búsquedas, selectores de archivos y objetos de Database DevOps usan iconos vectoriales semánticos; se eliminaron glifos Unicode que podían renderizarse como cuadrados según la fuente.
+- **Interfaz · explorador compacto:** el Explorador de objetos inicia con un ancho compacto y el separador sigue permitiendo ampliarlo manualmente cuando se necesita más espacio.
 - **Database DevOps · divisor resistente:** si una pestaña se abre antes de tener tamaño real y el selector de cambios queda colapsado, el divisor se recupera automáticamente sin interferir con un ajuste manual válido.
 - **Proyectos SQL · selección estable:** el árbol de proyectos permite seleccionar por ruta real aunque existan archivos internos antes que los scripts; la prueba ya no depende de una fila fija del árbol.
 - **Fase 3 · diseño seguro:** las resoluciones explícitas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y los conflictos sin resolver siguen excluidos.
@@ -43,7 +45,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 La compilación completa con `build.ps1` terminó correctamente. Las fuentes de prueba compilan contra el paquete principal y `QueryGridIntegrationTest` pasa con el flujo de inserción → refresco → eliminación, además de filtros, pegado, temas y autocompletado. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La batería integral debe repetirse en una sesión gráfica con portapapeles de Windows para cerrar la verificación completa.
 
-Paquete Windows local generado: [AdisDB-0.19.90-win64.zip](dist/AdisDB-0.19.90-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
+Paquete Windows local generado: [AdisDB-0.19.91-win64.zip](dist/AdisDB-0.19.91-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
 
 ### Lo que todavía falta
 

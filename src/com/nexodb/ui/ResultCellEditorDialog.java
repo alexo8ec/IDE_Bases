@@ -136,13 +136,17 @@ final class ResultCellEditorDialog {
     private static final class TemporalPanel extends JPanel {
         private final Kind kind;private LocalDate selectedDate;private YearMonth visibleMonth;
         private final JLabel month=new JLabel("",SwingConstants.CENTER);private final JPanel days=new JPanel(new GridLayout(0,7,3,3));
-        private final JButton previous=new JButton("‹"),next=new JButton("›"),now=UiLanguage.button("Ahora");
+        private final JButton previous=new JButton(),next=new JButton(),now=UiLanguage.button("Ahora");
         private final JSpinner time;
 
         TemporalPanel(Kind kind,Object value) {
             super(new BorderLayout(6,6));this.kind=kind;TemporalValue parsed=TemporalValue.parse(kind,value);selectedDate=parsed.date;visibleMonth=YearMonth.from(selectedDate);
             Date initial=Date.from(LocalDateTime.of(LocalDate.now(),parsed.time).atZone(ZoneId.systemDefault()).toInstant());
             time=new JSpinner(new SpinnerDateModel(initial,null,null,java.util.Calendar.SECOND));time.setEditor(new JSpinner.DateEditor(time,"HH:mm:ss"));time.setName("result-time-picker");
+            previous.setIcon(IconFactory.of(IconFactory.Kind.PREVIOUS_PAGE,16));
+            next.setIcon(IconFactory.of(IconFactory.Kind.NEXT_PAGE,16));
+            UiLanguage.tooltip(previous,UiLanguage.key("Mes anterior"));
+            UiLanguage.tooltip(next,UiLanguage.key("Mes siguiente"));
             if(kind!=Kind.TIME){
                 JPanel heading=new JPanel(new BorderLayout());heading.add(previous,BorderLayout.WEST);heading.add(month);heading.add(next,BorderLayout.EAST);add(heading,BorderLayout.NORTH);add(days);
                 previous.addActionListener(e->{visibleMonth=visibleMonth.minusMonths(1);renderDays();});next.addActionListener(e->{visibleMonth=visibleMonth.plusMonths(1);renderDays();});renderDays();

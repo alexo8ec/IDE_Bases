@@ -58,6 +58,15 @@ public final class ThreeWayReviewPanel extends JPanel {
         changes.getColumnModel().getColumn(0).setPreferredWidth(170);
         changes.getColumnModel().getColumn(1).setPreferredWidth(125);
         changes.getColumnModel().getColumn(2).setPreferredWidth(420);
+        changes.getColumnModel().getColumn(0).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer(){
+            public Component getTableCellRendererComponent(JTable view,Object value,boolean selected,boolean focused,int row,int column){
+                super.getTableCellRendererComponent(view,value,selected,focused,row,column);
+                String text=Objects.toString(value,"");int separator=text.indexOf(" · ");
+                String type=separator<0?text:text.substring(0,separator);
+                setText(separator<0?text:text.substring(separator+3));setIcon(DatabaseDevOpsPanelIcon.icon(type));setIconTextGap(7);setHorizontalAlignment(SwingConstants.LEFT);
+                return this;
+            }
+        });
         changes.getSelectionModel().addListSelectionListener(event -> renderSelected());
 
         JPanel sources = new JPanel(new GridLayout(1, 3, 8, 8));
@@ -247,5 +256,24 @@ public final class ThreeWayReviewPanel extends JPanel {
             case LOCAL -> "espacio local";
             case UNRESOLVED -> "sin resolver";
         };
+    }
+
+    /** Shared object icon mapping for the three-way review table. */
+    private static final class DatabaseDevOpsPanelIcon {
+        private static Icon icon(String type) {
+            return IconFactory.of(switch (Objects.toString(type, "").toUpperCase(Locale.ROOT)) {
+                case "TABLE" -> IconFactory.Kind.TABLE;
+                case "VIEW" -> IconFactory.Kind.VIEW;
+                case "INDEX" -> IconFactory.Kind.KEY;
+                case "PROCEDURE" -> IconFactory.Kind.PROCEDURE;
+                case "FUNCTION" -> IconFactory.Kind.FUNCTION;
+                case "TRIGGER" -> IconFactory.Kind.TRIGGER;
+                case "EVENT" -> IconFactory.Kind.EVENT;
+                case "SEQUENCE" -> IconFactory.Kind.HISTORY;
+                case "PACKAGE" -> IconFactory.Kind.TOOLS;
+                case "TYPE" -> IconFactory.Kind.COLUMN;
+                default -> IconFactory.Kind.OBJECTS;
+            }, 16);
+        }
     }
 }

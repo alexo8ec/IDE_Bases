@@ -36,8 +36,8 @@ final class SqlEditorSearchPanel extends JPanel {
     private final JTextField term = new JTextField();
     private final JLabel counter = new JLabel();
     private final JLabel selectionCounter = new JLabel();
-    private final JButton previous = new JButton("↑");
-    private final JButton next = new JButton("↓");
+    private final JButton previous = new JButton();
+    private final JButton next = new JButton();
     private final List<Object> highlights = new ArrayList<>();
     private final Timer debounce = new Timer(110, event -> scan());
     private SwingWorker<Matches, Void> worker;
@@ -64,7 +64,10 @@ final class SqlEditorSearchPanel extends JPanel {
         term.getAccessibleContext().setAccessibleName(tr("Buscar palabra o frase en SQL"));
         findBar.add(term, BorderLayout.CENTER);
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
-        JButton close = new JButton("×");
+        JButton close = new JButton();
+        previous.setIcon(IconFactory.of(IconFactory.Kind.PREVIOUS_PAGE,16));
+        next.setIcon(IconFactory.of(IconFactory.Kind.NEXT_PAGE,16));
+        close.setIcon(IconFactory.of(IconFactory.Kind.CLOSE,16));
         configureButton(previous, "Coincidencia anterior (Mayús+Intro)", () -> move(-1));
         configureButton(next, "Siguiente coincidencia (Intro)", () -> move(1));
         configureButton(close, "Cerrar búsqueda (Esc)", () -> closeSearch(true));
