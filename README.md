@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.83**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.84**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.83.md](docs/reporte-estado-0.19.83.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.84.md](docs/reporte-estado-0.19.84.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.83
+## Estado verificable actual — 0.19.84
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -26,6 +26,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Diagramas ER · progreso visible:** la barra inferior informa la lectura de objetos, la generación por lotes y la carga de relaciones; el estado desaparece al terminar o cancelar.
 - **Diagramas ER · navegación grande:** Ctrl+Inicio y Ctrl+Fin llevan al inicio o al final del lienzo, el botón central permite desplazarlo y el menú contextual ofrece centrarlo o volver al inicio sin añadir controles a la barra.
 - **Database DevOps · selección visible:** la lista de cambios conserva un área mínima y un divisor inicial estable para que las tablas seleccionables no desaparezcan al abrir la pestaña.
+- **Database DevOps · divisor resistente:** el selector de cambios se inicializa después de conocer el tamaño real de la ventana; una comparación asíncrona ya no puede dejar la lista oculta mientras los contadores muestran diferencias.
 - **Consultas · resultados por pestaña:** al volver a una consulta, su resultado conserva la disponibilidad de acciones y recupera una selección inicial segura cuando corresponde; cambiar de pestaña ya no deja la cuadrícula activa en un estado inerte.
 - **Proyectos SQL · selección estable:** el árbol de proyectos permite seleccionar por ruta real aunque existan archivos internos antes que los scripts; la prueba ya no depende de una fila fija del árbol.
 - **Fase 3 · diseño seguro:** las resoluciones explícitas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y los conflictos sin resolver siguen excluidos.
@@ -35,9 +36,9 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. Las fuentes de prueba compilan contra el paquete principal y pasan las pruebas dirigidas de `MetadataCatalog`, `SchemaMetadataReader`, `ThreeWaySchemaDiff`, paginación, pestañas de consulta y proyectos SQL. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La batería integral sigue limitada por el acceso al portapapeles de Windows en `QueryGridIntegrationTest`.
+La compilación completa con `build.ps1` terminó correctamente. Las fuentes de prueba compilan contra el paquete principal y pasan las pruebas dirigidas de `MetadataCatalog`, `SchemaMetadataReader`, `ThreeWaySchemaDiff`, `DatabaseDevOpsPanel`, paginación, pestañas de consulta y proyectos SQL. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La batería integral sigue limitada por el acceso al portapapeles de Windows en `QueryGridIntegrationTest`.
 
-Paquete Windows local generado: [AdisDB-0.19.83-win64.zip](dist/AdisDB-0.19.83-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
+Paquete Windows local generado: [AdisDB-0.19.84-win64.zip](dist/AdisDB-0.19.84-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
 
 ### Lo que todavía falta
 

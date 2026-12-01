@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.83, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.84, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -25,7 +25,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.83
+### Entregado hasta 0.19.84
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -47,6 +47,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - La prueba del panel de proyectos selecciona el archivo por ruta, no por posición, y permanece estable aunque el proyecto contenga primero archivos internos o carpetas adicionales.
 - `MetadataCatalog.EngineIdentity` conserva usuario, edición reconocida en versiones de SQL Server, versión del producto, controlador y estado de permisos sin romper el constructor anterior.
 - Las conexiones de solo lectura se registran como `DENIED` para escritura; las conexiones editables no se anuncian como autorizadas para escribir sin un permiso verificable, evitando falsos positivos.
+- Database DevOps conserva visible el selector de cambios cuando el layout se calcula después de una lectura asíncrona; la prueba `DatabaseDevOpsPanelTest` cubre el divisor y las filas cargadas.
 
 ### Pendiente real de esta fase
 
