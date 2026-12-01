@@ -29,7 +29,7 @@ public final class VisualDatabasePanel extends JPanel {
     private final DefaultTableModel fields=new DefaultTableModel(new Object[]{"✓",tr("Tabla"),tr("Columna"),tr("Agregado"),"Alias",tr("Orden"),tr("Criterio")},0){public Class<?> getColumnClass(int col){return col==0?Boolean.class:String.class;}public boolean isCellEditable(int r,int c){return c!=1&&c!=2;}};
     private final JTable grid=new JTable(fields);private final JComboBox<String> joinType=new JComboBox<>();
     private final JCheckBox distinct=new JCheckBox("DISTINCT"),link=new JCheckBox(tr("Relacionar columnas"));private final JSpinner limit=new JSpinner(new SpinnerNumberModel(1000,0,100000,100));
-    private final JLabel status=new JLabel(tr("Leyendo objetos…"));private final JTextField filter=new JTextField();private String quote="\"",pendingAlias,pendingColumn,pendingCreatedTable;private boolean pendingFullDiagram,disposed;private javax.swing.Timer generationTimer;private SwingWorker<?,?> metadataWorker,relationshipWorker;
+    private final JLabel status=new JLabel(tr("Leyendo objetos…"));private final JProgressBar progress=new JProgressBar();private final JTextField filter=new JTextField();private String quote="\"",pendingAlias,pendingColumn,pendingCreatedTable;private boolean pendingFullDiagram,disposed;private javax.swing.Timer generationTimer;private SwingWorker<?,?> metadataWorker,relationshipWorker;
     public VisualDatabasePanel(JdbcSession session,String database,boolean designer,Consumer<String> sqlConsumer,Consumer<SchemaItem> structureConsumer){
         this(session,database,designer,sqlConsumer,structureConsumer,()->{});
     }
@@ -53,7 +53,7 @@ public final class VisualDatabasePanel extends JPanel {
             JPanel options=new JPanel(new BorderLayout(4,4));options.add(new JScrollPane(grid));JButton delete=button("Quitar columna");delete.addActionListener(e->{int row=grid.getSelectedRow();if(row>=0)fields.removeRow(grid.convertRowIndexToModel(row));});JPanel fieldActions=new JPanel(new FlowLayout(FlowLayout.RIGHT,3,0));fieldActions.add(delete);options.add(fieldActions,BorderLayout.SOUTH);
             JSplitPane lower=new JSplitPane(JSplitPane.VERTICAL_SPLIT,options,new JScrollPane(preview));lower.setResizeWeight(.5);lower.setDividerLocation(130);JSplitPane split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,horizontal,lower);split.setDividerLocation(300);split.setResizeWeight(.55);add(split);
         }
-        JPanel foot=new JPanel(new BorderLayout());foot.add(status,BorderLayout.NORTH);foot.add(UiLanguage.label(designer?"Arrastra una columna hija a la columna referenciada. Clic derecho en columnas o líneas para gestionar relaciones. Esc cancela.":"Doble clic en una columna para agregarla. Arrastra para crear un JOIN; doble clic o clic derecho en su línea para modificarlo o quitarlo."),BorderLayout.SOUTH);add(foot,BorderLayout.SOUTH);
+        progress.setIndeterminate(true);progress.setPreferredSize(new Dimension(190,8));progress.setVisible(false);JPanel activity=new JPanel(new BorderLayout(8,0));activity.add(status,BorderLayout.CENTER);activity.add(progress,BorderLayout.EAST);JPanel foot=new JPanel(new BorderLayout());foot.add(activity,BorderLayout.NORTH);foot.add(UiLanguage.label(designer?"Arrastra una columna hija a la columna referenciada. Clic derecho en columnas o líneas para gestionar relaciones. Esc cancela.":"Doble clic en una columna para agregarla. Arrastra para crear un JOIN; doble clic o clic derecho en su línea para modificarlo o quitarlo."),BorderLayout.SOUTH);add(foot,BorderLayout.SOUTH);
         add.addActionListener(e->tables.getSelectedValuesList().forEach(this::addTable));remove.addActionListener(e->{for(String name:tables.getSelectedValuesList())removeTable(name);});refresh.addActionListener(e->load());send.addActionListener(e->{if(grid.isEditing())grid.getCellEditor().stopCellEditing();generate();if(!preview.getText().isBlank())sqlConsumer.accept(preview.getText());});
         tables.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2)tables.getSelectedValuesList().forEach(VisualDatabasePanel.this::addTable);}});
         fields.addTableModelListener(e->generate());distinct.addActionListener(e->generate());limit.addChangeListener(e->generate());
@@ -71,7 +71,7 @@ public final class VisualDatabasePanel extends JPanel {
     private void refreshNames(){String text=filter.getText().toLowerCase(Locale.ROOT);names.clear();metadata.keySet().stream().filter(n->n.toLowerCase(Locale.ROOT).contains(text)).forEach(names::addElement);}
     private void load(){
         if(!LicenseGate.ensure(this))return;
-        status.setText(tr("Leyendo objetos…"));
+        status.setText(tr("Leyendo objetos…"));progress.setIndeterminate(true);progress.setVisible(true);
         metadataWorker=new SwingWorker<SchemaMetadataReader.SchemaDef,Void>(){
             protected SchemaMetadataReader.SchemaDef doInBackground()throws Exception{quote=session.connection().getMetaData().getIdentifierQuoteString();return SchemaMetadataReader.read(session,database);}
             protected void done(){if(disposed)return;try{
@@ -80,9 +80,9 @@ public final class VisualDatabasePanel extends JPanel {
                 for(Card card:new ArrayList<>(cards.values())){SchemaMetadataReader.DbObject object=metadata.get(card.name);if(object!=null)card.refreshColumns(object);}
                 joins.removeIf(join->!joinStillValid(join));selectedJoin=joins.contains(selectedJoin)?selectedJoin:null;pruneFields();cancelRelation();
                 if(designer)foreignKeys.values().removeIf(key->!metadata.containsKey(key.table()));
-                String created=pendingCreatedTable;pendingCreatedTable=null;if(created!=null&&metadata.containsKey(created)){addTable(created);tables.setSelectedValue(created,true);status.setText(tr("Tabla %s creada y agregada al diagrama.",created));}else status.setText(tr("%s tablas disponibles",names.size()));growCanvas();if(designer&&created==null)loadForeignKeys();
+                String created=pendingCreatedTable;pendingCreatedTable=null;if(created!=null&&metadata.containsKey(created)){addTable(created);tables.setSelectedValue(created,true);status.setText(tr("Tabla %s creada y agregada al diagrama.",created));}else status.setText(tr("%s tablas disponibles",names.size()));growCanvas();progress.setVisible(false);if(designer&&created==null)loadForeignKeys();
                 if(pendingFullDiagram){pendingFullDiagram=false;SwingUtilities.invokeLater(VisualDatabasePanel.this::generateErDiagram);}
-            }catch(Exception error){if(!disposed)status.setText(error.getCause()==null?error.getMessage():error.getCause().getMessage());}finally{if(metadataWorker==this)metadataWorker=null;}}
+            }catch(Exception error){if(!disposed){progress.setVisible(false);status.setText(error.getCause()==null?error.getMessage():error.getCause().getMessage());}}finally{if(metadataWorker==this)metadataWorker=null;}}
         };
         metadataWorker.execute();
     }
@@ -111,12 +111,12 @@ public final class VisualDatabasePanel extends JPanel {
     private void loadForeignKeys(){
         if(!designer)return;
         int generation=++relationshipLoadGeneration;List<Card> snapshot=new ArrayList<>(cards.values());int total=snapshot.size();
-        if(total==0){foreignKeys.clear();joins.clear();canvas.repaint();return;}
-        status.setText(tr("Leyendo relaciones: 0/")+total+tr(" tablas…"));
+        if(total==0){foreignKeys.clear();joins.clear();progress.setVisible(false);canvas.repaint();return;}
+        progress.setIndeterminate(true);progress.setVisible(true);status.setText(tr("Leyendo relaciones: 0/")+total+tr(" tablas…"));
         relationshipWorker=new SwingWorker<List<ForeignKeyDefinition>,Integer>(){
             protected List<ForeignKeyDefinition> doInBackground()throws Exception{if(isCancelled())return List.of();List<ForeignKeyDefinition> all; synchronized(session.connection()){all=ForeignKeyDefinition.readAll(session.connection(),session.profile().type(),database,snapshot.stream().map(card->card.name).toList());}publish(total);return all;}
-            protected void process(List<Integer> progress){if(generation!=relationshipLoadGeneration||progress.isEmpty())return;int current=progress.get(progress.size()-1);status.setText(tr("Leyendo relaciones: ")+current+"/"+total+tr(" tablas…"));}
-            protected void done(){try{if(disposed||generation!=relationshipLoadGeneration)return;List<ForeignKeyDefinition> read=get();foreignKeys.clear();for(var key:read)if(cards.containsKey(key.table())&&cards.containsKey(key.parentTable()))foreignKeys.put(key.key(),key);joins.clear();for(var key:foreignKeys.values())for(var pair:key.columns())joins.add(new VisualQuery.Join(key.table(),pair.local(),key.parentTable(),pair.referenced(),"FK"));canvas.repaint();status.setText(tr("Relaciones cargadas: ")+read.size());}catch(Exception error){if(!disposed&&generation==relationshipLoadGeneration)status.setText(tr("No se pudieron leer algunas relaciones."));}finally{if(relationshipWorker==this)relationshipWorker=null;}}
+            protected void process(List<Integer> progressValues){if(generation!=relationshipLoadGeneration||progressValues.isEmpty())return;int current=progressValues.get(progressValues.size()-1);progress.setIndeterminate(false);progress.setMaximum(total);progress.setValue(Math.min(total,current));status.setText(tr("Leyendo relaciones: ")+current+"/"+total+tr(" tablas…"));}
+            protected void done(){try{if(disposed||generation!=relationshipLoadGeneration)return;List<ForeignKeyDefinition> read=get();foreignKeys.clear();for(var key:read)if(cards.containsKey(key.table())&&cards.containsKey(key.parentTable()))foreignKeys.put(key.key(),key);joins.clear();for(var key:foreignKeys.values())for(var pair:key.columns())joins.add(new VisualQuery.Join(key.table(),pair.local(),key.parentTable(),pair.referenced(),"FK"));canvas.repaint();status.setText(tr("Relaciones cargadas: ")+read.size());}catch(Exception error){if(!disposed&&generation==relationshipLoadGeneration)status.setText(tr("No se pudieron leer algunas relaciones."));}finally{progress.setVisible(false);if(relationshipWorker==this)relationshipWorker=null;}}
         };
         relationshipWorker.execute();
     }
@@ -336,11 +336,11 @@ public final class VisualDatabasePanel extends JPanel {
     private void startBatchGeneration(List<String> available){
         if(generationTimer!=null&&generationTimer.isRunning())generationTimer.stop();
         Iterator<String> pending=available.iterator();int total=available.size();int[] added={0};
-        status.setText(tr("Generando diagrama ER: 0/")+total+tr(" tablas…"));
+        progress.setIndeterminate(false);progress.setMinimum(0);progress.setMaximum(total);progress.setValue(0);progress.setVisible(true);status.setText(tr("Generando diagrama ER: 0/")+total+tr(" tablas…"));
         generationTimer=new javax.swing.Timer(20,event->{
             int batch=0;
             while(pending.hasNext()&&batch++<6){addTable(pending.next());added[0]++;}
-            status.setText(tr("Generando diagrama ER: ")+added[0]+"/"+total+tr(" tablas. Leyendo relaciones…"));
+            progress.setValue(added[0]);status.setText(tr("Generando diagrama ER: ")+added[0]+"/"+total+tr(" tablas. Leyendo relaciones…"));
             if(!pending.hasNext()){
                 generationTimer.stop();generationTimer=null;tables.clearSelection();arrangeCards();growCanvas();
                 status.setText(tr("Diagrama ER generado: ")+total+tr(" tablas. Las relaciones se están cargando…"));loadForeignKeys();
