@@ -439,7 +439,7 @@ public final class MetadataCatalog {
         return "SELECT CAST(SERVERPROPERTY('Edition') AS nvarchar(128))";
     }
 
-    private static String sqlServerEdition(Connection connection, String fallback, List<String> warnings) {
+    static String sqlServerEdition(Connection connection, String fallback, List<String> warnings) {
         try {
             synchronized (connection) {
                 try (java.sql.PreparedStatement statement = connection.prepareStatement(sqlServerEditionQuery());

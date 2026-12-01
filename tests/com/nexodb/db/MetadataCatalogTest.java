@@ -5,6 +5,11 @@ import com.nexodb.model.DatabaseType;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -46,6 +51,11 @@ public final class MetadataCatalogTest {
     public static void main(String[] args) throws Exception {
         if (!MetadataCatalog.sqlServerEditionQuery().contains("SERVERPROPERTY('Edition')"))
             throw new AssertionError("SQL Server edition query must use SERVERPROPERTY");
+        List<String> warnings = new ArrayList<>();
+        if (!"Developer".equals(MetadataCatalog.sqlServerEdition(sqlServerEditionConnection("Developer"), "JDBC", warnings)))
+            throw new AssertionError("La edición nativa de SQL Server no fue observada");
+        if (!"JDBC".equals(MetadataCatalog.sqlServerEdition(sqlServerEditionConnection(null), "JDBC", warnings)))
+            throw new AssertionError("El fallback JDBC de edición no fue respetado");
         Database database = new Database();
         JdbcSession session = MetadataFixture.session("catalog", DatabaseType.MYSQL, database);
         MetadataCatalog.Snapshot first = MetadataCatalog.read(session, "adisdb_test");
@@ -78,5 +88,40 @@ public final class MetadataCatalogTest {
         try { first.schema().objects().put("table:otro", first.schema().objects().values().iterator().next()); throw new AssertionError("El catálogo debe ser inmutable"); }
         catch (UnsupportedOperationException expected) { }
         System.out.println("MetadataCatalogTest: OK (identidad, capacidades, huella e inmutabilidad verificadas)");
+    }
+
+    private static Connection sqlServerEditionConnection(String edition) {
+        final boolean[] consumed = {false};
+        ResultSet rows = (ResultSet) Proxy.newProxyInstance(MetadataCatalogTest.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class}, (proxy, method, arguments) -> switch (method.getName()) {
+                    case "next" -> !consumed[0] && ((consumed[0] = true) || true);
+                    case "getString" -> edition;
+                    case "close" -> null;
+                    default -> defaultValue(method.getReturnType());
+                });
+        PreparedStatement statement = (PreparedStatement) Proxy.newProxyInstance(MetadataCatalogTest.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class}, (proxy, method, arguments) -> switch (method.getName()) {
+                    case "executeQuery" -> rows;
+                    case "close" -> null;
+                    default -> defaultValue(method.getReturnType());
+                });
+        return (Connection) Proxy.newProxyInstance(MetadataCatalogTest.class.getClassLoader(),
+                new Class<?>[]{Connection.class}, (proxy, method, arguments) -> switch (method.getName()) {
+                    case "prepareStatement" -> statement;
+                    default -> defaultValue(method.getReturnType());
+                });
+    }
+
+    private static Object defaultValue(Class<?> type) {
+        if (!type.isPrimitive()) return null;
+        if (type == boolean.class) return false;
+        if (type == byte.class) return (byte) 0;
+        if (type == short.class) return (short) 0;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        if (type == char.class) return '\0';
+        return null;
     }
 }
