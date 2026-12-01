@@ -123,7 +123,10 @@ public final class QueryEditSupport {
     }
     private static Target target(DatabaseMetaData metadata,ResultSetMetaData result,DatabaseType type,TableOrigin origin,int count,String escape,String quote,MetadataCache cache)throws SQLException {
         TableShape shape=cache==null?null:cache.get(origin);if(shape==null)shape=readShape(metadata,origin,escape);if(cache!=null)cache.put(origin,shape);
-        if(!shape.baseTable())return null;Map<String,String> actual=shape.columns();Set<String> generated=shape.generated();
+        // Existing rows require a complete primary key to be updated or
+        // deleted safely. Keep keyless tables read-only in the result grid;
+        // this avoids presenting an edit target that can only insert rows.
+        if(!shape.baseTable()||shape.primary().isEmpty())return null;Map<String,String> actual=shape.columns();Set<String> generated=shape.generated();
         List<Column> columns=new ArrayList<>();Map<String,Integer> indexes=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for(int i=1;i<=count;i++) {
             String source=clean(result.getColumnName(i));int jdbcType=result.getColumnType(i);

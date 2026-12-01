@@ -144,7 +144,11 @@ final class QueryResultPanel extends JPanel {
         JPanel counts=new JPanel(new BorderLayout(8,0));counts.add(status);counts.add(count,BorderLayout.EAST);footer.add(counts,BorderLayout.NORTH);
         JPanel paging=new JPanel(new FlowLayout(FlowLayout.LEFT,7,0));paging.add(firstPage);paging.add(previous);paging.add(pageLabel);paging.add(next);paging.add(lastPage);paging.add(UiLanguage.label("Página:"));paging.add(pageNumber);paging.add(totalLabel);paging.add(countRows);paging.add(UiLanguage.label("Filas por página:"));paging.add(pageSizeChoice);paging.add(elapsed);diagnosis.setForeground(new Color(185,105,0));diagnosis.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));diagnosis.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){showDiagnosis();}});paging.add(diagnosis);footer.add(paging,BorderLayout.SOUTH);
         firstPage.setName("query-page-first");previous.setName("query-page-previous");next.setName("query-page-next");lastPage.setName("query-page-last");
-        firstPage.setIcon(IconFactory.of(IconFactory.Kind.FIRST_PAGE,15));previous.setIcon(IconFactory.of(IconFactory.Kind.PREVIOUS_PAGE,15));next.setIcon(IconFactory.of(IconFactory.Kind.NEXT_PAGE,15));lastPage.setIcon(IconFactory.of(IconFactory.Kind.LAST_PAGE,15));
+        // Use compact text glyphs for paging instead of image icons. This keeps
+        // the controls legible with every installed font/theme and avoids the
+        // empty-square fallback that appeared when an icon font was missing.
+        firstPage.setIcon(null);previous.setIcon(null);next.setIcon(null);lastPage.setIcon(null);
+        firstPage.setText("|◀");previous.setText("◀");next.setText("▶");lastPage.setText("▶|");
         pageNumber.setName("query-page-number");totalLabel.setName("query-total-rows");countRows.setName("query-count-rows");pageSizeChoice.setName("query-page-size");elapsed.setName("query-elapsed");
         for(JButton button:List.of(firstPage,previous,next,lastPage))button.setMargin(new Insets(2,7,2,7));pageNumber.setHorizontalAlignment(JTextField.RIGHT);pageNumber.setMaximumSize(new Dimension(60,26));countRows.setMargin(new Insets(2,7,2,7));
         UiLanguage.tooltip(firstPage,UiLanguage.key("Primera página"));UiLanguage.tooltip(previous,UiLanguage.key("Página anterior"));UiLanguage.tooltip(next,UiLanguage.key("Página siguiente"));UiLanguage.tooltip(lastPage,UiLanguage.key("Última página"));UiLanguage.tooltip(pageNumber,UiLanguage.key("Escribe el número de página y presiona Enter"));
@@ -216,13 +220,11 @@ final class QueryResultPanel extends JPanel {
             mode.removeAllItems();mode.addItem("Solo lectura");
             for(QueryEditSupport.Target item:editTargets)mode.addItem(editTargets.size()==1?"Editar datos · "+item.qualifiedTable():item.qualifiedTable());
             mode.setMaximumSize(new Dimension(editTargets.size()>1?260:210,28));
-            // Un SELECT simple con clave primaria identificada es editable.
-            // Activamos el modo de datos directamente para que Nueva fila y
-            // Guardar no queden bloqueados detrás de un selector que decía
-            // “Solo lectura” aunque el perfil permitiera escritura.
-            if(!editTargets.isEmpty()&&!origin.profile().readOnly()){
-                try{origin.setReadOnly(false);edit.setSelected(true);mode.setSelectedIndex(1);}catch(Exception ignored){mode.setSelectedIndex(0);}
-            }else mode.setSelectedIndex(0);
+            // La lectura permanece como modo inicial aunque la consulta sea
+            // editable. El usuario debe activar explícitamente «Editar» para
+            // evitar que abrir una referencia o cambiar de pestaña habilite
+            // escrituras accidentalmente.
+            edit.setSelected(false);mode.setSelectedIndex(0);
         }finally{updatingMode=false;}
         loadEnumEditors();
     }
@@ -284,7 +286,7 @@ final class QueryResultPanel extends JPanel {
         if(!hasChanges())return true;
         return JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay cambios sin guardar en este resultado. ¿Deseas descartarlos?"),tr("Cambios pendientes"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION;
     }
-    void setAvailable(JdbcSession current,boolean operationBusy){available=!disposed&&current==origin&&origin!=null&&origin.isOpen()&&!operationBusy;if(!available)cancelPrefetch();else schedulePrefetch();updateActions();}
+    void setAvailable(JdbcSession current,boolean operationBusy){boolean wasAvailable=available;available=!disposed&&current==origin&&origin!=null&&origin.isOpen()&&!operationBusy;if(!available)cancelPrefetch();else{if(!wasAvailable&&table.getRowCount()>0&&table.getSelectedRow()<0)table.changeSelection(0,Math.max(0,table.getColumnCount()-1),false,false);schedulePrefetch();}updateActions();}
     void disposePanel(){
         if(disposed)return;disposed=true;available=false;viewTimer.stop();countTimer.stop();cancelPrefetch();countGeneration++;reloadGeneration++;
         if(exportOperation!=null)exportOperation.requestCancel();else if(exportWorker!=null)exportWorker.cancel(true);if(countOperation!=null)countOperation.requestCancel();else if(countWorker!=null)countWorker.cancel(true);if(reloadOperation!=null)reloadOperation.requestCancel();else if(reloadWorker!=null)reloadWorker.cancel(true);

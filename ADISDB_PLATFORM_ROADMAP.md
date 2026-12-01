@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.81, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.82, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -23,7 +23,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.81
+### Entregado hasta 0.19.82
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -41,6 +41,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - VisualDatabasePanel muestra progreso durante lectura de objetos, generación por lotes y carga de relaciones, sin bloquear la ventana ni añadir diálogos modales.
 - Los diagramas grandes ofrecen navegación con Ctrl+Inicio/Ctrl+Fin, desplazamiento con botón central y centrado desde el menú contextual, manteniendo la barra superior compacta.
 - Database DevOps conserva visible el área de cambios seleccionables mediante un divisor inicial estable y un ajuste posterior al layout.
+- Las pestañas de consulta vuelven a activar sus resultados al cambiar de SQL y recuperan una selección segura para que las acciones de la cuadrícula no queden deshabilitadas tras navegar.
+- La prueba del panel de proyectos selecciona el archivo por ruta, no por posición, y permanece estable aunque el proyecto contenga primero archivos internos o carpetas adicionales.
 
 ### Pendiente real de esta fase
 
@@ -81,7 +83,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `SchemaRepositoryReaderTest`: columnas, claves e índices declarados en el repositorio.
 - `ComparisonWindowTest`: selección real de objetos y comparación sin incluir casillas no seleccionadas.
 - Compilación completa con `build.ps1` sin errores.
-- La suite completa avanzó hasta las pruebas de pestañas; `QueryTabsTest` aún falla de forma aislada al restaurar la selección de una fila (`-1` en vez de `0`). No pertenece a los archivos modificados en estas fases y queda registrado como pendiente de estabilidad de UI.
+- `QueryTabsTest` y `SqlProjectPanelTest` pasan de forma dirigida con JDK 17 y modo headless; la batería completa debe repetirse con sesión gráfica para cubrir ventanas nativas y temas.
 
 ## Fase 3 — Comparación de tres vías
 

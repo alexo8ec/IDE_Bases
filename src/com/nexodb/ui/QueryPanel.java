@@ -738,6 +738,10 @@ public final class QueryPanel extends JPanel {
         messagesScroll = output.messagesScroll;
         if (session == null || session.profile().readOnly()) readOnly.setSelected(true);
         if (session == null || session.profile().readOnly()) resultPanels(outputTabs).forEach(QueryResultPanel::resetReadOnly);
+        // A result tab can be detached from the visible CardLayout while the
+        // user changes SQL tabs. Mark the newly selected output as available
+        // again so its grid keeps its normal actions and selection state.
+        resultPanels(outputTabs).forEach(panel -> panel.setAvailable(session, false));
         outputLayout.show(outputHost, Integer.toString(document.number));
         updateSelectedResult();
     }
