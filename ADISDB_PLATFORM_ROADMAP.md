@@ -65,6 +65,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `SchemaMetadataReader` usa `PRAGMA table_xinfo` para SQLite y conserva columnas generadas y ocultas en el snapshot; `SQLiteMetadataReaderTest` lo verifica contra un archivo SQLite real.
 - `DatabaseAdapter`/`DatabaseAdapters` centralizan el consumo del catálogo y los probes de administración existentes; Database DevOps ya usa esta frontera sin afirmar paridad DDL universal.
 - `MetadataCatalog.Snapshot` conserva objetos nativos observados de PostgreSQL, Oracle y SQL Server junto con sus capacidades, huella y advertencias de permisos; los grupos no inspeccionados no se anuncian como evidencia.
+- `MetadataCatalog.Snapshot.coverage()` y `objectState(...)` distinguen explícitamente área completa, incompleta, no inspeccionada, sin permisos y no soportada; un nombre ausente solo se clasifica como inexistente cuando el área quedó completa.
 - Las matrices `docs/TEST_MATRIX.md` y `docs/PROFESSIONAL_PARITY_MATRIX.md` separan estado de implementación, nivel de verificación, evidencia y bloqueos.
 - El divisor de Database DevOps se recupera si una carga asíncrona o un cambio de tamaño colapsa la tabla de cambios; el ajuste manual del usuario se conserva cuando ambos paneles siguen visibles.
 - La primera página de una consulta truncada no se vuelve a cargar automáticamente: las páginas siguientes se solicitan bajo demanda, evitando duplicar lecturas y reduciendo la contención de la conexión.
@@ -75,6 +76,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Registrar versión, edición y permisos reales por conexión.
 - Completar cancelación visible y recuperación de catálogos grandes.
 - Ampliar la cobertura de dependencias de vistas, procedimientos y funciones con pruebas reales por versión y permisos; la ruta set-based ya está disponible para los motores compatibles.
+- Exponer estos estados en la UI de comparación y en la CLI/MCP, conservando el detalle de permiso o limitación del controlador.
 
 ## Fase 2 — Comparación base ↔ repositorio
 

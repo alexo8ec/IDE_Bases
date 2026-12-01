@@ -130,6 +130,8 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba del modo FULL del catálogo falló.'
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de cancelación del catálogo falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MetadataCatalogNativeObjectsTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de objetos nativos del catálogo falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MetadataCatalogCoverageTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de cobertura explícita del catálogo falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.ThreeWaySchemaDiffTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de comparación de tres vías fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DiagramLayoutTest

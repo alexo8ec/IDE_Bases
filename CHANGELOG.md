@@ -1,5 +1,10 @@
 # Changelog
 
+## Próxima entrega
+
+- `MetadataCatalog.Snapshot` expone cobertura estructurada por área y clasificación segura de objetos presentes, inexistentes, no soportados, sin permisos o no inspeccionados.
+- Se añadió `MetadataCatalogCoverageTest` y se incorporó al recorrido de pruebas para evitar falsos “sin diferencias” cuando el catálogo está incompleto.
+
 ## 0.19.93 — paridad de catálogo SQLite
 
 - El catálogo normalizado conserva si una columna es generada u oculta, sin perder esa diferencia durante comparaciones DevOps.

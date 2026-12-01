@@ -50,6 +50,12 @@ public final class MetadataCatalog {
     /** Result of a non-destructive permission observation for one connection. */
     public enum PermissionState { GRANTED, DENIED, UNKNOWN }
 
+    /** Estado verificable de una zona del catálogo durante una lectura. */
+    public enum CatalogState { COMPLETE, INCOMPLETE, NOT_INSPECTED, PERMISSION_DENIED, UNSUPPORTED }
+
+    /** Estado de un objeto solicitado o encontrado en un snapshot. */
+    public enum ObjectState { PRESENT, NONEXISTENT, UNSUPPORTED, PERMISSION_DENIED, NOT_INSPECTED, UNKNOWN }
+
     /**
      * Permission facts deliberately distinguish an observed grant from a value
      * that would require a write probe.  AdisDB never performs a write just to
@@ -158,6 +164,19 @@ public final class MetadataCatalog {
         private static String clean(String value) { return value == null ? "" : value.trim(); }
     }
 
+    /**
+     * Resultado normalizado de la inspección de un área del catálogo. El
+     * nombre del área usa claves estables como {@code relations} o
+     * {@code native:FUNCTIONS}; no se infiere completitud a partir de una
+     * lista vacía.
+     */
+    public record Coverage(CatalogState state, String detail) {
+        public Coverage {
+            state = state == null ? CatalogState.NOT_INSPECTED : state;
+            detail = detail == null ? "" : detail.trim();
+        }
+    }
+
     public record Relations(Map<String, List<PrimaryKey>> primaryKeys,
                             Map<String, List<ForeignKey>> foreignKeys,
                             Map<String, List<Index>> indexes) {
@@ -180,6 +199,7 @@ public final class MetadataCatalog {
                            SchemaMetadataReader.SchemaDef schema,
                            Relations relations, List<NativeObject> nativeObjects,
                            List<Dependency> dependencies, boolean relationsComplete,
+                           Map<String, Coverage> coverage,
                            Set<Capability> capabilities, List<String> warnings,
                            String fingerprint) {
         /** Source-compatible constructor for integrations created before the dependency catalog. */
@@ -188,7 +208,7 @@ public final class MetadataCatalog {
                         boolean relationsComplete, Set<Capability> capabilities,
                         List<String> warnings, String fingerprint) {
             this(database, engine, capturedAt, schema, relations, List.of(), List.of(), relationsComplete,
-                    capabilities, warnings, fingerprint);
+                    Map.of(), capabilities, warnings, fingerprint);
         }
 
         /** Source-compatible constructor used by integrations with dependencies. */
@@ -197,7 +217,17 @@ public final class MetadataCatalog {
                         List<Dependency> dependencies, boolean relationsComplete,
                         Set<Capability> capabilities, List<String> warnings, String fingerprint) {
             this(database, engine, capturedAt, schema, relations, List.of(), dependencies, relationsComplete,
-                    capabilities, warnings, fingerprint);
+                    Map.of(), capabilities, warnings, fingerprint);
+        }
+
+        /** Source-compatible constructor for callers that provide native objects. */
+        public Snapshot(String database, EngineIdentity engine, Instant capturedAt,
+                        SchemaMetadataReader.SchemaDef schema, Relations relations,
+                        List<NativeObject> nativeObjects, List<Dependency> dependencies,
+                        boolean relationsComplete, Set<Capability> capabilities,
+                        List<String> warnings, String fingerprint) {
+            this(database, engine, capturedAt, schema, relations, nativeObjects, dependencies,
+                    relationsComplete, Map.of(), capabilities, warnings, fingerprint);
         }
 
         public Snapshot {
@@ -208,6 +238,11 @@ public final class MetadataCatalog {
             relations = relations == null ? Relations.empty() : relations;
             nativeObjects = List.copyOf(nativeObjects == null ? List.of() : nativeObjects);
             dependencies = List.copyOf(dependencies == null ? List.of() : dependencies);
+            Map<String, Coverage> coverageCopy = new LinkedHashMap<>();
+            if (coverage != null) coverage.forEach((key, value) -> {
+                if (key != null && !key.isBlank()) coverageCopy.put(key, value == null ? new Coverage(CatalogState.NOT_INSPECTED, "") : value);
+            });
+            coverage = Collections.unmodifiableMap(coverageCopy);
             capabilities = Collections.unmodifiableSet(EnumSet.copyOf(
                     capabilities == null || capabilities.isEmpty()
                             ? EnumSet.noneOf(Capability.class) : capabilities));
@@ -218,6 +253,66 @@ public final class MetadataCatalog {
         public int objectCount() { return schema.objects().size(); }
 
         public int nativeObjectCount() { return nativeObjects.size(); }
+
+        /** Devuelve el estado de una zona; una clave ausente no se interpreta como completa. */
+        public Coverage coverage(String area) {
+            return coverage.getOrDefault(area == null ? "" : area.trim(),
+                    new Coverage(CatalogState.NOT_INSPECTED, "No se inspeccionó esta zona."));
+        }
+
+        /**
+         * Clasifica un objeto sin convertir una lista vacía en una afirmación
+         * de inexistencia. Solo devuelve NONEXISTENT cuando el área quedó
+         * completa y el nombre fue buscado en ella.
+         */
+        public ObjectState objectState(String type, String name) {
+            String normalizedType = type == null ? "" : type.trim();
+            String normalizedName = name == null ? "" : name.trim();
+            if (normalizedType.isBlank() || normalizedName.isBlank()) return ObjectState.UNKNOWN;
+            if (schema.objects().values().stream().anyMatch(object -> normalizedType.equalsIgnoreCase(object.type())
+                    && normalizedName.equalsIgnoreCase(object.name()))) return ObjectState.PRESENT;
+            if (nativeObjects.stream().anyMatch(object -> normalizedType.equalsIgnoreCase(object.type())
+                    && normalizedName.equalsIgnoreCase(object.name()))) return ObjectState.PRESENT;
+            String area = nativeArea(normalizedType);
+            if (area != null) {
+                Coverage areaCoverage = coverage(area);
+                return switch (areaCoverage.state()) {
+                    case COMPLETE -> ObjectState.NONEXISTENT;
+                    case UNSUPPORTED -> ObjectState.UNSUPPORTED;
+                    case PERMISSION_DENIED -> ObjectState.PERMISSION_DENIED;
+                    default -> ObjectState.NOT_INSPECTED;
+                };
+            }
+            if (normalizedType.equalsIgnoreCase("TABLE") || normalizedType.equalsIgnoreCase("VIEW")) {
+                Coverage base = coverage("schema");
+                return switch (base.state()) {
+                    case COMPLETE -> ObjectState.NONEXISTENT;
+                    case UNSUPPORTED -> ObjectState.UNSUPPORTED;
+                    case PERMISSION_DENIED -> ObjectState.PERMISSION_DENIED;
+                    default -> ObjectState.NOT_INSPECTED;
+                };
+            }
+            return ObjectState.UNKNOWN;
+        }
+
+        private static String nativeArea(String type) {
+            return switch (type.toUpperCase(Locale.ROOT)) {
+                case "PROCEDURE" -> "native:PROCEDURES";
+                case "FUNCTION" -> "native:FUNCTIONS";
+                case "TRIGGER" -> "native:TRIGGERS";
+                case "EVENT" -> "native:EVENTS";
+                case "MATERIALIZED_VIEW" -> "native:MATERIALIZED_VIEWS";
+                case "SEQUENCE" -> "native:SEQUENCES";
+                case "TYPE" -> "native:TYPES";
+                case "DOMAIN" -> "native:DOMAINS";
+                case "EXTENSION" -> "native:EXTENSIONS";
+                case "FOREIGN_TABLE" -> "native:FOREIGN_TABLES";
+                case "PACKAGE" -> "native:PACKAGES";
+                case "SYNONYM" -> "native:SYNONYMS";
+                case "JOB" -> "native:JOBS";
+                default -> null;
+            };
+        }
 
         public int columnCount() {
             return schema.objects().values().stream().mapToInt(object -> object.columns().size()).sum();
@@ -307,19 +402,30 @@ public final class MetadataCatalog {
             warnings.add("Relaciones e índices omitidos en modo rápido: " + tables.size()
                     + " tablas superan el límite de " + options.relationTableLimit() + ".");
         List<Dependency> dependencies = readDependencies(session, selectedDatabase, selected, relations, warnings);
-        List<NativeObject> nativeObjects = readNativeObjects(session, selectedDatabase, selected, options, warnings);
+        NativeRead nativeRead = readNativeObjects(session, selectedDatabase, selected, options, warnings);
+        List<NativeObject> nativeObjects = nativeRead.objects();
+        Map<String, Coverage> coverage = new LinkedHashMap<>();
+        coverage.put("schema", new Coverage(schemaCoverage(options, selected, warnings),
+                options.mode() == ReadMode.FAST ? "Lectura rápida; no se afirma que el catálogo esté completo." : "Objetos relacionales inspeccionados."));
+        coverage.put("relations", new Coverage(relationsComplete ? CatalogState.COMPLETE
+                : (options.mode() == ReadMode.FAST ? CatalogState.NOT_INSPECTED : CatalogState.INCOMPLETE),
+                relationsComplete ? "Claves e índices inspeccionados." : "Claves e índices no inspeccionados para todas las tablas."));
+        coverage.putAll(nativeRead.coverage());
         EnumSet<Capability> capabilities = capabilities(schema, relations, nativeObjects, dependencies);
         if (!dependencies.isEmpty()) capabilities.add(Capability.DEPENDENCIES);
         String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, nativeObjects, dependencies, relationsComplete);
         return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, nativeObjects, dependencies, relationsComplete,
-                capabilities, warnings, fingerprint);
+                coverage, capabilities, warnings, fingerprint);
     }
 
-    private static List<NativeObject> readNativeObjects(JdbcSession session, String database, Set<String> selected,
-                                                         ReadOptions options, List<String> warnings) {
-        if (options == null || options.mode() == ReadMode.FAST) return List.of();
+    private record NativeRead(List<NativeObject> objects, Map<String, Coverage> coverage) {}
+
+    private static NativeRead readNativeObjects(JdbcSession session, String database, Set<String> selected,
+                                                ReadOptions options, List<String> warnings) {
+        if (options == null || options.mode() == ReadMode.FAST) return new NativeRead(List.of(), Map.of());
         DatabaseType type = session.profile().type();
         List<NativeObject> result = new ArrayList<>();
+        Map<String, Coverage> coverage = new LinkedHashMap<>();
         List<DatabaseAdapter.ObjectGroup> groups = switch (type) {
             case POSTGRESQL -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
                     DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
@@ -335,12 +441,14 @@ public final class MetadataCatalog {
                     DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.EVENTS);
             default -> List.of();
         };
-        if (groups.isEmpty()) return List.of();
+        if (groups.isEmpty()) return new NativeRead(List.of(), Map.of());
         String schema = currentSchema(session, type);
         DatabaseAdapter adapter = DatabaseAdapters.forSession(session);
         for (DatabaseAdapter.ObjectGroup group : groups) {
+            String area = "native:" + group.name();
             if (Thread.currentThread().isInterrupted()) {
                 warnings.add("Lectura de objetos nativos cancelada.");
+                coverage.put(area, new Coverage(CatalogState.NOT_INSPECTED, "Lectura cancelada."));
                 break;
             }
             try {
@@ -352,17 +460,37 @@ public final class MetadataCatalog {
                     if (selected != null && !selected.isEmpty() && !selected.contains(key)) continue;
                     result.add(new NativeObject(nativeType, item.catalog(), item.schema(), item.name(), item.remarks()));
                 }
+                coverage.put(area, new Coverage(CatalogState.COMPLETE, "Grupo nativo inspeccionado."));
             } catch (java.sql.SQLFeatureNotSupportedException ignored) {
                 // A missing engine-specific group is an explicit capability boundary.
+                coverage.put(area, new Coverage(CatalogState.UNSUPPORTED, "El adaptador no expone este grupo."));
             } catch (SQLException error) {
+                CatalogState state = permissionFailure(error) ? CatalogState.PERMISSION_DENIED : CatalogState.INCOMPLETE;
+                coverage.put(area, new Coverage(state, error.getMessage()));
                 warnings.add("No se pudieron leer objetos nativos " + group + ": " + error.getMessage());
             } catch (RuntimeException | AssertionError error) {
+                coverage.put(area, new Coverage(CatalogState.INCOMPLETE, "El controlador no expone una lectura estable."));
                 warnings.add("El controlador no expone objetos nativos " + group + ".");
             }
         }
-        return result.stream().distinct().sorted(java.util.Comparator.comparing(NativeObject::type)
+        return new NativeRead(result.stream().distinct().sorted(java.util.Comparator.comparing(NativeObject::type)
                 .thenComparing(NativeObject::schema, String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(NativeObject::name, String.CASE_INSENSITIVE_ORDER)).toList();
+                .thenComparing(NativeObject::name, String.CASE_INSENSITIVE_ORDER)).toList(), coverage);
+    }
+
+    private static CatalogState schemaCoverage(ReadOptions options, Set<String> selected, List<String> warnings) {
+        if (options == null || options.mode() == ReadMode.FAST) return CatalogState.NOT_INSPECTED;
+        if (selected != null && !selected.isEmpty()) return CatalogState.INCOMPLETE;
+        return warnings.stream().anyMatch(value -> value.toLowerCase(Locale.ROOT).contains("no se pudieron leer"))
+                ? CatalogState.INCOMPLETE : CatalogState.COMPLETE;
+    }
+
+    private static boolean permissionFailure(SQLException error) {
+        String state = error.getSQLState();
+        String message = String.valueOf(error.getMessage()).toLowerCase(Locale.ROOT);
+        return (state != null && (state.startsWith("28") || state.equals("42501") || state.equals("42000")))
+                || message.contains("permission") || message.contains("privilege") || message.contains("permiso")
+                || message.contains("privileg") || message.contains("access denied");
     }
 
     private static String currentSchema(JdbcSession session, DatabaseType type) {

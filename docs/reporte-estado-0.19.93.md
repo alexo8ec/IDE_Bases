@@ -25,6 +25,7 @@
 - `SQLiteMetadataReaderTest`: correcto con `build/sqlite-test.jar`.
 - Contratos dirigidos con JDK 17: `DatabaseAdapterTest`, `PostgresRoutineAdapterTest`, `OracleRoutineAdapterTest`, `MongoNativeClientTest` y `MongoCatalogSupportTest` correctos.
 - `MetadataCatalogNativeObjectsTest` confirma que rutinas, vistas materializadas y secuencias nativas de PostgreSQL entran en el snapshot y sus capacidades observadas.
+- `MetadataCatalogCoverageTest` confirma que el snapshot distingue objeto presente, inexistente (solo con área completa), no soportado y no inspeccionado; no convierte una lista vacía en una afirmación de ausencia.
 - La prueba SQLite usa un archivo local creado previamente por el controlador; la aplicación no crea archivos faltantes por sí misma.
 - La verificación contra todas las versiones SQLite y todos los controladores compatibles sigue `NOT_VERIFIED`.
 - La suite completa y las pruebas gráficas no se declaran aprobadas por esta entrega; las pruebas headless no sustituyen una sesión UI real.
@@ -36,6 +37,7 @@
 - La expresión SQL de una columna generada todavía no se normaliza desde `table_xinfo`; SQLite no la devuelve en esa pragma. La siguiente iteración debe leerla de forma segura desde `sqlite_master` sin alterar comentarios ni literales.
 - `PRAGMA index_xinfo`, WAL, FTS5, R-Tree, tablas STRICT, ATTACH/DETACH y backup consistente siguen pendientes de pruebas y rutas específicas.
 - Los adaptadores de PostgreSQL, Oracle, MongoDB y SQL Server continúan parcialmente cubiertos y requieren laboratorios por versión, edición y permisos antes de marcar capacidades como verificadas.
+- Los estados de cobertura ya están disponibles en el núcleo del catálogo; todavía falta mostrarlos de forma integrada en Database DevOps, CLI y MCP.
 - La selección de canal está comprobada por sintaxis y por generación de un manifiesto sintético; todavía no se ha ejecutado un workflow remoto ni se declara publicada ninguna carpeta de canal.
 
-SHA-256 del paquete: `f489b76fb08004378720093b20bbb1c42387d29c6412f00cac53eb5c60248d4a` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.
+SHA-256 del paquete: `55f18c2cf230c9a76485bc6d047443b9c6b940a9fe26ce3f3b2b6fe8b56c1867` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.
