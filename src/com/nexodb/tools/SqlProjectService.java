@@ -6,6 +6,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Duration;
+import java.text.Normalizer;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -148,8 +149,10 @@ public final class SqlProjectService {
         // instalado y no hay una actualización disponible.
         String output=Objects.toString(installed.output(),"");
         String lower=output.toLowerCase(Locale.ROOT);
-        if(lower.contains("already installed")||lower.contains("no available upgrade")||lower.contains("no newer package versions"))
-            return new GitResult(0,"GitHub CLI ya está instalado. Cierra y vuelve a abrir AdisDB para actualizar la ruta del sistema.");
+        if(alreadyInstalledMessage(output)) {
+            if(githubCliAvailable()) return new GitResult(0,"GitHub CLI ya está instalado y listo para usar.");
+            return new GitResult(127,"WinGet indica que GitHub CLI ya está instalado, pero AdisDB no encontró gh.exe. Reinicia AdisDB o revisa la instalación de GitHub CLI.");
+        }
         String detail=output.lines().map(String::trim).filter(line->!line.isBlank()).reduce((first,last)->last).orElse("WinGet no completó la instalación.");
         return new GitResult(installed.exitCode(),"No se pudo preparar GitHub CLI. "+detail);
     }
@@ -300,7 +303,10 @@ public final class SqlProjectService {
             String local=System.getenv("LOCALAPPDATA"),programs=System.getenv("ProgramFiles");
             if(local!=null)candidates.add(Path.of(local,"Programs","GitHub CLI","gh.exe"));
             if(local!=null)candidates.add(Path.of(local,"Microsoft","WinGet","Links","gh.exe"));
+            if(local!=null)candidates.addAll(winGetPackageExecutables(Path.of(local,"Microsoft","WinGet","Packages")));
             if(programs!=null)candidates.add(Path.of(programs,"GitHub CLI","gh.exe"));
+            String programs32=System.getenv("ProgramFiles(x86)");
+            if(programs32!=null)candidates.add(Path.of(programs32,"GitHub CLI","gh.exe"));
         }else{
             candidates.add(Path.of("/usr/local/bin/gh"));candidates.add(Path.of("/usr/bin/gh"));
             candidates.add(Path.of(System.getProperty("user.home",""),".local","bin","gh"));
@@ -308,6 +314,21 @@ public final class SqlProjectService {
         }
         for(Path candidate:candidates)if(Files.isRegularFile(candidate))return candidate.toString();
         return "gh";
+    }
+    static boolean alreadyInstalledMessage(String output){
+        String value=Normalizer.normalize(Objects.toString(output,""),Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+","").toLowerCase(Locale.ROOT);
+        return value.contains("already installed") || value.contains("no available upgrade")
+                || value.contains("no newer package versions")
+                || (value.contains("no hay versiones mas recientes") && value.contains("paquete"));
+    }
+    private static List<Path> winGetPackageExecutables(Path root){
+        if(root==null||!Files.isDirectory(root))return List.of();
+        try(var files=Files.walk(root,6)){
+            return files.filter(Files::isRegularFile)
+                    .filter(path->path.getFileName().toString().equalsIgnoreCase("gh.exe"))
+                    .sorted().toList();
+        }catch(IOException ignored){return List.of();}
     }
     private static GitResult runCommand(List<String> command,Path directory,Duration timeout)throws IOException{return runCommand(command,directory,timeout,null);}
     private static GitResult runCommand(List<String> command,Path directory,Duration timeout,String stdin)throws IOException{

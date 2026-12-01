@@ -5,6 +5,9 @@
 - El catálogo normalizado conserva si una columna es generada u oculta, sin perder esa diferencia durante comparaciones DevOps.
 - SQLite usa `PRAGMA table_xinfo` para leer columnas ordinarias, generadas y ocultas; no se presenta una columna generada como idéntica a una definición incompleta del repositorio.
 - Añadida `SQLiteMetadataReaderTest`, ejecutable con el controlador SQLite de laboratorio, y documentada la limitación de verificación por versión del controlador.
+- Añadida la fachada `DatabaseAdapter`/`DatabaseAdapters`; Database DevOps la usa para consumir el catálogo cacheado sin duplicar lógica JDBC.
+- Añadida `DatabaseAdapterTest` para comprobar identidad, capacidades teóricas y delegación del catálogo sin simular un motor.
+- GitHub CLI reconoce la respuesta localizada de WinGet cuando el paquete ya está instalado y busca `gh.exe` también en los paquetes administrados por WinGet.
 
 ## 0.19.92 — siguiente entrega P0.1
 

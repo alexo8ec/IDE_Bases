@@ -62,6 +62,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del monitor de sesiones fallaron.'
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de deadlocks y replicacion fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.EngineAdministrationTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de administracion especifica por motor fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.DatabaseAdapterTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de la fachada de adaptadores falló.' }
 & java '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.util.ServerMonitorHistoryTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del historial seguro del monitor fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.SchemaObjectListerTest
@@ -164,6 +166,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de archivos SQL y deshacer/rehacer
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de licencias y autoridad cifrada fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.SqlProjectServiceTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de proyectos SQL y Git fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.GitHubCliMessageTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de respuestas localizadas de GitHub CLI falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.SchemaRepositoryReaderTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del catálogo SQL del repositorio fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.SqlProjectPanelTest

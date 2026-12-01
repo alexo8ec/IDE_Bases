@@ -6,7 +6,7 @@
 |---|---|---|
 | Conexión | `com.nexodb.db.JdbcSession`, `JdbcDatabaseContext` | Sesión JDBC, perfil, selección de catálogo y estado de conexión |
 | Metadatos | `SchemaMetadataReader`, `MetadataCatalog`, `MetadataDependencyReader` | Lectura normalizada, relaciones, dependencias, permisos observados y huellas |
-| Adaptadores | `PostgresSupport`, `MongoCatalogSupport`, servicios específicos en `com.nexodb.db` | Diferencias de dialecto y capacidades por motor |
+| Adaptadores | `DatabaseAdapter`, `JdbcDatabaseAdapter`, `DatabaseAdapters`, `PostgresSupport`, `MongoCatalogSupport` y servicios específicos en `com.nexodb.db` | Frontera común para catálogo/identidad/administración; diferencias de dialecto y capacidades por motor |
 | Consulta | `QueryPanel`, `SqlEditorPane`, `QueryResultPanel`, `QueryEditSupport` | Editor, ejecución, resultados, edición y cancelación |
 | DevOps | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `ThreeWaySchemaDiff`, `SchemaRepositoryReader` | Comparación, selección de cambios y revisión de migraciones |
 | Proyecto | `SqlProjectService`, `GitProjectAutomation` | Archivos SQL, repositorios y automatización revisable |
@@ -19,6 +19,8 @@
 `MetadataCatalog.Snapshot` es inmutable y contiene identidad del motor, permisos observados, objetos, relaciones, dependencias, capacidades, advertencias y huella SHA-256. `ReadOptions` distingue `FAST`, `ADAPTIVE`, `FULL`, `INCREMENTAL`, `ON_DEMAND` y `SNAPSHOT` como intención de lectura.
 
 `Snapshot.capabilities()` solo contiene capacidades observadas en el catálogo y la lectura de dependencias. `Snapshot.supportedCapabilities()` devuelve la matriz teórica del motor como información orientativa; no debe habilitar operaciones por sí sola.
+
+`DatabaseAdapter` es la fachada actual para consumidores no visuales. `DatabaseAdapters.forSession(...)` devuelve un adaptador JDBC real que delega en `MetadataCatalog` y `EngineAdministration`; todavía no pretende cubrir DDL, respaldos o migraciones como si fueran capacidades universales.
 
 `FULL` no aplica el umbral adaptativo de 200 tablas: recupera relaciones e índices para todo el conjunto leído, con comprobación de interrupción entre tablas. `ADAPTIVE` mantiene la ruta rápida para exploración y comparaciones interactivas grandes.
 
