@@ -51,6 +51,19 @@ public final class SqlProjectService {
     }
     public SqlFiles.Loaded read(Path relative)throws IOException{return SqlFiles.read(resolveSql(relative,false));}
     public String readProjectFile(Path relative)throws IOException{return Files.readString(resolveProjectFile(relative,false),StandardCharsets.UTF_8);}
+    /** Reads a text project file from a committed Git revision without changing the worktree. */
+    public String readFileAtRevision(String revision,Path relative)throws IOException{
+        String safeRevision=safeRevision(revision);String safePath=safeGitPath(relative);GitResult result=git(List.of("show",safeRevision+":"+safePath));
+        if(!result.ok())throw new IOException(result.output().isBlank()?"El archivo no existe en esa revisión.":result.output());
+        return result.output();
+    }
+    /** Lists project files in a committed Git revision, without including Git internals. */
+    public List<Path> filesAtRevision(String revision,String directory)throws IOException{
+        String safeRevision=safeRevision(revision),prefix=Objects.toString(directory,"").replace('\\','/').trim();
+        if(prefix.isBlank()||prefix.startsWith("/")||prefix.contains("..")||prefix.indexOf('\n')>=0||prefix.indexOf('\r')>=0)throw new IOException("Prefijo de proyecto no válido.");
+        GitResult result=git(List.of("ls-tree","-r","--name-only",safeRevision,"--",prefix));if(!result.ok())throw new IOException(result.output());
+        List<Path> files=new ArrayList<>();for(String line:result.output().split("\\R")){String value=line.trim();if(!value.isBlank()&&!value.startsWith(".git/"))files.add(Path.of(value));}return List.copyOf(files);
+    }
     public String write(Path relative,String text)throws IOException{Path target=resolveSql(relative,true);Files.createDirectories(target.getParent());return SqlFiles.write(target,text);}
     public String writeProjectFile(Path relative,String text)throws IOException{Path target=resolveProjectFile(relative,true);Files.createDirectories(target.getParent());Files.writeString(target,Objects.toString(text,""),StandardCharsets.UTF_8,StandardOpenOption.CREATE,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE);return SqlFiles.diskHash(target);}
     public Path createFolder(Path relative)throws IOException{Path target=resolve(relative,true);Files.createDirectories(target);return root.relativize(target);}
@@ -263,6 +276,7 @@ public final class SqlProjectService {
     private String safeGitPath(Path relative)throws IOException{if(relative==null||relative.isAbsolute()||relative.toString().isBlank()||relative.toString().startsWith("-")||relative.toString().indexOf('\n')>=0||relative.toString().indexOf('\r')>=0)throw new IOException("Ruta Git no válida.");Path target=root.resolve(relative).normalize();requireInside(target);if(insideGit(target))throw new IOException("La carpeta interna de Git está protegida.");return portable(root.relativize(target));}
     private static String safeRemote(String value)throws IOException{String remote=Objects.toString(value,"").trim();if(remote.isBlank()||remote.length()>2048||remote.indexOf('\n')>=0||remote.indexOf('\r')>=0)throw new IOException("Escribe una URL válida del repositorio GitHub.");return remote;}
     private static String safeBranch(String value)throws IOException{String branch=Objects.toString(value,"main").trim();if(branch.isBlank()||branch.startsWith("-")||branch.contains("..")||!branch.matches("[A-Za-z0-9._/-]+"))throw new IOException("El nombre de la rama no es válido.");return branch;}
+    private static String safeRevision(String value)throws IOException{String revision=Objects.toString(value,"HEAD").trim();if(revision.isBlank()||revision.startsWith("-")||revision.contains("..")||revision.contains("\\")||revision.indexOf('\n')>=0||revision.indexOf('\r')>=0||!revision.matches("[A-Za-z0-9_./-]+"))throw new IOException("La revisión Git no es válida.");return revision;}
     private Path resolveSql(Path relative,boolean mayCreate)throws IOException{Path path=resolve(relative,mayCreate);if(!isSql(path))throw new IOException("El proyecto solo edita archivos .sql.");return path;}
     private Path resolve(Path relative,boolean mayCreate)throws IOException{if(relative==null||relative.isAbsolute())throw new IOException("Ruta de proyecto no válida.");Path target=root.resolve(relative).normalize();requireInside(target);if(insideGit(target))throw new IOException("La carpeta interna de Git está protegida.");if(!mayCreate&&!Files.exists(target))throw new NoSuchFileException(target.toString());return target;}
     private void requireInside(Path target)throws IOException{if(!target.startsWith(root)||target.equals(root))throw new IOException("La ruta debe permanecer dentro del proyecto.");}

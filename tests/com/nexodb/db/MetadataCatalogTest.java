@@ -1,0 +1,76 @@
+package com.nexodb.db;
+
+import com.nexodb.MetadataFixture;
+import com.nexodb.model.DatabaseType;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Set;
+
+import static com.nexodb.MetadataFixture.equal;
+
+/** Verifies the normalized catalog remains deterministic and read-only. */
+public final class MetadataCatalogTest {
+    private static final class Database implements InvocationHandler {
+        int tables;
+
+        @Override public Object invoke(Object proxy, Method method, Object[] args) throws Exception {
+            if (method.getName().equals("getTables")) {
+                tables++;
+                return MetadataFixture.rows(new String[]{"TABLE_NAME", "TABLE_TYPE"},
+                        new Object[]{"clientes", "TABLE"}, new Object[]{"vw_clientes", "VIEW"});
+            }
+            if (method.getName().equals("getColumns")) {
+                return MetadataFixture.rows(new String[]{"TABLE_NAME", "COLUMN_NAME", "TYPE_NAME", "COLUMN_SIZE",
+                                "DECIMAL_DIGITS", "NULLABLE", "COLUMN_DEF", "IS_AUTOINCREMENT", "ORDINAL_POSITION"},
+                        new Object[]{"clientes", "id", "BIGINT", "19", "0", "0", null, "YES", "1"},
+                        new Object[]{"clientes", "nombre", "VARCHAR", "100", "0", "1", "'n/a'", "NO", "2"});
+            }
+            if (method.getName().equals("getPrimaryKeys")) {
+                return MetadataFixture.rows(new String[]{"PK_NAME", "COLUMN_NAME", "KEY_SEQ"},
+                        new Object[]{"PRIMARY", "id", "1"});
+            }
+            if (method.getName().equals("getImportedKeys")) {
+                return MetadataFixture.rows(new String[]{"FK_NAME", "FKCOLUMN_NAME", "PKTABLE_NAME", "PKCOLUMN_NAME",
+                                "KEY_SEQ", "UPDATE_RULE", "DELETE_RULE"});
+            }
+            if (method.getName().equals("getIndexInfo")) {
+                return MetadataFixture.rows(new String[]{"INDEX_NAME", "COLUMN_NAME", "ORDINAL_POSITION", "NON_UNIQUE"},
+                        new Object[]{"PRIMARY", "id", "1", "false"});
+            }
+            throw new AssertionError("Unexpected metadata operation: " + method.getName());
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Database database = new Database();
+        JdbcSession session = MetadataFixture.session("catalog", DatabaseType.MYSQL, database);
+        MetadataCatalog.Snapshot first = MetadataCatalog.read(session, "adisdb_test");
+        MetadataCatalog.Snapshot second = MetadataCatalog.read(session, "adisdb_test");
+
+        equal(2, database.tables);
+        equal(2, first.objectCount());
+        equal(2, first.columnCount());
+        equal(DatabaseType.MYSQL, first.engine().type());
+        equal("MySQL", first.engine().product());
+        equal(true, first.relationsComplete());
+        equal(1, first.relations().primaryKeys().get("table:clientes").size());
+        equal(1, first.relations().indexes().get("table:clientes").size());
+        equal(first.fingerprint(), second.fingerprint());
+        MetadataCatalog.Snapshot selected = MetadataCatalog.read(session, "adisdb_test", Set.of("table:clientes"), MetadataCatalog.ReadOptions.fast());
+        equal(1, selected.objectCount());
+        equal(2, selected.columnCount());
+        if (first.fingerprint().length() != 64) throw new AssertionError("Huella SHA-256 inválida");
+        if (!first.capabilities().contains(MetadataCatalog.Capability.TABLES)
+                || !first.capabilities().contains(MetadataCatalog.Capability.COLUMNS)
+                || !first.capabilities().contains(MetadataCatalog.Capability.PROCEDURES)
+                || !first.capabilities().contains(MetadataCatalog.Capability.PRIMARY_KEYS)
+                || !first.capabilities().contains(MetadataCatalog.Capability.INDEXES)) {
+            throw new AssertionError("El catálogo no informó las capacidades esperadas");
+        }
+        try { first.schema().objects().put("table:otro", first.schema().objects().values().iterator().next()); throw new AssertionError("El catálogo debe ser inmutable"); }
+        catch (UnsupportedOperationException expected) { }
+        System.out.println("MetadataCatalogTest: OK (identidad, capacidades, huella e inmutabilidad verificadas)");
+    }
+}

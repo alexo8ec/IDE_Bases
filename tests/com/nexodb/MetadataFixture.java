@@ -12,6 +12,10 @@ public final class MetadataFixture {
         DatabaseMetaData metadata=(DatabaseMetaData) Proxy.newProxyInstance(MetadataFixture.class.getClassLoader(),new Class<?>[]{DatabaseMetaData.class},(p,m,a)->switch(m.getName()) {
             case "getSearchStringEscape" -> "\\";
             case "getIdentifierQuoteString" -> "`";
+            case "getDatabaseProductName" -> type.displayName();
+            case "getDatabaseProductVersion" -> "fixture-1.0";
+            case "getDriverName" -> "fixture-driver";
+            case "getDriverVersion" -> "fixture-driver-1.0";
             default -> handler.invoke(p,m,a);
         });
         Connection connection=(Connection)Proxy.newProxyInstance(MetadataFixture.class.getClassLoader(),new Class<?>[]{Connection.class},(p,m,a)->switch(m.getName()) {
@@ -19,6 +23,7 @@ public final class MetadataFixture {
             case "isClosed" -> false;
             case "getAutoCommit" -> true;
             case "getCatalog" -> "db1";
+            case "isReadOnly" -> false;
             case "close" -> null;
             default -> throw new AssertionError("Unexpected database operation: "+m.getName());
         });

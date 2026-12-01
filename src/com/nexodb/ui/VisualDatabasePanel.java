@@ -336,7 +336,7 @@ public final class VisualDatabasePanel extends JPanel {
             while(pending.hasNext()&&batch++<6){addTable(pending.next());added[0]++;}
             status.setText(tr("Generando diagrama ER: ")+added[0]+"/"+total+tr(" tablas. Leyendo relaciones…"));
             if(!pending.hasNext()){
-                generationTimer.stop();generationTimer=null;tables.clearSelection();growCanvas();
+                generationTimer.stop();generationTimer=null;tables.clearSelection();arrangeCards();growCanvas();
                 status.setText(tr("Diagrama ER generado: ")+total+tr(" tablas. Las relaciones se están cargando…"));loadForeignKeys();
             }
         });
@@ -415,6 +415,7 @@ public final class VisualDatabasePanel extends JPanel {
     private static int clamp(int value,int minimum,int maximum){return Math.max(minimum,Math.min(maximum,value));}
     private static Color blend(Color first,Color second,double amount){double ratio=Math.max(0,Math.min(1,amount));return new Color((int)Math.round(first.getRed()*(1-ratio)+second.getRed()*ratio),(int)Math.round(first.getGreen()*(1-ratio)+second.getGreen()*ratio),(int)Math.round(first.getBlue()*(1-ratio)+second.getBlue()*ratio));}
     private static String escapeHtml(String value){return Objects.toString(value,"").replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;");}
+    private void arrangeCards(){List<DiagramLayout.Node> nodes=cards.values().stream().map(card->new DiagramLayout.Node(card.name,card.getWidth(),card.getHeight())).toList();Map<String,DiagramLayout.Placement> placements=new HashMap<>();for(DiagramLayout.Placement placement:DiagramLayout.arrange(nodes))placements.put(placement.id(),placement);for(Card card:cards.values()){DiagramLayout.Placement placement=placements.get(card.name);if(placement!=null)card.setBounds(placement.x(),placement.y(),placement.width(),placement.height());}canvas.revalidate();canvas.repaint();}
     private void growCanvas(){int width=1800,height=1200;for(Card card:cards.values()){width=Math.max(width,card.getX()+card.getWidth()+80);height=Math.max(height,card.getY()+card.getHeight()+80);}canvas.setPreferredSize(new Dimension(width,height));canvas.revalidate();canvas.repaint();}
     private final class Card extends JPanel {
         final String name,alias;final JList<String> columns;int fkReadGeneration;Color tint;
@@ -442,7 +443,7 @@ public final class VisualDatabasePanel extends JPanel {
         void refreshColumns(SchemaMetadataReader.DbObject object){String selected=columns.getSelectedValue();columns.setListData(object.columns().values().stream().map(SchemaMetadataReader.ColumnDef::name).toArray(String[]::new));if(selected!=null)columns.setSelectedValue(selected,true);columns.revalidate();columns.repaint();}
         boolean hasColumn(String column){for(int i=0;i<columns.getModel().getSize();i++)if(columns.getModel().getElementAt(i).equalsIgnoreCase(column))return true;return false;}
         String[] columnNames(){String[] values=new String[columns.getModel().getSize()];for(int i=0;i<values.length;i++)values[i]=columns.getModel().getElementAt(i);return values;}
-        void setTint(Color color){tint=color;setBorder(new CompoundBorder(new LineBorder(color,2),new EmptyBorder(5,5,5,5)));repaint();}
+        void setTint(Color color){tint=color;setBorder(new CompoundBorder(new LineBorder(blend(color,ThemeManager.color(0xFFFFFF,0x0F172A),.35),1),new EmptyBorder(5,5,5,5)));repaint();}
         Point anchor(String column){return anchor(column,true);}
         private int edge(Point p){int edge=0;if(p.x<7)edge|=1;else if(p.x>=getWidth()-7)edge|=2;if(p.y<7)edge|=4;else if(p.y>=getHeight()-7)edge|=8;return edge;}
         private int resizeCursor(int edges){return switch(edges){case 1,2->Cursor.E_RESIZE_CURSOR;case 4,8->Cursor.N_RESIZE_CURSOR;case 5,10->Cursor.NW_RESIZE_CURSOR;case 6,9->Cursor.NE_RESIZE_CURSOR;default->Cursor.DEFAULT_CURSOR;};}

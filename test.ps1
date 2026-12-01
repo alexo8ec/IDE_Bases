@@ -114,6 +114,12 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba de idioma en la ventana real fallo.'
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de centrado de dialogos fallo.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.SchemaMetadataReaderTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de lectura de esquemas fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MetadataCatalogTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del catálogo normalizado fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.ThreeWaySchemaDiffTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de comparación de tres vías fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DiagramLayoutTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de distribución del diagrama fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ComparisonSelectionTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seleccion persistente fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ConnectionFeedbackTest
@@ -148,6 +154,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de archivos SQL y deshacer/rehacer
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de licencias y autoridad cifrada fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.SqlProjectServiceTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de proyectos SQL y Git fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.SchemaRepositoryReaderTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del catálogo SQL del repositorio fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.SqlProjectPanelTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la interfaz de proyectos SQL fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.BackupCatalogTest

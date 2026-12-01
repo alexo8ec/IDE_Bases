@@ -3,6 +3,7 @@ package com.nexodb.ui;
 import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.MetadataCatalog;
 import com.nexodb.db.SchemaMetadataReader;
 import com.nexodb.db.SchemaMetadataReader.SchemaDef;
 import com.nexodb.db.SchemaMetadataReader.DbObject;
@@ -263,8 +264,9 @@ public final class SchemaCompareDialog extends CenteredDialog {
 
     private Comparison buildComparison(JdbcSession sourceSession, String sourceName, JdbcSession targetSession, String targetName) throws Exception {
         Set<String> selected = selectionConfigured ? Set.copyOf(selectedObjects) : null;
-        SchemaMetadataReader.Pair schemas = SchemaMetadataReader.readPair(sourceSession, sourceName, targetSession, targetName, selected);
-        SchemaDef left = schemas.source(), right = schemas.target();
+        MetadataCatalog.Pair catalogs = MetadataCatalog.readPair(sourceSession, sourceName, targetSession, targetName,
+                selected, MetadataCatalog.ReadOptions.fast());
+        SchemaDef left = catalogs.source().schema(), right = catalogs.target().schema();
         if (selectionConfigured && left.objects().isEmpty() && right.objects().isEmpty())
             throw new IllegalStateException(tr("Las tablas seleccionadas no están disponibles en estas bases. Revisa la selección."));
         List<Difference> differences = new ArrayList<>();

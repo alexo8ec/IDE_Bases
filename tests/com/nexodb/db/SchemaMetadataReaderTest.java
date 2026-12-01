@@ -50,6 +50,9 @@ public final class SchemaMetadataReaderTest {
         equal(Set.of("table:t_%"),selected.objects().keySet());equal("t\\_\\%",database.pattern);
         int reads=database.columns;SchemaMetadataReader.read(session,"tenant_%",Set.of("view:v_data"));equal(reads,database.columns);
         equal(0,SchemaMetadataReader.read(session,"tenant_%",Set.of("table:missing")).objects().size());equal(reads,database.columns);
+        var adaptive=MetadataCatalog.read(session,"tenant_%");
+        equal(false,adaptive.relationsComplete());
+        if(adaptive.warnings().stream().noneMatch(value->value.contains("modo rápido")))throw new AssertionError("Large catalog warning missing");
         Database postgres=new Database();SchemaMetadataReader.read(MetadataFixture.session("pg",DatabaseType.POSTGRESQL,postgres),"schema_%");
         equal(null,postgres.catalog);equal("schema\\_\\%",postgres.schema);
         Database a=new Database(),b=new Database();a.parallel=b.parallel=new CountDownLatch(2);

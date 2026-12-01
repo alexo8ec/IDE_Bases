@@ -1437,8 +1437,12 @@ public final class MainFrame extends JFrame {
     }
 
     private void configureTree() {
-        objectTree.setRootVisible(true);
-        objectTree.setShowsRootHandles(true);
+        // The root is only an internal model container.  Showing it exposed a
+        // redundant "Conexiones activas (n)" row above the engine groups.  The
+        // explorer now starts directly with MySQL (n), SQL Server (n), SQLite
+        // (n), etc., while keeping the same expandable hierarchy underneath.
+        objectTree.setRootVisible(false);
+        objectTree.setShowsRootHandles(false);
         objectTree.setLargeModel(true);
         objectTree.setRowHeight(25);
         objectTree.putClientProperty("Tree.wideSelection", true);

@@ -1,0 +1,376 @@
+package com.nexodb.db;
+
+import com.nexodb.model.DatabaseType;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Normalized, read-only view of a database schema.
+ *
+ * <p>The catalog deliberately wraps {@link SchemaMetadataReader} instead of
+ * replacing it. Existing screens keep their current behavior while future
+ * DevOps, CLI and MCP services can consume one stable representation of the
+ * engine, capabilities and structural fingerprint.</p>
+ */
+public final class MetadataCatalog {
+    private static final int DEFAULT_RELATION_TABLE_LIMIT = 200;
+
+    public enum Capability {
+        TABLES, VIEWS, COLUMNS, PRIMARY_KEYS, FOREIGN_KEYS, INDEXES,
+        PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, SCHEMAS, USERS, ROLES
+    }
+
+    /** Controls how much relationship metadata is read for a snapshot. */
+    public record ReadOptions(int relationTableLimit, boolean includeIndexes) {
+        public ReadOptions { relationTableLimit = Math.max(0, relationTableLimit); }
+        public static ReadOptions adaptive() { return new ReadOptions(DEFAULT_RELATION_TABLE_LIMIT, true); }
+        public static ReadOptions fast() { return new ReadOptions(0, false); }
+    }
+
+    public record EngineIdentity(DatabaseType type, String product, String productVersion,
+                                 String driver, String driverVersion, boolean readOnly) {
+        public EngineIdentity {
+            type = Objects.requireNonNull(type, "type");
+            product = clean(product);
+            productVersion = clean(productVersion);
+            driver = clean(driver);
+            driverVersion = clean(driverVersion);
+        }
+
+        private static String clean(String value) { return value == null ? "" : value.trim(); }
+    }
+
+    public record PrimaryKey(String table, String name, String column, int sequence) {}
+
+    public record ForeignKey(String name, String table, String column, String referencedTable,
+                             String referencedColumn, int sequence, short updateRule, short deleteRule) {}
+
+    public record Index(String name, String table, String column, int sequence,
+                        boolean unique, boolean primary) {}
+
+    public record Relations(Map<String, List<PrimaryKey>> primaryKeys,
+                            Map<String, List<ForeignKey>> foreignKeys,
+                            Map<String, List<Index>> indexes) {
+        public Relations {
+            primaryKeys = freeze(primaryKeys);
+            foreignKeys = freeze(foreignKeys);
+            indexes = freeze(indexes);
+        }
+
+        public static Relations empty() { return new Relations(Map.of(), Map.of(), Map.of()); }
+
+        private static <T> Map<String, List<T>> freeze(Map<String, List<T>> values) {
+            Map<String, List<T>> copy = new LinkedHashMap<>();
+            if (values != null) values.forEach((key, value) -> copy.put(key, List.copyOf(value == null ? List.of() : value)));
+            return Collections.unmodifiableMap(copy);
+        }
+    }
+
+    public record Snapshot(String database, EngineIdentity engine, Instant capturedAt,
+                           SchemaMetadataReader.SchemaDef schema,
+                           Relations relations, boolean relationsComplete,
+                           Set<Capability> capabilities, List<String> warnings,
+                           String fingerprint) {
+        public Snapshot {
+            database = database == null ? "" : database;
+            engine = Objects.requireNonNull(engine, "engine");
+            capturedAt = Objects.requireNonNull(capturedAt, "capturedAt");
+            schema = Objects.requireNonNull(schema, "schema");
+            relations = relations == null ? Relations.empty() : relations;
+            capabilities = Collections.unmodifiableSet(EnumSet.copyOf(
+                    capabilities == null || capabilities.isEmpty()
+                            ? EnumSet.noneOf(Capability.class) : capabilities));
+            warnings = List.copyOf(warnings == null ? List.of() : warnings);
+            fingerprint = fingerprint == null ? "" : fingerprint;
+        }
+
+        public int objectCount() { return schema.objects().size(); }
+
+        public int columnCount() {
+            return schema.objects().values().stream().mapToInt(object -> object.columns().size()).sum();
+        }
+
+        /** Stable per-object fingerprints used by three-way comparisons. */
+        public Map<String, String> objectFingerprints() {
+            Map<String, String> result = new LinkedHashMap<>();
+            schema.objects().forEach((key, object) -> {
+                if (!"TABLE".equals(object.type())) return;
+                result.put(key, objectFingerprint(object, relations));
+            });
+            return Collections.unmodifiableMap(result);
+        }
+    }
+
+    public record Pair(Snapshot source, Snapshot target) {}
+
+    private MetadataCatalog() {}
+
+    /** Reads one consistent schema snapshot without changing the connection state. */
+    public static Snapshot read(JdbcSession session, String database) throws SQLException {
+        return read(session, database, ReadOptions.adaptive());
+    }
+
+    /** Reads two independent catalogs concurrently while preserving connection isolation. */
+    public static Pair readPair(JdbcSession source, String sourceDatabase, JdbcSession target,
+                                String targetDatabase, ReadOptions options) throws Exception {
+        return readPair(source, sourceDatabase, target, targetDatabase, null, options);
+    }
+
+    /** Reads two selected catalogs concurrently while preserving connection isolation. */
+    public static Pair readPair(JdbcSession source, String sourceDatabase, JdbcSession target,
+                                String targetDatabase, Set<String> selected, ReadOptions options) throws Exception {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(target, "target");
+        if (source == target) return new Pair(read(source, sourceDatabase, selected, options), read(target, targetDatabase, selected, options));
+        ExecutorService readers = Executors.newFixedThreadPool(2, task -> {
+            Thread thread = new Thread(task, "nexodb-metadata-catalog");
+            thread.setDaemon(true);
+            return thread;
+        });
+        var left = readers.submit(() -> read(source, sourceDatabase, selected, options));
+        var right = readers.submit(() -> read(target, targetDatabase, selected, options));
+        try { return new Pair(left.get(), right.get()); }
+        catch (ExecutionException error) {
+            if (error.getCause() instanceof Exception cause) throw cause;
+            throw error;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw error;
+        } finally {
+            left.cancel(true); right.cancel(true); readers.shutdownNow();
+        }
+    }
+
+    /** Reads a snapshot using an explicit performance/relationship policy. */
+    public static Snapshot read(JdbcSession session, String database, ReadOptions options) throws SQLException {
+        return read(session, database, null, options);
+    }
+
+    /** Reads only the requested normalized object keys when a selection is supplied. */
+    public static Snapshot read(JdbcSession session, String database, Set<String> selected,
+                                ReadOptions options) throws SQLException {
+        Objects.requireNonNull(session, "session");
+        options = options == null ? ReadOptions.adaptive() : options;
+        String selectedDatabase = database == null ? "" : database.trim();
+        SchemaMetadataReader.SchemaDef schema = SchemaMetadataReader.read(session, selectedDatabase, selected);
+        List<String> warnings = new ArrayList<>();
+        EngineIdentity engine = identity(session.connection(), session.profile().type(), warnings);
+        List<String> tables = schema.objects().values().stream().filter(object -> "TABLE".equals(object.type()))
+                .map(SchemaMetadataReader.DbObject::name).toList();
+        boolean relationsComplete = options.relationTableLimit() > 0 && tables.size() <= options.relationTableLimit();
+        Relations relations = Relations.empty();
+        if (relationsComplete) relations = readRelations(session, selectedDatabase, tables, options.includeIndexes(), warnings);
+        else if (options.relationTableLimit() > 0 && !tables.isEmpty())
+            warnings.add("Relaciones e índices omitidos en modo rápido: " + tables.size()
+                    + " tablas superan el límite de " + options.relationTableLimit() + ".");
+        EnumSet<Capability> capabilities = capabilities(session.profile().type(), schema, relations);
+        String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, relationsComplete);
+        return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, relationsComplete,
+                capabilities, warnings, fingerprint);
+    }
+
+    private static Relations readRelations(JdbcSession session, String database, List<String> tables,
+                                           boolean includeIndexes, List<String> warnings) {
+        Map<String, List<PrimaryKey>> primary = new LinkedHashMap<>();
+        Map<String, List<ForeignKey>> foreign = new LinkedHashMap<>();
+        Map<String, List<Index>> indexes = new LinkedHashMap<>();
+        DatabaseType type = session.profile().type();
+        try {
+            synchronized (session.connection()) {
+                DatabaseMetaData metadata = session.connection().getMetaData();
+                boolean catalogMode = SchemaMetadataReader.catalogNamespace(type);
+                String catalog = catalogMode ? database : null;
+                String schema = catalogMode ? null : database;
+                for (String table : tables) {
+                    String key = SchemaMetadataReader.key("TABLE", table);
+                    readPrimaryKeys(metadata, catalog, schema, table, key, primary, warnings);
+                    readForeignKeys(metadata, catalog, schema, table, key, foreign, warnings);
+                    if (includeIndexes) readIndexes(metadata, catalog, schema, table, key, indexes, warnings);
+                }
+            }
+        } catch (SQLException error) {
+            warnings.add("No se pudieron leer las relaciones del catálogo: " + error.getMessage());
+        }
+        return new Relations(primary, foreign, indexes);
+    }
+
+    private static void readPrimaryKeys(DatabaseMetaData metadata, String catalog, String schema, String table,
+                                        String key, Map<String, List<PrimaryKey>> target, List<String> warnings) {
+        try (ResultSet rows = metadata.getPrimaryKeys(catalog, schema, table)) {
+            List<PrimaryKey> values = new ArrayList<>();
+            while (rows.next()) values.add(new PrimaryKey(table, optional(rows, "PK_NAME"), optional(rows, "COLUMN_NAME"),
+                    number(rows, "KEY_SEQ")));
+            values.sort(java.util.Comparator.comparingInt(PrimaryKey::sequence).thenComparing(PrimaryKey::column, String.CASE_INSENSITIVE_ORDER));
+            if (!values.isEmpty()) target.put(key, values);
+        } catch (SQLException error) { warnings.add("No se pudo leer la clave primaria de " + table + ": " + error.getMessage()); }
+    }
+
+    private static void readForeignKeys(DatabaseMetaData metadata, String catalog, String schema, String table,
+                                        String key, Map<String, List<ForeignKey>> target, List<String> warnings) {
+        try (ResultSet rows = metadata.getImportedKeys(catalog, schema, table)) {
+            List<ForeignKey> values = new ArrayList<>();
+            while (rows.next()) values.add(new ForeignKey(optional(rows, "FK_NAME"), table,
+                    optional(rows, "FKCOLUMN_NAME"), optional(rows, "PKTABLE_NAME"), optional(rows, "PKCOLUMN_NAME"),
+                    number(rows, "KEY_SEQ"), shortNumber(rows, "UPDATE_RULE"), shortNumber(rows, "DELETE_RULE")));
+            values.sort(java.util.Comparator.comparing(ForeignKey::name, String.CASE_INSENSITIVE_ORDER)
+                    .thenComparingInt(ForeignKey::sequence));
+            if (!values.isEmpty()) target.put(key, values);
+        } catch (SQLException error) { warnings.add("No se pudieron leer las claves foráneas de " + table + ": " + error.getMessage()); }
+    }
+
+    private static void readIndexes(DatabaseMetaData metadata, String catalog, String schema, String table,
+                                    String key, Map<String, List<Index>> target, List<String> warnings) {
+        try (ResultSet rows = metadata.getIndexInfo(catalog, schema, table, false, false)) {
+            List<Index> values = new ArrayList<>();
+            while (rows.next()) {
+                String column = optional(rows, "COLUMN_NAME");
+                String name = optional(rows, "INDEX_NAME");
+                if (column.isBlank() || name.isBlank()) continue;
+                values.add(new Index(name, table, column, number(rows, "ORDINAL_POSITION"),
+                        !booleanNumber(rows, "NON_UNIQUE"), "PRIMARY".equalsIgnoreCase(name)));
+            }
+            values.sort(java.util.Comparator.comparing(Index::name, String.CASE_INSENSITIVE_ORDER).thenComparingInt(Index::sequence));
+            if (!values.isEmpty()) target.put(key, values);
+        } catch (SQLException error) { warnings.add("No se pudieron leer los índices de " + table + ": " + error.getMessage()); }
+    }
+
+    private static EngineIdentity identity(Connection connection, DatabaseType type, List<String> warnings) {
+        try {
+            DatabaseMetaData metadata = connection.getMetaData();
+            return new EngineIdentity(type, optional(metadata.getDatabaseProductName()),
+                    optional(metadata.getDatabaseProductVersion()), optional(metadata.getDriverName()),
+                    optional(metadata.getDriverVersion()), safeReadOnly(connection, warnings));
+        } catch (SQLException error) {
+            warnings.add("No se pudo leer la identidad completa del motor: " + error.getMessage());
+            return new EngineIdentity(type, "", "", "", "", safeReadOnly(connection, warnings));
+        }
+    }
+
+    private static boolean safeReadOnly(Connection connection, List<String> warnings) {
+        try { return connection.isReadOnly(); }
+        catch (SQLException error) { warnings.add("No se pudo determinar si la conexión es de solo lectura."); return false; }
+    }
+
+    private static EnumSet<Capability> capabilities(DatabaseType type, SchemaMetadataReader.SchemaDef schema, Relations relations) {
+        EnumSet<Capability> result = EnumSet.noneOf(Capability.class);
+        boolean hasTables = schema.objects().values().stream().anyMatch(object -> "TABLE".equals(object.type()));
+        boolean hasViews = schema.objects().values().stream().anyMatch(object -> "VIEW".equals(object.type()));
+        if (hasTables) result.add(Capability.TABLES);
+        if (hasViews) result.add(Capability.VIEWS);
+        if (schema.objects().values().stream().anyMatch(object -> !object.columns().isEmpty())) result.add(Capability.COLUMNS);
+        if (!relations.primaryKeys().isEmpty()) result.add(Capability.PRIMARY_KEYS);
+        if (!relations.foreignKeys().isEmpty()) result.add(Capability.FOREIGN_KEYS);
+        if (!relations.indexes().isEmpty()) result.add(Capability.INDEXES);
+        // These are engine capabilities, not claims that the current user can modify them.
+        switch (type) {
+            case MYSQL, MARIADB -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
+                    Capability.TRIGGERS, Capability.EVENTS));
+            case SQLSERVER -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
+                    Capability.TRIGGERS, Capability.SCHEMAS));
+            case POSTGRESQL -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
+                    Capability.TRIGGERS, Capability.SEQUENCES, Capability.SCHEMAS));
+            case ORACLE -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
+                    Capability.TRIGGERS, Capability.SEQUENCES, Capability.SCHEMAS));
+            case SQLITE -> result.add(Capability.TRIGGERS);
+            default -> { }
+        }
+        return result;
+    }
+
+    private static String fingerprint(String database, DatabaseType type, SchemaMetadataReader.SchemaDef schema,
+                                      Relations relations, boolean relationsComplete) {
+        StringBuilder normalized = new StringBuilder(type.name()).append('|').append(database.toLowerCase(Locale.ROOT))
+                .append("|relations=").append(relationsComplete ? "complete" : "partial");
+        schema.objects().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+            SchemaMetadataReader.DbObject object = entry.getValue();
+            normalized.append('|').append(entry.getKey()).append(':').append(object.type());
+            object.columns().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(column ->
+                    normalized.append('|').append(column.getKey()).append('=').append(column.getValue().normalized()));
+        });
+        relations.primaryKeys().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+                entry.getValue().forEach(value -> normalized.append("|pk:").append(entry.getKey()).append(':')
+                        .append(value.name()).append(':').append(value.sequence()).append(':').append(value.column())));
+        relations.foreignKeys().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+                entry.getValue().forEach(value -> normalized.append("|fk:").append(entry.getKey()).append(':')
+                        .append(value.name()).append(':').append(value.sequence()).append(':').append(value.column())
+                        .append("->").append(value.referencedTable()).append('.').append(value.referencedColumn())));
+        relations.indexes().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+                entry.getValue().forEach(value -> normalized.append("|idx:").append(entry.getKey()).append(':')
+                        .append(value.name()).append(':').append(value.sequence()).append(':').append(value.column())
+                        .append(':').append(value.unique())));
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(normalized.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte value : digest) hex.append(String.format(Locale.ROOT, "%02x", value));
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 no está disponible", impossible);
+        }
+    }
+
+    private static String objectFingerprint(SchemaMetadataReader.DbObject object, Relations relations) {
+        String key = SchemaMetadataReader.key(object.type(), object.name());
+        StringBuilder normalized = new StringBuilder(object.type()).append('|').append(object.name().toLowerCase(Locale.ROOT));
+        object.columns().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+                normalized.append('|').append(entry.getKey()).append('=').append(entry.getValue().normalized()));
+        relations.primaryKeys().getOrDefault(key, List.of()).stream()
+                .sorted(java.util.Comparator.comparingInt(PrimaryKey::sequence).thenComparing(PrimaryKey::column, String.CASE_INSENSITIVE_ORDER))
+                .forEach(value -> normalized.append("|pk:").append(value.name()).append(':').append(value.sequence()).append(':').append(value.column()));
+        relations.foreignKeys().getOrDefault(key, List.of()).stream()
+                .sorted(java.util.Comparator.comparing(ForeignKey::name, String.CASE_INSENSITIVE_ORDER).thenComparingInt(ForeignKey::sequence))
+                .forEach(value -> normalized.append("|fk:").append(value.name()).append(':').append(value.sequence()).append(':').append(value.column())
+                        .append("->").append(value.referencedTable()).append('.').append(value.referencedColumn()));
+        relations.indexes().getOrDefault(key, List.of()).stream()
+                .sorted(java.util.Comparator.comparing(Index::name, String.CASE_INSENSITIVE_ORDER).thenComparingInt(Index::sequence))
+                .forEach(value -> normalized.append("|idx:").append(value.name()).append(':').append(value.sequence()).append(':').append(value.column()).append(':').append(value.unique()));
+        return sha256(normalized.toString());
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte item : digest) hex.append(String.format(Locale.ROOT, "%02x", item));
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 no está disponible", impossible);
+        }
+    }
+
+    private static String optional(String value) { return value == null ? "" : value.trim(); }
+
+    private static String optional(ResultSet rows, String column) {
+        try { return optional(rows.getString(column)); } catch (SQLException ignored) { return ""; }
+    }
+
+    private static int number(ResultSet rows, String column) {
+        try { return rows.getInt(column); } catch (SQLException ignored) { return 0; }
+    }
+
+    private static short shortNumber(ResultSet rows, String column) {
+        try { return rows.getShort(column); } catch (SQLException ignored) { return 0; }
+    }
+
+    private static boolean booleanNumber(ResultSet rows, String column) {
+        try { return rows.getBoolean(column); } catch (SQLException ignored) { return false; }
+    }
+}
