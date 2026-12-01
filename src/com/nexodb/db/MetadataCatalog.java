@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Normalized, read-only view of a database schema.
@@ -33,6 +34,11 @@ import java.util.concurrent.Executors;
  */
 public final class MetadataCatalog {
     private static final int DEFAULT_RELATION_TABLE_LIMIT = 200;
+    private static final long DEFAULT_CACHE_TTL_MILLIS = 15_000L;
+    private static final Map<JdbcSession, Map<CacheKey, CachedSnapshot>> CACHE = new java.util.WeakHashMap<>();
+
+    private record CacheKey(String database, ReadOptions options, String selected) {}
+    private record CachedSnapshot(long capturedNanos, Snapshot snapshot) {}
 
     public enum Capability {
         TABLES, VIEWS, COLUMNS, PRIMARY_KEYS, FOREIGN_KEYS, INDEXES,
@@ -186,6 +192,58 @@ public final class MetadataCatalog {
         String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, relationsComplete);
         return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, relationsComplete,
                 capabilities, warnings, fingerprint);
+    }
+
+    /** Returns a short-lived immutable snapshot for repeated comparison reads. */
+    public static Snapshot readCached(JdbcSession session, String database, ReadOptions options) throws SQLException {
+        return readCached(session, database, null, options, DEFAULT_CACHE_TTL_MILLIS);
+    }
+
+    /** Reads from the cache with an explicit expiry and no object filter. */
+    public static Snapshot readCached(JdbcSession session, String database, ReadOptions options,
+                                      long ttlMillis) throws SQLException {
+        return readCached(session, database, null, options, ttlMillis);
+    }
+
+    /** Reads from the session cache with an explicit expiry in milliseconds. */
+    public static Snapshot readCached(JdbcSession session, String database, Set<String> selected,
+                                      ReadOptions options, long ttlMillis) throws SQLException {
+        Objects.requireNonNull(session, "session");
+        if (ttlMillis < 0) throw new IllegalArgumentException("El TTL del catálogo no puede ser negativo.");
+        ReadOptions effective = options == null ? ReadOptions.adaptive() : options;
+        String selectedKey = selected == null ? "*" : selected.stream()
+                .map(value -> Objects.toString(value, "").toLowerCase(Locale.ROOT)).sorted()
+                .reduce((left, right) -> left + "\u0000" + right).orElse("");
+        CacheKey key = new CacheKey(Objects.toString(database, "").trim(), effective, selectedKey);
+        long now = System.nanoTime();
+        synchronized (CACHE) {
+            Map<CacheKey, CachedSnapshot> entries = CACHE.get(session);
+            CachedSnapshot cached = entries == null ? null : entries.get(key);
+            if (cached != null && TimeUnit.NANOSECONDS.toMillis(now - cached.capturedNanos()) <= ttlMillis)
+                return cached.snapshot();
+        }
+        Snapshot snapshot = read(session, database, selected, effective);
+        synchronized (CACHE) {
+            CACHE.computeIfAbsent(session, ignored -> new LinkedHashMap<>())
+                    .put(key, new CachedSnapshot(System.nanoTime(), snapshot));
+        }
+        return snapshot;
+    }
+
+    /** Invalidates all cached selections for one database in a live session. */
+    public static void invalidate(JdbcSession session, String database) {
+        if (session == null) return;
+        String target = Objects.toString(database, "").trim();
+        synchronized (CACHE) {
+            Map<CacheKey, CachedSnapshot> entries = CACHE.get(session);
+            if (entries != null) entries.keySet().removeIf(key -> key.database().equalsIgnoreCase(target));
+            if (entries != null && entries.isEmpty()) CACHE.remove(session);
+        }
+    }
+
+    /** Clears all in-memory catalog snapshots. */
+    public static void clearCache() {
+        synchronized (CACHE) { CACHE.clear(); }
     }
 
     private static Relations readRelations(JdbcSession session, String database, List<String> tables,

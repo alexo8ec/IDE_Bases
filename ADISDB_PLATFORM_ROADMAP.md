@@ -27,6 +27,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
 - `DatabaseDevOpsPanel` muestra advertencias de lectura parcial sin bloquear la interfaz y deja las diferencias estructurales listas para revisión.
 - Las relaciones detalladas ya se utilizan para detectar diferencias de claves e índices en el panel Database DevOps cuando están disponibles.
+- `MetadataCatalog.readCached` reutiliza snapshots inmutables por sesión durante 15 segundos; el botón de comparación invalida explícitamente el catálogo antes de releer.
 - Registrar versión, edición y permisos reales por conexión.
 - Incorporar cancelación y caché con expiración para catálogos grandes.
 - Añadir dependencias derivadas de vistas, procedimientos y funciones.
