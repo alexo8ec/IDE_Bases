@@ -70,6 +70,12 @@ public final class JdbcDatabaseAdapter implements DatabaseAdapter {
                 case ORACLE -> SchemaObjectLister.listOracleSequences(session, schema);
                 default -> unsupported(group);
             };
+            case PARTITIONS -> switch (type) {
+                case MYSQL, MARIADB -> SchemaObjectLister.listMysqlPartitions(session, database, schema);
+                case POSTGRESQL -> SchemaObjectLister.listPostgresPartitions(session, schema);
+                case ORACLE -> SchemaObjectLister.listOraclePartitions(session, schema);
+                default -> unsupported(group);
+            };
             case TYPES -> switch (type) {
                 case POSTGRESQL -> SchemaObjectLister.listPostgresTypes(session, schema);
                 case ORACLE -> SchemaObjectLister.listOracleTypes(session, schema);

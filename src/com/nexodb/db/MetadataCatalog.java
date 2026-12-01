@@ -42,7 +42,7 @@ public final class MetadataCatalog {
 
     public enum Capability {
         TABLES, VIEWS, COLUMNS, PRIMARY_KEYS, FOREIGN_KEYS, INDEXES, DEPENDENCIES,
-        PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, MATERIALIZED_VIEWS,
+        PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, PARTITIONS, MATERIALIZED_VIEWS,
         TYPES, DOMAINS, EXTENSIONS, FOREIGN_TABLES, PACKAGES, SYNONYMS, JOBS,
         SCHEMAS, USERS, ROLES
     }
@@ -429,16 +429,19 @@ public final class MetadataCatalog {
         List<DatabaseAdapter.ObjectGroup> groups = switch (type) {
             case MYSQL, MARIADB -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES,
                     DatabaseAdapter.ObjectGroup.FUNCTIONS, DatabaseAdapter.ObjectGroup.TRIGGERS,
-                    DatabaseAdapter.ObjectGroup.EVENTS, DatabaseAdapter.ObjectGroup.SCHEMAS);
+                    DatabaseAdapter.ObjectGroup.EVENTS, DatabaseAdapter.ObjectGroup.PARTITIONS,
+                    DatabaseAdapter.ObjectGroup.SCHEMAS);
             case SQLITE -> List.of(DatabaseAdapter.ObjectGroup.TRIGGERS);
             case POSTGRESQL -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
                     DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
-                    DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.TYPES,
+                    DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.PARTITIONS,
+                    DatabaseAdapter.ObjectGroup.TYPES,
                     DatabaseAdapter.ObjectGroup.DOMAINS, DatabaseAdapter.ObjectGroup.EXTENSIONS,
                     DatabaseAdapter.ObjectGroup.FOREIGN_TABLES, DatabaseAdapter.ObjectGroup.SCHEMAS);
             case ORACLE -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
                     DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
-                    DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.TYPES,
+                    DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.PARTITIONS,
+                    DatabaseAdapter.ObjectGroup.TYPES,
                     DatabaseAdapter.ObjectGroup.PACKAGES, DatabaseAdapter.ObjectGroup.SYNONYMS,
                     DatabaseAdapter.ObjectGroup.JOBS, DatabaseAdapter.ObjectGroup.SCHEMAS);
             case SQLSERVER -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
@@ -519,6 +522,7 @@ public final class MetadataCatalog {
             case TABLES -> "TABLE"; case VIEWS -> "VIEW"; case PROCEDURES -> "PROCEDURE";
             case FUNCTIONS -> "FUNCTION"; case TRIGGERS -> "TRIGGER"; case EVENTS -> "EVENT";
             case MATERIALIZED_VIEWS -> "MATERIALIZED_VIEW"; case SEQUENCES -> "SEQUENCE";
+            case PARTITIONS -> "PARTITION";
             case TYPES -> "TYPE"; case DOMAINS -> "DOMAIN"; case EXTENSIONS -> "EXTENSION";
             case FOREIGN_TABLES -> "FOREIGN_TABLE"; case PACKAGES -> "PACKAGE";
             case SYNONYMS -> "SYNONYM"; case JOBS -> "JOB"; case SCHEMAS -> "SCHEMA";
@@ -756,6 +760,7 @@ public final class MetadataCatalog {
                 case "TRIGGER" -> result.add(Capability.TRIGGERS);
                 case "EVENT" -> result.add(Capability.EVENTS);
                 case "SEQUENCE" -> result.add(Capability.SEQUENCES);
+                case "PARTITION" -> result.add(Capability.PARTITIONS);
                 case "MATERIALIZED_VIEW" -> result.add(Capability.MATERIALIZED_VIEWS);
                 case "TYPE" -> result.add(Capability.TYPES);
                 case "DOMAIN" -> result.add(Capability.DOMAINS);
@@ -790,16 +795,16 @@ public final class MetadataCatalog {
         if (type == null) return Collections.unmodifiableSet(result);
         switch (type) {
             case MYSQL, MARIADB -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
-                    Capability.TRIGGERS, Capability.EVENTS));
+                    Capability.TRIGGERS, Capability.EVENTS, Capability.PARTITIONS));
             case SQLSERVER -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
                     Capability.TRIGGERS, Capability.EVENTS, Capability.SCHEMAS));
             case POSTGRESQL -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
                     Capability.TRIGGERS, Capability.SEQUENCES, Capability.MATERIALIZED_VIEWS,
-                    Capability.TYPES, Capability.DOMAINS, Capability.EXTENSIONS, Capability.FOREIGN_TABLES,
+                    Capability.PARTITIONS, Capability.TYPES, Capability.DOMAINS, Capability.EXTENSIONS, Capability.FOREIGN_TABLES,
                     Capability.SCHEMAS));
             case ORACLE -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
                     Capability.TRIGGERS, Capability.SEQUENCES, Capability.MATERIALIZED_VIEWS,
-                    Capability.TYPES, Capability.PACKAGES, Capability.SYNONYMS, Capability.JOBS, Capability.SCHEMAS));
+                    Capability.PARTITIONS, Capability.TYPES, Capability.PACKAGES, Capability.SYNONYMS, Capability.JOBS, Capability.SCHEMAS));
             case SQLITE -> result.add(Capability.TRIGGERS);
             default -> { }
         }

@@ -183,7 +183,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 
 ## Orden de trabajo siguiente
 
-### Trabajo de catálogo entregado en 0.19.99 (publicación remota pendiente)
+### Trabajo de catálogo entregado en 0.19.101 (publicación remota pendiente)
 
 - El adaptador JDBC de MySQL/MariaDB ya recorre procedimientos, funciones, triggers y eventos mediante `INFORMATION_SCHEMA` cuando se solicita un snapshot distinto de `FAST`; el filtro usa la base/esquema efectivo de la conexión y conserva el estado de cobertura del grupo.
 - SQLite ya recorre sus triggers de usuario desde `sqlite_master` en snapshots no `FAST`; se excluyen nombres internos `sqlite_%` y el resultado conserva un orden determinista.
@@ -191,7 +191,9 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `MysqlNativeCatalogTest` comprueba el contrato SQL y la frontera de capacidades sin presentar un servidor simulado como evidencia de producción. Falta ejecutar el recorrido contra MySQL y MariaDB reales con usuarios de solo lectura, permisos de rutina y Event Scheduler habilitado/deshabilitado.
 - `SqliteNativeCatalogTest` comprueba la consulta nativa de triggers; falta verificar archivos reales con triggers temporales, bases adjuntas y permisos de lectura.
 - `SchemaCatalogAdapterTest` verifica la normalización y el ordenamiento de los esquemas devueltos por JDBC.
-- Esta mejora forma parte del paquete local `0.19.99`; la publicación remota queda pendiente de la revisión y del `add/commit/push` del usuario.
+- MySQL/MariaDB, PostgreSQL y Oracle ya exponen un grupo profesional `PARTITIONS`: se listan particiones de tabla con su propietario, tabla padre y posición o método cuando el catálogo del motor lo permite. La consulta es de solo lectura y excluye la fila resumen de tablas no particionadas.
+- `PartitionCatalogAdapterTest` verifica las tres consultas nativas, los filtros por esquema/propietario, el orden determinista y la matriz teórica de capacidades. Falta ejecutar laboratorios reales con subparticiones, particiones multinivel, intervalos y permisos restringidos.
+- Esta mejora forma parte del paquete local `0.19.101`; la publicación remota queda pendiente de la revisión y del `add/commit/push` del usuario.
 
 La siguiente secuencia es deliberada y coincide con las prioridades del producto:
 

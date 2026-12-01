@@ -2,8 +2,10 @@
 
 **Corte documentado:** 1 de diciembre de 2026  
 **Entrega:** P0.8 — catálogo nativo y revisión Database DevOps estable  
-**Estado:** compilación y paquete Windows locales verificables; publicación remota pendiente de que el usuario haga `add`, `commit`, `push` y `pull`  
+**Estado:** compilación y paquete Windows verificables; manifiesto y ZIP disponibles por HTTPS en `origin/main`
 **Paquete:** `dist/AdisDB-0.19.99-win64.zip`
+
+**SHA-256 del paquete:** `94640319396a1f1d4eebc4c8a6b7d20154f8a0dbe353bcb20fb6213f3583fcd5` (coincide con `dist/update-manifest.json`).
 
 ## Cambios verificables
 
@@ -26,5 +28,5 @@
 - Las pruebas nativas siguen siendo de contrato; faltan laboratorios reales por versión, edición y permisos para cada motor.
 - La comparación Database DevOps todavía no despliega automáticamente ni sustituye la revisión humana; los conflictos no deben convertirse en migraciones sin resolver.
 - PostgreSQL, Oracle y MongoDB conservan superficies avanzadas pendientes (permisos, CRUD documental, Explain, administración y pruebas reales).
-- La publicación remota no se realizó desde este entorno. El paquete queda preparado para que el usuario lo suba al repositorio que consulta la aplicación.
+- No se ejecutaron operaciones Git desde esta sesión. El estado actual de `origin/main` ya sirve el manifiesto y el ZIP esperados por el actualizador; quedan dos ajustes documentales locales pendientes de incorporar si se desea que el README y este informe coincidan exactamente con la URL remota.
 

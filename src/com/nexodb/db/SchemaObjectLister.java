@@ -146,6 +146,45 @@ public final class SchemaObjectLister {
                 + " ORDER BY EVENT_SCHEMA, EVENT_NAME";
     }
 
+    /** MySQL/MariaDB table partitions, excluding the summary row for unpartitioned tables. */
+    public static List<Item> listMysqlPartitions(JdbcSession session, String database, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.MYSQL && session.profile().type() != DatabaseType.MARIADB)
+            return List.of();
+        return readMysqlPartitions(session, mysqlPartitionsSql(effectiveMysqlSchema(database, schema)),
+                effectiveMysqlSchema(database, schema));
+    }
+
+    static String mysqlPartitionsSql(String schema) {
+        String filter = schema == null || schema.isBlank() ? "" : " WHERE TABLE_SCHEMA=?";
+        return "SELECT TABLE_SCHEMA, TABLE_NAME, PARTITION_NAME, PARTITION_METHOD, PARTITION_EXPRESSION, PARTITION_ORDINAL_POSITION"
+                + " FROM information_schema.PARTITIONS" + filter
+                + (filter.isBlank() ? " WHERE" : " AND") + " PARTITION_NAME IS NOT NULL"
+                + " ORDER BY TABLE_SCHEMA, TABLE_NAME, PARTITION_ORDINAL_POSITION, PARTITION_NAME";
+    }
+
+    private static List<Item> readMysqlPartitions(JdbcSession session, String sql, String schema) throws SQLException {
+        List<Item> result = new ArrayList<>();
+        synchronized (session.connection()) {
+            try (PreparedStatement statement = session.connection().prepareStatement(sql)) {
+                if (sql.contains("?") && schema != null && !schema.isBlank()) statement.setString(1, schema);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String owner = Objects.toString(rows.getString(1), "");
+                        String table = Objects.toString(rows.getString(2), "");
+                        String partition = Objects.toString(rows.getString(3), "");
+                        if (table.isBlank() || partition.isBlank()) continue;
+                        String method = Objects.toString(rows.getString(4), "");
+                        String expression = Objects.toString(rows.getString(5), "");
+                        String detail = "Partición" + (method.isBlank() ? "" : " · " + method)
+                                + (expression.isBlank() ? "" : " · " + expression);
+                        result.add(new Item(null, owner, table + "." + partition, detail));
+                    }
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
     private static String effectiveMysqlSchema(String database, String schema) {
         return schema == null || schema.isBlank() ? Objects.toString(database, "") : schema;
     }
@@ -221,6 +260,26 @@ public final class SchemaObjectLister {
         return queryItems(session, sql, schema, "Trigger", 3);
     }
 
+    /** PostgreSQL declarative partitions are represented by pg_inherits. */
+    public static List<Item> listPostgresPartitions(JdbcSession session, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.POSTGRESQL) return List.of();
+        return queryItems(session, postgresPartitionsSql(schema), schema, "Partición", 3);
+    }
+
+    static String postgresPartitionsSql(String schema) {
+        String filter = schema == null || schema.isBlank()
+                ? "child_ns.nspname NOT IN ('pg_catalog','information_schema')"
+                : "child_ns.nspname=?";
+        return "SELECT child_ns.nspname, child.relname, parent_ns.nspname || '.' || parent.relname "
+                + "FROM pg_catalog.pg_inherits inheritance "
+                + "JOIN pg_catalog.pg_class child ON child.oid=inheritance.inhrelid "
+                + "JOIN pg_catalog.pg_namespace child_ns ON child_ns.oid=child.relnamespace "
+                + "JOIN pg_catalog.pg_class parent ON parent.oid=inheritance.inhparent "
+                + "JOIN pg_catalog.pg_namespace parent_ns ON parent_ns.oid=parent.relnamespace "
+                + "WHERE child.relkind IN ('r','p') AND " + filter
+                + " ORDER BY child_ns.nspname, child.relname";
+    }
+
     /** Lists PostgreSQL routines from pg_proc with their identity arguments.
      * JDBC drivers do not expose procedures consistently, and functions can
      * be overloaded, so the native catalog is the authoritative adapter path. */
@@ -275,6 +334,40 @@ public final class SchemaObjectLister {
     public static List<Item> listOracleTriggers(JdbcSession session, String owner) throws SQLException {
         if (session.profile().type() != DatabaseType.ORACLE) return List.of();
         return queryItems(session, "SELECT owner, trigger_name, table_name FROM all_triggers" + ownerClause(owner) + " ORDER BY owner, trigger_name", owner, "Trigger", 3);
+    }
+
+    /** Oracle table partitions available through the ordinary ALL_* catalog views. */
+    public static List<Item> listOraclePartitions(JdbcSession session, String owner) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        return readOraclePartitions(session, oraclePartitionsSql(owner), owner);
+    }
+
+    static String oraclePartitionsSql(String owner) {
+        return "SELECT table_owner, table_name, partition_name, partition_position FROM all_tab_partitions"
+                + " WHERE partition_name IS NOT NULL"
+                + (owner == null || owner.isBlank() ? "" : " AND table_owner=?")
+                + " ORDER BY table_owner, table_name, partition_position, partition_name";
+    }
+
+    private static List<Item> readOraclePartitions(JdbcSession session, String sql, String owner) throws SQLException {
+        List<Item> result = new ArrayList<>();
+        synchronized (session.connection()) {
+            try (PreparedStatement statement = session.connection().prepareStatement(sql)) {
+                if (sql.contains("?") && owner != null && !owner.isBlank()) statement.setString(1, owner);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String tableOwner = Objects.toString(rows.getString(1), "");
+                        String table = Objects.toString(rows.getString(2), "");
+                        String partition = Objects.toString(rows.getString(3), "");
+                        if (table.isBlank() || partition.isBlank()) continue;
+                        String position = Objects.toString(rows.getString(4), "");
+                        result.add(new Item(null, tableOwner, table + "." + partition,
+                                "Partición" + (position.isBlank() ? "" : " · posición " + position)));
+                    }
+                }
+            }
+        }
+        return List.copyOf(result);
     }
 
     /** Lists Oracle functions/procedures from ALL_PROCEDURES.

@@ -55,6 +55,9 @@ public final class ThreeWayReviewPanel extends JPanel {
     private void build() {
         changes.setAutoCreateRowSorter(true);
         changes.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        changes.setRowHeight(28);
+        changes.setFillsViewportHeight(true);
+        changes.setMinimumSize(new Dimension(420, 86));
         changes.getColumnModel().getColumn(0).setPreferredWidth(170);
         changes.getColumnModel().getColumn(1).setPreferredWidth(125);
         changes.getColumnModel().getColumn(2).setPreferredWidth(420);
@@ -87,12 +90,14 @@ public final class ThreeWayReviewPanel extends JPanel {
         setActionsEnabled(false);
 
         JPanel bottom = new JPanel(new BorderLayout(8, 8));
-        bottom.setMinimumSize(new Dimension(500, 150));
+        bottom.setMinimumSize(new Dimension(500, 205));
         bottom.add(sources, BorderLayout.CENTER);
         bottom.add(actions, BorderLayout.SOUTH);
         setMinimumSize(new Dimension(500, 320));
         add(new JLabel("Comparación de tres vías · revisión explícita, sin aplicar cambios"), BorderLayout.NORTH);
-        add(new JScrollPane(changes), BorderLayout.CENTER);
+        JScrollPane changesScroll = new JScrollPane(changes);
+        changesScroll.setMinimumSize(new Dimension(500, 105));
+        add(changesScroll, BorderLayout.CENTER);
         add(bottom, BorderLayout.SOUTH);
     }
 

@@ -98,6 +98,8 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo nativo MySQL/MariaDB f
 if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo nativo SQLite falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.SchemaCatalogAdapterTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo de esquemas falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.PartitionCatalogAdapterTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba del catálogo de particiones falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.CompletionInteractionTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de autocompletado fallo.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ResultCellEditorDialogTest
@@ -142,6 +144,10 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba de objetos nativos del catálogo fal
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de cobertura explícita del catálogo falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.ThreeWaySchemaDiffTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de comparación de tres vías fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ThreeWayReviewPanelTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de revisión de tres vías falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DatabaseDevOpsPanelTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de visibilidad de Database DevOps falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DiagramLayoutTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de distribución del diagrama fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ComparisonSelectionTest

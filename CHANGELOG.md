@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.101 — particiones nativas en el catálogo profesional
+
+- MySQL y MariaDB enumeran particiones de tablas desde `INFORMATION_SCHEMA.PARTITIONS`, omitiendo la fila resumen de tablas no particionadas.
+- PostgreSQL enumera la relación padre/hijo de particiones declarativas mediante `pg_inherits`, `pg_class` y `pg_namespace`, excluyendo namespaces del sistema en lecturas amplias.
+- Oracle enumera particiones visibles mediante `ALL_TAB_PARTITIONS`, respetando el propietario y el límite de permisos del usuario.
+- La matriz de capacidades y la prueba de contrato distinguen esta cobertura parcial de las subparticiones y de la verificación en servidores reales.
+
+## 0.19.100 — DevOps en segundo plano y revisión de tres vías visible
+
+- Database DevOps lee el catálogo mediante una conexión auxiliar de solo lectura; la conexión principal queda disponible para abrir otra base o iniciar otra operación.
+- La cancelación de la comparación interrumpe la sesión auxiliar que realmente está leyendo el catálogo y conserva los resultados anteriores hasta completar una nueva lectura.
+- La tabla de cambios de tres vías conserva una altura mínima y filas legibles, incluso cuando la comparación tiene pocos objetos o la ventana se redimensiona.
+- Se añadieron regresiones de interfaz para verificar que el selector, la tabla de tres vías y las fuentes base/repositorio/local sigan visibles.
+
 ## 0.19.99 — catálogo nativo y DevOps estable
 
 - Los adaptadores JDBC enumeran esquemas mediante `DatabaseMetaData.getSchemas()` y conservan un orden determinista para MySQL/MariaDB, PostgreSQL, Oracle y SQL Server.

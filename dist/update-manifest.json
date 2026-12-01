@@ -1,7 +1,7 @@
 {
-  "version": "0.19.99",
+  "version": "0.19.101",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.99-win64.zip",
-  "sha256": "94640319396a1f1d4eebc4c8a6b7d20154f8a0dbe353bcb20fb6213f3583fcd5",
-  "notes": "AdisDB 0.19.99: Los adaptadores JDBC enumeran esquemas mediante DatabaseMetaData.getSchemas() y conservan un orden determinista para MySQL/MariaDB, PostgreSQL, Oracle y SQL Server. MySQL/MariaDB incorporan al catálogo normalizado rutinas, triggers y eventos; SQLite recupera triggers de usuario desde sqlite_master sin presentar objetos internos. Database DevOps separa los mensajes, la selección y las acciones de la tabla para que la comparación y la revisión de tres vías no se superpongan al redimensionar la ventana. La compilación incluye pruebas de contrato para los catálogos nativos y una prueba de interfaz que verifica que los estados inferiores permanezcan separados."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.101-win64.zip",
+  "sha256": "d8ef06352423f2ee2a6af6c3f773a25833bf6a54fd23de411234cf61cbb945e4",
+  "notes": "AdisDB 0.19.101: MySQL y MariaDB enumeran particiones de tablas desde INFORMATION_SCHEMA.PARTITIONS, omitiendo la fila resumen de tablas no particionadas. PostgreSQL enumera la relación padre/hijo de particiones declarativas mediante pg_inherits, pg_class y pg_namespace, excluyendo namespaces del sistema en lecturas amplias. Oracle enumera particiones visibles mediante ALL_TAB_PARTITIONS, respetando el propietario y el límite de permisos del usuario. La matriz de capacidades y la prueba de contrato distinguen esta cobertura parcial de las subparticiones y de la verificación en servidores reales."
 }
