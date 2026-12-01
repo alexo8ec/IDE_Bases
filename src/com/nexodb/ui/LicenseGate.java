@@ -3,6 +3,7 @@ package com.nexodb.ui;
 import static com.nexodb.util.I18n.tr;
 import com.nexodb.licensing.*;
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.nio.file.*;
 import java.time.*;
@@ -14,7 +15,50 @@ public final class LicenseGate {
     public static boolean start(){application=true;return ensure(null);}
     public static boolean licensed(){if(!application)return true;return access(null,false);}
     public static boolean ensure(Component owner){if(!application)return true;return access(owner,true);}
-    public static boolean show(Component owner){String reason="";try{var trial=LicenseManager.configured().trial(Instant.now());if(trial.active())reason=tr("Período de prueba activo: ")+trial.daysRemaining()+tr(" días restantes.");else reason=tr("El período de prueba de 15 días terminó. Activa una licencia para continuar.");}catch(Exception error){reason=error.getMessage();}return activate(owner,reason);}
+    public static boolean show(Component owner){
+        try {
+            LicenseManager manager=LicenseManager.configured();
+            Instant now=Instant.now();
+            try {
+                var license=manager.installed(now);
+                manager.record(license,now);
+                return showInstalled(owner,license,now);
+            } catch(Exception ignored) {
+                var trial=manager.trial(now);
+                String reason=trial.active()
+                        ? tr("Período de prueba activo: ")+trial.daysRemaining()+tr(" días restantes.")
+                        : tr("El período de prueba de 15 días terminó. Activa una licencia para continuar.");
+                return activate(owner,reason);
+            }
+        } catch(Exception error) { return activate(owner,error.getMessage()); }
+    }
+
+    /** Shows the current license as information first; replacement remains an explicit action. */
+    private static boolean showInstalled(Component owner,LicenseCodec.License license,Instant now){
+        java.time.format.DateTimeFormatter format=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+        String expiry=license.unlimited()?tr("Ilimitada"):format.format(license.expires());
+        String remaining=license.unlimited()?tr("Sin vencimiento"):
+                tr("Quedan ")+Math.max(0,Duration.between(now,license.expires()).toDays())+tr(" días");
+        JTextArea details=new JTextArea(
+                tr("Cliente: ")+license.customer()+"\n"+
+                tr("Identificador: ")+license.id()+"\n"+
+                tr("Emitida: ")+format.format(license.issued())+"\n"+
+                tr("Inicio: ")+format.format(license.starts())+"\n"+
+                tr("Vigencia: ")+expiry+"\n"+
+                tr("Estado: ")+remaining);
+        details.setEditable(false); details.setOpaque(false); details.setBorder(new EmptyBorder(6,6,6,6));
+        JPanel content=new JPanel(new BorderLayout(8,8));
+        content.add(new JLabel(tr("Licencia activa"),IconFactory.of(IconFactory.Kind.KEY,24),JLabel.LEADING),BorderLayout.NORTH);
+        content.add(details,BorderLayout.CENTER);
+        int answer=JOptionPane.showOptionDialog(DialogPosition.owner(owner),content,tr("Licencia de AdisDB"),
+                JOptionPane.DEFAULT_OPTION,JOptionPane.INFORMATION_MESSAGE,null,
+                new Object[]{tr("Cargar otra licencia…"),tr("Cerrar")},tr("Cerrar"));
+        if(answer==0){
+            String reason=tr("La licencia actual se conservará hasta confirmar una licencia nueva.");
+            return activate(owner,reason);
+        }
+        return true;
+    }
     private static boolean access(Component owner,boolean prompt){
         try{LicenseManager manager=LicenseManager.configured();Instant now=Instant.now();try{var license=manager.installed(now);manager.record(license,now);return true;}catch(Exception licenseError){var trial=manager.trial(now);if(trial.active())return true;String reason=tr("El período de prueba de 15 días terminó. Activa una licencia para continuar.");return prompt&&activate(owner,reason);}}
         catch(Exception error){return prompt&&activate(owner,error.getMessage());}

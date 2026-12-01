@@ -68,12 +68,13 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Los conflictos se muestran como revisión de alto riesgo y quedan excluidos del diseño automático de migraciones.
 - La lectura de `HEAD` es de solo lectura y no hace checkout, merge ni ejecución SQL.
 - Database DevOps incorpora la señal de tres vías cuando el proyecto tiene Git inicializado.
+- Las eliminaciones se atribuyen al repositorio o al espacio local solo cuando el otro lado aún coincide con la base; si ambos lados divergen, el estado queda como conflicto de revisión.
 
 ### Pendiente de esta fase
 
 - Resolver conflictos mediante una vista de tres paneles con selección explícita de origen.
 - Comparar cambios locales de procedimientos, vistas y funciones con introspección específica por motor.
-- Añadir una prueba de integración por rama, merge y archivo eliminado.
+- Añadir una prueba de integración por rama y merge; la clasificación de archivo eliminado ya cuenta con cobertura unitaria para eliminación local, eliminación del repositorio y conflicto.
 
 ## Fase 3.1 — Diagramas ER sin superposición
 
@@ -83,6 +84,20 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - El generador completo reorganiza las tarjetas al terminar la carga por lotes, incluso con cientos de tablas.
 - El borde de las tarjetas se redujo a un tratamiento más sutil, conservando los colores por tabla y la legibilidad de las relaciones.
 - Se verificó la distribución con 901 tarjetas sin intersecciones.
+
+## Fase 3.2 — Entrega y licenciamiento visibles
+
+**Estado: iniciada.**
+
+- Las actualizaciones automáticas se anuncian en un centro de notificaciones no modal con contador en la barra inferior y acciones para revisar, descartar o instalar.
+- La licencia activa se presenta como información de cliente, identificador, inicio, vencimiento y tiempo restante; cargar una licencia nueva queda como acción explícita y admite archivo o código.
+- El actualizador mantiene la verificación SHA-256 y el flujo de instalación existente.
+
+### Pendiente
+
+- Persistir notificaciones editoriales y preferencias de lectura.
+- Añadir firma verificable del manifiesto además del hash del paquete.
+- Probar la actualización completa en Windows, macOS y Linux con permisos restringidos.
 
 ## Fase 4 — Migraciones, rollback y sandbox
 

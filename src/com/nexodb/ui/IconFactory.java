@@ -18,7 +18,7 @@ public final class IconFactory {
         EDIT, DELETE, DATABASE, SCHEMA, TABLE, VIEW, COLUMN, SETTINGS, UPDATE,
         INFO, EXIT, SAVE, TEST, CANCEL, FOLDER, CONNECTIONS, OBJECTS,
         KEY, PIN, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH, CLOSE, NEW_TAB,
-        UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT, DOWN
+        UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT, DOWN, NOTIFICATIONS
     }
 
     public static final Color BLUE = new Color(0x2563EB);
@@ -58,7 +58,7 @@ public final class IconFactory {
         return switch (kind) {
             case ADD, CONNECT, PLAY, SAVE, CONNECTIONS, USER, SEARCH, PIN, NEW_TAB -> BLUE;
             case MINUS -> RED;
-            case REFRESH, UPDATE, EXPORT, OBJECTS, COMPARE -> CYAN;
+            case REFRESH, UPDATE, EXPORT, OBJECTS, COMPARE, NOTIFICATIONS -> CYAN;
             case COMMIT, TEST, PROCEDURE -> GREEN;
             case ROLLBACK, EDIT, FOLDER -> AMBER;
             case DISCONNECT, STOP, DELETE, CANCEL, CLOSE, EXIT -> RED;
@@ -150,6 +150,14 @@ public final class IconFactory {
                     line(g,10,4,15,4);line(g,10,9,14,9);line(g,10,14,12.5,14);
                 }
                 case HISTORY -> {g.draw(new Arc2D.Double(3,2.5,13,13,-25,295,Arc2D.OPEN));line(g,2,3,2,8);line(g,2,8,7,8);line(g,9.5,5,9.5,9.5);line(g,9.5,9.5,12.5,11);}
+                case NOTIFICATIONS -> {
+                    Path2D bell = new Path2D.Double();
+                    bell.moveTo(4, 13); bell.lineTo(5.2, 11.2); bell.lineTo(5.2, 8);
+                    bell.curveTo(5.2, 4.5, 7, 2.8, 9, 2.8);
+                    bell.curveTo(11, 2.8, 12.8, 4.5, 12.8, 8);
+                    bell.lineTo(12.8, 11.2); bell.lineTo(14, 13); bell.closePath();
+                    g.draw(bell); g.draw(new Arc2D.Double(7, 13, 4, 3, 0, -180, Arc2D.OPEN));
+                }
                 case FORMAT -> {line(g,3,4,15,4);line(g,3,9,12,9);line(g,3,14,15,14);line(g,13,2,13,6);line(g,11,4,13,4);line(g,13,4,15,4);}
                 case DOWN -> {line(g,4,6,9,11);line(g,9,11,14,6);}
                 case COMMIT -> { line(g, 3, 9, 7, 13); line(g, 7, 13, 15, 4); }

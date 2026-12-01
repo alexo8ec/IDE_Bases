@@ -108,10 +108,26 @@ public final class ThreeWaySchemaDiff {
                 return change(key, type, name, Status.IN_SYNC, baseFingerprint, repositoryFingerprint, localFingerprint, "Objeto nuevo presente de forma idéntica en repositorio y espacio local.");
             return change(key, type, name, Status.CONFLICT, baseFingerprint, repositoryFingerprint, localFingerprint, "Objeto nuevo modificado de forma distinta en repositorio y espacio local.");
         }
-        if (basePresent && repositoryPresent && !localPresent)
-            return change(key, type, name, Status.REPOSITORY_CHANGED, baseFingerprint, repositoryFingerprint, localFingerprint, "El espacio local no contiene el objeto; el repositorio debe revisarse antes de eliminarlo.");
-        if (basePresent && !repositoryPresent && localPresent)
-            return change(key, type, name, Status.LOCAL_CHANGED, baseFingerprint, repositoryFingerprint, localFingerprint, "Cambio local fuera del repositorio; no se incorpora automáticamente.");
+        if (basePresent && repositoryPresent && !localPresent) {
+            if (baseFingerprint.isBlank() || repositoryFingerprint.isBlank())
+                return change(key, type, name, Status.REVIEW_REQUIRED, baseFingerprint, repositoryFingerprint, localFingerprint,
+                        "El objeto falta en el espacio local, pero no hay huellas suficientes para atribuir la eliminación.");
+            if (same(baseFingerprint, repositoryFingerprint))
+                return change(key, type, name, Status.LOCAL_CHANGED, baseFingerprint, repositoryFingerprint, localFingerprint,
+                        "El objeto fue eliminado solo del espacio local; el repositorio aún coincide con la base.");
+            return change(key, type, name, Status.CONFLICT, baseFingerprint, repositoryFingerprint, localFingerprint,
+                    "El repositorio cambió y el espacio local eliminó el objeto; requiere resolución explícita.");
+        }
+        if (basePresent && !repositoryPresent && localPresent) {
+            if (baseFingerprint.isBlank() || localFingerprint.isBlank())
+                return change(key, type, name, Status.REVIEW_REQUIRED, baseFingerprint, repositoryFingerprint, localFingerprint,
+                        "El objeto falta en el repositorio, pero no hay huellas suficientes para atribuir la eliminación.");
+            if (same(baseFingerprint, localFingerprint))
+                return change(key, type, name, Status.REPOSITORY_CHANGED, baseFingerprint, repositoryFingerprint, localFingerprint,
+                        "El objeto fue eliminado solo del repositorio; el espacio local aún coincide con la base.");
+            return change(key, type, name, Status.CONFLICT, baseFingerprint, repositoryFingerprint, localFingerprint,
+                    "El espacio local cambió y el repositorio eliminó el objeto; requiere resolución explícita.");
+        }
         if (baseFingerprint.isBlank() || repositoryFingerprint.isBlank() || localFingerprint.isBlank())
             return change(key, type, name, Status.REVIEW_REQUIRED, baseFingerprint, repositoryFingerprint, localFingerprint, "No hay una huella comparable para los tres estados.");
         if (same(repositoryFingerprint, localFingerprint))

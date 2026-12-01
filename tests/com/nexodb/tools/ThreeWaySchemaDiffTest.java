@@ -28,6 +28,13 @@ public final class ThreeWaySchemaDiffTest {
         assertStatus(ThreeWaySchemaDiff.compare(base, List.of(same), List.of(changedLocal)), "table:clientes", ThreeWaySchemaDiff.Status.LOCAL_CHANGED);
         assertStatus(ThreeWaySchemaDiff.compare(base, List.of(changedRepo), List.of(same)), "table:clientes", ThreeWaySchemaDiff.Status.REPOSITORY_CHANGED);
         assertStatus(ThreeWaySchemaDiff.compare(base, List.of(changedRepo), List.of(changedLocal)), "table:clientes", ThreeWaySchemaDiff.Status.CONFLICT);
+        // A deletion is attributed to the side that diverged while the other
+        // side still matches the connected base. If both sides diverged, it
+        // must remain an explicit conflict instead of being auto-selected.
+        assertStatus(ThreeWaySchemaDiff.compare(base, List.of(), List.of(same)), "table:clientes", ThreeWaySchemaDiff.Status.REPOSITORY_CHANGED);
+        assertStatus(ThreeWaySchemaDiff.compare(base, List.of(same), List.of()), "table:clientes", ThreeWaySchemaDiff.Status.LOCAL_CHANGED);
+        assertStatus(ThreeWaySchemaDiff.compare(base, List.of(), List.of(changedLocal)), "table:clientes", ThreeWaySchemaDiff.Status.CONFLICT);
+        assertStatus(ThreeWaySchemaDiff.compare(base, List.of(changedRepo), List.of()), "table:clientes", ThreeWaySchemaDiff.Status.CONFLICT);
         if (ThreeWaySchemaDiff.compare(base, List.of(), List.of(entry("nuevo", "local"))).changes().stream()
                 .noneMatch(change -> change.status() == ThreeWaySchemaDiff.Status.LOCAL_ONLY))
             throw new AssertionError("Local-only object was not detected");

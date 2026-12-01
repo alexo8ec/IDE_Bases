@@ -75,6 +75,7 @@ public final class MainFrame extends JFrame {
     private final CardLayout objectCards = new CardLayout();
     private final JPanel objectCenter = new JPanel(objectCards);
     private final JLabel status = UiLanguage.text(new JLabel(tr("Listo")), UiLanguage.key("Listo"));
+    private final JButton notificationButton = new JButton();
     private final JProgressBar busyBar = new SmoothProgressBar();
     private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy);
     private final JTabbedPane navigator = new JTabbedPane();
@@ -118,6 +119,8 @@ public final class MainFrame extends JFrame {
     private int busyDepth;
     private int searchGeneration;
     private boolean checkingUpdates;
+    private UpdateService.UpdateInfo pendingUpdateNotification;
+    private JDialog notificationsDialog;
     private final ComparisonChoices schemaChoices = new ComparisonChoices();
     private final ComparisonChoices dataChoices = new ComparisonChoices();
     private final com.nexodb.db.ScheduledTasks scheduledTasks=new com.nexodb.db.ScheduledTasks(
@@ -239,6 +242,7 @@ public final class MainFrame extends JFrame {
             }
         });
         root.add(mainSplit, BorderLayout.CENTER);
+        root.add(buildStatusBar(), BorderLayout.SOUTH);
         getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_B, KeyEvent.CTRL_DOWN_MASK), "toggle-explorer");
         getRootPane().getActionMap().put("toggle-explorer", new AbstractAction() {
@@ -251,6 +255,101 @@ public final class MainFrame extends JFrame {
         });
 
         return root;
+    }
+
+    /** Quiet status strip with a reusable notification entry point. */
+    private JComponent buildStatusBar() {
+        JPanel bar = new JPanel(new BorderLayout(8, 0));
+        bar.setBorder(new EmptyBorder(2, 8, 2, 6));
+        bar.setOpaque(true);
+        bar.setBackground(ThemeManager.color(0xEEF3F7, 0x172333));
+        status.setBorder(new EmptyBorder(2, 0, 2, 0));
+        bar.add(status, BorderLayout.CENTER);
+        notificationButton.setIcon(IconFactory.of(IconFactory.Kind.NOTIFICATIONS, 16));
+        notificationButton.setText("");
+        notificationButton.setFocusable(false);
+        notificationButton.setMargin(new Insets(2, 7, 2, 7));
+        notificationButton.putClientProperty("JButton.buttonType", "toolBarButton");
+        notificationButton.setToolTipText(tr("Notificaciones"));
+        notificationButton.addActionListener(e -> showNotifications());
+        bar.add(notificationButton, BorderLayout.EAST);
+        updateNotificationBadge();
+        return bar;
+    }
+
+    private void updateNotificationBadge() {
+        if (notificationButton == null) return;
+        int count = pendingUpdateNotification == null ? 0 : 1;
+        notificationButton.setText(count == 0 ? "" : Integer.toString(count));
+        notificationButton.setToolTipText(count == 0 ? tr("No hay notificaciones")
+                : tr("Hay ") + count + tr(" notificación(es) nueva(s)"));
+    }
+
+    private void showNotifications() {
+        if (notificationsDialog != null && notificationsDialog.isShowing()) {
+            notificationsDialog.toFront();
+            return;
+        }
+        JDialog dialog = new JDialog(this, tr("Notificaciones"), Dialog.ModalityType.MODELESS);
+        notificationsDialog = dialog;
+        JPanel content = new JPanel(new BorderLayout(8, 8));
+        content.setBorder(new EmptyBorder(12, 14, 10, 14));
+        JLabel title = new JLabel(tr("Notificaciones"));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
+        content.add(title, BorderLayout.NORTH);
+        JPanel items = new JPanel();
+        items.setLayout(new BoxLayout(items, BoxLayout.Y_AXIS));
+        if (pendingUpdateNotification == null) {
+            JLabel empty = new JLabel(tr("No hay notificaciones nuevas."), IconFactory.of(IconFactory.Kind.INFO, 16), JLabel.LEADING);
+            empty.setBorder(new EmptyBorder(18, 6, 18, 6));
+            items.add(empty);
+        } else {
+            UpdateService.UpdateInfo update = pendingUpdateNotification;
+            JPanel card = new JPanel(new BorderLayout(7, 5));
+            card.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(ThemeManager.color(0xCBD5E1, 0x475569)),
+                    new EmptyBorder(8, 9, 8, 9)));
+            JLabel heading = new JLabel(tr("Actualización de AdisDB") + " · " + update.version(),
+                    IconFactory.of(IconFactory.Kind.UPDATE, 17), JLabel.LEADING);
+            heading.setFont(heading.getFont().deriveFont(Font.BOLD));
+            card.add(heading, BorderLayout.NORTH);
+            String notes = update.notes().isBlank() ? tr("Hay una nueva versión disponible.") : update.notes();
+            JTextArea body = new JTextArea(notes);
+            body.setEditable(false); body.setLineWrap(true); body.setWrapStyleWord(true);
+            body.setRows(3); body.setOpaque(false);
+            card.add(body, BorderLayout.CENTER);
+            items.add(card);
+        }
+        content.add(items, BorderLayout.CENTER);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+        if (pendingUpdateNotification != null) {
+            JButton details = new JButton(tr("Ver detalles"), IconFactory.of(IconFactory.Kind.INFO, 15));
+            JButton install = new JButton(tr("Actualizar ahora"), IconFactory.of(IconFactory.Kind.UPDATE, 15));
+            JButton dismiss = new JButton(tr("Descartar"));
+            details.addActionListener(e -> showUpdateDetails(pendingUpdateNotification));
+            install.addActionListener(e -> { UpdateService.UpdateInfo update = pendingUpdateNotification; dialog.dispose(); downloadAndInstall(update); });
+            dismiss.addActionListener(e -> { pendingUpdateNotification = null; updateNotificationBadge(); dialog.dispose(); });
+            actions.add(details); actions.add(install); actions.add(dismiss);
+        } else {
+            JButton close = new JButton(tr("Cerrar"));
+            close.addActionListener(e -> dialog.dispose());
+            actions.add(close);
+        }
+        content.add(actions, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.setSize(430, 230);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void showUpdateDetails(UpdateService.UpdateInfo update) {
+        if (update == null) return;
+        JTextArea notes = new JTextArea(update.notes().isBlank() ? tr("Nueva versión disponible.") : update.notes());
+        notes.setEditable(false); notes.setLineWrap(true); notes.setWrapStyleWord(true);
+        notes.setRows(7); notes.setColumns(44);
+        JOptionPane.showMessageDialog(DialogPosition.owner(this), new JScrollPane(notes),
+                tr("Actualización disponible · ") + update.version(), JOptionPane.INFORMATION_MESSAGE);
     }
 
     private JPanel buildWorkspaceEmpty() {
@@ -1310,6 +1409,7 @@ public final class MainFrame extends JFrame {
                     if (UpdateService.isNewer(update.version(), UpdateService.CURRENT_VERSION)) {
                         setStatus(new Object[]{UiLanguage.key("Actualización "), update.version(), UiLanguage.key(" disponible")});
                         offerUpdate(update);
+                        if (manual) SwingUtilities.invokeLater(MainFrame.this::showNotifications);
                     } else {
                         setStatus(new Object[]{UiLanguage.key("AdisDB está actualizado")});
                         if (manual) JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
@@ -1328,19 +1428,12 @@ public final class MainFrame extends JFrame {
     }
 
     private void offerUpdate(UpdateService.UpdateInfo update) {
-        JTextArea notes = new JTextArea(update.notes().isBlank() ? tr("Nueva versión disponible.") : update.notes());
-        notes.setEditable(false);
-        notes.setLineWrap(true);
-        notes.setWrapStyleWord(true);
-        notes.setRows(6);
-        notes.setColumns(46);
-        notes.setBackground(UIManager.getColor("Panel.background"));
-        JPanel panel = new JPanel(new BorderLayout(6, 8));
-        panel.add(new JLabel("AdisDB " + update.version() + tr(" está disponible.")), BorderLayout.NORTH);
-        panel.add(new JScrollPane(notes), BorderLayout.CENTER);
-        int answer = JOptionPane.showConfirmDialog(DialogPosition.owner(this), panel, tr("Actualización disponible"),
-                JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
-        if (answer == JOptionPane.YES_OPTION) downloadAndInstall(update);
+        if (update == null) return;
+        // Automatic checks no longer interrupt the user with a modal dialog.
+        // The update is kept in the notification center so it can be reviewed
+        // and installed from the lower-right bell when convenient.
+        pendingUpdateNotification = update;
+        updateNotificationBadge();
     }
 
     private void downloadAndInstall(UpdateService.UpdateInfo update) {
