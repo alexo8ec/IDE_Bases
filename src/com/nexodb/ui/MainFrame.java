@@ -2904,17 +2904,25 @@ public final class MainFrame extends JFrame {
         } else if (item.kind() == SchemaItem.Kind.SERVER_ACTION) {
             serverActionMenu(menu, node, target, item);
         } else if (item.kind() == SchemaItem.Kind.SCHEMA) {
-            if (target == null || target.profile().type() != DatabaseType.MONGODB) {
+            boolean relational = target == null || target.profile().type() != DatabaseType.MONGODB;
+            if (relational) {
                 addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
                         e -> openEntityRelationshipDiagram(target, item));
             }
-            addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, item));
-            addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
-            addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,item));
+            if (relational) {
+                addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, item));
+                addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
+                addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,item));
+            }
             addMenu(menu, tr("Usar esta base en una consulta"), IconFactory.Kind.DATABASE,
                     e -> activateDatabase(target, item));
-            addMenu(menu, tr("Copiar una tabla a otra base…"), IconFactory.Kind.COMPARE,
-                    e -> chooseTableToCopy(target, item));
+            if (relational) {
+                addMenu(menu, tr("Copiar una tabla a otra base…"), IconFactory.Kind.COMPARE,
+                        e -> chooseTableToCopy(target, item));
+            } else {
+                addMenu(menu, tr("Explorar MongoDB nativo"), IconFactory.Kind.DATABASE,
+                        e -> openNativeDataExplorer(target));
+            }
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         } else if (item.kind() == SchemaItem.Kind.ROOT && target != null) {
             if (target.profile().type() != DatabaseType.MONGODB) {
