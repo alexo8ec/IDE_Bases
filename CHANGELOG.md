@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.19.92 — siguiente entrega P0.1
+
+- Añadido `MetadataCatalog.ReadMode` con políticas `FAST`, `ADAPTIVE`, `FULL`, `INCREMENTAL`, `ON_DEMAND` y `SNAPSHOT`.
+- Añadido `ReadOptions.full()`: una comparación completa ya no omite relaciones e índices al superar 200 tablas.
+- Añadida `MetadataCatalogFullModeTest` con 201 tablas sintéticas y comprobación de recorrido completo.
+- Añadidas matrices de pruebas y paridad profesional con estados de implementación y verificación separados.
+- Documentada la arquitectura real del núcleo y sus límites actuales.
+
+## 0.19.91
+
+- Iconografía vectorial consistente en resultados, paginación, búsqueda, selección de archivos y Database DevOps.
+- Explorador de objetos con ancho inicial compacto y separador redimensionable.
+- Reporte de estado 0.19.91 y manifiesto de paquete reproducible.

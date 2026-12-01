@@ -68,11 +68,41 @@ public final class MetadataCatalog {
         }
     }
 
-    /** Controls how much relationship metadata is read for a snapshot. */
-    public record ReadOptions(int relationTableLimit, boolean includeIndexes) {
-        public ReadOptions { relationTableLimit = Math.max(0, relationTableLimit); }
-        public static ReadOptions adaptive() { return new ReadOptions(DEFAULT_RELATION_TABLE_LIMIT, true); }
-        public static ReadOptions fast() { return new ReadOptions(0, false); }
+    /**
+     * Declares the intent of a catalog read.  The mode is part of the cache
+     * key so a fast comparison can never be returned for an explicit full
+     * snapshot request.
+     */
+    public enum ReadMode { FAST, ADAPTIVE, FULL, INCREMENTAL, ON_DEMAND, SNAPSHOT }
+
+    /** Controls how much metadata is read for a snapshot. */
+    public record ReadOptions(int relationTableLimit, boolean includeIndexes, ReadMode mode) {
+        /** Source-compatible constructor used by existing integrations. */
+        public ReadOptions(int relationTableLimit, boolean includeIndexes) {
+            this(relationTableLimit, includeIndexes, ReadMode.ADAPTIVE);
+        }
+
+        public ReadOptions {
+            relationTableLimit = Math.max(0, relationTableLimit);
+            mode = mode == null ? ReadMode.ADAPTIVE : mode;
+        }
+
+        public static ReadOptions fast() { return new ReadOptions(0, false, ReadMode.FAST); }
+        public static ReadOptions adaptive() { return new ReadOptions(DEFAULT_RELATION_TABLE_LIMIT, true, ReadMode.ADAPTIVE); }
+
+        /** Reads relationships and indexes for every table, without the adaptive cutoff. */
+        public static ReadOptions full() { return new ReadOptions(Integer.MAX_VALUE, true, ReadMode.FULL); }
+
+        /** Reads only the selected object keys supplied to {@link MetadataCatalog#read}. */
+        public static ReadOptions incremental() { return new ReadOptions(DEFAULT_RELATION_TABLE_LIMIT, true, ReadMode.INCREMENTAL); }
+
+        /** Intended for a focused object read; callers should pass a selected key set. */
+        public static ReadOptions onDemand() { return new ReadOptions(0, false, ReadMode.ON_DEMAND); }
+
+        /** Marks a complete capture intended to be retained by the caller as a snapshot. */
+        public static ReadOptions snapshot() { return new ReadOptions(Integer.MAX_VALUE, true, ReadMode.SNAPSHOT); }
+
+        public boolean readsAllRelations() { return mode == ReadMode.FULL || mode == ReadMode.SNAPSHOT; }
     }
 
     public record EngineIdentity(DatabaseType type, String product, String productVersion,
@@ -236,7 +266,8 @@ public final class MetadataCatalog {
         EngineIdentity engine = identity(session, session.profile().type(), warnings);
         List<String> tables = schema.objects().values().stream().filter(object -> "TABLE".equals(object.type()))
                 .map(SchemaMetadataReader.DbObject::name).toList();
-        boolean relationsComplete = options.relationTableLimit() > 0 && tables.size() <= options.relationTableLimit();
+        boolean relationsComplete = options.readsAllRelations()
+                || (options.relationTableLimit() > 0 && tables.size() <= options.relationTableLimit());
         Relations relations = Relations.empty();
         if (relationsComplete) relations = readRelations(session, selectedDatabase, tables, options.includeIndexes(), warnings);
         else if (options.relationTableLimit() > 0 && !tables.isEmpty())
