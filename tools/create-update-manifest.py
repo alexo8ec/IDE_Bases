@@ -4,6 +4,7 @@ from urllib.parse import quote, urlparse
 import argparse
 import hashlib
 import json
+import re
 
 root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,7 +16,8 @@ parser.add_argument('--linux-arm64', type=Path)
 parser.add_argument('--macos-x64', type=Path)
 parser.add_argument('--macos-arm64', type=Path)
 parser.add_argument('--output', type=Path, default=root/'dist/update-manifest.json')
-parser.add_argument('--notes', default='AdisDB: idiomas, temas y mejoras del actualizador HTTPS.')
+parser.add_argument('--notes', default=None,
+                    help='Resumen opcional. Si se omite, se toma la entrada de VERSION en CHANGELOG.md.')
 parser.add_argument('--channel', choices=('NIGHTLY', 'BETA', 'STABLE'), default='STABLE',
                     help='Canal explícito del manifiesto; no cambia la verificación de hashes')
 args = parser.parse_args()
@@ -30,10 +32,30 @@ for key in ('windows-x64','windows-arm64','linux-x64','linux-arm64','macos-x64',
     platforms[key] = {'downloadUrl': args.base_url.rstrip('/') + '/' + quote(file.name),
                       'sha256': hashlib.sha256(file.read_bytes()).hexdigest()}
 if not platforms: parser.error('Supply at least one real platform package')
-manifest = {'version': (root/'VERSION').read_text().strip(), 'channel': args.channel}
+version = (root/'VERSION').read_text().strip()
+
+def release_notes() -> str:
+    if args.notes is not None:
+        return args.notes.strip()
+    changelog = root / 'CHANGELOG.md'
+    if changelog.is_file():
+        text = changelog.read_text(encoding='utf-8')
+        pattern = rf'(?ms)^##[ \t]+{re.escape(version)}(?:[ \t]+—[^\r\n]*)?\r?\n(?P<body>.*?)(?=^##[ \t]|\Z)'
+        match = re.search(pattern, text)
+        if match:
+            bullets = [line.strip() for line in re.findall(r'(?m)^\s*-\s+(.+?)\s*$', match.group('body'))]
+            if bullets:
+                summary = ' '.join(bullets[:4])
+                summary = summary.replace('**', '').replace('`', '')
+                if len(summary) > 720:
+                    summary = summary[:717].rstrip() + '…'
+                return f'AdisDB {version}: {summary}'
+    return f'AdisDB {version}: actualización disponible. Consulta el historial de cambios para ver las novedades verificadas.'
+
+manifest = {'version': version, 'channel': args.channel}
 # Keep root Windows fields for installed clients older than 0.11.
 if 'windows-x64' in platforms: manifest.update(platforms['windows-x64'])
-manifest.update(notes=args.notes, platforms=platforms)
+manifest.update(notes=release_notes(), platforms=platforms)
 args.output.parent.mkdir(parents=True, exist_ok=True)
 args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
 print(args.output)

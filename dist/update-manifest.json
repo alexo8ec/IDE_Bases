@@ -1,7 +1,7 @@
 {
-  "version": "0.19.94",
+  "version": "0.19.95",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.94-win64.zip",
-  "sha256": "a2f0e1820ae6a17acf84540c8c4cd4db2c4cd232557504bf620a436ab91ae547",
-  "notes": "AdisDB 0.19.94: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.95-win64.zip",
+  "sha256": "c64c948b6971ee1fbe9e0d37530fe541ae4e9f97eba8b45121a1ae24220653b2",
+  "notes": "AdisDB 0.19.95: Las bases PostgreSQL descubiertas en Bases de datos ya no se tratan como si fueran esquemas de la conexión actual. Usar esta base abre una sesión nueva desde el perfil persistido, reconstruye el túnel SSH cuando corresponde y reemplaza la sesión anterior solo después de conectar correctamente. Al seleccionar o expandir otra base se informa que requiere activación; se evita mezclar objetos, resultados o metadatos de la base anterior. El explorador se refresca después del cambio y conserva el catálogo de la nueva sesión."
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.96 — catálogo nativo multimotor por todos los esquemas visibles
+
+- PostgreSQL y Oracle ya consultan sus catálogos nativos en todos los esquemas que el usuario puede ver, en lugar de limitarse al esquema actual de la sesión.
+- El snapshot normalizado conserva los objetos nativos de cada esquema para funciones, procedimientos, triggers, secuencias, tipos, dominios, vistas materializadas, packages, sinónimos y jobs cuando el motor los expone.
+- La lectura mantiene la frontera de permisos del servidor: PostgreSQL excluye namespaces del sistema y Oracle usa las vistas `ALL_*`, sin ejecutar escrituras ni elevar privilegios.
+- `MetadataCatalogNativeObjectsTest` verifica que una lectura PostgreSQL preserve objetos provenientes de más de un esquema y que no añada un filtro accidental por esquema.
+
+## 0.19.95 — cambio explícito de base PostgreSQL por SSH
+
+- Las bases PostgreSQL descubiertas en **Bases de datos** ya no se tratan como si fueran esquemas de la conexión actual.
+- **Usar esta base** abre una sesión nueva desde el perfil persistido, reconstruye el túnel SSH cuando corresponde y reemplaza la sesión anterior solo después de conectar correctamente.
+- Al seleccionar o expandir otra base se informa que requiere activación; se evita mezclar objetos, resultados o metadatos de la base anterior.
+- El explorador se refresca después del cambio y conserva el catálogo de la nueva sesión.
+
 ## 0.19.94 — PostgreSQL por SSH y cobertura explícita
 
 - PostgreSQL ya lista las bases disponibles desde la carpeta **Bases de datos**, incluyendo conexiones abiertas mediante túnel SSH; se usa `pg_catalog.pg_database` en lugar de `DatabaseMetaData.getSchemas()`, que devuelve esquemas y no bases.

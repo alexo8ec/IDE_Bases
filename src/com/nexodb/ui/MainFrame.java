@@ -3405,9 +3405,19 @@ public final class MainFrame extends JFrame {
                     password = field.getPassword();
                 }
             }
-            if (base.ssh().enabled() && secretStore.has(SshConfig.secretId(base.id()))) {
-                char[] stored = secretStore.load(SshConfig.secretId(base.id()));
-                if (stored != null) sshSecret = stored;
+            if (base.ssh().enabled()) {
+                String sshId = SshConfig.secretId(base.id());
+                if (secretStore.has(sshId)) {
+                    char[] stored = secretStore.load(sshId);
+                    if (stored != null) sshSecret = stored;
+                } else if (base.ssh().authentication() == SshConfig.Authentication.PASSWORD) {
+                    JPasswordField field = new JPasswordField(24);
+                    if (JOptionPane.showConfirmDialog(DialogPosition.owner(this),
+                            new Object[]{tr("Contraseña SSH para reconstruir el túnel:"), field},
+                            tr("Credenciales SSH"), JOptionPane.OK_CANCEL_OPTION,
+                            JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+                    sshSecret = field.getPassword();
+                }
             }
         } catch (Exception error) {
             showError(tr("No se pudieron recuperar las credenciales"), rootCause(error));

@@ -10,6 +10,8 @@ import java.util.*;
 
 /** Verifies that native PostgreSQL objects become observed catalog evidence. */
 public final class MetadataCatalogNativeObjectsTest {
+    private static final List<String> SQL_LOG = new ArrayList<>();
+
     public static void main(String[] args) throws Exception {
         DatabaseMetaData metadata = (DatabaseMetaData) Proxy.newProxyInstance(
                 MetadataCatalogNativeObjectsTest.class.getClassLoader(), new Class<?>[]{DatabaseMetaData.class},
@@ -50,6 +52,12 @@ public final class MetadataCatalogNativeObjectsTest {
                     || !snapshot.capabilities().contains(MetadataCatalog.Capability.SEQUENCES)) {
                 throw new AssertionError("Las capacidades nativas observadas no llegaron al snapshot");
             }
+            if (snapshot.nativeObjects().stream().noneMatch(object -> "reporting".equalsIgnoreCase(object.schema()))) {
+                throw new AssertionError("El catálogo nativo no conservó objetos de un segundo esquema visible");
+            }
+            if (SQL_LOG.stream().filter(sql -> sql.contains("pg_catalog")).anyMatch(sql -> sql.contains("?"))) {
+                throw new AssertionError("PostgreSQL restringió el catálogo nativo al esquema actual");
+            }
         } finally {
             session.close();
         }
@@ -57,8 +65,10 @@ public final class MetadataCatalogNativeObjectsTest {
     }
 
     private static PreparedStatement statement(String sql) throws Exception {
-        ResultSet rows = MetadataFixture.rows(new String[]{"OWNER", "NAME", "DETAIL"},
-                new Object[]{"public", "native_object", "argument"});
+        SQL_LOG.add(sql);
+        ResultSet rows = MetadataFixture.rows(new String[]{"OWNER", "NAME", "DETAIL", "OVERLOAD"},
+                new Object[]{"public", "native_object", "argument", "1"},
+                new Object[]{"reporting", "reporting_object", "argument", "2"});
         if (sql.contains("pg_depend")) rows = MetadataFixture.rows(new String[]{"A", "B", "C", "D", "E", "F", "G", "H"});
         ResultSet result = rows;
         return (PreparedStatement) Proxy.newProxyInstance(MetadataCatalogNativeObjectsTest.class.getClassLoader(),

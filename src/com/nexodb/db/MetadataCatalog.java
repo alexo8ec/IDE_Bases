@@ -442,7 +442,15 @@ public final class MetadataCatalog {
             default -> List.of();
         };
         if (groups.isEmpty()) return new NativeRead(List.of(), Map.of());
-        String schema = currentSchema(session, type);
+        // PostgreSQL and Oracle expose their native catalogs across every
+        // namespace visible to the connected user. Restricting the read to
+        // getSchema() made a full snapshot silently omit routines, sequences,
+        // types and packages from other accessible schemas. The adapter
+        // queries already exclude system namespaces where appropriate and
+        // ALL_* views apply Oracle's permission boundary, so an empty
+        // namespace is the correct broad, read-only scope for these engines.
+        String schema = type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE
+                ? "" : currentSchema(session, type);
         DatabaseAdapter adapter = DatabaseAdapters.forSession(session);
         for (DatabaseAdapter.ObjectGroup group : groups) {
             String area = "native:" + group.name();
