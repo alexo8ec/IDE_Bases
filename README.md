@@ -30,7 +30,7 @@ Siguen pendientes la aplicación de resoluciones de tres vías al diseño de mig
 
 ## Automatización Git por proyecto — 0.19.46
 
-Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle y la lista de pendientes están en [docs/reporte-estado-0.19.45.md](docs/reporte-estado-0.19.45.md).
+Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.69.md](docs/reporte-estado-0.19.69.md).
 
 ## Administración específica por motor — 0.19.00
 
