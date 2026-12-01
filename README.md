@@ -2,7 +2,7 @@
 
 La versión actual de escritorio es **0.19.68**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.59.md](docs/reporte-estado-0.19.59.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.68.md](docs/reporte-estado-0.19.68.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
@@ -19,7 +19,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. También pasaron las pruebas dirigidas del catálogo, caché por sesión y contraste de botones (`MetadataCatalogTest`, `MetadataCatalogCacheTest` y `ButtonContrastTest`), además de las pruebas existentes de layout de diagramas y comparación de tres vías. Las pruebas que abren ventanas requieren un entorno gráfico real y no se consideran validadas por ejecución headless.
+La compilación completa con `build.ps1` terminó correctamente. Pasaron las pruebas dirigidas del catálogo, la caché por sesión, el layout de diagramas y la comparación de tres vías (`MetadataCatalogTest`, `MetadataCatalogCacheTest`, `DiagramLayoutTest` y `ThreeWaySchemaDiffTest`). `ButtonContrastTest` quedó incorporada como contrato de colores para claro/oscuro, foco y estado deshabilitado, pero debe ejecutarse dentro de una sesión gráfica; no se presenta como aprobada por ejecución headless. Las pruebas que abren ventanas requieren ese mismo entorno gráfico para una validación completa.
 
 Paquete Windows publicado: [AdisDB-win64.zip](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip). El manifiesto de actualización se encuentra en [dist/update-manifest.json](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) y valida el paquete con SHA-256.
 

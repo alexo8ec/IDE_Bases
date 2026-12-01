@@ -2,6 +2,8 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
+**Corte actual:** 0.19.68, compilado y publicado para Windows el 30 de noviembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
 ## Fase 1 — Consolidación del núcleo y catálogo
 
 **Estado: iniciada.**
@@ -21,15 +23,18 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Pendiente de esta fase
+### Entregado en 0.19.68
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
 - `DatabaseDevOpsPanel` muestra advertencias de lectura parcial sin bloquear la interfaz y deja las diferencias estructurales listas para revisión.
 - Las relaciones detalladas ya se utilizan para detectar diferencias de claves e índices en el panel Database DevOps cuando están disponibles.
 - `MetadataCatalog.readCached` reutiliza snapshots inmutables por sesión durante 15 segundos; el botón de comparación invalida explícitamente el catálogo antes de releer.
+
+### Pendiente real de esta fase
+
 - Registrar versión, edición y permisos reales por conexión.
-- Incorporar cancelación y caché con expiración para catálogos grandes.
+- Completar cancelación visible y recuperación de catálogos grandes.
 - Añadir dependencias derivadas de vistas, procedimientos y funciones.
 
 ## Fase 2 — Comparación base ↔ repositorio
@@ -44,11 +49,17 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Las definiciones de procedimientos, vistas y otros objetos permanecen como revisión de DDL hasta que exista introspección comparable por motor.
 - Las diferencias de alto riesgo no generan `DROP` automático.
 
-### Pendiente de esta fase
+### Entregado en 0.19.68
 
-- Ampliar la normalización de valores predeterminados y tipos para expresiones específicas de cada dialecto.
-- Reconocer esquemas y nombres calificados sin colisiones.
-- Generar migraciones `up`, `down` y `verify` con scripts seguros por motor.
+- La comparación normaliza columnas, valores predeterminados, claves e índices en el modo soportado por cada catálogo.
+- El lector del repositorio reconoce los objetos declarados en `schema/` y calcula huellas estructurales.
+- La acción de diseñar migración genera `up.sql`, `down.sql`, `verify.sql` y `metadata.json` para revisión.
+- Las operaciones destructivas y las diferencias de alto riesgo quedan visibles para confirmación; no se aplican automáticamente.
+
+### Pendiente real de esta fase
+
+- Ampliar la normalización de expresiones de `DEFAULT`, tipos y nombres calificados por dialecto.
+- Generar SQL seguro específico para cada motor, incluyendo advertencias de operaciones destructivas.
 - Añadir pruebas con proyectos reales y diferencias entre dialectos.
 
 ### Verificación actual
@@ -119,13 +130,26 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Añadir rollback por dependencias y validación de objetos existentes en destino.
 - Probar el paquete generado en versiones y permisos reales de cada motor.
 
+## Orden de trabajo siguiente
+
+La siguiente secuencia es deliberada y coincide con las prioridades del producto:
+
+1. Completar los adaptadores específicos de PostgreSQL, MongoDB y Oracle.
+2. Llevar la comparación de tres vías a una vista de tres paneles con resolución explícita.
+3. Mejorar auto-organización, navegación, cancelación y cierre de diagramas con más de 500 tablas.
+4. Ejecutar pruebas de integración por versión, edición y permisos de cada motor.
+5. Completar la administración avanzada de SQL Server.
+6. Añadir CI/CD real con despliegues controlados, secretos externos y auditoría.
+7. Mejorar autocompletado, refactorización e inspecciones SQL por dialecto.
+8. Ampliar las pruebas de concurrencia, cancelación, recuperación y actualización.
+
 ## Fase 5 — CLI y MCP Server
 
 Pendiente. Reutilizará los servicios del núcleo con JSON estructurado, cancelación, timeouts, permisos, auditoría y aislamiento de secretos.
 
 ## Fases posteriores
 
-Database Intelligence, Impact Analyzer, Time Machine, Performance Advisor, Health Center, gobierno de datos, SQL Testing Studio, CI/CD y nuevos conectores se implementarán después de estabilizar las fases anteriores.
+Database Intelligence, Impact Analyzer, Time Machine, Performance Advisor, Health Center, gobierno de datos, SQL Testing Studio, CI/CD completo y nuevos conectores se implementarán después de estabilizar las fases anteriores.
 
 ## Regla de verificación
 
