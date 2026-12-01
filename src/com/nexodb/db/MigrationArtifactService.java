@@ -25,11 +25,12 @@ public final class MigrationArtifactService {
         String safeDescription = slug(description);
         if (safeDescription.isBlank()) throw new IllegalArgumentException("La descripción de la migración está vacía.");
         String prefix = "V" + safeVersion + "__" + safeDescription;
-        Files.createDirectories(folder);
-        Path up = folder.resolve(prefix + ".sql");
-        Path down = folder.resolve(prefix + ".down.sql");
-        Path verify = folder.resolve(prefix + ".verify.sql");
-        Path metadata = folder.resolve(prefix + ".metadata.json");
+        Path artifactFolder = folder.resolve(prefix);
+        Files.createDirectories(artifactFolder);
+        Path up = artifactFolder.resolve("up.sql");
+        Path down = artifactFolder.resolve("down.sql");
+        Path verify = artifactFolder.resolve("verify.sql");
+        Path metadata = artifactFolder.resolve("metadata.json");
         String upText = normalize(upSql);
         String downText = normalize(downSql);
         String verifyText = verificationScript(engine, upText);
@@ -43,9 +44,9 @@ public final class MigrationArtifactService {
                 "  \"engine\": \"" + json(engine == null ? "UNKNOWN" : engine.name()) + "\",\n" +
                 "  \"source\": \"" + json(source == null ? "visual-schema-comparison" : source) + "\",\n" +
                 "  \"createdAt\": \"" + Instant.now() + "\",\n" +
-                "  \"up\": \"" + up.getFileName() + "\",\n" +
-                "  \"down\": \"" + down.getFileName() + "\",\n" +
-                "  \"verify\": \"" + verify.getFileName() + "\",\n" +
+                "  \"up\": \"up.sql\",\n" +
+                "  \"down\": \"down.sql\",\n" +
+                "  \"verify\": \"verify.sql\",\n" +
                 "  \"sha256\": {\n" +
                 "    \"up\": \"" + sha256(upText) + "\",\n" +
                 "    \"down\": \"" + sha256(downText) + "\",\n" +

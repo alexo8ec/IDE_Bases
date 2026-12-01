@@ -1537,18 +1537,29 @@ public final class MainFrame extends JFrame {
     }
 
     private void checkForUpdates(boolean manual) {
-        if(manual&&!LicenseGate.ensure(this)||!manual&&!LicenseGate.licensed())return;
-        if (checkingUpdates) return;
+        if (manual && !LicenseGate.ensure(this)) {
+            setStatus(tr("La búsqueda de actualizaciones requiere una licencia activa."));
+            return;
+        }
+        if (!manual && !LicenseGate.licensed()) return;
+        if (checkingUpdates) {
+            if (manual) setStatus(tr("Ya se está buscando una actualización…"));
+            return;
+        }
         if (updateService.getManifestUrl().isBlank()) {
-            if (manual) JOptionPane.showMessageDialog(DialogPosition.owner(this),
+            if (manual) {
+                setStatus(tr("No hay un canal de actualizaciones configurado."));
+                JOptionPane.showMessageDialog(DialogPosition.owner(this),
                     "Esta copia todavía no tiene un canal público de actualizaciones.\n\n"
                             + "El administrador debe publicar update-manifest.json y el ZIP en un servidor HTTPS, "
                             + "y generar AdisDB con esa dirección. La configuración manual está en Ayuda → "
                             + "Canal de actualizaciones (administrador).",
                     tr("Canal aún no publicado"), JOptionPane.INFORMATION_MESSAGE);
+            }
             return;
         }
         checkingUpdates = true;
+        if (manual) setStatus(tr("Buscando actualizaciones…"));
         new SwingWorker<UpdateService.UpdateInfo, Void>() {
             @Override protected UpdateService.UpdateInfo doInBackground() throws Exception { return updateService.check(); }
 
@@ -1557,14 +1568,17 @@ public final class MainFrame extends JFrame {
                     UpdateService.UpdateInfo update = get();
                     if (UpdateService.isNewer(update.version(), UpdateService.CURRENT_VERSION)) {
                         offerUpdate(update);
+                        if (manual) setStatus(tr("Actualización disponible: ") + update.version());
                         if (manual) SwingUtilities.invokeLater(MainFrame.this::showNotifications);
                     } else {
-                        // Keep the current application status untouched when no
-                        // update exists; the notification bell remains quiet.
+                        if (manual) setStatus(tr("AdisDB está actualizado · versión ") + UpdateService.CURRENT_VERSION);
                     }
                 } catch (Exception error) {
-                    if (manual) JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
-                            UpdateService.explainError(error), tr("No se pudo buscar actualizaciones"), JOptionPane.WARNING_MESSAGE);
+                    if (manual) {
+                        setStatus(tr("No se pudo buscar actualizaciones."));
+                        JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
+                                UpdateService.explainError(error), tr("No se pudo buscar actualizaciones"), JOptionPane.WARNING_MESSAGE);
+                    }
                 } finally {
                     checkingUpdates = false;
                 }

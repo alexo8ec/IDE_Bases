@@ -106,8 +106,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 
 **Estado: iniciada.**
 
-- La comparación visual genera el paquete completo de revisión: `up.sql`, `down.sql`, `verify.sql` y `.metadata.json` con huellas SHA-256, motor y origen.
-- Los archivos auxiliares `down`, `verify` y `metadata` no se descubren como migraciones ejecutables.
+- La comparación visual genera el paquete completo de revisión dentro de `V<versión>__<descripción>/`: `up.sql`, `down.sql`, `verify.sql` y `metadata.json` con huellas SHA-256, motor y origen.
+- El descubridor acepta tanto ese formato de carpeta como las migraciones planas existentes (`V...__descripcion.sql` y sus auxiliares), sin convertir `down`, `verify` ni `metadata` en migraciones ejecutables.
 - La ejecución mantiene validación de dependencias, checksum, transacciones cuando el motor las admite y cancelación.
 
 ### Pendiente

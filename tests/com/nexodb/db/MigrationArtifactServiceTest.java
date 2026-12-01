@@ -13,7 +13,8 @@ public final class MigrationArtifactServiceTest {
             if (!Files.isRegularFile(artifact.up()) || !Files.isRegularFile(artifact.down()) || !Files.isRegularFile(artifact.verify()) || !Files.isRegularFile(artifact.metadata())) throw new AssertionError("Paquete incompleto");
             if (!Files.readString(artifact.metadata()).contains("adisdb-migration-v1")) throw new AssertionError("Faltan metadatos");
             if (!Files.readString(artifact.verify()).contains("SELECT 1;")) throw new AssertionError("Falta verify.sql");
-            if (MigrationService.discover(folder).size() != 1) throw new AssertionError("Los auxiliares se detectaron como migraciones");
+            var discovered = MigrationService.discover(folder);
+            if (discovered.size() != 1 || !discovered.get(0).file().toString().endsWith("up.sql")) throw new AssertionError("El paquete no se descubrió como migración de carpeta");
         } finally { try (var files = Files.walk(folder)) { for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(file); } }
         System.out.println("MigrationArtifactServiceTest: OK (up, down, verify, metadata y descubrimiento seguro)");
     }

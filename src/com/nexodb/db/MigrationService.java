@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 public final class MigrationService {
     public static final String HISTORY_TABLE = "adisdb_schema_history";
     private static final Pattern FILE = Pattern.compile("^V([0-9][0-9A-Za-z._-]*)__([A-Za-z0-9][A-Za-z0-9._-]*)\\.sql$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DIRECTORY = Pattern.compile("^V?([0-9]+(?:[._-][0-9A-Za-z]+)*?)(?:__|_)([A-Za-z0-9][A-Za-z0-9._-]*)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern DEPENDENCY = Pattern.compile("(?im)^\\s*--\\s*(?:depends|depends-on)\\s*:\\s*(.+?)\\s*$");
 
     public enum Status { PENDING, APPLIED, CHANGED, FAILED }
@@ -48,26 +49,42 @@ public final class MigrationService {
         List<Migration> result = new ArrayList<>();
         Set<String> versions = new HashSet<>();
         try (Stream<Path> files = Files.list(root)) {
-            for (Path file : files.filter(Files::isRegularFile).filter(path -> {
-                String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
-                return !name.endsWith(".down.sql") && !name.endsWith(".verify.sql") && !name.endsWith(".metadata.json");
-            }).sorted().toList()) {
-                Matcher match = FILE.matcher(file.getFileName().toString());
-                if (!match.matches()) continue;
-                String version = match.group(1), description = match.group(2).replace('_',' ').replace('-',' ').trim();
-                if (!versions.add(version.toLowerCase(Locale.ROOT))) throw new IOException("Versión de migración duplicada: " + version);
-                byte[] bytes = Files.readAllBytes(file);
-                if (bytes.length > 32 * 1024 * 1024) throw new IOException("La migración supera 32 MB: " + file.getFileName());
-                String script = new String(bytes, StandardCharsets.UTF_8);
-                List<String> dependencies = dependencies(script);
-                Path rollback = root.resolve(file.getFileName().toString().replaceFirst("(?i)\\.sql$", ".down.sql"));
-                if (!Files.isRegularFile(rollback)) rollback = null;
-                result.add(new Migration(version,description,file,file.getFileName().toString(),hex(bytes),dependencies,rollback));
-                Arrays.fill(bytes,(byte)0);
+            for (Path entry : files.sorted().toList()) {
+                if (Files.isRegularFile(entry)) {
+                    String name = entry.getFileName().toString();
+                    String lowerName = name.toLowerCase(Locale.ROOT);
+                    // Auxiliary rollback/verification/metadata files belong to a
+                    // migration artifact and must never be discovered as a second up migration.
+                    if (lowerName.endsWith(".down.sql") || lowerName.endsWith(".verify.sql")
+                            || lowerName.endsWith(".metadata.json")) continue;
+                    Matcher match = FILE.matcher(name);
+                    if (match.matches()) add(result, versions, root, entry, match.group(1), match.group(2),
+                            root.resolve(entry.getFileName().toString().replaceFirst("(?i)\\.sql$", ".down.sql")));
+                } else if (Files.isDirectory(entry)) {
+                    Matcher match = DIRECTORY.matcher(entry.getFileName().toString());
+                    Path up = entry.resolve("up.sql");
+                    if (match.matches() && Files.isRegularFile(up))
+                        add(result, versions, root, up, match.group(1), match.group(2), entry.resolve("down.sql"));
+                }
             }
         }
         result.sort(Comparator.comparing(Migration::version,MigrationService::compareVersions));
         return List.copyOf(result);
+    }
+
+    private static void add(List<Migration> result, Set<String> versions, Path root, Path file,
+                            String version, String rawDescription, Path rollbackPath) throws Exception {
+        if (!versions.add(version.toLowerCase(Locale.ROOT))) throw new IOException("Versión de migración duplicada: " + version);
+        byte[] bytes = Files.readAllBytes(file);
+        try {
+            if (bytes.length > 32 * 1024 * 1024) throw new IOException("La migración supera 32 MB: " + file.getFileName());
+            String script = new String(bytes, StandardCharsets.UTF_8);
+            List<String> dependencies = dependencies(script);
+            Path rollback = Files.isRegularFile(rollbackPath) ? rollbackPath : null;
+            String description = rawDescription.replace('_',' ').replace('-',' ').trim();
+            String relative = root.relativize(file).toString().replace('\\','/');
+            result.add(new Migration(version,description,file,relative,hex(bytes),dependencies,rollback));
+        } finally { Arrays.fill(bytes,(byte)0); }
     }
 
     /** Validates order, declared dependencies, checksum drift and reversibility before execution. */
