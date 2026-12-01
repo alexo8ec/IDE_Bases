@@ -70,11 +70,12 @@ final class QueryResultPanel extends JPanel {
     private SwingWorker<Long,Long> exportWorker;
     private SwingWorker<Long,Void> countWorker;
     private SwingWorker<List<PrefetchedPage>,Void> prefetchWorker;
+    private SwingWorker<LoadedPage,Void> pageWorker;
     private SwingWorker<QueryResult,Void> reloadWorker;
     private BackgroundOperations.Operation exportOperation,countOperation,prefetchOperation,reloadOperation;
     private volatile JdbcSession.ReadLease exportLease,countLease,prefetchLease,reloadLease;
     private long totalRows=-1,estimatedRows;
-    private int countGeneration,prefetchGeneration,reloadGeneration;
+    private int countGeneration,prefetchGeneration,pageGeneration,reloadGeneration;
     private boolean pendingLastPage;
     private boolean available, saving, pendingCommit, stale,disposed;
     private List<ForeignKeyLookup.Reference> references=List.of();
@@ -142,7 +143,7 @@ final class QueryResultPanel extends JPanel {
         UiLanguage.placeholder(filter,"Filtrar resultados…");filter.setName("query-filter");filter.setMaximumSize(new Dimension(200,28));toolbar.add(filter);
         JPanel footer=new JPanel(new BorderLayout(8,3));footer.setBorder(BorderFactory.createEmptyBorder(4,5,4,5));
         JPanel counts=new JPanel(new BorderLayout(8,0));counts.add(status);counts.add(count,BorderLayout.EAST);footer.add(counts,BorderLayout.NORTH);
-        JPanel paging=new JPanel(new FlowLayout(FlowLayout.LEFT,7,0));paging.add(firstPage);paging.add(previous);paging.add(pageLabel);paging.add(next);paging.add(lastPage);paging.add(UiLanguage.label("Página:"));paging.add(pageNumber);paging.add(totalLabel);paging.add(countRows);paging.add(UiLanguage.label("Filas por página:"));paging.add(pageSizeChoice);paging.add(elapsed);diagnosis.setForeground(new Color(185,105,0));diagnosis.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));diagnosis.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){showDiagnosis();}});paging.add(diagnosis);footer.add(paging,BorderLayout.SOUTH);
+        JPanel paging=new JPanel(new FlowLayout(FlowLayout.LEFT,7,0));paging.add(firstPage);paging.add(previous);paging.add(pageLabel);paging.add(next);paging.add(lastPage);paging.add(UiLanguage.label("Página:"));paging.add(pageNumber);paging.add(totalLabel);paging.add(countRows);paging.add(UiLanguage.label("Filas por página:"));paging.add(pageSizeChoice);paging.add(elapsed);diagnosis.setForeground(new Color(185,105,0));diagnosis.setIconTextGap(4);diagnosis.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));diagnosis.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){showDiagnosis();}});paging.add(diagnosis);footer.add(paging,BorderLayout.SOUTH);
         firstPage.setName("query-page-first");previous.setName("query-page-previous");next.setName("query-page-next");lastPage.setName("query-page-last");
         // Use compact text glyphs for paging instead of image icons. This keeps
         // the controls legible with every installed font/theme and avoids the
@@ -286,11 +287,16 @@ final class QueryResultPanel extends JPanel {
         if(!hasChanges())return true;
         return JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay cambios sin guardar en este resultado. ¿Deseas descartarlos?"),tr("Cambios pendientes"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION;
     }
-    void setAvailable(JdbcSession current,boolean operationBusy){boolean wasAvailable=available;available=!disposed&&current==origin&&origin!=null&&origin.isOpen()&&!operationBusy;if(!available)cancelPrefetch();else{if(!wasAvailable&&table.getRowCount()>0&&table.getSelectedRow()<0)table.changeSelection(0,Math.max(0,table.getColumnCount()-1),false,false);schedulePrefetch();}updateActions();}
+    void setAvailable(JdbcSession current,boolean operationBusy){boolean wasAvailable=available;boolean sameContext=pageCatalog.equals(namespace(origin,true))&&pageSchema.equals(namespace(origin,false));available=!disposed&&current==origin&&origin!=null&&origin.isOpen()&&!operationBusy&&sameContext;if(!available)cancelPrefetch();else{if(!wasAvailable&&table.getRowCount()>0&&table.getSelectedRow()<0)table.changeSelection(0,Math.max(0,table.getColumnCount()-1),false,false);schedulePrefetch();}if(!sameContext&&!disposed)UiLanguage.text(status,UiLanguage.key("Resultado de otra base; ejecuta de nuevo la consulta para actualizarlo."));updateActions();}
     void disposePanel(){
-        if(disposed)return;disposed=true;available=false;viewTimer.stop();countTimer.stop();cancelPrefetch();countGeneration++;reloadGeneration++;
+        if(disposed)return;disposed=true;available=false;viewTimer.stop();countTimer.stop();cancelPrefetch();countGeneration++;pageGeneration++;reloadGeneration++;if(pageWorker!=null&&!pageWorker.isDone()){pageWorker.cancel(true);try{origin.cancel();}catch(Exception ignored){}}
         if(exportOperation!=null)exportOperation.requestCancel();else if(exportWorker!=null)exportWorker.cancel(true);if(countOperation!=null)countOperation.requestCancel();else if(countWorker!=null)countWorker.cancel(true);if(reloadOperation!=null)reloadOperation.requestCancel();else if(reloadWorker!=null)reloadWorker.cancel(true);
         cancelLease(exportLease);cancelLease(countLease);cancelLease(reloadLease);exportLease=null;countLease=null;reloadLease=null;updateActions();
+    }
+
+    @Override public void removeNotify(){
+        disposePanel();
+        super.removeNotify();
     }
     void transactionFinished(boolean rollback){
         if(rollback){cancelEditing();grid.clearChecked();model.discard();}
@@ -310,7 +316,7 @@ final class QueryResultPanel extends JPanel {
         String text=tr("Tiempo: ")+timing.totalMillis()+" ms · "+tr("servidor ")+timing.serverMillis()+" · "+tr("lectura ")+timing.fetchMillis()+" · "+tr("preparación ")+timing.metadataMillis()+" · "+tr("interfaz ")+renderMillis;
         elapsed.setText(text);
         elapsed.setToolTipText("<html>"+tr("Tiempo total hasta recibir y preparar el resultado:")+" <b>"+timing.totalMillis()+" ms</b><br>"+tr("Servidor/red hasta responder:")+" "+timing.serverMillis()+" ms<br>"+tr("Lectura y conversión de filas:")+" "+timing.fetchMillis()+" ms<br>"+tr("Metadatos y edición segura:")+" "+timing.metadataMillis()+" ms<br>"+tr("Construcción de la cuadrícula:")+" "+renderMillis+" ms</html>");
-        latestDiagnosis=PerformanceDiagnosis.result(timing,model.dataRowCount(),renderMillis);String diagnostic=PerformanceDiagnosis.summary(latestDiagnosis);diagnosis.setText(diagnostic.isBlank()?"":"⚠ "+tr("Diagnóstico"));diagnosis.setToolTipText(diagnostic.isBlank()?null:"<html>"+diagnostic+"<br><b>"+tr("Haz clic para ver todas las recomendaciones.")+"</b></html>");
+        latestDiagnosis=PerformanceDiagnosis.result(timing,model.dataRowCount(),renderMillis);String diagnostic=PerformanceDiagnosis.summary(latestDiagnosis);boolean hasDiagnosis=!diagnostic.isBlank();diagnosis.setIcon(hasDiagnosis?IconFactory.of(IconFactory.Kind.INFO,14):null);diagnosis.setText(hasDiagnosis?tr("Diagnóstico"):"");diagnosis.setToolTipText(hasDiagnosis?"<html>"+diagnostic+"<br><b>"+tr("Haz clic para ver todas las recomendaciones.")+"</b></html>":null);
         pageLabel.setText((model.dataRowCount()==0?0:pageOffset+1)+"–"+(pageOffset+model.dataRowCount())+(model.definition().truncated()?" · +":"")+(keysetActive?" · clave":""));
         pageLabel.setToolTipText(keysetActive?tr("Paginación por clave activa: esta página no recorrió las filas anteriores."):tr("Paginación compatible por desplazamiento."));
         long pages=totalRows<0?-1:Math.max(1,(totalRows+pageSize-1)/pageSize);if(!pageNumber.isFocusOwner())pageNumber.setText(""+(pageOffset/pageSize+1));
@@ -322,12 +328,12 @@ final class QueryResultPanel extends JPanel {
     private void showDiagnosis(){if(latestDiagnosis.isEmpty())return;StringBuilder html=new StringBuilder("<html><body style='width:560px;font-family:sans-serif'><h2>").append(tr("Diagnóstico del resultado")).append("</h2><p>").append(tr("Estas conclusiones se basan en tiempos medidos y volumen; no ejecutan ni modifican SQL.")).append("</p>");for(var finding:latestDiagnosis)html.append("<h3>").append(finding.severity()).append(" · ").append(finding.title()).append("</h3><p>").append(finding.detail()).append("</p>");html.append("<hr><b>").append(tr("Siguiente comprobación recomendada:")).append("</b> ").append(tr("abre Plan de ejecución si domina el servidor; abre Monitor de sesiones si sospechas bloqueos; reduce columnas o filas si domina la lectura o la interfaz.")).append("</body></html>");JEditorPane content=new JEditorPane("text/html",html.toString());content.setEditable(false);content.setCaretPosition(0);JScrollPane scroll=new JScrollPane(content);scroll.setPreferredSize(new Dimension(640,430));JOptionPane.showMessageDialog(DialogPosition.owner(this),scroll,tr("Diagnóstico de lentitud"),JOptionPane.INFORMATION_MESSAGE);}
 
     private void startCount(boolean requested){
-        if(!pageable||!available||saving||totalRows>=0)return;if(countWorker!=null&&!countWorker.isDone()){if(requested)cancelCount(true);return;}
+        if(!pageable||!available||saving||totalRows>=0)return;if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false))){UiLanguage.text(status,UiLanguage.key("Resultado de otra base; ejecuta de nuevo la consulta para actualizarlo."));updateCount();return;}if(countWorker!=null&&!countWorker.isDone()){if(requested)cancelCount(true);return;}
         boolean cheap=QueryPaging.cheapCount(viewSql);if(requested&&!cheap&&!confirm.test("Conteo exacto",tr("Esta consulta puede requerir un conteo costoso en el servidor y se cancelará automáticamente después de 20 segundos. ¿Continuar?"))){pendingLastPage=false;return;}
         if(requested)cancelPrefetch();int generation=++countGeneration;String source=viewSql;List<Object> parameters=List.copyOf(viewParameters);UiLanguage.text(status,UiLanguage.key("Calculando total…"));updateCount();
         BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.COUNT,tr("Contar filas"),origin.profile().name(),()->{SwingWorker<Long,Void> active=countWorker;if(active!=null)active.cancel(true);cancelLease(countLease);},()->SwingUtilities.invokeLater(()->startCount(true)),25);countOperation=operation;
         countWorker=new SwingWorker<>(){
-            protected Long doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(requested?15_000:5_000)){countLease=lease;return lease.session().countRows(source,parameters,20);}finally{countLease=null;}}
+            protected Long doInBackground()throws Exception{operation.awaitTurn();if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false)))throw new java.util.concurrent.CancellationException(tr("La base activa cambió."));try(JdbcSession.ReadLease lease=origin.borrowReadOnly(requested?15_000:5_000)){countLease=lease;return lease.session().countRows(source,parameters,20);}finally{countLease=null;}}
             protected void done(){
                 if(generation!=countGeneration)return;boolean openLast=pendingLastPage;pendingLastPage=false;
                 try{totalRows=get();operation.complete(totalRows+tr(" filas"));estimatedRows=Math.max(estimatedRows,totalRows);UiLanguage.text(status,UiLanguage.key("Total calculado: "),totalRows,UiLanguage.key(" filas"));}
@@ -448,11 +454,11 @@ final class QueryResultPanel extends JPanel {
         if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false))){restorePageChoice();completion.accept(null,new IllegalStateException(tr("La base o el esquema activo cambió. Vuelve al origen del resultado antes de paginar.")));return;}
         if(useCache){PageKey current=new PageKey(pageOffset,pageSize),requested=new PageKey(offset,size);pageCache.put(current,model.definition());QueryResult cached=pageCache.get(requested);if(cached!=null){showPage(cached,offset,size,keysetPages.contains(requested));completion.accept(cached,null);return;}}
         cancelCount(false);cancelPrefetch();
-        start();UiLanguage.text(status,UiLanguage.key("Cargando página…"));
-        new SwingWorker<LoadedPage,Void>() {
+        start();UiLanguage.text(status,UiLanguage.key("Cargando página…"));int generation=++pageGeneration;
+        pageWorker=new SwingWorker<LoadedPage,Void>() {
             protected LoadedPage doInBackground()throws Exception{return executeViewPage(size,offset);}
-            protected void done(){try{LoadedPage loaded=get();PageKey key=new PageKey(offset,size);pageCache.put(key,loaded.result());if(loaded.keyset())keysetPages.add(key);else keysetPages.remove(key);showPage(loaded.result(),offset,size,loaded.keyset());completion.accept(loaded.result(),null);}catch(Exception error){completion.accept(null,root(error));}finally{restorePageChoice();end();}}
-        }.execute();
+            protected void done(){try{if(generation!=pageGeneration||disposed)return;LoadedPage loaded=get();PageKey key=new PageKey(offset,size);pageCache.put(key,loaded.result());if(loaded.keyset())keysetPages.add(key);else keysetPages.remove(key);showPage(loaded.result(),offset,size,loaded.keyset());completion.accept(loaded.result(),null);}catch(Exception error){if(generation==pageGeneration&&!disposed)completion.accept(null,root(error));}finally{if(generation==pageGeneration)pageWorker=null;restorePageChoice();end();}}
+        };pageWorker.execute();
     }
     private void showPage(QueryResult fresh,long offset,int size,boolean keyset){
         long renderStarted=System.nanoTime();String selected=target==null?null:target.qualifiedTable();int horizontal=scroll.getHorizontalScrollBar().getValue();pageOffset=offset;pageSize=size;pagingRequested=true;keysetActive=keyset;estimatedRows=Math.max(estimatedRows,offset+fresh.rows().size()+(fresh.truncated()?1:0));if(!fresh.truncated())totalRows=offset+fresh.rows().size();grid.clearChecked();grid.refreshing(()->model.setResult(fresh));configureTargets(fresh,selected);stale=false;edit.setSelected(false);resize.accept(table);scroll.getViewport().setViewPosition(new Point(horizontal,0));if(keyset)rememberNextAnchor(offset,size,fresh,seekOrder());setHint(fresh);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);scheduleCount();schedulePrefetch();loadReferences();

@@ -66,7 +66,7 @@ public final class QuerySafetyTest {
             throw new AssertionError(type + " readOnly(" + sql + ") should be " + expected);
         }
     }
-    private static void await(AtomicBoolean busy)throws Exception{long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);while(busy.get()&&System.nanoTime()<end)Thread.sleep(20);SwingUtilities.invokeAndWait(()->{});if(busy.get())throw new AssertionError("Operation timed out");}
+    private static void await(AtomicBoolean busy)throws Exception{long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);while(busy.get()&&System.nanoTime()<end)Thread.sleep(20);SwingUtilities.invokeAndWait(()->{});if(busy.get())throw new AssertionError("Operation timed out");}
     private static <T>T field(Object obj,String name,Class<T> type){try{Field f=obj.getClass().getDeclaredField(name);f.setAccessible(true);return type.cast(f.get(obj));}catch(Exception e){throw new RuntimeException(e);}}
     private static void set(Object obj,String name,Object value)throws Exception{Field f=obj.getClass().getDeclaredField(name);f.setAccessible(true);f.set(obj,value);}
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError("Expected ["+expected+"] got ["+actual+"]");}

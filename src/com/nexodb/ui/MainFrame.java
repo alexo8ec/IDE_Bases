@@ -3524,6 +3524,7 @@ public final class MainFrame extends JFrame {
         if(!queryPanel.saveDraftBeforeClose())return false;
         try { if (workspaceLayouts != null) saveWorkspace(AppSettings.get("workspace.last", tr("Predeterminado"))); }
         catch (Exception error) { setStatus(tr("No se pudo guardar el espacio de trabajo: ") + error.getMessage()); }
+        queryPanel.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof VisualDatabasePanel visual)visual.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataQualityPanel quality)quality.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();

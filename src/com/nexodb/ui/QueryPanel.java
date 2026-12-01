@@ -164,7 +164,7 @@ public final class QueryPanel extends JPanel {
     private final SqlDraftStore drafts;
     private final javax.swing.Timer draftTimer;
     private final java.util.concurrent.ExecutorService draftWriter;
-    private boolean restoringDraft, draftDirty;
+    private boolean restoringDraft, draftDirty, disposed;
 
     public QueryPanel(Consumer<String> statusConsumer, Consumer<Boolean> busyConsumer) {
         this(statusConsumer,busyConsumer,SqlDraftStore.configured());
@@ -208,6 +208,25 @@ public final class QueryPanel extends JPanel {
         finally{if(queryEditors.isEmpty())addQuery("");editor=queryEditors.get(activeQuery);queryTabs.setSelectedIndex(activeQuery);changingQuery=false;restoringDraft=false;}
         showQueryOutput();
     }
+
+    /** Releases query workers, result-grid prefetches and draft persistence when the panel leaves the UI. */
+    public void disposePanel() {
+        if (disposed) return;
+        disposed = true;
+        completionTimer.stop();
+        draftTimer.stop();
+        if (columnWorker != null && !columnWorker.isDone()) columnWorker.cancel(true);
+        if (worker != null && !worker.isDone()) worker.cancel(true);
+        if (queryOperation != null) queryOperation.requestCancel();
+        resultPanels().toList().forEach(QueryResultPanel::disposePanel);
+        if (draftWriter != null) draftWriter.shutdownNow();
+    }
+
+    @Override public void removeNotify() {
+        disposePanel();
+        super.removeNotify();
+    }
+
     private static String withoutStartupHeader(String text){
         for(String brand:List.of("AdisDB","NexoDB Studio"))for(String help:List.of("-- Selecciona una consulta o coloca el cursor dentro de ella y presiona Ctrl+Enter.","-- Select a query or place the cursor inside it and press Ctrl+Enter.")){
             String prefix="-- "+brand+"\n"+help+"\n\n";
@@ -1164,6 +1183,7 @@ public final class QueryPanel extends JPanel {
             state.setText(session.profile().name());
             statusConsumer.accept(tr("Selecciona una base de datos"));
             databaseChangeConsumer.accept("");
+            updateActions();
             return;
         }
         try {
@@ -1178,6 +1198,7 @@ public final class QueryPanel extends JPanel {
                 statusConsumer.accept(tr("Base activa: ") + selected);
                 loadCompletionObjects(selected);
                 databaseChangeConsumer.accept(selected);
+                updateActions();
                 return;
             }
             JdbcDatabaseContext.ensure(session.connection(), session.profile().type(), selected);
@@ -1185,6 +1206,7 @@ public final class QueryPanel extends JPanel {
             statusConsumer.accept(tr("Base activa: ") + selected);
             loadCompletionObjects(selected);
             databaseChangeConsumer.accept(selected);
+            updateActions();
         } catch (SQLException error) {
             appendMessage(tr("No se pudo seleccionar la base"), error.getMessage());
         }

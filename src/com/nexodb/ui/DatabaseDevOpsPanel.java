@@ -36,17 +36,22 @@ public final class DatabaseDevOpsPanel extends JPanel {
         // retain a divider at zero and hide the change selector. Restore it
         // once after the real height is known, without overriding manual use.
         workArea.setDividerLocation(.52);
-        final boolean[] dividerInitialized={false};
+        // A tab can be opened before its host window has a real size. In that
+        // case JSplitPane may keep a zero-height top component, which makes the
+        // selectable change table appear to have disappeared. Restore the split
+        // only when one side is actually collapsed, so normal manual dragging
+        // remains respected.
         Runnable ensureDivider=()->{
-            if(dividerInitialized[0]||workArea.getHeight()<=0)return;
+            if(workArea.getHeight()<=0)return;
             int available=workArea.getHeight()-workArea.getDividerSize();
-            int minimumTop=tableArea.getMinimumSize().height;
-            int minimumBottom=bottom.getMinimumSize().height;
+            int minimumTop=220, minimumBottom=260;
+            boolean collapsed=tableArea.getHeight()<160||bottom.getHeight()<180||workArea.getDividerLocation()<=0;
+            if(!collapsed)return;
             int target=Math.max(minimumTop,Math.min((int)(available*.52),available-minimumBottom));
-            if(target>0){workArea.setDividerLocation(target);dividerInitialized[0]=true;}
+            if(target>0)workArea.setDividerLocation(target);
         };
-        workArea.addHierarchyListener(event->{if(!dividerInitialized[0]&&workArea.isShowing())SwingUtilities.invokeLater(ensureDivider);});
-        workArea.addComponentListener(new java.awt.event.ComponentAdapter(){@Override public void componentResized(java.awt.event.ComponentEvent event){if(!dividerInitialized[0])SwingUtilities.invokeLater(ensureDivider);}});
+        workArea.addHierarchyListener(event->{if(workArea.isShowing())SwingUtilities.invokeLater(ensureDivider);});
+        workArea.addComponentListener(new java.awt.event.ComponentAdapter(){@Override public void componentResized(java.awt.event.ComponentEvent event){SwingUtilities.invokeLater(ensureDivider);}});
         SwingUtilities.invokeLater(ensureDivider);
         table.putClientProperty("rollbackArea",rollback);
     }
