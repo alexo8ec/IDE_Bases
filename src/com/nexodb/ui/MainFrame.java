@@ -2680,6 +2680,15 @@ public final class MainFrame extends JFrame {
             }
             return items;
         }
+        if (target.profile().type() == DatabaseType.ORACLE) {
+            for (var object : com.nexodb.db.SchemaObjectLister.listOracleRoutines(target, parent.schema(), functions)) {
+                String key = object.schema().toLowerCase(Locale.ROOT) + "\0" + object.name().toLowerCase(Locale.ROOT)
+                        + "\0" + object.remarks().toLowerCase(Locale.ROOT);
+                if (seen.add(key)) items.add(new SchemaItem(functions ? SchemaItem.Kind.FUNCTION : SchemaItem.Kind.PROCEDURE,
+                        object.catalog(), object.schema(), object.name(), object.remarks()));
+            }
+            return items;
+        }
         DatabaseMetaData metadata = target.connection().getMetaData();
         if (functions && target.profile().type() == DatabaseType.SQLSERVER) {
             for (var object : com.nexodb.db.SchemaObjectLister.listSqlServerFunctions(target, parent.catalog(), parent.schema(), false)) {

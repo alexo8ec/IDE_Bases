@@ -188,6 +188,47 @@ public final class SchemaObjectLister {
         return queryItems(session, "SELECT owner, trigger_name, table_name FROM all_triggers" + ownerClause(owner) + " ORDER BY owner, trigger_name", owner, "Trigger", 3);
     }
 
+    /** Lists Oracle functions/procedures from ALL_PROCEDURES.
+     * Package members are classified through ALL_ARGUMENTS because Oracle
+     * reports them with OBJECT_TYPE=PACKAGE rather than FUNCTION/PROCEDURE. */
+    public static List<Item> listOracleRoutines(JdbcSession session, String owner, boolean functions) throws SQLException {
+        if (session.profile().type() != DatabaseType.ORACLE) return List.of();
+        List<Item> result = new ArrayList<>();
+        String sql = oracleRoutineSql(owner, functions);
+        synchronized (session.connection()) {
+            try (PreparedStatement statement = session.connection().prepareStatement(sql)) {
+                int parameter = 1;
+                if (owner != null && !owner.isBlank()) statement.setString(parameter++, owner);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String routineOwner = Objects.toString(rows.getString(1), "");
+                        String objectName = Objects.toString(rows.getString(2), "");
+                        String subprogram = Objects.toString(rows.getString(3), "");
+                        String overload = Objects.toString(rows.getString(4), "");
+                        if (objectName.isBlank()) continue;
+                        String name = subprogram.isBlank() ? objectName : objectName + "." + subprogram;
+                        String detail = (functions ? "Función" : "Procedimiento")
+                                + (overload.isBlank() ? "" : " · Sobrecarga " + overload);
+                        result.add(new Item(null, routineOwner, name, detail));
+                    }
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    static String oracleRoutineSql(String owner, boolean functions) {
+        String packageRoutine = "(object_type='PACKAGE' AND procedure_name IS NOT NULL AND "
+                + (functions ? "EXISTS" : "NOT EXISTS")
+                + " (SELECT 1 FROM all_arguments a WHERE a.owner=all_procedures.owner"
+                + " AND a.object_id=all_procedures.object_id"
+                + " AND a.subprogram_id=all_procedures.subprogram_id AND a.position=0))";
+        return "SELECT owner, object_name, procedure_name, overload FROM all_procedures WHERE (object_type='"
+                + (functions ? "FUNCTION" : "PROCEDURE") + "' OR " + packageRoutine + ")"
+                + (owner == null || owner.isBlank() ? "" : " AND owner=?")
+                + " ORDER BY owner, object_name, procedure_name, overload";
+    }
+
     private static String ownerClause(String owner) { return owner == null || owner.isBlank() ? "" : " WHERE owner=?"; }
 
     private static List<Item> queryItems(JdbcSession session, String sql, String parameter, String remarks) throws SQLException {

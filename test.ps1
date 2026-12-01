@@ -86,6 +86,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del diseno de tablas fallaron.' }
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seleccion de bases PostgreSQL fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.PostgresRoutineAdapterTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba del adaptador de rutinas PostgreSQL falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.OracleRoutineAdapterTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba del adaptador de rutinas Oracle falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.CompletionInteractionTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de autocompletado fallo.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ResultCellEditorDialogTest
