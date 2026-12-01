@@ -42,7 +42,9 @@ public final class MetadataCatalog {
 
     public enum Capability {
         TABLES, VIEWS, COLUMNS, PRIMARY_KEYS, FOREIGN_KEYS, INDEXES, DEPENDENCIES,
-        PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, SCHEMAS, USERS, ROLES
+        PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, MATERIALIZED_VIEWS,
+        TYPES, DOMAINS, EXTENSIONS, FOREIGN_TABLES, PACKAGES, SYNONYMS, JOBS,
+        SCHEMAS, USERS, ROLES
     }
 
     /** Result of a non-destructive permission observation for one connection. */
@@ -147,6 +149,15 @@ public final class MetadataCatalog {
         private static String clean(String value) { return value == null ? "" : value.trim(); }
     }
 
+    /** Engine-native object observed during a catalog read. */
+    public record NativeObject(String type, String catalog, String schema, String name, String detail) {
+        public NativeObject {
+            type = clean(type); catalog = clean(catalog); schema = clean(schema);
+            name = clean(name); detail = clean(detail);
+        }
+        private static String clean(String value) { return value == null ? "" : value.trim(); }
+    }
+
     public record Relations(Map<String, List<PrimaryKey>> primaryKeys,
                             Map<String, List<ForeignKey>> foreignKeys,
                             Map<String, List<Index>> indexes) {
@@ -167,7 +178,8 @@ public final class MetadataCatalog {
 
     public record Snapshot(String database, EngineIdentity engine, Instant capturedAt,
                            SchemaMetadataReader.SchemaDef schema,
-                           Relations relations, List<Dependency> dependencies, boolean relationsComplete,
+                           Relations relations, List<NativeObject> nativeObjects,
+                           List<Dependency> dependencies, boolean relationsComplete,
                            Set<Capability> capabilities, List<String> warnings,
                            String fingerprint) {
         /** Source-compatible constructor for integrations created before the dependency catalog. */
@@ -175,7 +187,16 @@ public final class MetadataCatalog {
                         SchemaMetadataReader.SchemaDef schema, Relations relations,
                         boolean relationsComplete, Set<Capability> capabilities,
                         List<String> warnings, String fingerprint) {
-            this(database, engine, capturedAt, schema, relations, List.of(), relationsComplete,
+            this(database, engine, capturedAt, schema, relations, List.of(), List.of(), relationsComplete,
+                    capabilities, warnings, fingerprint);
+        }
+
+        /** Source-compatible constructor used by integrations with dependencies. */
+        public Snapshot(String database, EngineIdentity engine, Instant capturedAt,
+                        SchemaMetadataReader.SchemaDef schema, Relations relations,
+                        List<Dependency> dependencies, boolean relationsComplete,
+                        Set<Capability> capabilities, List<String> warnings, String fingerprint) {
+            this(database, engine, capturedAt, schema, relations, List.of(), dependencies, relationsComplete,
                     capabilities, warnings, fingerprint);
         }
 
@@ -185,6 +206,7 @@ public final class MetadataCatalog {
             capturedAt = Objects.requireNonNull(capturedAt, "capturedAt");
             schema = Objects.requireNonNull(schema, "schema");
             relations = relations == null ? Relations.empty() : relations;
+            nativeObjects = List.copyOf(nativeObjects == null ? List.of() : nativeObjects);
             dependencies = List.copyOf(dependencies == null ? List.of() : dependencies);
             capabilities = Collections.unmodifiableSet(EnumSet.copyOf(
                     capabilities == null || capabilities.isEmpty()
@@ -194,6 +216,8 @@ public final class MetadataCatalog {
         }
 
         public int objectCount() { return schema.objects().size(); }
+
+        public int nativeObjectCount() { return nativeObjects.size(); }
 
         public int columnCount() {
             return schema.objects().values().stream().mapToInt(object -> object.columns().size()).sum();
@@ -283,11 +307,79 @@ public final class MetadataCatalog {
             warnings.add("Relaciones e índices omitidos en modo rápido: " + tables.size()
                     + " tablas superan el límite de " + options.relationTableLimit() + ".");
         List<Dependency> dependencies = readDependencies(session, selectedDatabase, selected, relations, warnings);
-        EnumSet<Capability> capabilities = capabilities(schema, relations, dependencies);
+        List<NativeObject> nativeObjects = readNativeObjects(session, selectedDatabase, selected, options, warnings);
+        EnumSet<Capability> capabilities = capabilities(schema, relations, nativeObjects, dependencies);
         if (!dependencies.isEmpty()) capabilities.add(Capability.DEPENDENCIES);
-        String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, dependencies, relationsComplete);
-        return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, dependencies, relationsComplete,
+        String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, nativeObjects, dependencies, relationsComplete);
+        return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, nativeObjects, dependencies, relationsComplete,
                 capabilities, warnings, fingerprint);
+    }
+
+    private static List<NativeObject> readNativeObjects(JdbcSession session, String database, Set<String> selected,
+                                                         ReadOptions options, List<String> warnings) {
+        if (options == null || options.mode() == ReadMode.FAST) return List.of();
+        DatabaseType type = session.profile().type();
+        List<NativeObject> result = new ArrayList<>();
+        List<DatabaseAdapter.ObjectGroup> groups = switch (type) {
+            case POSTGRESQL -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
+                    DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
+                    DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.TYPES,
+                    DatabaseAdapter.ObjectGroup.DOMAINS, DatabaseAdapter.ObjectGroup.EXTENSIONS,
+                    DatabaseAdapter.ObjectGroup.FOREIGN_TABLES);
+            case ORACLE -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
+                    DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.MATERIALIZED_VIEWS,
+                    DatabaseAdapter.ObjectGroup.SEQUENCES, DatabaseAdapter.ObjectGroup.TYPES,
+                    DatabaseAdapter.ObjectGroup.PACKAGES, DatabaseAdapter.ObjectGroup.SYNONYMS,
+                    DatabaseAdapter.ObjectGroup.JOBS);
+            case SQLSERVER -> List.of(DatabaseAdapter.ObjectGroup.PROCEDURES, DatabaseAdapter.ObjectGroup.FUNCTIONS,
+                    DatabaseAdapter.ObjectGroup.TRIGGERS, DatabaseAdapter.ObjectGroup.EVENTS);
+            default -> List.of();
+        };
+        if (groups.isEmpty()) return List.of();
+        String schema = currentSchema(session, type);
+        DatabaseAdapter adapter = DatabaseAdapters.forSession(session);
+        for (DatabaseAdapter.ObjectGroup group : groups) {
+            if (Thread.currentThread().isInterrupted()) {
+                warnings.add("Lectura de objetos nativos cancelada.");
+                break;
+            }
+            try {
+                String catalog = type == DatabaseType.SQLSERVER ? database : "";
+                String namespace = type == DatabaseType.SQLSERVER ? "" : schema;
+                for (SchemaObjectLister.Item item : adapter.listObjects(catalog, namespace, group)) {
+                    String nativeType = nativeType(group);
+                    String key = SchemaMetadataReader.key(nativeType, item.name());
+                    if (selected != null && !selected.isEmpty() && !selected.contains(key)) continue;
+                    result.add(new NativeObject(nativeType, item.catalog(), item.schema(), item.name(), item.remarks()));
+                }
+            } catch (java.sql.SQLFeatureNotSupportedException ignored) {
+                // A missing engine-specific group is an explicit capability boundary.
+            } catch (SQLException error) {
+                warnings.add("No se pudieron leer objetos nativos " + group + ": " + error.getMessage());
+            }
+        }
+        return result.stream().distinct().sorted(java.util.Comparator.comparing(NativeObject::type)
+                .thenComparing(NativeObject::schema, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(NativeObject::name, String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    private static String currentSchema(JdbcSession session, DatabaseType type) {
+        try {
+            String schema = session.connection().getSchema();
+            if (schema != null && !schema.isBlank()) return schema.trim();
+        } catch (SQLException | RuntimeException ignored) { }
+        return type == DatabaseType.ORACLE ? session.profile().username() : "";
+    }
+
+    private static String nativeType(DatabaseAdapter.ObjectGroup group) {
+        return switch (group) {
+            case TABLES -> "TABLE"; case VIEWS -> "VIEW"; case PROCEDURES -> "PROCEDURE";
+            case FUNCTIONS -> "FUNCTION"; case TRIGGERS -> "TRIGGER"; case EVENTS -> "EVENT";
+            case MATERIALIZED_VIEWS -> "MATERIALIZED_VIEW"; case SEQUENCES -> "SEQUENCE";
+            case TYPES -> "TYPE"; case DOMAINS -> "DOMAIN"; case EXTENSIONS -> "EXTENSION";
+            case FOREIGN_TABLES -> "FOREIGN_TABLE"; case PACKAGES -> "PACKAGE";
+            case SYNONYMS -> "SYNONYM"; case JOBS -> "JOB";
+        };
     }
 
     private static List<Dependency> readDependencies(JdbcSession session, String database, Set<String> selected,
@@ -504,7 +596,7 @@ public final class MetadataCatalog {
     }
 
     private static EnumSet<Capability> capabilities(SchemaMetadataReader.SchemaDef schema, Relations relations,
-                                                    List<Dependency> dependencies) {
+                                                    List<NativeObject> nativeObjects, List<Dependency> dependencies) {
         EnumSet<Capability> result = EnumSet.noneOf(Capability.class);
         boolean hasTables = schema.objects().values().stream().anyMatch(object -> "TABLE".equals(object.type()));
         boolean hasViews = schema.objects().values().stream().anyMatch(object -> "VIEW".equals(object.type()));
@@ -514,6 +606,24 @@ public final class MetadataCatalog {
         if (!relations.primaryKeys().isEmpty()) result.add(Capability.PRIMARY_KEYS);
         if (!relations.foreignKeys().isEmpty()) result.add(Capability.FOREIGN_KEYS);
         if (!relations.indexes().isEmpty()) result.add(Capability.INDEXES);
+        for (NativeObject object : nativeObjects) {
+            switch (object.type().toUpperCase(Locale.ROOT)) {
+                case "PROCEDURE" -> result.add(Capability.PROCEDURES);
+                case "FUNCTION" -> result.add(Capability.FUNCTIONS);
+                case "TRIGGER" -> result.add(Capability.TRIGGERS);
+                case "EVENT" -> result.add(Capability.EVENTS);
+                case "SEQUENCE" -> result.add(Capability.SEQUENCES);
+                case "MATERIALIZED_VIEW" -> result.add(Capability.MATERIALIZED_VIEWS);
+                case "TYPE" -> result.add(Capability.TYPES);
+                case "DOMAIN" -> result.add(Capability.DOMAINS);
+                case "EXTENSION" -> result.add(Capability.EXTENSIONS);
+                case "FOREIGN_TABLE" -> result.add(Capability.FOREIGN_TABLES);
+                case "PACKAGE" -> result.add(Capability.PACKAGES);
+                case "SYNONYM" -> result.add(Capability.SYNONYMS);
+                case "JOB" -> result.add(Capability.JOBS);
+                default -> { }
+            }
+        }
         // Programmatic capabilities are observed only when the catalog reader
         // returned evidence for that object type. The engine support matrix is
         // exposed separately through Snapshot.supportedCapabilities().
@@ -538,11 +648,14 @@ public final class MetadataCatalog {
             case MYSQL, MARIADB -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
                     Capability.TRIGGERS, Capability.EVENTS));
             case SQLSERVER -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
-                    Capability.TRIGGERS, Capability.SCHEMAS));
+                    Capability.TRIGGERS, Capability.EVENTS, Capability.SCHEMAS));
             case POSTGRESQL -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
-                    Capability.TRIGGERS, Capability.SEQUENCES, Capability.SCHEMAS));
+                    Capability.TRIGGERS, Capability.SEQUENCES, Capability.MATERIALIZED_VIEWS,
+                    Capability.TYPES, Capability.DOMAINS, Capability.EXTENSIONS, Capability.FOREIGN_TABLES,
+                    Capability.SCHEMAS));
             case ORACLE -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
-                    Capability.TRIGGERS, Capability.SEQUENCES, Capability.SCHEMAS));
+                    Capability.TRIGGERS, Capability.SEQUENCES, Capability.MATERIALIZED_VIEWS,
+                    Capability.TYPES, Capability.PACKAGES, Capability.SYNONYMS, Capability.JOBS, Capability.SCHEMAS));
             case SQLITE -> result.add(Capability.TRIGGERS);
             default -> { }
         }
@@ -550,7 +663,8 @@ public final class MetadataCatalog {
     }
 
     private static String fingerprint(String database, DatabaseType type, SchemaMetadataReader.SchemaDef schema,
-                                      Relations relations, List<Dependency> dependencies, boolean relationsComplete) {
+                                      Relations relations, List<NativeObject> nativeObjects, List<Dependency> dependencies,
+                                      boolean relationsComplete) {
         StringBuilder normalized = new StringBuilder(type.name()).append('|').append(database.toLowerCase(Locale.ROOT))
                 .append("|relations=").append(relationsComplete ? "complete" : "partial");
         schema.objects().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
@@ -570,6 +684,11 @@ public final class MetadataCatalog {
                 entry.getValue().forEach(value -> normalized.append("|idx:").append(entry.getKey()).append(':')
                         .append(value.name()).append(':').append(value.sequence()).append(':').append(value.column())
                         .append(':').append(value.unique())));
+        nativeObjects.stream().sorted(java.util.Comparator.comparing(NativeObject::type)
+                .thenComparing(NativeObject::schema, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(NativeObject::name, String.CASE_INSENSITIVE_ORDER)).forEach(value ->
+                normalized.append("|native:").append(value.type()).append(':').append(value.catalog())
+                        .append(':').append(value.schema()).append(':').append(value.name()).append(':').append(value.detail()));
         dependencies.stream().sorted(java.util.Comparator.comparing(Dependency::source, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(Dependency::target, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(Dependency::kind, String.CASE_INSENSITIVE_ORDER)).forEach(value ->

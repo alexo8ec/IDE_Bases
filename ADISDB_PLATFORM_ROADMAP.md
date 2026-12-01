@@ -64,6 +64,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `MetadataCatalog.ReadOptions` expone modos `FAST`, `ADAPTIVE`, `FULL`, `INCREMENTAL`, `ON_DEMAND` y `SNAPSHOT`; `FULL` no omite relaciones e índices por superar 200 tablas y tiene una prueba con 201 objetos.
 - `SchemaMetadataReader` usa `PRAGMA table_xinfo` para SQLite y conserva columnas generadas y ocultas en el snapshot; `SQLiteMetadataReaderTest` lo verifica contra un archivo SQLite real.
 - `DatabaseAdapter`/`DatabaseAdapters` centralizan el consumo del catálogo y los probes de administración existentes; Database DevOps ya usa esta frontera sin afirmar paridad DDL universal.
+- `MetadataCatalog.Snapshot` conserva objetos nativos observados de PostgreSQL, Oracle y SQL Server junto con sus capacidades, huella y advertencias de permisos; los grupos no inspeccionados no se anuncian como evidencia.
 - Las matrices `docs/TEST_MATRIX.md` y `docs/PROFESSIONAL_PARITY_MATRIX.md` separan estado de implementación, nivel de verificación, evidencia y bloqueos.
 - El divisor de Database DevOps se recupera si una carga asíncrona o un cambio de tamaño colapsa la tabla de cambios; el ajuste manual del usuario se conserva cuando ambos paneles siguen visibles.
 - La primera página de una consulta truncada no se vuelve a cargar automáticamente: las páginas siguientes se solicitan bajo demanda, evitando duplicar lecturas y reduciendo la contención de la conexión.

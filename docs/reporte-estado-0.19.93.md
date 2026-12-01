@@ -1,7 +1,7 @@
 # Informe de estado de AdisDB 0.19.93
 
 **Corte documentado:** 1 de diciembre de 2026  
-**Entrega:** P0.2 — metadatos SQLite generados/ocultos y canales de publicación
+**Entrega:** P0.3 — catálogo nativo observado, adaptadores y exploración MQL de MongoDB
 **Estado:** compilación local verificada; publicación remota pendiente de autorización y verificación  
 **Paquete:** `dist/AdisDB-0.19.93-win64.zip`
 
@@ -24,6 +24,7 @@
 - `build.ps1`: correcto con JDK 17.
 - `SQLiteMetadataReaderTest`: correcto con `build/sqlite-test.jar`.
 - Contratos dirigidos con JDK 17: `DatabaseAdapterTest`, `PostgresRoutineAdapterTest`, `OracleRoutineAdapterTest`, `MongoNativeClientTest` y `MongoCatalogSupportTest` correctos.
+- `MetadataCatalogNativeObjectsTest` confirma que rutinas, vistas materializadas y secuencias nativas de PostgreSQL entran en el snapshot y sus capacidades observadas.
 - La prueba SQLite usa un archivo local creado previamente por el controlador; la aplicación no crea archivos faltantes por sí misma.
 - La verificación contra todas las versiones SQLite y todos los controladores compatibles sigue `NOT_VERIFIED`.
 - La suite completa y las pruebas gráficas no se declaran aprobadas por esta entrega; las pruebas headless no sustituyen una sesión UI real.
@@ -37,4 +38,4 @@
 - Los adaptadores de PostgreSQL, Oracle, MongoDB y SQL Server continúan parcialmente cubiertos y requieren laboratorios por versión, edición y permisos antes de marcar capacidades como verificadas.
 - La selección de canal está comprobada por sintaxis y por generación de un manifiesto sintético; todavía no se ha ejecutado un workflow remoto ni se declara publicada ninguna carpeta de canal.
 
-SHA-256 del paquete: `ae42256567126b23aaa5ef5efeef48ee771e5a0e5544a115ab00afb5f605757c` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.
+SHA-256 del paquete: `64c4a8416a25017830564951078cb599f0cd9948c41b8e21061e5ba51837a45c` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.
