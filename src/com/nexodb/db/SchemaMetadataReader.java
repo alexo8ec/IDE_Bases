@@ -76,16 +76,45 @@ public final class SchemaMetadataReader {
             List<String> patterns = selected != null && columns.size() <= 2
                     ? names.entrySet().stream().filter(e -> types.get(e.getKey()).equals("TABLE"))
                         .map(e -> escapePattern(e.getValue(), safeEscape(metadata))).toList() : List.of("%");
-            if (!columns.isEmpty()) for (String pattern : patterns) try (ResultSet rows = metadata.getColumns(catalog, schema, pattern, "%")) {
+            if (session.profile().type() == DatabaseType.SQLITE && !columns.isEmpty()) {
+                // The SQLite JDBC metadata contract does not expose the hidden
+                // flag used by generated and virtual columns consistently.
+                // table_xinfo is the native, read-only source of truth.
+                for (String table : columns.keySet()) {
+                    checkInterrupted();
+                    try {
+                        readSqliteColumns(session.connection(), table, columns.get(table));
+                    } catch (SQLException nativeError) {
+                        // Older SQLite libraries may not implement table_xinfo.
+                        // Preserve compatibility through the JDBC fallback;
+                        // the generated/hidden distinction is then unknown.
+                        columns.get(table).clear();
+                        try (ResultSet rows = metadata.getColumns(catalog, schema, table, "%")) {
+                            while (rows.next()) {
+                                checkInterrupted();
+                                String generated = optional(rows, "IS_GENERATEDCOLUMN");
+                                columns.get(table).add(new Positioned(rows.getInt("ORDINAL_POSITION"),
+                                        new ColumnDef(rows.getString("COLUMN_NAME"), rows.getString("TYPE_NAME"),
+                                                rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS"),
+                                                rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
+                                                rows.getString("COLUMN_DEF"), optional(rows, "IS_AUTOINCREMENT"),
+                                                "YES".equalsIgnoreCase(generated), false)));
+                            }
+                        }
+                    }
+                }
+            } else if (!columns.isEmpty()) for (String pattern : patterns) try (ResultSet rows = metadata.getColumns(catalog, schema, pattern, "%")) {
                 while (rows.next()) {
                     checkInterrupted();
                     String table = rows.getString("TABLE_NAME");
                     List<Positioned> tableColumns = columns.get(table.toLowerCase(Locale.ROOT));
                     if (tableColumns == null) continue;
+                    String generated = optional(rows, "IS_GENERATEDCOLUMN");
                     ColumnDef definition = new ColumnDef(rows.getString("COLUMN_NAME"), rows.getString("TYPE_NAME"),
                             rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS"),
                             rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
-                            rows.getString("COLUMN_DEF"), optional(rows, "IS_AUTOINCREMENT"));
+                            rows.getString("COLUMN_DEF"), optional(rows, "IS_AUTOINCREMENT"),
+                            "YES".equalsIgnoreCase(generated), false);
                     tableColumns.add(new Positioned(rows.getInt("ORDINAL_POSITION"), definition));
                 }
             }
@@ -111,7 +140,13 @@ public final class SchemaMetadataReader {
     private static void checkInterrupted() throws SQLException { if (Thread.currentThread().isInterrupted()) throw new SQLException("Lectura de catálogo cancelada."); }
 
     public record ColumnDef(String name, String type, int size, int decimals, boolean nullable,
-                            String defaultValue, String autoIncrement) {
+                            String defaultValue, String autoIncrement, boolean generated, boolean hidden) {
+        /** Compatibility constructor for repository parsers and integrations. */
+        public ColumnDef(String name, String type, int size, int decimals, boolean nullable,
+                         String defaultValue, String autoIncrement) {
+            this(name, type, size, decimals, nullable, defaultValue, autoIncrement, false, false);
+        }
+
         public String sqlDefinition() {
             String upper = type == null ? "" : type.toUpperCase(Locale.ROOT);
             boolean sized = upper.contains("CHAR") || upper.contains("BINARY") || upper.equals("DECIMAL") || upper.equals("NUMERIC");
@@ -122,6 +157,48 @@ public final class SchemaMetadataReader {
             if ("YES".equalsIgnoreCase(autoIncrement)) value.append(" AUTO_INCREMENT");
             return value.toString();
         }
-        public String normalized() { return sqlDefinition().replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT); }
+        public String normalized() {
+            return (sqlDefinition() + (generated ? " GENERATED" : "") + (hidden ? " HIDDEN" : ""))
+                    .replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private static void readSqliteColumns(Connection connection, String table, List<Positioned> target) throws SQLException {
+        String escaped = table.replace("'", "''");
+        String sql = "PRAGMA table_xinfo('" + escaped + "')";
+        try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
+            while (rows.next()) {
+                int hiddenCode = rows.getInt("hidden");
+                boolean generated = hiddenCode == 2 || hiddenCode == 3;
+                // SQLite codes 2/3 identify generated columns but they remain
+                // visible to SELECT; only code 1 is a genuinely hidden column.
+                boolean hidden = hiddenCode == 1;
+                String type = Objects.toString(rows.getString("type"), "");
+                int size = sqliteTypeSize(type), decimals = sqliteTypeDecimals(type);
+                String autoIncrement = "";
+                ColumnDef definition = new ColumnDef(rows.getString("name"), type, size, decimals,
+                        rows.getInt("notnull") == 0, rows.getString("dflt_value"), autoIncrement,
+                        generated, hidden);
+                target.add(new Positioned(rows.getInt("cid") + 1, definition));
+            }
+        }
+    }
+
+    private static int sqliteTypeSize(String type) {
+        if (type == null) return 0;
+        int open = type.indexOf('('), close = type.indexOf(')', open + 1);
+        if (open < 0 || close < 0) return 0;
+        try { return Integer.parseInt(type.substring(open + 1, close).split(",", 2)[0].trim()); }
+        catch (NumberFormatException ignored) { return 0; }
+    }
+
+    private static int sqliteTypeDecimals(String type) {
+        if (type == null) return 0;
+        int open = type.indexOf('('), close = type.indexOf(')', open + 1);
+        if (open < 0 || close < 0) return 0;
+        String[] parts = type.substring(open + 1, close).split(",", 2);
+        if (parts.length < 2) return 0;
+        try { return Integer.parseInt(parts[1].trim()); }
+        catch (NumberFormatException ignored) { return 0; }
     }
 }

@@ -1,6 +1,6 @@
-# AdisDB 0.19.92 — Matriz real de capacidades por motor
+# AdisDB 0.19.93 — Matriz real de capacidades por motor
 
-**Corte:** 1 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.92-win64.zip`.
+**Corte:** 1 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.93-win64.zip`.
 
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 

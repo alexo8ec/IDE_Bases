@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.92, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.93, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -26,7 +26,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.92
+### Entregado hasta 0.19.93
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -61,6 +61,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Los controles de paginación, acciones de resultados, búsquedas y selección de archivos usan iconos vectoriales semánticos; Database DevOps muestra iconos específicos para tablas, vistas, índices y objetos programables.
 - El Explorador de objetos abre con un ancho compacto de 260–280 px; el usuario puede ampliarlo arrastrando el separador y los espacios antiguos se normalizan al abrirse.
 - `MetadataCatalog.ReadOptions` expone modos `FAST`, `ADAPTIVE`, `FULL`, `INCREMENTAL`, `ON_DEMAND` y `SNAPSHOT`; `FULL` no omite relaciones e índices por superar 200 tablas y tiene una prueba con 201 objetos.
+- `SchemaMetadataReader` usa `PRAGMA table_xinfo` para SQLite y conserva columnas generadas y ocultas en el snapshot; `SQLiteMetadataReaderTest` lo verifica contra un archivo SQLite real.
 - Las matrices `docs/TEST_MATRIX.md` y `docs/PROFESSIONAL_PARITY_MATRIX.md` separan estado de implementación, nivel de verificación, evidencia y bloqueos.
 - El divisor de Database DevOps se recupera si una carga asíncrona o un cambio de tamaño colapsa la tabla de cambios; el ajuste manual del usuario se conserva cuando ambos paneles siguen visibles.
 - La primera página de una consulta truncada no se vuelve a cargar automáticamente: las páginas siguientes se solicitan bajo demanda, evitando duplicar lecturas y reduciendo la contención de la conexión.

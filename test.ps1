@@ -79,6 +79,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de formularios y contrasenas falla
 if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/sqlite-test.jar')) {
     & java '-Dnexodb.disableDraftPersistence=true' -cp "$testClasspath;$projectRoot/build/lib/*" com.nexodb.db.SQLiteConnectionTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de conexion SQLite fallaron.' }
+    & java '-Dnexodb.disableDraftPersistence=true' -cp "$testClasspath;$projectRoot/build/lib/*" com.nexodb.db.SQLiteMetadataReaderTest
+    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de metadatos nativos SQLite fallaron.' }
 }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.MysqlTableDesignTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del diseno de tablas fallaron.' }
