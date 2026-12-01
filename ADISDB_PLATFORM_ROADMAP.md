@@ -39,6 +39,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - MongoDB centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa en el adaptador nativo.
 - El menú contextual de las conexiones MongoDB abre el explorador nativo con los datos no secretos precargados.
 - Las conexiones MongoDB muestran sus bases disponibles en el explorador y cada base utiliza la carpeta **Colecciones**, sin exponer acciones de ER, índices, claves foráneas o DDL relacional.
+- El explorador MongoDB permite lectura MQL nativa con filtro, proyección, ordenamiento, paginación, índices y pipeline de agregación en Extended JSON; las acciones no compatibles no se presentan como SQL.
 - Database DevOps coloca el divisor de selección después de realizar el layout para conservar la tabla de cambios y las pestañas de Migración, Rollback y Tres vías visibles.
 - PostgreSQL y Oracle cargan las claves foráneas con consultas nativas de catálogo por esquema; se evita el recorrido `getImportedKeys` tabla por tabla durante la generación ER.
 - VisualDatabasePanel muestra progreso durante lectura de objetos, generación por lotes y carga de relaciones, sin bloquear la ventana ni añadir diálogos modales.

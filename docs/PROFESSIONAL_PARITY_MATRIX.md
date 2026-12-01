@@ -5,7 +5,7 @@ La comparación describe alcance funcional observable, no una medición de rendi
 | Capacidad | AdisDB 0.19.93 | DBeaver | DataGrip | Navicat/dbForge | Estado de AdisDB |
 |---|---|---|---|---|---|
 | Conectores relacionales | MySQL/MariaDB, SQL Server, PostgreSQL, Oracle, SQLite, H2 | Amplios | Amplios | Amplios | PARTIAL; adaptadores por motor en consolidación |
-| MongoDB/Redis | Explorador nativo inicial | Extensiones/conectores | Conectores según edición | Soporte según producto | PARTIAL; Mongo CRUD/MQL pendiente |
+| MongoDB/Redis | Explorador nativo con lectura MQL inicial | Extensiones/conectores | Conectores según edición | Soporte según producto | PARTIAL; Mongo CRUD, Explain y edición documental pendientes |
 | Editor SQL | Editor, resultados, edición y autocompletado existente | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | PARTIAL; falta AST semántico por dialecto |
 | Comparación de esquemas | Base/repositorio y tres vías inicial | Disponible según producto | Disponible | Disponible | PARTIAL; falta resolución completa y drift |
 | Migraciones | `up.sql`, `down.sql`, `verify.sql`, metadatos | Disponible mediante herramientas | Disponible | Disponible | PARTIAL; falta sandbox real y aprobaciones |

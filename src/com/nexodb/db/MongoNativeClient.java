@@ -52,22 +52,74 @@ public final class MongoNativeClient implements AutoCloseable {
     }
 
     public List<String> find(String database, String collection, int limit) throws Exception {
-        return find(database, collection, limit, () -> false);
+        return find(database, collection, "{}", "{}", "{}", 0, limit, () -> false);
     }
 
     public List<String> find(String database, String collection, int limit, BooleanSupplier cancelled) throws Exception {
+        return find(database, collection, "{}", "{}", "{}", 0, limit, cancelled);
+    }
+
+    /**
+     * Reads documents through the native driver using MQL filter, projection
+     * and sort documents. JSON is parsed by BSON itself, so Extended JSON
+     * values such as ObjectId and dates are preserved by the driver.
+     */
+    public List<String> find(String database, String collection, String filterJson,
+                             String projectionJson, String sortJson, int skip, int limit,
+                             BooleanSupplier cancelled) throws Exception {
         String dbName = requireName(database, "base");
         String collectionName = requireName(collection, "colección");
+        if (skip < 0) throw new IllegalArgumentException("El desplazamiento no puede ser negativo.");
         Object db = invoke(client, "getDatabase", String.class, dbName);
         Object coll = invoke(db, "getCollection", String.class, collectionName);
-        Object iterable = invoke(coll, "find");
-        Object limited = invoke(iterable, "limit", int.class, clampLimit(limit, MAX_DOCUMENTS));
+        Object filter = parseDocument(filterJson, "filtro");
+        Object projection = parseOptionalDocument(projectionJson, "proyección");
+        Object sort = parseOptionalDocument(sortJson, "ordenamiento");
+        Object iterable = invokeCompatible(coll, "find", filter);
+        if (projection != null) iterable = invokeCompatible(iterable, "projection", projection);
+        if (sort != null) iterable = invokeCompatible(iterable, "sort", sort);
+        if (skip > 0) iterable = invokeCompatible(iterable, "skip", skip);
+        Object limited = invokeCompatible(iterable, "limit", clampLimit(limit, MAX_DOCUMENTS));
         List<String> rows = new ArrayList<>();
         for (Object document : iterable(limited)) {
             checkCancelled(cancelled);
             rows.add(Objects.toString(invoke(document, "toJson"), "{}"));
         }
         return List.copyOf(rows);
+    }
+
+    /** Executes a bounded aggregation pipeline supplied as a BSON JSON array. */
+    public List<String> aggregate(String database, String collection, String pipelineJson,
+                                  int limit, BooleanSupplier cancelled) throws Exception {
+        String dbName = requireName(database, "base");
+        String collectionName = requireName(collection, "colección");
+        List<Object> pipeline = parsePipeline(pipelineJson);
+        Object db = invoke(client, "getDatabase", String.class, dbName);
+        Object coll = invoke(db, "getCollection", String.class, collectionName);
+        Object iterable = invokeCompatible(coll, "aggregate", pipeline);
+        Object limited = invokeCompatible(iterable, "limit", clampLimit(limit, MAX_DOCUMENTS));
+        List<String> rows = new ArrayList<>();
+        for (Object document : iterable(limited)) {
+            checkCancelled(cancelled);
+            rows.add(Objects.toString(invoke(document, "toJson"), "{}"));
+        }
+        return List.copyOf(rows);
+    }
+
+    /** Returns index definitions as Extended JSON without downloading documents. */
+    public List<String> indexes(String database, String collection, int maximum,
+                                BooleanSupplier cancelled) throws Exception {
+        String dbName = requireName(database, "base");
+        String collectionName = requireName(collection, "colección");
+        Object db = invoke(client, "getDatabase", String.class, dbName);
+        Object coll = invoke(db, "getCollection", String.class, collectionName);
+        List<String> result = new ArrayList<>();
+        for (Object document : iterable(invoke(coll, "listIndexes"))) {
+            checkCancelled(cancelled);
+            if (result.size() >= clampLimit(maximum, MAX_COLLECTIONS)) break;
+            result.add(Objects.toString(invoke(document, "toJson"), "{}"));
+        }
+        return List.copyOf(result);
     }
 
     /** Reads a bounded structural snapshot without downloading document data. */
@@ -124,6 +176,45 @@ public final class MongoNativeClient implements AutoCloseable {
 
     private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20"); }
 
+    private Object parseOptionalDocument(String json, String label) throws Exception {
+        String value = Objects.toString(json, "").trim();
+        return value.isBlank() || "{}".equals(value) ? null : parseDocument(value, label);
+    }
+
+    private Object parseDocument(String json, String label) throws Exception {
+        String value = Objects.toString(json, "").trim();
+        if (value.isBlank()) value = "{}";
+        if (!value.startsWith("{") || !value.endsWith("}"))
+            throw new IllegalArgumentException("El " + label + " debe ser un objeto JSON BSON.");
+        Class<?> document = Class.forName("org.bson.Document", true, loader);
+        try {
+            return document.getMethod("parse", String.class).invoke(null, value);
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof IllegalArgumentException invalid) throw invalid;
+            throw error;
+        }
+    }
+
+    private List<Object> parsePipeline(String json) throws Exception {
+        String value = Objects.toString(json, "").trim();
+        if (!value.startsWith("[") || !value.endsWith("]"))
+            throw new IllegalArgumentException("La agregación debe ser un arreglo JSON BSON.");
+        Class<?> arrayType = Class.forName("org.bson.BsonArray", true, loader);
+        Object array;
+        try {
+            array = arrayType.getMethod("parse", String.class).invoke(null, value);
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof IllegalArgumentException invalid) throw invalid;
+            throw error;
+        }
+        List<Object> stages = new ArrayList<>();
+        for (Object stage : iterable(array)) stages.add(invokeCompatible(stage, "asDocument"));
+        if (stages.size() > MAX_DOCUMENTS) throw new IllegalArgumentException("La agregación supera el límite de etapas permitido.");
+        return List.copyOf(stages);
+    }
+
     private static void checkCancelled(BooleanSupplier cancelled) throws InterruptedException {
         if (Thread.currentThread().isInterrupted() || cancelled != null && cancelled.getAsBoolean()) {
             throw new InterruptedException("Lectura de MongoDB cancelada.");
@@ -155,6 +246,41 @@ public final class MongoNativeClient implements AutoCloseable {
             if (cause instanceof Exception ex) throw ex;
             throw error;
         }
+    }
+
+    private static Object invokeCompatible(Object target, String name, Object... values) throws Exception {
+        for (java.lang.reflect.Method method : target.getClass().getMethods()) {
+            if (!method.getName().equals(name) || method.getParameterCount() != values.length) continue;
+            Class<?>[] parameters = method.getParameterTypes();
+            boolean compatible = true;
+            for (int i = 0; i < values.length; i++) {
+                Object value = values[i];
+                if (value == null) continue;
+                Class<?> parameter = wrap(parameters[i]);
+                if (!parameter.isAssignableFrom(value.getClass())) { compatible = false; break; }
+            }
+            if (!compatible) continue;
+            try { return method.invoke(target, values); }
+            catch (java.lang.reflect.InvocationTargetException error) {
+                Throwable cause = error.getCause();
+                if (cause instanceof Exception ex) throw ex;
+                throw error;
+            }
+        }
+        throw new NoSuchMethodException(target.getClass().getName() + "." + name);
+    }
+
+    private static Class<?> wrap(Class<?> type) {
+        if (!type.isPrimitive()) return type;
+        if (type == int.class) return Integer.class;
+        if (type == long.class) return Long.class;
+        if (type == boolean.class) return Boolean.class;
+        if (type == double.class) return Double.class;
+        if (type == float.class) return Float.class;
+        if (type == short.class) return Short.class;
+        if (type == byte.class) return Byte.class;
+        if (type == char.class) return Character.class;
+        return type;
     }
 
     public void close() {

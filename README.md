@@ -21,6 +21,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **MongoDB · exploración nativa:** el adaptador centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa sin descargar documentos durante la lectura estructural.
 - **MongoDB · integración en conexiones:** el menú contextual de una conexión MongoDB abre el explorador nativo con host, puerto, usuario y base precargados, sin copiar la contraseña.
 - **MongoDB · catálogo en el explorador:** las bases se obtienen del catálogo disponible y cada base muestra una carpeta **Colecciones**; no se presentan colecciones como tablas ni se ofrecen acciones relacionales incompatibles.
+- **MongoDB · lectura MQL nativa:** el explorador permite filtro, proyección, ordenamiento, paginación, listado de índices y pipelines de agregación en Extended JSON mediante el controlador oficial; las operaciones de escritura y `explain` siguen separadas como pendientes.
 - **Database DevOps · área de trabajo estable:** la tabla de cambios y sus casillas permanecen visibles junto a Migración, Rollback y Tres vías; el divisor se coloca después de mostrar la ventana para evitar que la selección desaparezca.
 - **Diagramas ER · lectura rápida de relaciones:** PostgreSQL y Oracle cargan las claves foráneas del esquema con una consulta de catálogo por motor, evitando una llamada JDBC por cada tabla en diagramas grandes.
 - **Diagramas ER · progreso visible:** la barra inferior informa la lectura de objetos, la generación por lotes y la carga de relaciones; el estado desaparece al terminar o cancelar.
@@ -50,7 +51,7 @@ Paquete Windows local generado: [AdisDB-0.19.93-win64.zip](dist/AdisDB-0.19.93-w
 
 ### Lo que todavía falta
 
-Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), sandbox de `verify.sql`, CRUD/agregaciones/Explain nativos de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
+Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), sandbox de `verify.sql`, CRUD/Explain y comparación documental avanzada de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
 
 ## Automatización Git por proyecto — 0.19.46
 
