@@ -44,6 +44,8 @@ public final class MetadataCatalogTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (!MetadataCatalog.sqlServerEditionQuery().contains("SERVERPROPERTY('Edition')"))
+            throw new AssertionError("SQL Server edition query must use SERVERPROPERTY");
         Database database = new Database();
         JdbcSession session = MetadataFixture.session("catalog", DatabaseType.MYSQL, database);
         MetadataCatalog.Snapshot first = MetadataCatalog.read(session, "adisdb_test");

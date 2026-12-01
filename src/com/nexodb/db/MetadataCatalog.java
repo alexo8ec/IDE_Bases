@@ -412,7 +412,9 @@ public final class MetadataCatalog {
             PermissionState write = readOnly ? PermissionState.DENIED : PermissionState.UNKNOWN;
             PermissionSnapshot permissions = new PermissionSnapshot(PermissionState.GRANTED,
                     PermissionState.GRANTED, write, evidence);
-            return new EngineIdentity(type, product, productVersion, detectEdition(type, productVersion),
+            String edition = detectEdition(type, productVersion);
+            if (type == DatabaseType.SQLSERVER) edition = sqlServerEdition(connection, edition, warnings);
+            return new EngineIdentity(type, product, productVersion, edition,
                     optional(metadata.getDriverName()), optional(metadata.getDriverVersion()),
                     optional(metadata.getUserName()), readOnly, permissions);
         } catch (SQLException error) {
@@ -430,6 +432,30 @@ public final class MetadataCatalog {
                 if (lower.contains(candidate)) return candidate.substring(0, 1).toUpperCase(Locale.ROOT) + candidate.substring(1);
         }
         return "";
+    }
+
+    /** SQL Server's JDBC product version normally omits the edition. */
+    static String sqlServerEditionQuery() {
+        return "SELECT CAST(SERVERPROPERTY('Edition') AS nvarchar(128))";
+    }
+
+    private static String sqlServerEdition(Connection connection, String fallback, List<String> warnings) {
+        try {
+            synchronized (connection) {
+                try (java.sql.PreparedStatement statement = connection.prepareStatement(sqlServerEditionQuery());
+                     ResultSet rows = statement.executeQuery()) {
+                    if (rows.next()) {
+                        String edition = optional(rows.getString(1));
+                        if (!edition.isBlank()) return edition;
+                    }
+                }
+            }
+        } catch (SQLException error) {
+            warnings.add("No se pudo determinar la edición de SQL Server: " + error.getMessage());
+        } catch (RuntimeException | AssertionError ignored) {
+            // Some proxies and restricted drivers expose only JDBC metadata.
+        }
+        return fallback;
     }
 
     private static boolean safeReadOnly(Connection connection, List<String> warnings) {
