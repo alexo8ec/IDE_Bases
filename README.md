@@ -29,7 +29,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. La prueba dirigida `MongoCatalogSupportTest` compila correctamente y cubre deduplicación insensible a mayúsculas, selección de base y etiquetas de colecciones. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La ejecución Java queda pendiente en este entorno porque el proceso no termina de forma determinista incluso para pruebas estáticas.
+La compilación completa con `build.ps1` terminó correctamente y las 126 fuentes de prueba compilan contra el paquete principal. La prueba dirigida `MongoCatalogSupportTest` cubre deduplicación insensible a mayúsculas, selección de base y etiquetas de colecciones. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La ejecución Java queda pendiente en este entorno porque el proceso no termina de forma determinista incluso para pruebas estáticas.
 
 Paquete Windows publicado: [AdisDB-win64.zip](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip). El manifiesto de actualización se encuentra en [dist/update-manifest.json](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) y valida el paquete con SHA-256.
 

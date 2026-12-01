@@ -21,7 +21,9 @@ Este informe documenta el estado de la fase de catálogo multímotor y la correc
 ## Verificación realizada
 
 - `build.ps1`: compilación completa correcta.
+- Las 126 fuentes de prueba se compilan correctamente contra el paquete principal y sus dependencias.
 - `MongoCatalogSupportTest`: compilación dirigida correcta; cubre deduplicación sin distinguir mayúsculas, selección de base y etiquetas de colecciones.
+- La verificación del artefacto de escritorio confirma que `VERSION`, `update-manifest.json`, el paquete versionado y `AdisDB-win64.zip` comparten la versión y el SHA-256 esperado.
 - `git diff --check`: sin errores de espacios.
 - Las pruebas Java que abren ventanas o permanecen ejecutándose requieren una sesión gráfica estable; no se declara ejecución runtime completa en este entorno.
 
