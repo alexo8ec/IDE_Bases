@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.80, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.81, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -23,7 +23,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.80
+### Entregado hasta 0.19.81
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -40,6 +40,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - PostgreSQL y Oracle cargan las claves foráneas con consultas nativas de catálogo por esquema; se evita el recorrido `getImportedKeys` tabla por tabla durante la generación ER.
 - VisualDatabasePanel muestra progreso durante lectura de objetos, generación por lotes y carga de relaciones, sin bloquear la ventana ni añadir diálogos modales.
 - Los diagramas grandes ofrecen navegación con Ctrl+Inicio/Ctrl+Fin, desplazamiento con botón central y centrado desde el menú contextual, manteniendo la barra superior compacta.
+- Database DevOps conserva visible el área de cambios seleccionables mediante un divisor inicial estable y un ajuste posterior al layout.
 
 ### Pendiente real de esta fase
 
