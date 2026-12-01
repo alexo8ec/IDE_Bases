@@ -58,6 +58,8 @@ public final class DatabaseDevOpsPanelTest {
                 split.doLayout();
                 if (split.getTopComponent().getHeight() < 200) throw new AssertionError("The change selector is hidden by the split divider: location=" + split.getDividerLocation() + ", height=" + split.getHeight() + ", top=" + split.getTopComponent().getHeight() + ", bottom=" + split.getBottomComponent().getHeight());
                 if (changes.getRowCount() != 2) throw new AssertionError("Expected the catalog rows to remain visible");
+                JTextArea preview = (JTextArea) field(panel, "preview");
+                if (preview.getText().contains("Selecciona un objeto")) throw new AssertionError("The migration preview remained empty after comparison");
             });
         } finally {
             session.close();
