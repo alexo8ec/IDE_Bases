@@ -1,11 +1,11 @@
 # Informe de estado de AdisDB 0.19.101
 
-**Corte documentado:** 1 de diciembre de 2026  
-**Entrega:** catálogo profesional de particiones nativas y continuidad de Database DevOps  
-**Estado:** compilación y paquete Windows generados localmente; publicación Git pendiente del usuario  
-**Paquete:** `dist/AdisDB-0.19.101-win64.zip`  
-**SHA-256:** `d8ef06352423f2ee2a6af6c3f773a25833bf6a54fd23de411234cf61cbb945e4` (coincide con `dist/update-manifest.json`)  
-**Tamaño:** 39.735.972 bytes  
+**Corte documentado:** 1 de diciembre de 2026<br>
+**Entrega:** catálogo profesional de particiones nativas y continuidad de Database DevOps<br>
+**Estado:** compilación y paquete Windows generados localmente; publicación Git pendiente del usuario<br>
+**Paquete:** `dist/AdisDB-0.19.101-win64.zip`<br>
+**SHA-256:** `2e8bea26bf719d0d7b65bc9ce927e3de203558a095a024035d97bfbd4755ae81` (coincide con `dist/update-manifest.json`)<br>
+**Tamaño:** 39.735.976 bytes
 
 ## Cambios verificables
 
@@ -21,6 +21,7 @@
 
 - `build.ps1`: compilación correcta con JDK 17.
 - `test.ps1`: batería completa finalizada con todas las pruebas reportadas como `OK`, incluyendo `PartitionCatalogAdapterTest`, `DatabaseDevOpsPanelTest`, `ThreeWayReviewPanelTest`, `AiClientTest` y `PackagedVersionTest`.
+- Después del ajuste final de cancelación se repitieron compilación y las regresiones focalizadas `PartitionCatalogAdapterTest`, `DatabaseDevOpsPanelTest` y `ThreeWayReviewPanelTest`, todas en `OK`.
 - `package.ps1 -Channel STABLE`: aplicación portable Windows generada correctamente.
 - El ZIP contiene `app/adisdb-version.txt` con `0.19.101`; el hash calculado coincide con el manifiesto local.
 - Durante la prueba gráfica aparece el aviso conocido de Swing `BasicTabbedPaneUI` en modo headless después de `AppearanceTest`; la prueba sigue reportando `AppearanceTest: OK` y la batería termina correctamente.

@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.99, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.102, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -174,12 +174,23 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - La comparación visual genera el paquete completo de revisión dentro de `V<versión>__<descripción>/`: `up.sql`, `down.sql`, `verify.sql` y `metadata.json` con huellas SHA-256, motor y origen.
 - El descubridor acepta tanto ese formato de carpeta como las migraciones planas existentes (`V...__descripcion.sql` y sus auxiliares), sin convertir `down`, `verify` ni `metadata` en migraciones ejecutables.
 - La ejecución mantiene validación de dependencias, checksum, transacciones cuando el motor las admite y cancelación.
+- `MigrationSandboxService` ejecuta el artefacto en una conexión proporcionada por el llamador y exige que esté marcada como aislada; nunca abre ni reutiliza una conexión de producción.
+- El sandbox ejecuta `up.sql`, `verify.sql` y `down.sql` opcional con progreso y cancelación cooperativa, conserva evidencia del motor/controlador y calcula huellas estructurales JDBC antes y después.
+- Database DevOps ya genera verificaciones que devuelven una fila solo cuando la tabla o vista existe; una respuesta vacía bloquea la aprobación del sandbox.
+- La limpieza se clasifica como `COMPENSATING` cuando existe `down.sql`; la ausencia del script se informa como `MANUAL` y no se presenta como reversión automática.
+- `MigrationSandboxServiceTest` verifica el flujo completo contra un H2 en memoria real, el rechazo de un destino no aislado y la cancelación.
 
 ### Pendiente
 
-- Ejecutar `verify.sql` en un sandbox temporal autorizado por motor antes de aplicar.
+- Integrar el resultado de `MigrationSandboxService` en el diálogo visual de diseño antes de aplicar.
+- Ejecutar `verify.sql` en sandboxes temporales reales de MySQL/MariaDB, PostgreSQL, SQL Server y Oracle, con versiones y permisos documentados.
 - Añadir rollback por dependencias y validación de objetos existentes en destino.
 - Probar el paquete generado en versiones y permisos reales de cada motor.
+
+### Entregado en 0.19.102
+
+- La prueba de laboratorio H2 confirma aplicación, verificación, limpieza compensatoria, recuperación de la huella estructural y restauración de la conexión.
+- La documentación operativa y sus límites están en [docs/MIGRATION_SANDBOX.md](docs/MIGRATION_SANDBOX.md).
 
 ## Orden de trabajo siguiente
 
@@ -197,14 +208,14 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 
 La siguiente secuencia es deliberada y coincide con las prioridades del producto:
 
-1. Completar los adaptadores específicos de PostgreSQL, MongoDB y Oracle.
-2. Llevar la comparación de tres vías a una vista de tres paneles con resolución explícita.
-3. Mejorar auto-organización, navegación, cancelación y cierre de diagramas con más de 500 tablas.
-4. Ejecutar pruebas de integración por versión, edición y permisos de cada motor.
-5. Completar la administración avanzada de SQL Server.
-6. Añadir CI/CD real con despliegues controlados, secretos externos y auditoría.
-7. Mejorar autocompletado, refactorización e inspecciones SQL por dialecto.
-8. Ampliar las pruebas de concurrencia, cancelación, recuperación y actualización.
+1. Integrar la evidencia del sandbox en el flujo visual de diseño y revisión de migraciones.
+2. Ejecutar laboratorios del sandbox y del catálogo por versión, edición y permisos de cada motor.
+3. Completar los adaptadores específicos de PostgreSQL, MongoDB y Oracle.
+4. Llevar la comparación de tres vías a una vista de tres paneles con resolución explícita.
+5. Mejorar auto-organización, navegación, cancelación y cierre de diagramas con más de 500 tablas.
+6. Completar la administración avanzada de SQL Server.
+7. Añadir CI/CD real con despliegues controlados, secretos externos y auditoría.
+8. Mejorar autocompletado, refactorización e inspecciones SQL por dialecto.
 
 ## Fase 5 — CLI y MCP Server
 

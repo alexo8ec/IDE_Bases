@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.101**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.102**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.101.md](docs/reporte-estado-0.19.101.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.102.md](docs/reporte-estado-0.19.102.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.101
+## Estado verificable actual — 0.19.102
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -51,6 +51,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Fase 3.1 · diagramas ER:** el layout por alturas reales evita que las tarjetas se monten; la verificación cubre 901 tablas sin intersecciones.
 - **Fase 3.2 · entrega y licenciamiento:** el centro de notificaciones, el detalle central de actualización, la licencia visible y la paleta clara/oscura ya están integrados. Los botones estándar y deshabilitados conservan contraste legible sin depender del hover.
 - **Fase 4 · migraciones (iniciada):** el descubridor reconoce migraciones por carpeta y planas, valida dependencias, checksum, cancelación y rollback revisable.
+- **Fase 4 · sandbox aislado:** `MigrationSandboxService` ejecuta `up.sql`, `verify.sql` y la limpieza opcional `down.sql` únicamente sobre una conexión marcada como aislada; el artefacto genera comprobaciones de tablas por motor y una verificación sin filas se considera fallida. Devuelve evidencia de producto, versión, huellas estructurales, progreso, cancelación y resultado de compensación. La cobertura verificada en esta entrega es H2 en memoria; los laboratorios reales de los demás motores siguen pendientes. Consulta [docs/MIGRATION_SANDBOX.md](docs/MIGRATION_SANDBOX.md).
 
 ### Verificación de esta entrega
 
@@ -60,7 +61,7 @@ Paquete Windows generado: [AdisDB-0.19.101-win64.zip](dist/AdisDB-0.19.101-win64
 
 ### Lo que todavía falta
 
-Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), sandbox de `verify.sql`, CRUD/Explain y comparación documental avanzada de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
+Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, los laboratorios reales del sandbox por motor, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), CRUD/Explain y comparación documental avanzada de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
 
 ## Automatización Git por proyecto — 0.19.46
 

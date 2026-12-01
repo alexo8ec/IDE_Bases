@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.102 — sandbox aislado para migraciones
+
+- `MigrationSandboxService` ejecuta artefactos con `up.sql`, `verify.sql` y `down.sql` opcional únicamente contra una conexión declarada como aislada.
+- Los artefactos generan comprobaciones de existencia de tablas según el motor; `verify.sql` debe devolver filas de evidencia para aprobarse.
+- La ejecución publica progreso y admite cancelación cooperativa; la evidencia conserva motor, producto, versión, controlador, huellas estructurales, sentencias y errores.
+- Si existe `down.sql`, se intenta una limpieza compensatoria incluso cuando la verificación falla. No se presenta como rollback transaccional universal.
+- `MigrationSandboxServiceTest` prueba el flujo completo con un H2 en memoria real y comprueba el rechazo de destinos no aislados.
+- La cobertura por MySQL/MariaDB, PostgreSQL, SQL Server y Oracle queda explícitamente pendiente de laboratorios reales.
+
 ## 0.19.101 — particiones nativas en el catálogo profesional
 
 - MySQL y MariaDB enumeran particiones de tablas desde `INFORMATION_SCHEMA.PARTITIONS`, omitiendo la fila resumen de tablas no particionadas.

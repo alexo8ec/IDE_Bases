@@ -1,7 +1,7 @@
 {
-  "version": "0.19.101",
+  "version": "0.19.102",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.101-win64.zip",
-  "sha256": "d8ef06352423f2ee2a6af6c3f773a25833bf6a54fd23de411234cf61cbb945e4",
-  "notes": "AdisDB 0.19.101: MySQL y MariaDB enumeran particiones de tablas desde INFORMATION_SCHEMA.PARTITIONS, omitiendo la fila resumen de tablas no particionadas. PostgreSQL enumera la relación padre/hijo de particiones declarativas mediante pg_inherits, pg_class y pg_namespace, excluyendo namespaces del sistema en lecturas amplias. Oracle enumera particiones visibles mediante ALL_TAB_PARTITIONS, respetando el propietario y el límite de permisos del usuario. La matriz de capacidades y la prueba de contrato distinguen esta cobertura parcial de las subparticiones y de la verificación en servidores reales."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.102-win64.zip",
+  "sha256": "729983a6066a77a7200e9ce218eafcecdda3156df0a76bc980f2a27f71291e3d",
+  "notes": "AdisDB 0.19.102: MigrationSandboxService ejecuta artefactos con up.sql, verify.sql y down.sql opcional únicamente contra una conexión declarada como aislada. Los artefactos generan comprobaciones de existencia de tablas según el motor; verify.sql debe devolver filas de evidencia para aprobarse. La ejecución publica progreso y admite cancelación cooperativa; la evidencia conserva motor, producto, versión, controlador, huellas estructurales, sentencias y errores. Si existe down.sql, se intenta una limpieza compensatoria incluso cuando la verificación falla. No se presenta como rollback transaccional universal."
 }
