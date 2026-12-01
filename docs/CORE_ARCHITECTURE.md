@@ -18,6 +18,8 @@
 
 `MetadataCatalog.Snapshot` es inmutable y contiene identidad del motor, permisos observados, objetos, relaciones, dependencias, capacidades, advertencias y huella SHA-256. `ReadOptions` distingue `FAST`, `ADAPTIVE`, `FULL`, `INCREMENTAL`, `ON_DEMAND` y `SNAPSHOT` como intención de lectura.
 
+`Snapshot.capabilities()` solo contiene capacidades observadas en el catálogo y la lectura de dependencias. `Snapshot.supportedCapabilities()` devuelve la matriz teórica del motor como información orientativa; no debe habilitar operaciones por sí sola.
+
 `FULL` no aplica el umbral adaptativo de 200 tablas: recupera relaciones e índices para todo el conjunto leído, con comprobación de interrupción entre tablas. `ADAPTIVE` mantiene la ruta rápida para exploración y comparaciones interactivas grandes.
 
 ## Límites conocidos

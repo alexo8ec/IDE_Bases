@@ -32,4 +32,4 @@
 
 La siguiente entrega debe consolidar los adaptadores de PostgreSQL, Oracle, MongoDB y SQL Server con una matriz de permisos y pruebas reales. No se marcarán como verificadas por tener únicamente consultas de catálogo compiladas.
 
-El SHA-256 del paquete es `57963da0b84f8d9e55bd512a32edada69c23cc47d4c18e1ff2e47d3b65f2d755` y coincide con `dist/update-manifest.json`. La publicación en GitHub no se ejecuta automáticamente.
+El SHA-256 del paquete es `e4fccec79435a887ec43b89873bc541f033ffb570e98f68c0dbbab31bdccc13f` y coincide con `dist/update-manifest.json`. La publicación en GitHub no se ejecuta automáticamente.

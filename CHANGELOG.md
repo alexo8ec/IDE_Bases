@@ -4,6 +4,7 @@
 
 - Añadido `MetadataCatalog.ReadMode` con políticas `FAST`, `ADAPTIVE`, `FULL`, `INCREMENTAL`, `ON_DEMAND` y `SNAPSHOT`.
 - Añadido `ReadOptions.full()`: una comparación completa ya no omite relaciones e índices al superar 200 tablas.
+- Separadas las capacidades observadas de la matriz teórica del motor; una función no se anuncia como inspeccionada sin evidencia del catálogo.
 - Añadida `MetadataCatalogFullModeTest` con 201 tablas sintéticas y comprobación de recorrido completo.
 - Añadidas matrices de pruebas y paridad profesional con estados de implementación y verificación separados.
 - Documentada la arquitectura real del núcleo y sus límites actuales.

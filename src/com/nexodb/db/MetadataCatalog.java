@@ -199,6 +199,15 @@ public final class MetadataCatalog {
             return schema.objects().values().stream().mapToInt(object -> object.columns().size()).sum();
         }
 
+        /**
+         * Engine features that may exist in principle.  This set is advisory
+         * only; callers must use {@link #capabilities()} to decide whether a
+         * feature was actually observed for this user and snapshot.
+         */
+        public Set<Capability> supportedCapabilities() {
+            return MetadataCatalog.supportedCapabilities(engine.type());
+        }
+
         /** Stable per-object fingerprints used by three-way comparisons. */
         public Map<String, String> objectFingerprints() {
             Map<String, String> result = new LinkedHashMap<>();
@@ -274,7 +283,7 @@ public final class MetadataCatalog {
             warnings.add("Relaciones e índices omitidos en modo rápido: " + tables.size()
                     + " tablas superan el límite de " + options.relationTableLimit() + ".");
         List<Dependency> dependencies = readDependencies(session, selectedDatabase, selected, relations, warnings);
-        EnumSet<Capability> capabilities = capabilities(session.profile().type(), schema, relations);
+        EnumSet<Capability> capabilities = capabilities(schema, relations, dependencies);
         if (!dependencies.isEmpty()) capabilities.add(Capability.DEPENDENCIES);
         String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, dependencies, relationsComplete);
         return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, dependencies, relationsComplete,
@@ -494,7 +503,8 @@ public final class MetadataCatalog {
         catch (SQLException error) { warnings.add("No se pudo determinar si la conexión es de solo lectura."); return false; }
     }
 
-    private static EnumSet<Capability> capabilities(DatabaseType type, SchemaMetadataReader.SchemaDef schema, Relations relations) {
+    private static EnumSet<Capability> capabilities(SchemaMetadataReader.SchemaDef schema, Relations relations,
+                                                    List<Dependency> dependencies) {
         EnumSet<Capability> result = EnumSet.noneOf(Capability.class);
         boolean hasTables = schema.objects().values().stream().anyMatch(object -> "TABLE".equals(object.type()));
         boolean hasViews = schema.objects().values().stream().anyMatch(object -> "VIEW".equals(object.type()));
@@ -504,7 +514,26 @@ public final class MetadataCatalog {
         if (!relations.primaryKeys().isEmpty()) result.add(Capability.PRIMARY_KEYS);
         if (!relations.foreignKeys().isEmpty()) result.add(Capability.FOREIGN_KEYS);
         if (!relations.indexes().isEmpty()) result.add(Capability.INDEXES);
-        // These are engine capabilities, not claims that the current user can modify them.
+        // Programmatic capabilities are observed only when the catalog reader
+        // returned evidence for that object type. The engine support matrix is
+        // exposed separately through Snapshot.supportedCapabilities().
+        for (Dependency dependency : dependencies) {
+            switch (dependency.sourceType().toUpperCase(Locale.ROOT)) {
+                case "PROCEDURE", "PROCEDURE_OR_FUNCTION" -> result.add(Capability.PROCEDURES);
+                case "FUNCTION" -> result.add(Capability.FUNCTIONS);
+                case "TRIGGER" -> result.add(Capability.TRIGGERS);
+                case "EVENT" -> result.add(Capability.EVENTS);
+                case "SEQUENCE" -> result.add(Capability.SEQUENCES);
+                default -> { }
+            }
+        }
+        return result;
+    }
+
+    /** Returns engine-level possibilities without claiming that this snapshot inspected them. */
+    public static Set<Capability> supportedCapabilities(DatabaseType type) {
+        EnumSet<Capability> result = EnumSet.noneOf(Capability.class);
+        if (type == null) return Collections.unmodifiableSet(result);
         switch (type) {
             case MYSQL, MARIADB -> result.addAll(EnumSet.of(Capability.PROCEDURES, Capability.FUNCTIONS,
                     Capability.TRIGGERS, Capability.EVENTS));
@@ -517,7 +546,7 @@ public final class MetadataCatalog {
             case SQLITE -> result.add(Capability.TRIGGERS);
             default -> { }
         }
-        return result;
+        return Collections.unmodifiableSet(result);
     }
 
     private static String fingerprint(String database, DatabaseType type, SchemaMetadataReader.SchemaDef schema,

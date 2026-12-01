@@ -80,11 +80,14 @@ public final class MetadataCatalogTest {
         if (first.fingerprint().length() != 64) throw new AssertionError("Huella SHA-256 inválida");
         if (!first.capabilities().contains(MetadataCatalog.Capability.TABLES)
                 || !first.capabilities().contains(MetadataCatalog.Capability.COLUMNS)
-                || !first.capabilities().contains(MetadataCatalog.Capability.PROCEDURES)
                 || !first.capabilities().contains(MetadataCatalog.Capability.PRIMARY_KEYS)
                 || !first.capabilities().contains(MetadataCatalog.Capability.INDEXES)) {
             throw new AssertionError("El catálogo no informó las capacidades esperadas");
         }
+        if (first.capabilities().contains(MetadataCatalog.Capability.PROCEDURES))
+            throw new AssertionError("No debe anunciar procedimientos sin evidencia del catálogo");
+        if (!first.supportedCapabilities().contains(MetadataCatalog.Capability.PROCEDURES))
+            throw new AssertionError("La matriz teórica del motor debe conservar procedimientos MySQL");
         try { first.schema().objects().put("table:otro", first.schema().objects().values().iterator().next()); throw new AssertionError("El catálogo debe ser inmutable"); }
         catch (UnsupportedOperationException expected) { }
         System.out.println("MetadataCatalogTest: OK (identidad, capacidades, huella e inmutabilidad verificadas)");
