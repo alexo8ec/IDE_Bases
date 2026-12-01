@@ -92,12 +92,15 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Las actualizaciones automáticas se anuncian en un centro de notificaciones no modal con contador en la barra inferior y acciones para revisar, descartar o instalar.
 - La licencia activa se presenta como información de cliente, identificador, inicio, vencimiento y tiempo restante; cargar una licencia nueva queda como acción explícita y admite archivo o código.
 - El actualizador mantiene la verificación SHA-256 y el flujo de instalación existente.
+- La apariencia general adopta una paleta inspirada en Visual Studio 2026 para modo claro y oscuro, sin cambiar la distribución de paneles, pestañas ni divisores.
+- El centro de notificaciones se presenta como un panel lateral flotante y el detalle de una actualización como una ventana central con novedades, integridad y acciones de instalación.
 
 ### Pendiente
 
 - Persistir notificaciones editoriales y preferencias de lectura.
 - Añadir firma verificable del manifiesto además del hash del paquete.
 - Probar la actualización completa en Windows, macOS y Linux con permisos restringidos.
+- Persistir preferencias visuales más detalladas y contrastarlas con una revisión visual en los tres sistemas.
 
 ## Fase 4 — Migraciones, rollback y sandbox
 

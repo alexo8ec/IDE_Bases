@@ -31,12 +31,28 @@ public final class UiDesign {
     }
     public static void enhance(Component component){
         if(component instanceof JSplitPane split) styleSplitPane(split);
-        if(component instanceof JMenuBar bar)bar.setBorder(BorderFactory.createEmptyBorder(2,5,2,5));
-        if(component instanceof JToolBar toolbar){toolbar.setFloatable(false);toolbar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7DCE2,0x333337)),BorderFactory.createEmptyBorder(5,7,5,7)));}
+        if(component instanceof JMenuBar bar){
+            bar.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7D7DB,0x3F3F46)),
+                    BorderFactory.createEmptyBorder(1,5,1,5)));
+        }
+        if(component instanceof JToolBar toolbar){
+            toolbar.setFloatable(false);
+            toolbar.setOpaque(true);
+            toolbar.setBackground(ThemeManager.color(0xF5F5F6,0x1E1E1E));
+            toolbar.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7D7DB,0x3F3F46)),
+                    BorderFactory.createEmptyBorder(4,7,4,7)));
+        }
         if(component instanceof AbstractButton button&&!(button instanceof JCheckBox)&&!(button instanceof JRadioButton)&&button.getText()!=null){
             var kind=icon(button.getText());if(kind!=null)button.setIcon(IconFactory.of(kind,17));button.setIconTextGap(7);
-            if(kind==IconFactory.Kind.PLAY&&button instanceof JButton&&button.getParent() instanceof JToolBar){button.putClientProperty("JButton.buttonType",null);button.setBackground(ThemeManager.color(0x0078D4,0x0E639C));button.setForeground(Color.WHITE);button.setIcon(IconFactory.of(kind,17,Color.WHITE));}
-            if(button instanceof JMenu)button.setMargin(new Insets(4,8,4,8));else if(button.getParent() instanceof JToolBar){button.setMargin(new Insets(5,8,5,8));if(button.getToolTipText()==null)UiLanguage.tooltip(button,UiLanguage.key(I18n.source(button.getText())));}
+            if(kind==IconFactory.Kind.PLAY&&button instanceof JButton&&button.getParent() instanceof JToolBar){button.putClientProperty("JButton.buttonType",null);button.setBackground(ThemeManager.color(0x6558D3,0x5144C7));button.setForeground(Color.WHITE);button.setIcon(IconFactory.of(kind,17,Color.WHITE));}
+            if(button instanceof JMenu)button.setMargin(new Insets(4,8,4,8));
+            else if(button.getParent() instanceof JToolBar){
+                button.putClientProperty("JButton.buttonType","toolBarButton");
+                button.setMargin(new Insets(4,8,4,8));
+                if(button.getToolTipText()==null)UiLanguage.tooltip(button,UiLanguage.key(I18n.source(button.getText())));
+            }
         }
         if(component instanceof JMenu menu)for(Component child:menu.getMenuComponents())enhance(child);else if(component instanceof Container container)for(Component child:container.getComponents())enhance(child);
         if(component instanceof JFrame frame&&frame.getJMenuBar()!=null)enhance(frame.getJMenuBar());
@@ -59,16 +75,16 @@ public final class UiDesign {
         if (split.getUI() instanceof BasicSplitPaneUI ui) divider = ui.getDivider();
         if (divider == null && split.getComponentCount() > 2) divider = split.getComponent(2);
         if (divider instanceof BasicSplitPaneDivider basic) {
-            Color fill = ThemeManager.color(0xEEF3F7, 0x252A31);
-            Color edge = ThemeManager.color(0xD7E0E8, 0x343B46);
+            Color fill = ThemeManager.color(0xF7F7F8, 0x1E1E1E);
+            Color edge = ThemeManager.color(0xD7D7DB, 0x3F3F46);
             basic.setBackground(fill);
             basic.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1, edge));
             basic.setCursor(Cursor.getPredefinedCursor(split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
                     ? Cursor.E_RESIZE_CURSOR : Cursor.S_RESIZE_CURSOR));
         } else if (divider instanceof JComponent component) {
-            component.setBackground(ThemeManager.color(0xEEF3F7, 0x252A31));
+            component.setBackground(ThemeManager.color(0xF7F7F8, 0x1E1E1E));
             component.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1,
-                    ThemeManager.color(0xD7E0E8, 0x343B46)));
+                    ThemeManager.color(0xD7D7DB, 0x3F3F46)));
         }
     }
 }

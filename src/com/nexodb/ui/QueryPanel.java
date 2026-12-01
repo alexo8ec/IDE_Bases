@@ -132,6 +132,8 @@ public final class QueryPanel extends JPanel {
     private boolean resultsExpanded;
     private JPanel connectionStatusBar;
     private JLabel connectionStatusHint;
+    private JPanel connectionStatusTrailing;
+    private JLabel applicationStatusLabel;
     private final JPopupMenu completionPopup = new JPopupMenu();
     private final DefaultListModel<String> completionModel = new DefaultListModel<>();
     private final JList<String> completionList = new JList<>(completionModel);
@@ -612,22 +614,50 @@ public final class QueryPanel extends JPanel {
         JPanel bar = connectionStatusBar = new JPanel(new BorderLayout(8, 0));
         bar.setBorder(new EmptyBorder(3, 8, 3, 8));
         bar.setOpaque(true);
-        bar.setBackground(ThemeManager.color(0xF5F7FA, 0x172333));
+        bar.setBackground(ThemeManager.color(0xF5F5F6, 0x1E1E1E));
         state.setIcon(IconFactory.of(IconFactory.Kind.DATABASE, 15));
         state.setIconTextGap(6);
         state.setBorder(new EmptyBorder(2, 2, 2, 2));
         state.setToolTipText(tr("Conexión y base de datos activas"));
         bar.add(state, BorderLayout.WEST);
         connectionStatusHint = UiLanguage.text(new JLabel(tr("Las acciones de la consulta aparecen en la barra superior")), UiLanguage.key("Las acciones de la consulta aparecen en la barra superior"));
-        connectionStatusHint.setForeground(ThemeManager.color(0x64748B, 0x94A3B8));
+        connectionStatusHint.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
         connectionStatusHint.setHorizontalAlignment(SwingConstants.RIGHT);
-        bar.add(connectionStatusHint, BorderLayout.EAST);
+        connectionStatusTrailing = new JPanel(new BorderLayout(6, 0));
+        connectionStatusTrailing.setOpaque(false);
+        connectionStatusTrailing.add(connectionStatusHint, BorderLayout.CENTER);
+        bar.add(connectionStatusTrailing, BorderLayout.EAST);
         return bar;
     }
 
+    /** Places application feedback in the existing connection strip. */
+    void setApplicationStatusLabel(JLabel label) {
+        if (connectionStatusBar == null) return;
+        if (applicationStatusLabel != null) connectionStatusBar.remove(applicationStatusLabel);
+        applicationStatusLabel = label;
+        if (label != null) {
+            label.setBorder(new EmptyBorder(2, 10, 2, 2));
+            label.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+            connectionStatusBar.add(label, BorderLayout.CENTER);
+        }
+        connectionStatusBar.revalidate();
+        connectionStatusBar.repaint();
+    }
+
+    /** Adds the notification bell after the existing explanatory text. */
+    void setStatusAccessory(JComponent accessory) {
+        if (connectionStatusTrailing == null) return;
+        if (connectionStatusTrailing.getComponentCount() > 0) connectionStatusTrailing.removeAll();
+        connectionStatusTrailing.add(connectionStatusHint, BorderLayout.CENTER);
+        if (accessory != null) connectionStatusTrailing.add(accessory, BorderLayout.EAST);
+        connectionStatusTrailing.revalidate();
+        connectionStatusTrailing.repaint();
+    }
+
     void refreshTheme() {
-        if (connectionStatusBar != null) connectionStatusBar.setBackground(ThemeManager.color(0xF5F7FA, 0x172333));
-        if (connectionStatusHint != null) connectionStatusHint.setForeground(ThemeManager.color(0x64748B, 0x94A3B8));
+        if (connectionStatusBar != null) connectionStatusBar.setBackground(ThemeManager.color(0xF5F5F6, 0x1E1E1E));
+        if (connectionStatusHint != null) connectionStatusHint.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        if (applicationStatusLabel != null) applicationStatusLabel.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
         revalidate();
         repaint();
     }
