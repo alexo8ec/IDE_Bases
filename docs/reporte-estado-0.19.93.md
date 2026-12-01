@@ -14,7 +14,8 @@
 - `SQLiteMetadataReaderTest` crea una tabla con columna generada en el controlador de laboratorio y valida que la lectura conserve las columnas ordinarias y la columna generada.
 - `DatabaseAdapter` y `DatabaseAdapters` establecen una frontera común real para catálogo y administración; `DatabaseDevOpsPanel` consume el adaptador JDBC cacheado sin cambiar su comportamiento.
 - `DatabaseAdapterTest` verifica la identidad `jdbc/mysql`, la delegación del catálogo y la separación entre capacidades observadas y soportadas.
-- El instalador de GitHub CLI reconoce respuestas de WinGet en español e inglés y amplía la búsqueda de `gh.exe` a las rutas de paquetes de WinGet.
+- La fachada de adaptadores expone listados nativos de tablas, vistas, rutinas y objetos específicos para PostgreSQL, Oracle y SQL Server; un grupo aún no implementado devuelve `SQLFeatureNotSupportedException` en lugar de una lista vacía ambigua.
+- El instalador de GitHub CLI reconoce respuestas de WinGet en español e inglés y amplía la búsqueda de `gh.exe` a las rutas de paquetes de WinGet, `Program Files` y el `PATH` capturado por la aplicación.
 - El workflow de publicación acepta `NIGHTLY`, `BETA` y `STABLE`; cada manifiesto declara el canal, conserva las rutas históricas de `STABLE` y aísla los canales de prueba en `dist/channels/<canal>`.
 
 ## Verificación ejecutada
@@ -34,4 +35,4 @@
 - Los adaptadores de PostgreSQL, Oracle, MongoDB y SQL Server continúan parcialmente cubiertos y requieren laboratorios por versión, edición y permisos antes de marcar capacidades como verificadas.
 - La selección de canal está comprobada por sintaxis y por generación de un manifiesto sintético; todavía no se ha ejecutado un workflow remoto ni se declara publicada ninguna carpeta de canal.
 
-SHA-256 del paquete: `08d1a8e4b7bb97536d38c254bdd27bcb072f1aa6fe2166fa09588b2aa1747c33` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.
+SHA-256 del paquete: `eeacfedbe0261ec1b78c5acc5b8c249753293df5d733e6fa33446da87c527da2` y coincide con `dist/update-manifest.json`; el manifiesto declara `STABLE`. La publicación en GitHub no se ejecuta automáticamente.

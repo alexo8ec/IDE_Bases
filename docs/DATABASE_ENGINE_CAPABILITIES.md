@@ -34,6 +34,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 |---|---|---|---|
 | Conexiones, reconexión, perfiles y selección de base | `PARTIAL` | `ProfileStore`, `MainFrame`, `JdbcSession` | SSL/TLS y SSH por motor |
 | Contexto de catálogo y guardado con `DEFAULT` | `IMPLEMENTED` | `JdbcDatabaseContext`, `QueryPanel`, `QueryResultPanel`, `QueryEditSupport` | Pruebas reales por controlador y permisos |
+| Frontera de adaptadores y listados nativos | `PARTIAL` | `DatabaseAdapter`, `JdbcDatabaseAdapter`, `SchemaObjectLister` | Separar adaptadores de conexión no JDBC y verificar cada grupo contra versiones/permisos reales |
 | Explorador diferido, búsqueda, actualización y menús por motor | `PARTIAL` | `MainFrame`, `SchemaObjectLister`, `MongoCatalogSupport` | Carga bajo demanda completa y cancelación por nodo |
 | Editor SQL, pestañas, historial, resultados y cancelación | `PARTIAL` | `QueryPanel`, `SqlEditor` | Separador procedural completo para todos los dialectos |
 | Edición directa, inserción, paginación y SQL seguro | `PARTIAL` | `TableWorkbenchPanel`, `DataEditorPanel`, `QueryResultPanel`, `QueryEditSupport` | Casos sin clave, tipos binarios, JSON/BSON y pruebas de concurrencia |

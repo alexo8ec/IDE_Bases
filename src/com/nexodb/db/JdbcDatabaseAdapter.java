@@ -2,6 +2,8 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -22,6 +24,67 @@ public final class JdbcDatabaseAdapter implements DatabaseAdapter {
     @Override public MetadataCatalog.Snapshot readCatalog(String database, Set<String> selected,
                                                            MetadataCatalog.ReadOptions options) throws SQLException {
         return MetadataCatalog.read(session, database, selected, options);
+    }
+
+    @Override
+    public List<SchemaObjectLister.Item> listObjects(String database, String schema,
+                                                     ObjectGroup group) throws SQLException {
+        Objects.requireNonNull(group, "group");
+        return switch (group) {
+            case TABLES -> SchemaObjectLister.list(session, database, schema, false);
+            case VIEWS -> SchemaObjectLister.list(session, database, schema, true);
+            case PROCEDURES -> switch (type) {
+                case SQLSERVER -> SchemaObjectLister.listSqlServerProcedures(session, database, schema, false);
+                case POSTGRESQL -> SchemaObjectLister.listPostgresRoutines(session, schema, true);
+                case ORACLE -> SchemaObjectLister.listOracleRoutines(session, schema, false);
+                default -> unsupported(group);
+            };
+            case FUNCTIONS -> switch (type) {
+                case SQLSERVER -> SchemaObjectLister.listSqlServerFunctions(session, database, schema, false);
+                case POSTGRESQL -> SchemaObjectLister.listPostgresRoutines(session, schema, false);
+                case ORACLE -> SchemaObjectLister.listOracleRoutines(session, schema, true);
+                default -> unsupported(group);
+            };
+            case TRIGGERS -> switch (type) {
+                case SQLSERVER -> SchemaObjectLister.listSqlServerTriggers(session, database, schema);
+                case POSTGRESQL -> SchemaObjectLister.listPostgresTriggers(session, schema);
+                case ORACLE -> SchemaObjectLister.listOracleTriggers(session, schema);
+                default -> unsupported(group);
+            };
+            case EVENTS -> type == DatabaseType.SQLSERVER
+                    ? SchemaObjectLister.listSqlServerEvents(session, database) : unsupported(group);
+            case MATERIALIZED_VIEWS -> switch (type) {
+                case POSTGRESQL -> SchemaObjectLister.listPostgresMaterializedViews(session, schema);
+                case ORACLE -> SchemaObjectLister.listOracleMaterializedViews(session, schema);
+                default -> unsupported(group);
+            };
+            case SEQUENCES -> switch (type) {
+                case POSTGRESQL -> SchemaObjectLister.listPostgresSequences(session, schema);
+                case ORACLE -> SchemaObjectLister.listOracleSequences(session, schema);
+                default -> unsupported(group);
+            };
+            case TYPES -> switch (type) {
+                case POSTGRESQL -> SchemaObjectLister.listPostgresTypes(session, schema);
+                case ORACLE -> SchemaObjectLister.listOracleTypes(session, schema);
+                default -> unsupported(group);
+            };
+            case DOMAINS -> type == DatabaseType.POSTGRESQL
+                    ? SchemaObjectLister.listPostgresDomains(session, schema) : unsupported(group);
+            case EXTENSIONS -> type == DatabaseType.POSTGRESQL
+                    ? SchemaObjectLister.listPostgresExtensions(session) : unsupported(group);
+            case FOREIGN_TABLES -> type == DatabaseType.POSTGRESQL
+                    ? SchemaObjectLister.listPostgresForeignTables(session, schema) : unsupported(group);
+            case PACKAGES -> type == DatabaseType.ORACLE
+                    ? SchemaObjectLister.listOraclePackages(session, schema) : unsupported(group);
+            case SYNONYMS -> type == DatabaseType.ORACLE
+                    ? SchemaObjectLister.listOracleSynonyms(session, schema) : unsupported(group);
+            case JOBS -> type == DatabaseType.ORACLE
+                    ? SchemaObjectLister.listOracleJobs(session, schema) : unsupported(group);
+        };
+    }
+
+    private static <T> T unsupported(ObjectGroup group) throws SQLFeatureNotSupportedException {
+        throw new SQLFeatureNotSupportedException("El adaptador " + group + " no está implementado para este motor.");
     }
 
     /** Cached path for interactive callers that may refresh the same catalog. */

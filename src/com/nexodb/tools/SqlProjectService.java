@@ -304,9 +304,24 @@ public final class SqlProjectService {
             if(local!=null)candidates.add(Path.of(local,"Programs","GitHub CLI","gh.exe"));
             if(local!=null)candidates.add(Path.of(local,"Microsoft","WinGet","Links","gh.exe"));
             if(local!=null)candidates.addAll(winGetPackageExecutables(Path.of(local,"Microsoft","WinGet","Packages")));
-            if(programs!=null)candidates.add(Path.of(programs,"GitHub CLI","gh.exe"));
+            if(programs!=null){
+                Path root=Path.of(programs,"GitHub CLI");
+                candidates.add(root.resolve("gh.exe"));
+                candidates.addAll(winGetPackageExecutables(root));
+            }
             String programs32=System.getenv("ProgramFiles(x86)");
-            if(programs32!=null)candidates.add(Path.of(programs32,"GitHub CLI","gh.exe"));
+            if(programs32!=null){
+                Path root=Path.of(programs32,"GitHub CLI");
+                candidates.add(root.resolve("gh.exe"));
+                candidates.addAll(winGetPackageExecutables(root));
+            }
+            // WinGet and enterprise installers may expose gh.exe only through
+            // PATH. Inspect the directories captured by the running process
+            // before falling back to ProcessBuilder's command lookup.
+            String path=System.getenv("PATH");
+            if(path!=null)for(String entry:path.split(Pattern.quote(File.pathSeparator))){
+                if(!entry.isBlank())candidates.add(Path.of(entry,"gh.exe"));
+            }
         }else{
             candidates.add(Path.of("/usr/local/bin/gh"));candidates.add(Path.of("/usr/bin/gh"));
             candidates.add(Path.of(System.getProperty("user.home",""),".local","bin","gh"));

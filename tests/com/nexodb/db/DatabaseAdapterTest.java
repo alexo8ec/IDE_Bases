@@ -5,6 +5,7 @@ import com.nexodb.model.DatabaseType;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.sql.ResultSet;
+import java.sql.SQLFeatureNotSupportedException;
 
 /** Contract test for the real JDBC adapter facade; no capability is mocked. */
 public final class DatabaseAdapterTest {
@@ -31,9 +32,16 @@ public final class DatabaseAdapterTest {
         var snapshot = adapter.readCatalog("adisdb_test", null, MetadataCatalog.ReadOptions.fast());
         if (snapshot.objectCount() != 1 || !snapshot.capabilities().contains(MetadataCatalog.Capability.TABLES))
             throw new AssertionError("El adaptador no delegó el catálogo normalizado");
+        if (adapter.listObjects("adisdb_test", "", DatabaseAdapter.ObjectGroup.TABLES).size() != 1)
+            throw new AssertionError("El adaptador no delegó el listado nativo de tablas");
+        try {
+            adapter.listObjects("adisdb_test", "", DatabaseAdapter.ObjectGroup.PACKAGES);
+            throw new AssertionError("Un grupo no soportado no debe aparentar estar vacío");
+        } catch (SQLFeatureNotSupportedException expected) { }
         if (!adapter.supports(MetadataCatalog.Capability.PROCEDURES))
             throw new AssertionError("La matriz MySQL no llegó al adaptador");
         session.close();
         System.out.println("DatabaseAdapterTest: OK (fachada JDBC, identidad y catálogo normalizado)");
+        System.exit(0);
     }
 }
