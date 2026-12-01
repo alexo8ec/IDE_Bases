@@ -7,7 +7,7 @@ import java.awt.Color;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Ensures focused/default dialog buttons retain readable text in both themes. */
+/** Ensures focused, default and disabled buttons retain readable text in both themes. */
 public final class ButtonContrastTest {
     public static void main(String[] args) throws Exception {
         Path settings = Files.createTempFile("adisdb-button-theme-", ".properties");
@@ -17,11 +17,14 @@ public final class ButtonContrastTest {
             assertContrast("light");
             ThemeManager.select("dark");
             assertContrast("dark");
-            System.out.println("ButtonContrastTest: OK (foco y estado predeterminado legibles en claro y oscuro)");
+            System.out.println("ButtonContrastTest: OK (foco, acciones predeterminadas y estado deshabilitado legibles en claro y oscuro)");
         } finally {
             Files.deleteIfExists(settings);
             System.clearProperty("nexodb.settingsFile");
         }
+        // FlatLaf may initialize the AWT event queue even in headless mode;
+        // terminate this command-style test explicitly after all assertions.
+        System.exit(0);
     }
 
     private static void assertContrast(String theme) {
@@ -30,6 +33,13 @@ public final class ButtonContrastTest {
         if (background == null || foreground == null) throw new AssertionError("Faltan colores de foco en " + theme);
         if (contrast(background, foreground) < 4.5) {
             throw new AssertionError("Contraste insuficiente en " + theme + ": " + background + " / " + foreground);
+        }
+        Color disabledBackground = UIManager.getColor("Button.disabledBackground");
+        Color disabledText = UIManager.getColor("Button.disabledText");
+        if (disabledBackground == null || disabledText == null) throw new AssertionError("Faltan colores deshabilitados en " + theme);
+        if (contrast(disabledBackground, disabledText) < 4.5) {
+            throw new AssertionError("Contraste insuficiente para botón deshabilitado en " + theme + ": "
+                    + disabledBackground + " / " + disabledText);
         }
     }
 

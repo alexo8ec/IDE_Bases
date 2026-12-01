@@ -471,6 +471,11 @@ public final class MainFrame extends JFrame {
         install.setBackground(ThemeManager.color(0x6558D3, 0x5144C7));
         install.setForeground(Color.WHITE);
         JButton close = new JButton(tr("Cerrar"));
+        // Treat installation as the primary dialog action.  This keeps the
+        // same accent fill in the normal, hover and keyboard-focus states;
+        // it must not become a pale button with white text when the pointer
+        // leaves it.
+        dialog.getRootPane().setDefaultButton(install);
         close.addActionListener(e -> dialog.dispose());
         install.addActionListener(e -> { dialog.dispose(); downloadAndInstall(update); });
         actions.add(install); actions.add(close);

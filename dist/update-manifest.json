@@ -1,12 +1,12 @@
 {
-  "version": "0.19.67",
+  "version": "0.19.68",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "40ab5360557777e4d79dad6d7020d012b6a94d2ed1029c1470d39728f41cdf69",
-  "notes": "AdisDB 0.19.67: caché temporal del catálogo por sesión para acelerar comparaciones y refresco explícito seguro.",
+  "sha256": "ae7917483153e9d99bd6f13c37c7bebd6dfd309bc9ef4ee746155f3cb64b4bbc",
+  "notes": "AdisDB 0.19.68: botones de actualización y confirmación legibles en estado normal, foco y deshabilitado; README actualizado con el avance real por fases.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "40ab5360557777e4d79dad6d7020d012b6a94d2ed1029c1470d39728f41cdf69"
+      "sha256": "ae7917483153e9d99bd6f13c37c7bebd6dfd309bc9ef4ee746155f3cb64b4bbc"
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",

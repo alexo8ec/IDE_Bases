@@ -56,6 +56,15 @@ public final class ThemeManager {
         // changed so the same layout remains familiar in both themes.
         Color accent=new Color(dark?0x9B8AFB:0x6558D3), accentStrong=new Color(dark?0xB3A8FF:0x5144C7);
         Color buttonAccent=new Color(dark?0x5B4BC7:0x5144C7);
+        // Disabled controls must look unavailable without disappearing.  The
+        // default FlatLaf light palette combines a pale fill with a very
+        // light label when a button has a custom foreground; that is
+        // especially confusing for confirmation and update actions.  Keep a
+        // neutral, readable disabled state for every JButton, including
+        // default and toolbar variants.
+        Color disabledButtonBackground=new Color(dark?0x34343B:0xE3E5EA);
+        Color disabledButtonText=new Color(dark?0xA6A6B0:0x626570);
+        Color disabledSelectedBackground=new Color(dark?0x3E3E46:0xD6D9E1);
         Color surface=new Color(dark?0x252526:0xFFFFFF),field=new Color(dark?0x1F1F1F:0xFFFFFF),foreground=new Color(dark?0xF1F1F1:0x242424),muted=new Color(dark?0xA0A0A0:0x616161);
         Color workspace=new Color(dark?0x1E1E1E:0xF7F7F8),toolbar=new Color(dark?0x1E1E1E:0xF5F5F6),border=new Color(dark?0x3F3F46:0xD7D7DB);
         Color hover=new Color(dark?0x2D2D30:0xEEEEF2),pressed=new Color(dark?0x49494F:0xDCD9F4),selection=new Color(dark?0x3E3E42:0xE8E6F8);
@@ -67,7 +76,14 @@ public final class ThemeManager {
         UIManager.put("Button.background",surface);
         UIManager.put("Button.foreground",foreground);
         UIManager.put("Button.hoverBackground",hover);
+        UIManager.put("Button.hoverForeground",foreground);
         UIManager.put("Button.pressedBackground",pressed);
+        UIManager.put("Button.pressedForeground",foreground);
+        UIManager.put("Button.disabledBackground",disabledButtonBackground);
+        UIManager.put("Button.disabledText",disabledButtonText);
+        UIManager.put("Button.disabledForeground",disabledButtonText);
+        UIManager.put("Button.disabledSelectedBackground",disabledSelectedBackground);
+        UIManager.put("Button.disabledSelectedForeground",disabledButtonText);
         // Keep the label readable when a dialog's default button owns the
         // keyboard focus. FlatLaf otherwise derives a very pale focused fill
         // in the light theme while retaining a white label.
@@ -79,6 +95,11 @@ public final class ThemeManager {
         UIManager.put("Button.default.pressedForeground",Color.WHITE);
         UIManager.put("Button.default.background",buttonAccent);
         UIManager.put("Button.default.foreground",Color.WHITE);
+        UIManager.put("Button.default.disabledBackground",disabledButtonBackground);
+        UIManager.put("Button.default.disabledText",disabledButtonText);
+        UIManager.put("Button.default.disabledForeground",disabledButtonText);
+        UIManager.put("Button.default.disabledSelectedBackground",disabledSelectedBackground);
+        UIManager.put("Button.default.disabledSelectedForeground",disabledButtonText);
         UIManager.put("MenuItem.margin",new Insets(5,9,5,9));
         UIManager.put("MenuItem.minimumIconSize",new Dimension(18,18));
         UIManager.put("MenuBar.background",toolbar);
