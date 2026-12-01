@@ -1,4 +1,4 @@
-# AdisDB 0.19.74 — Matriz real de capacidades por motor
+# AdisDB 0.19.75 — Matriz real de capacidades por motor
 
 **Corte:** 30 de noviembre de 2026. Esta matriz corresponde al paquete Windows publicado en `dist/AdisDB-win64.zip`.
 
@@ -25,7 +25,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | PostgreSQL | Conexión, esquemas, tablas, vistas, vistas materializadas, secuencias, tipos, dominios, extensiones, triggers, funciones y procedimientos con firma | 12+ | JDBC PostgreSQL + `pg_catalog` | `pg_catalog`, `information_schema` | `PARTIAL` | SQL del adaptador y compilación verificadas; servidor real pendiente | `JdbcSession`, `PostgresSupport`, `SchemaObjectLister`, `MainFrame` | RLS, publicaciones, mantenimiento y pruebas reales por permisos |
 | SQLite | Archivos, tablas, vistas, índices, triggers y edición segura | SQLite 3.x según driver | Driver SQLite | Archivo escribible; foreign keys según `PRAGMA` | `PARTIAL` | Parcial | `JdbcSession`, `TableWorkbenchPanel` | `table_xinfo`, WAL, FTS, backup consistente |
 | SQLite | Usuarios, roles, procedimientos almacenados y eventos de servidor | No nativo | — | No aplica | `UNSUPPORTED` | No aplica | Adaptador SQLite | No presentar estas opciones en el explorador |
-| MongoDB | Conexión documental, colecciones, lectura BSON y explorador nativo separado | 5+ según driver | Driver MongoDB nativo / Atlas SQL JDBC | URI, TLS y roles MongoDB | `PARTIAL` | Pendiente | `MongoNativeClient`, `NativeDataExplorerPanel`, `JdbcSession` | Integrarlo al árbol de conexiones, CRUD, agregaciones, Explain y pruebas reales |
+| MongoDB | Conexión documental, colecciones, lectura BSON y explorador nativo separado | 5+ según driver | Driver MongoDB nativo / Atlas SQL JDBC | URI, TLS y roles MongoDB | `PARTIAL` | URI, límites, snapshot acotado y compilación verificadas; servidor real pendiente | `MongoNativeClient`, `NativeDataExplorerPanel`, `JdbcSession` | Integrarlo al árbol de conexiones, CRUD, agregaciones, Explain y pruebas reales |
 | Oracle | Conexión, esquemas, tablas, vistas, vistas materializadas, PL/SQL, packages, secuencias, sinónimos, tipos, jobs, triggers y rutinas nativas | 19c+ según driver/licencia | JDBC Oracle + `ALL_PROCEDURES`/`ALL_ARGUMENTS` | `USER_*`, `ALL_*`, `DBA_*` según permisos | `PARTIAL` | SQL del adaptador y compilación verificadas; servidor real pendiente | `JdbcSession`, `SchemaObjectLister`, `MainFrame` | PDB, Data Pump, DBMS_XPLAN y pruebas reales por permisos |
 
 ## Capacidades transversales
@@ -49,7 +49,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 ## Plan de verificación
 
 1. Ejecutar la matriz contra instancias fijadas de MySQL, MariaDB, SQL Server Developer, PostgreSQL, SQLite, MongoDB y Oracle Free.
-2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.74 todavía no declara esa matriz como cerrada.
+2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.75 todavía no declara esa matriz como cerrada.
 3. Convertir una fila a `IMPLEMENTED` solo después de verificar lectura, creación, modificación, error esperado y liberación de recursos.
 4. Mantener las capacidades específicas detrás de adaptadores; el editor no debe inventar SQL de otro motor.
 5. Repetir las pruebas con permisos de solo lectura, DDL, DML y administración para distinguir “no soportado” de “sin permiso”.
