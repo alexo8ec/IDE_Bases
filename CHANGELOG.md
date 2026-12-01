@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.98 — campana con contador superpuesto
+
+- La campana de notificaciones conserva únicamente el icono cuando no hay novedades.
+- Cuando existe una actualización, el contador aparece como una insignia circular sobre la esquina de la campana, sin desplazar el texto ni ocupar espacio adicional en la barra de estado.
+- Los contadores de más de 99 avisos se resumen como `99+` y mantienen contraste en los temas claro y oscuro.
+- El comportamiento de apertura del panel, sus acciones y el anclaje inferior derecho se conserva sin bloquear el espacio de trabajo.
+
+## 0.19.97 — panel de notificaciones con acciones siempre accesibles
+
+- El centro de notificaciones se expande desde la esquina inferior derecha sin quedar recortado por la barra de estado o la barra de tareas.
+- Las novedades largas se muestran dentro de un área desplazable y conservan visibles **Ver detalles** y **Actualizar ahora**.
+- El panel respeta el área útil del monitor, mantiene el estilo claro/oscuro y evita que el texto de una actualización empuje sus acciones fuera de la ventana.
+- La ventana conserva el comportamiento no modal del centro de notificaciones y permite revisar la actualización sin bloquear el espacio de trabajo.
+
 ## 0.19.96 — catálogo nativo multimotor por todos los esquemas visibles
 
 - PostgreSQL y Oracle ya consultan sus catálogos nativos en todos los esquemas que el usuario puede ver, en lugar de limitarse al esquema actual de la sesión.

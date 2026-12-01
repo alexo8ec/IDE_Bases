@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.96, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.98, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -26,7 +26,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.96
+### Entregado hasta 0.19.98
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -37,6 +37,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - PostgreSQL enumera funciones y procedimientos desde `pg_catalog.pg_proc`, conservando la firma de argumentos en el detalle del objeto.
 - Oracle enumera funciones y procedimientos desde `ALL_PROCEDURES`; los miembros de packages se clasifican con `ALL_ARGUMENTS`, conservando propietario, subprograma y sobrecarga.
 - PostgreSQL y Oracle consultan los catálogos nativos en todos los esquemas visibles para el usuario; la lectura ya no se limita al esquema actual de la conexión y mantiene las restricciones de `pg_catalog`/`ALL_*`.
+- El centro de notificaciones usa un panel inferior derecho con área desplazable para las novedades y acciones de actualización siempre accesibles, respetando el área útil del monitor.
+- La campana de notificaciones muestra el contador como insignia superpuesta y queda limpia cuando no hay actualizaciones pendientes.
 - PostgreSQL enumera bases con `pg_catalog.pg_database` y, al elegir una base distinta, reconstruye la sesión desde el perfil original para conservar el túnel SSH y el contexto correcto.
 - MongoDB centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa en el adaptador nativo.
 - El menú contextual de las conexiones MongoDB abre el explorador nativo con los datos no secretos precargados.

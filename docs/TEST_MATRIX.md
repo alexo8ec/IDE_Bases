@@ -11,7 +11,7 @@ Esta matriz separa el estado de implementación del nivel de evidencia. Una comp
 
 | Área | Implementación | Verificación | Evidencia | Limitación actual |
 |---|---|---|---|---|
-| Compilación Java 17 | IMPLEMENTED | UNIT_TESTED | `build.ps1` completó la compilación del JAR 0.19.96 | No sustituye pruebas de ejecución |
+| Compilación Java 17 | IMPLEMENTED | UNIT_TESTED | `build.ps1` completó la compilación del JAR 0.19.98 | No sustituye pruebas de ejecución |
 | Catálogo normalizado e inmutabilidad | IMPLEMENTED | UNIT_TESTED | `MetadataCatalogTest` | Fixture JDBC, no servidor real |
 | Caché e invalidación | IMPLEMENTED | UNIT_TESTED | `MetadataCatalogCacheTest` | Caché en memoria por sesión |
 | Cancelación de catálogo | IMPLEMENTED | UNIT_TESTED | `MetadataCatalogCancellationTest` | No mide cancelación de red por motor |

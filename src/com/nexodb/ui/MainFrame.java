@@ -61,6 +61,44 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class MainFrame extends JFrame {
+    /** Small VS-style unread badge painted over the bell, not as button text. */
+    static final class NotificationBadgeButton extends JButton {
+        private int badgeCount;
+
+        void setBadgeCount(int count) {
+            int normalized = Math.max(0, count);
+            if (badgeCount == normalized) return;
+            badgeCount = normalized;
+            repaint();
+        }
+
+        int badgeCount() { return badgeCount; }
+
+        @Override protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            if (badgeCount <= 0) return;
+            Graphics2D g = (Graphics2D) graphics.create();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                String value = badgeCount > 99 ? "99+" : Integer.toString(badgeCount);
+                Font font = getFont().deriveFont(Font.BOLD, 9f);
+                g.setFont(font);
+                FontMetrics metrics = g.getFontMetrics();
+                int diameter = Math.max(15, metrics.stringWidth(value) + 8);
+                int x = getWidth() - diameter - 1;
+                int y = 1;
+                g.setColor(ThemeManager.color(0xD83B5B, 0xF06B83));
+                g.fillOval(x, y, diameter, diameter);
+                g.setColor(Color.WHITE);
+                int textX = x + (diameter - metrics.stringWidth(value)) / 2;
+                int textY = y + (diameter - metrics.getHeight()) / 2 + metrics.getAscent();
+                g.drawString(value, textX, textY);
+            } finally {
+                g.dispose();
+            }
+        }
+    }
+
     private final ProfileStore profileStore = new ProfileStore();
     private final SecretStore secretStore = new SecretStore();
     private final com.nexodb.db.ScheduledTaskSecrets scheduledTaskSecrets = new com.nexodb.db.ScheduledTaskSecrets(secretStore);
@@ -77,7 +115,7 @@ public final class MainFrame extends JFrame {
     private final CardLayout objectCards = new CardLayout();
     private final JPanel objectCenter = new JPanel(objectCards);
     private final JLabel status = UiLanguage.text(new JLabel(tr("Listo")), UiLanguage.key("Listo"));
-    private final JButton notificationButton = new JButton();
+    private final NotificationBadgeButton notificationButton = new NotificationBadgeButton();
     private final JProgressBar busyBar = new SmoothProgressBar();
     private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy);
     private final JTabbedPane navigator = new JTabbedPane();
@@ -269,7 +307,8 @@ public final class MainFrame extends JFrame {
         notificationButton.setIcon(IconFactory.of(IconFactory.Kind.NOTIFICATIONS, 16));
         notificationButton.setText("");
         notificationButton.setFocusable(false);
-        notificationButton.setMargin(new Insets(2, 7, 2, 7));
+        notificationButton.setMargin(new Insets(2, 5, 2, 5));
+        notificationButton.setPreferredSize(new Dimension(30, 25));
         notificationButton.putClientProperty("JButton.buttonType", "toolBarButton");
         notificationButton.setToolTipText(tr("Notificaciones"));
         notificationButton.addActionListener(e -> showNotifications());
@@ -279,7 +318,7 @@ public final class MainFrame extends JFrame {
     private void updateNotificationBadge() {
         if (notificationButton == null) return;
         int count = pendingUpdateNotification == null ? 0 : 1;
-        notificationButton.setText(count == 0 ? "" : Integer.toString(count));
+        notificationButton.setBadgeCount(count);
         notificationButton.setToolTipText(count == 0 ? tr("No hay notificaciones")
                 : tr("Hay ") + count + tr(" notificación(es) nueva(s)"));
     }
@@ -363,9 +402,20 @@ public final class MainFrame extends JFrame {
             String notes = update.notes().isBlank() ? tr("Hay una nueva versión disponible.") : update.notes();
             JTextArea body = new JTextArea(notes);
             body.setEditable(false); body.setLineWrap(true); body.setWrapStyleWord(true);
-            body.setRows(2); body.setOpaque(false);
+            body.setRows(5); body.setColumns(32); body.setOpaque(false);
             body.setBorder(new EmptyBorder(4, 0, 2, 0));
-            card.add(body, BorderLayout.CENTER);
+            // Keep the action row reachable when the release notes are long.
+            // The previous unbounded text area expanded the card past the
+            // dialog viewport, leaving "Actualizar ahora" below the window.
+            JScrollPane notesScroll = new JScrollPane(body);
+            notesScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.color(0xD6D6DC, 0x4A4A50)));
+            notesScroll.setOpaque(false);
+            notesScroll.getViewport().setOpaque(false);
+            notesScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+            notesScroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
+            notesScroll.setPreferredSize(new Dimension(340, 112));
+            notesScroll.setMinimumSize(new Dimension(240, 84));
+            card.add(notesScroll, BorderLayout.CENTER);
             JLabel time = new JLabel(tr("Actualización disponible"));
             time.setFont(time.getFont().deriveFont(Font.PLAIN, 11f));
             time.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
@@ -390,18 +440,41 @@ public final class MainFrame extends JFrame {
             card.add(footer, BorderLayout.SOUTH);
             items.add(card);
         }
-        content.add(items, BorderLayout.CENTER);
+        JScrollPane itemScroll = new JScrollPane(items);
+        itemScroll.setBorder(null);
+        itemScroll.setOpaque(false);
+        itemScroll.getViewport().setOpaque(false);
+        itemScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        itemScroll.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
+        content.add(itemScroll, BorderLayout.CENTER);
         dialog.setContentPane(content);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        dialog.setSize(390, pendingUpdateNotification == null ? 145 : 250);
+        int panelWidth = 430;
+        int panelHeight = pendingUpdateNotification == null ? 180 : 520;
+        Rectangle workArea = usableScreenBounds();
+        panelHeight = Math.min(panelHeight, Math.max(220, workArea.height - 36));
+        dialog.setSize(panelWidth, panelHeight);
         try {
             Point origin = getLocationOnScreen();
-            dialog.setLocation(origin.x + getWidth() - dialog.getWidth() - 16,
-                    origin.y + getHeight() - dialog.getHeight() - 46);
+            int right = origin.x + getWidth() - 16;
+            int bottom = origin.y + getHeight() - 46;
+            dialog.setLocation(Math.max(workArea.x + 8, right - dialog.getWidth()),
+                    Math.max(workArea.y + 8, bottom - dialog.getHeight()));
         } catch (IllegalComponentStateException ignored) {
             dialog.setLocationRelativeTo(this);
         }
         dialog.setVisible(true);
+    }
+
+    /** Returns the usable monitor area, excluding the taskbar/dock. */
+    private Rectangle usableScreenBounds() {
+        GraphicsConfiguration configuration = getGraphicsConfiguration();
+        if (configuration == null) return new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
+        Rectangle bounds = configuration.getBounds();
+        Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(configuration);
+        return new Rectangle(bounds.x + insets.left, bounds.y + insets.top,
+                bounds.width - insets.left - insets.right,
+                bounds.height - insets.top - insets.bottom);
     }
 
     private void showUpdateDetails(UpdateService.UpdateInfo update) {

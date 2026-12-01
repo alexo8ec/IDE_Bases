@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.96**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.98**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.96.md](docs/reporte-estado-0.19.96.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la [matriz de paridad](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.98.md](docs/reporte-estado-0.19.98.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la [matriz de paridad](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.96
+## Estado verificable actual — 0.19.98
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -21,6 +21,8 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **PostgreSQL · cambio de base por SSH:** al elegir una base distinta, **Usar esta base** reconstruye la sesión desde el perfil original, conserva las credenciales del túnel SSH y evita consultar objetos de la base anterior.
 - **Oracle · rutinas nativas:** funciones y procedimientos se enumeran desde `ALL_PROCEDURES`, conservando propietario, subprograma de paquete y número de sobrecarga.
 - **Catálogo nativo por esquema visible:** PostgreSQL y Oracle consultan todos los namespaces accesibles para no ocultar rutinas, secuencias, tipos, extensiones, packages, sinónimos o jobs que no pertenezcan al esquema actual; los permisos del servidor siguen siendo la frontera efectiva.
+- **Notificaciones de actualización:** el panel se ancla a la esquina inferior derecha, usa desplazamiento interno para notas largas y conserva accesibles las acciones de detalle e instalación.
+- **Campana de notificaciones:** el contador se pinta como insignia circular sobre el icono y se oculta cuando no hay novedades.
 - **MongoDB · exploración nativa:** el adaptador centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa sin descargar documentos durante la lectura estructural.
 - **MongoDB · integración en conexiones:** el menú contextual de una conexión MongoDB abre el explorador nativo con host, puerto, usuario y base precargados, sin copiar la contraseña.
 - **MongoDB · catálogo en el explorador:** las bases se obtienen del catálogo disponible y cada base muestra una carpeta **Colecciones**; no se presentan colecciones como tablas ni se ofrecen acciones relacionales incompatibles.
@@ -51,7 +53,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 La compilación completa con `build.ps1` terminó correctamente. Las fuentes de prueba compilan contra el paquete principal y `QueryGridIntegrationTest` pasa con el flujo de inserción → refresco → eliminación, además de filtros, pegado, temas y autocompletado. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La batería integral debe repetirse en una sesión gráfica con portapapeles de Windows para cerrar la verificación completa.
 
-Paquete Windows local generado: [AdisDB-0.19.96-win64.zip](dist/AdisDB-0.19.96-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
+Paquete Windows local generado: [AdisDB-0.19.98-win64.zip](dist/AdisDB-0.19.98-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
 
 ### Lo que todavía falta
 

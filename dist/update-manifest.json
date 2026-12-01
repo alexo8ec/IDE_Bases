@@ -1,7 +1,7 @@
 {
-  "version": "0.19.95",
+  "version": "0.19.98",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.95-win64.zip",
-  "sha256": "c64c948b6971ee1fbe9e0d37530fe541ae4e9f97eba8b45121a1ae24220653b2",
-  "notes": "AdisDB 0.19.95: Las bases PostgreSQL descubiertas en Bases de datos ya no se tratan como si fueran esquemas de la conexión actual. Usar esta base abre una sesión nueva desde el perfil persistido, reconstruye el túnel SSH cuando corresponde y reemplaza la sesión anterior solo después de conectar correctamente. Al seleccionar o expandir otra base se informa que requiere activación; se evita mezclar objetos, resultados o metadatos de la base anterior. El explorador se refresca después del cambio y conserva el catálogo de la nueva sesión."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.98-win64.zip",
+  "sha256": "aafdadc300fe37d6da35eed6af739db4b6b27647f63545f7124f2b0a198344af",
+  "notes": "AdisDB 0.19.98: La campana de notificaciones conserva únicamente el icono cuando no hay novedades. Cuando existe una actualización, el contador aparece como una insignia circular sobre la esquina de la campana, sin desplazar el texto ni ocupar espacio adicional en la barra de estado. Los contadores de más de 99 avisos se resumen como 99+ y mantienen contraste en los temas claro y oscuro. El comportamiento de apertura del panel, sus acciones y el anclaje inferior derecho se conserva sin bloquear el espacio de trabajo."
 }
