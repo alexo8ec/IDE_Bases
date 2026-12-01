@@ -1,6 +1,6 @@
 {
-  "version": "0.19.71",
+  "version": "0.19.72",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "78110c126a21ccb617345efd0af1c86701e1e1350a37454f27bdaae95d902f14",
-  "notes": "AdisDB 0.19.71: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura."
+  "sha256": "990dfcd1a9f1164a995cccbdb6d1be18b8778708f41c21f50e28dbb9093c1ca5",
+  "notes": "AdisDB 0.19.72: plataforma empresarial en ocho fases con seguridad nativa, migraciones versionadas, respaldos multimotor, editor avanzado, perfilador, linaje, conectores modernos y colaboración segura."
 }

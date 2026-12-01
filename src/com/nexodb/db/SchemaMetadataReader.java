@@ -47,7 +47,7 @@ public final class SchemaMetadataReader {
             boolean catalog = catalogNamespace(session.profile().type());
             List<DbObject> names = new ArrayList<>();
             try (ResultSet rows = metadata.getTables(catalog ? database : null, catalog ? null : escapePattern(database, metadata.getSearchStringEscape()), "%", new String[]{"TABLE","VIEW"})) {
-                while (rows.next()) names.add(new DbObject("VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? "VIEW" : "TABLE", rows.getString("TABLE_NAME"), Map.of()));
+                while (rows.next()) { checkInterrupted(); names.add(new DbObject("VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? "VIEW" : "TABLE", rows.getString("TABLE_NAME"), Map.of())); }
             }
             return List.copyOf(names);
         }
@@ -63,6 +63,7 @@ public final class SchemaMetadataReader {
             Map<String, List<Positioned>> columns = new HashMap<>();
             try (ResultSet rows = metadata.getTables(catalog, schema, "%", new String[]{"TABLE", "VIEW"})) {
                 while (rows.next()) {
+                    checkInterrupted();
                     String name = rows.getString("TABLE_NAME");
                     String type = "VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? "VIEW" : "TABLE";
                     String key = key(type, name);
@@ -77,6 +78,7 @@ public final class SchemaMetadataReader {
                         .map(e -> escapePattern(e.getValue(), safeEscape(metadata))).toList() : List.of("%");
             if (!columns.isEmpty()) for (String pattern : patterns) try (ResultSet rows = metadata.getColumns(catalog, schema, pattern, "%")) {
                 while (rows.next()) {
+                    checkInterrupted();
                     String table = rows.getString("TABLE_NAME");
                     List<Positioned> tableColumns = columns.get(table.toLowerCase(Locale.ROOT));
                     if (tableColumns == null) continue;
@@ -106,6 +108,7 @@ public final class SchemaMetadataReader {
         return value.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
     }
     private static String optional(ResultSet rows, String name) { try { return rows.getString(name); } catch (SQLException ignored) { return ""; } }
+    private static void checkInterrupted() throws SQLException { if (Thread.currentThread().isInterrupted()) throw new SQLException("Lectura de catálogo cancelada."); }
 
     public record ColumnDef(String name, String type, int size, int decimals, boolean nullable,
                             String defaultValue, String autoIncrement) {

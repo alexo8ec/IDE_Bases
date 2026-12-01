@@ -247,7 +247,7 @@ public final class MetadataCatalog {
     }
 
     private static Relations readRelations(JdbcSession session, String database, List<String> tables,
-                                           boolean includeIndexes, List<String> warnings) {
+                                           boolean includeIndexes, List<String> warnings) throws SQLException {
         Map<String, List<PrimaryKey>> primary = new LinkedHashMap<>();
         Map<String, List<ForeignKey>> foreign = new LinkedHashMap<>();
         Map<String, List<Index>> indexes = new LinkedHashMap<>();
@@ -259,6 +259,7 @@ public final class MetadataCatalog {
                 String catalog = catalogMode ? database : null;
                 String schema = catalogMode ? null : database;
                 for (String table : tables) {
+                    if (Thread.currentThread().isInterrupted()) throw new SQLException("Lectura de catálogo cancelada.");
                     String key = SchemaMetadataReader.key("TABLE", table);
                     readPrimaryKeys(metadata, catalog, schema, table, key, primary, warnings);
                     readForeignKeys(metadata, catalog, schema, table, key, foreign, warnings);
@@ -266,6 +267,7 @@ public final class MetadataCatalog {
                 }
             }
         } catch (SQLException error) {
+            if (Thread.currentThread().isInterrupted()) throw error;
             warnings.add("No se pudieron leer las relaciones del catálogo: " + error.getMessage());
         }
         return new Relations(primary, foreign, indexes);

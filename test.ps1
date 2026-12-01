@@ -116,6 +116,8 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba de centrado de dialogos fallo.' }
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de lectura de esquemas fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MetadataCatalogTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del catálogo normalizado fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MetadataCatalogCancellationTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de cancelación del catálogo falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.ThreeWaySchemaDiffTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de comparación de tres vías fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DiagramLayoutTest
