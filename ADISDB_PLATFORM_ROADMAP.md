@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.87, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.88, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -26,7 +26,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - Inmutabilidad del snapshot entregado a las capas superiores.
 - Huella estable para el mismo catálogo.
 
-### Entregado hasta 0.19.87
+### Entregado hasta 0.19.88
 
 - La comparación de esquemas ya consume pares de catálogos normalizados en modo rápido, manteniendo lecturas paralelas y compatibilidad con la interfaz actual.
 - `DatabaseDevOpsPanel` ya consume el catálogo normalizado en modo adaptativo: usa claves e índices en catálogos pequeños y evita consultas por tabla cuando el catálogo supera el umbral.
@@ -53,6 +53,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `MetadataDependencyReader` realiza consultas set-based por motor y degrada a advertencia cuando el controlador o los permisos no exponen el catálogo nativo.
 - `MetadataDependencyReaderTest` verifica los contratos de consulta de MySQL/MariaDB, SQL Server, PostgreSQL y Oracle, además de la ausencia explícita de dependencia programable en SQLite.
 - La identidad de SQL Server intenta leer la edición con `SERVERPROPERTY('Edition')` sin alterar la sesión y conserva la detección JDBC si el catálogo nativo está restringido.
+- La cuadrícula de resultados conserva el modo de edición elegido después de refrescar tras una inserción; así las acciones de eliminar, modificar y guardar no se desactivan por reconstruir el modelo.
+- `QueryGridIntegrationTest` cubre la secuencia inserción → refresco → selección → eliminación y vuelve a pasar en la compilación 0.19.88.
 
 ### Pendiente real de esta fase
 
