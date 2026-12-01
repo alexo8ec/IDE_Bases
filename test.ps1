@@ -195,6 +195,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de conectores NoSQL nativos fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MongoNativeClientTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del adaptador MongoDB fallaron.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MongoCatalogSupportTest
+    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del catálogo MongoDB fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.tools.TeamWorkspaceServiceTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de colaboración de equipos fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.ResultQueryTest

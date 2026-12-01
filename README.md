@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.76**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.77**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.76.md](docs/reporte-estado-0.19.76.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.77.md](docs/reporte-estado-0.19.77.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.76
+## Estado verificable actual — 0.19.77
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -20,6 +20,8 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Oracle · rutinas nativas:** funciones y procedimientos se enumeran desde `ALL_PROCEDURES`, conservando propietario, subprograma de paquete y número de sobrecarga.
 - **MongoDB · exploración nativa:** el adaptador centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa sin descargar documentos durante la lectura estructural.
 - **MongoDB · integración en conexiones:** el menú contextual de una conexión MongoDB abre el explorador nativo con host, puerto, usuario y base precargados, sin copiar la contraseña.
+- **MongoDB · catálogo en el explorador:** las bases se obtienen del catálogo disponible y cada base muestra una carpeta **Colecciones**; no se presentan colecciones como tablas ni se ofrecen acciones relacionales incompatibles.
+- **Database DevOps · área de trabajo estable:** la tabla de cambios y sus casillas permanecen visibles junto a Migración, Rollback y Tres vías; el divisor se coloca después de mostrar la ventana para evitar que la selección desaparezca.
 - **Fase 3 · diseño seguro:** las resoluciones explícitas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y los conflictos sin resolver siguen excluidos.
 - **Fase 3.1 · diagramas ER:** el layout por alturas reales evita que las tarjetas se monten; la verificación cubre 901 tablas sin intersecciones.
 - **Fase 3.2 · entrega y licenciamiento:** el centro de notificaciones, el detalle central de actualización, la licencia visible y la paleta clara/oscura ya están integrados. Los botones estándar y deshabilitados conservan contraste legible sin depender del hover.
@@ -27,13 +29,13 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. Pasaron las pruebas dirigidas del catálogo, la caché por sesión, el layout de diagramas y la comparación de tres vías (`MetadataCatalogTest`, `MetadataCatalogCacheTest`, `DiagramLayoutTest` y `ThreeWaySchemaDiffTest`). `ButtonContrastTest` quedó incorporada como contrato de colores para claro/oscuro, foco y estado deshabilitado, pero debe ejecutarse dentro de una sesión gráfica; no se presenta como aprobada por ejecución headless. Las pruebas que abren ventanas requieren ese mismo entorno gráfico para una validación completa.
+La compilación completa con `build.ps1` terminó correctamente. La prueba dirigida `MongoCatalogSupportTest` compila correctamente y cubre deduplicación insensible a mayúsculas, selección de base y etiquetas de colecciones. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La ejecución Java queda pendiente en este entorno porque el proceso no termina de forma determinista incluso para pruebas estáticas.
 
 Paquete Windows publicado: [AdisDB-win64.zip](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip). El manifiesto de actualización se encuentra en [dist/update-manifest.json](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) y valida el paquete con SHA-256.
 
 ### Lo que todavía falta
 
-Siguen pendientes la confirmación final integrada al despliegue, la lectura explícita de edición y permisos efectivos por conexión, dependencias derivadas de vistas/procedimientos/funciones, sandbox de `verify.sql`, pruebas reales por versión y permisos de cada motor, superficies avanzadas de los adaptadores PostgreSQL/MongoDB/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
+Siguen pendientes la confirmación final integrada al despliegue, la lectura explícita de edición y permisos efectivos por conexión, dependencias derivadas de vistas/procedimientos/funciones, sandbox de `verify.sql`, pruebas reales por versión y permisos de cada motor, CRUD/agregaciones/Explain nativos de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
 
 ## Automatización Git por proyecto — 0.19.46
 

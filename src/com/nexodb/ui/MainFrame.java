@@ -2324,6 +2324,11 @@ public final class MainFrame extends JFrame {
             addOracleGroups(schemaNode, target);
             return;
         }
+        if (target.profile().type() == DatabaseType.MONGODB) {
+            addGroup(schemaNode, target, new SchemaItem(SchemaItem.Kind.TABLES,
+                    schema.catalog(), schema.schema(), com.nexodb.db.MongoCatalogSupport.collectionLabel(), ""));
+            return;
+        }
         // SQLite has tables, views, indexes and triggers, but no native
         // stored procedures, functions or server events.  Do not expose
         // JDBC folders that the SQLite driver cannot implement.
@@ -2546,6 +2551,29 @@ public final class MainFrame extends JFrame {
             return schemas;
         }
 
+        if (target.profile().type() == DatabaseType.MONGODB) {
+            List<String> catalogs = new ArrayList<>();
+            try (ResultSet rs = metadata.getCatalogs()) {
+                while (rs.next()) catalogs.add(rs.getString("TABLE_CAT"));
+            } catch (SQLException ignored) {
+                // Atlas SQL drivers may not expose getCatalogs(); the profile database is a safe fallback.
+            }
+            for (String catalog : com.nexodb.db.MongoCatalogSupport.visibleDatabases(catalogs, target.profile().database())) {
+                if (seen.add(catalog.toLowerCase(Locale.ROOT))) {
+                    schemas.add(new SchemaItem(SchemaItem.Kind.SCHEMA, catalog, null, catalog, "MongoDB"));
+                }
+            }
+            if (schemas.isEmpty()) {
+                String database = target.profile().database();
+                if (database == null || database.isBlank()) database = target.connection().getCatalog();
+                for (String catalog : com.nexodb.db.MongoCatalogSupport.visibleDatabases(List.of(database), database)) {
+                    schemas.add(new SchemaItem(SchemaItem.Kind.SCHEMA, catalog, null, catalog, "MongoDB"));
+                }
+            }
+            schemas.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+            return schemas;
+        }
+
         try (ResultSet rs = metadata.getSchemas()) {
             while (rs.next()) {
                 String schema = rs.getString("TABLE_SCHEM");
@@ -2650,7 +2678,7 @@ public final class MainFrame extends JFrame {
 
     private List<SchemaItem> loadTables(JdbcSession target, SchemaItem parent, String tableType, SchemaItem.Kind kind) throws Exception {
         List<SchemaItem> items = new ArrayList<>();
-        try(JdbcSession.ReadLease lease=target.borrowReadOnly(10_000)){for(var object:com.nexodb.db.SchemaObjectLister.list(lease.session(),parent.catalog(),parent.schema(),kind==SchemaItem.Kind.VIEW))items.add(new SchemaItem(kind,object.catalog(),object.schema(),object.name(),object.remarks()));}
+        try(JdbcSession.ReadLease lease=target.borrowReadOnly(10_000)){for(var object:com.nexodb.db.SchemaObjectLister.list(lease.session(),parent.catalog(),parent.schema(),kind==SchemaItem.Kind.VIEW))items.add(new SchemaItem(kind,object.catalog(),object.schema(),object.name(),target.profile().type()==DatabaseType.MONGODB?com.nexodb.db.MongoCatalogSupport.collectionDetail():object.remarks()));}
         return items;
     }
 
@@ -2787,21 +2815,27 @@ public final class MainFrame extends JFrame {
         if(target!=null&&StoredObjectService.supported(target.profile().type())&&StoredObjectService.objectKind(item.kind())!=null
                 &&!(target.profile().type()==DatabaseType.SQLSERVER&&(item.kind()==SchemaItem.Kind.EVENT||item.kind()==SchemaItem.Kind.EVENTS))){storedObjectMenu(menu,node);return menu;}
         if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) {
-            addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
-                    e -> openEntityRelationshipDiagram(target, item));
+            if (target == null || target.profile().type() != DatabaseType.MONGODB) {
+                addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                        e -> openEntityRelationshipDiagram(target, item));
+            }
             addMenu(menu, tr("Abrir datos"), IconFactory.Kind.TABLE, e -> openTable(target, item, TableWorkbenchPanel.DATA));
             addMenu(menu, tr("Ver estructura"), IconFactory.Kind.COLUMN, e -> openTable(target, item, TableWorkbenchPanel.COLUMNS));
-            addMenu(menu, tr("Ver índices"), IconFactory.Kind.KEY, e -> openTable(target, item, TableWorkbenchPanel.INDEXES));
-            addMenu(menu, tr("Relaciones / claves foráneas"), IconFactory.Kind.COMPARE, e -> openTable(target, item, TableWorkbenchPanel.FOREIGN_KEYS));
+            if (target == null || target.profile().type() != DatabaseType.MONGODB) {
+                addMenu(menu, tr("Ver índices"), IconFactory.Kind.KEY, e -> openTable(target, item, TableWorkbenchPanel.INDEXES));
+                addMenu(menu, tr("Relaciones / claves foráneas"), IconFactory.Kind.COMPARE, e -> openTable(target, item, TableWorkbenchPanel.FOREIGN_KEYS));
+            }
             addMenu(menu, tr("Ver SQL / DDL"), IconFactory.Kind.SQL, e -> openTable(target, item, TableWorkbenchPanel.DDL));
             menu.addSeparator();
-            addMenu(menu, tr("Copiar tabla a otra base…"), IconFactory.Kind.COMPARE, e -> copyTable(target, item));
+            if (target == null || target.profile().type() != DatabaseType.MONGODB) {
+                addMenu(menu, tr("Copiar tabla a otra base…"), IconFactory.Kind.COMPARE, e -> copyTable(target, item));
+            }
             addMenu(menu, tr("Exportar datos…"), IconFactory.Kind.EXPORT, e -> exportTable(target, item));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,item));
             menu.addSeparator();
             addMenu(menu, "SELECT en el editor", IconFactory.Kind.PLAY, e -> insertSelect(target, item));
-            if (item.kind() == SchemaItem.Kind.TABLE) {
+            if (item.kind() == SchemaItem.Kind.TABLE && (target == null || target.profile().type() != DatabaseType.MONGODB)) {
                 addMenu(menu, tr("Preparar INSERT"), IconFactory.Kind.ADD, e -> insertTemplate(target, "INSERT INTO " + qualifiedName(target, item) + " (...)\nVALUES (...);\n"));
                 addMenu(menu, tr("Preparar UPDATE"), IconFactory.Kind.EDIT, e -> insertTemplate(target, "UPDATE " + qualifiedName(target, item) + "\nSET columna = valor\nWHERE condicion;\n"));
                 addMenu(menu, tr("Preparar DELETE"), IconFactory.Kind.DELETE, e -> insertTemplate(target, "DELETE FROM " + qualifiedName(target, item) + "\nWHERE condicion;\n"));
@@ -2819,7 +2853,8 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Copiar nombre completo"), IconFactory.Kind.SQL, e -> copyText(qualifiedName(target, item)));
         } else if (isGroup(item.kind())) {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
-            if (item.kind() == SchemaItem.Kind.TABLES || item.kind() == SchemaItem.Kind.VIEWS) {
+            if ((item.kind() == SchemaItem.Kind.TABLES || item.kind() == SchemaItem.Kind.VIEWS)
+                    && (target == null || target.profile().type() != DatabaseType.MONGODB)) {
                 addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
                         e -> openEntityRelationshipDiagram(target, item));
             }
@@ -2831,7 +2866,7 @@ public final class MainFrame extends JFrame {
                 list.addActionListener(e -> insertTemplate(target, "-- Lista de objetos\n" + (item.kind() == SchemaItem.Kind.TABLES ? "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME;\n" : "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME;\n")));
                 reports.add(list); menu.add(reports);
             }
-            if (item.kind() == SchemaItem.Kind.TABLES) {
+            if (item.kind() == SchemaItem.Kind.TABLES && (target == null || target.profile().type() != DatabaseType.MONGODB)) {
                 addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD,
                         e -> openTableDesigner(target, item));
                 addMenu(menu, tr("Preparar CREATE TABLE"), IconFactory.Kind.ADD,
@@ -2849,7 +2884,7 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Actualizar"), IconFactory.Kind.REFRESH, e -> refreshNode(node));
             if ("databases".equalsIgnoreCase(item.detail())) {
                 addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
-                if (target != null && !queryPanel.activeDatabase().isBlank()) {
+                if (target != null && target.profile().type() != DatabaseType.MONGODB && !queryPanel.activeDatabase().isBlank()) {
                     addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
                             e -> openEntityRelationshipDiagram(target, null));
                 }
@@ -2869,8 +2904,10 @@ public final class MainFrame extends JFrame {
         } else if (item.kind() == SchemaItem.Kind.SERVER_ACTION) {
             serverActionMenu(menu, node, target, item);
         } else if (item.kind() == SchemaItem.Kind.SCHEMA) {
-            addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
-                    e -> openEntityRelationshipDiagram(target, item));
+            if (target == null || target.profile().type() != DatabaseType.MONGODB) {
+                addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                        e -> openEntityRelationshipDiagram(target, item));
+            }
             addMenu(menu, tr("Nueva tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, item));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,item));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,item));
@@ -2880,8 +2917,10 @@ public final class MainFrame extends JFrame {
                     e -> chooseTableToCopy(target, item));
             addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
         } else if (item.kind() == SchemaItem.Kind.ROOT && target != null) {
-            addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
-                    e -> openEntityRelationshipDiagram(target, null));
+            if (target.profile().type() != DatabaseType.MONGODB) {
+                addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
+                        e -> openEntityRelationshipDiagram(target, null));
+            }
             if (target.profile().type() == DatabaseType.MONGODB) {
                 addMenu(menu, tr("Explorar MongoDB nativo"), IconFactory.Kind.DATABASE,
                         e -> openNativeDataExplorer(target));
