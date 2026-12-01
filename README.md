@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.93**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.94**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.93.md](docs/reporte-estado-0.19.93.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la [matriz de paridad](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.94.md](docs/reporte-estado-0.19.94.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la [matriz de paridad](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.93
+## Estado verificable actual — 0.19.94
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -17,6 +17,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Database DevOps · lectura guiada:** la comparación muestra una barra de progreso mientras lee el catálogo y el repositorio, conserva los resultados anteriores durante una actualización y mantiene visible la tabla de cambios con casillas, selección de fila y acciones de migración en un área dividida.
 - **Database DevOps · cancelación segura:** la lectura puede cancelarse desde la misma barra de progreso; se interrumpe el recorrido de metadatos y se conserva la comparación anterior.
 - **PostgreSQL · rutinas nativas:** funciones y procedimientos se enumeran desde `pg_catalog.pg_proc`, incluyendo sus argumentos de identidad para distinguir sobrecargas.
+- **PostgreSQL · bases por SSH:** la carpeta **Bases de datos** consulta `pg_catalog.pg_database` sobre la conexión JDBC ya abierta; las bases disponibles también aparecen cuando el servidor se alcanza mediante túnel SSH.
 - **Oracle · rutinas nativas:** funciones y procedimientos se enumeran desde `ALL_PROCEDURES`, conservando propietario, subprograma de paquete y número de sobrecarga.
 - **MongoDB · exploración nativa:** el adaptador centraliza URI, límites de lectura, snapshots acotados de bases/colecciones y cancelación cooperativa sin descargar documentos durante la lectura estructural.
 - **MongoDB · integración en conexiones:** el menú contextual de una conexión MongoDB abre el explorador nativo con host, puerto, usuario y base precargados, sin copiar la contraseña.
@@ -36,6 +37,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Interfaz · iconografía consistente:** paginación, acciones de resultados, búsquedas, selectores de archivos y objetos de Database DevOps usan iconos vectoriales semánticos; se eliminaron glifos Unicode que podían renderizarse como cuadrados según la fuente.
 - **Interfaz · explorador compacto:** el Explorador de objetos inicia con un ancho compacto y el separador sigue permitiendo ampliarlo manualmente cuando se necesita más espacio.
 - **Catálogo · modos de lectura:** `MetadataCatalog.ReadOptions` distingue lecturas rápidas, adaptativas, completas, incrementales, bajo demanda y de snapshot. `FULL` recorre relaciones e índices incluso cuando el catálogo supera 200 tablas; `ADAPTIVE` conserva la ruta rápida para uso interactivo.
+- **Catálogo · cobertura explícita:** cada snapshot distingue áreas completas, incompletas, no inspeccionadas, sin permisos y no soportadas; Database DevOps ya evita mostrar “Sin cambios” cuando las relaciones no fueron inspeccionadas.
 - **Database DevOps · divisor resistente:** si una pestaña se abre antes de tener tamaño real y el selector de cambios queda colapsado, el divisor se recupera automáticamente sin interferir con un ajuste manual válido.
 - **Proyectos SQL · selección estable:** el árbol de proyectos permite seleccionar por ruta real aunque existan archivos internos antes que los scripts; la prueba ya no depende de una fila fija del árbol.
 - **Fase 3 · diseño seguro:** las resoluciones explícitas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y los conflictos sin resolver siguen excluidos.
@@ -47,7 +49,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 La compilación completa con `build.ps1` terminó correctamente. Las fuentes de prueba compilan contra el paquete principal y `QueryGridIntegrationTest` pasa con el flujo de inserción → refresco → eliminación, además de filtros, pegado, temas y autocompletado. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La batería integral debe repetirse en una sesión gráfica con portapapeles de Windows para cerrar la verificación completa.
 
-Paquete Windows local generado: [AdisDB-0.19.93-win64.zip](dist/AdisDB-0.19.93-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
+Paquete Windows local generado: [AdisDB-0.19.94-win64.zip](dist/AdisDB-0.19.94-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
 
 ### Lo que todavía falta
 

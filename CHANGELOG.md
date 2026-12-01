@@ -1,6 +1,13 @@
 # Changelog
 
-## Próxima entrega
+## 0.19.94 — PostgreSQL por SSH y cobertura explícita
+
+- PostgreSQL ya lista las bases disponibles desde la carpeta **Bases de datos**, incluyendo conexiones abiertas mediante túnel SSH; se usa `pg_catalog.pg_database` en lugar de `DatabaseMetaData.getSchemas()`, que devuelve esquemas y no bases.
+- Database DevOps ya marca `No verificado` cuando las columnas coinciden pero las claves e índices no fueron inspeccionados, y muestra el estado de cobertura en la barra inferior.
+- `MetadataCatalog.Snapshot` expone cobertura estructurada por área y estados seguros de objetos.
+- Añadida `MetadataCatalogCoverageTest` al recorrido de pruebas.
+
+## 0.19.93 — paridad de catálogo SQLite
 
 - `MetadataCatalog.Snapshot` expone cobertura estructurada por área y clasificación segura de objetos presentes, inexistentes, no soportados, sin permisos o no inspeccionados.
 - Se añadió `MetadataCatalogCoverageTest` y se incorporó al recorrido de pruebas para evitar falsos “sin diferencias” cuando el catálogo está incompleto.
