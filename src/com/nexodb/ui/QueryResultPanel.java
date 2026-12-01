@@ -52,7 +52,7 @@ final class QueryResultPanel extends JPanel {
     private final JTextField filter = new JTextField(14);
     private final JLabel status = new JLabel(), count = new JLabel();
     private final JLabel elapsed=new JLabel(),diagnosis=new JLabel(),pageLabel=new JLabel(),totalLabel=new JLabel();
-    private final JButton firstPage=new JButton("⏮"),previous=new JButton("◀"),next=new JButton("▶"),lastPage=new JButton("⏭"),countRows=UiLanguage.button("Contar");
+    private final JButton firstPage=new JButton(),previous=new JButton(),next=new JButton(),lastPage=new JButton(),countRows=UiLanguage.button("Contar");
     private final JTextField pageNumber=new JTextField(4);
     private final JComboBox<String> pageSizeChoice=new JComboBox<>(new String[]{"100","500","1000","Personalizado…"});
     private long pageOffset;
@@ -143,7 +143,9 @@ final class QueryResultPanel extends JPanel {
         JPanel footer=new JPanel(new BorderLayout(8,3));footer.setBorder(BorderFactory.createEmptyBorder(4,5,4,5));
         JPanel counts=new JPanel(new BorderLayout(8,0));counts.add(status);counts.add(count,BorderLayout.EAST);footer.add(counts,BorderLayout.NORTH);
         JPanel paging=new JPanel(new FlowLayout(FlowLayout.LEFT,7,0));paging.add(firstPage);paging.add(previous);paging.add(pageLabel);paging.add(next);paging.add(lastPage);paging.add(UiLanguage.label("Página:"));paging.add(pageNumber);paging.add(totalLabel);paging.add(countRows);paging.add(UiLanguage.label("Filas por página:"));paging.add(pageSizeChoice);paging.add(elapsed);diagnosis.setForeground(new Color(185,105,0));diagnosis.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));diagnosis.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){showDiagnosis();}});paging.add(diagnosis);footer.add(paging,BorderLayout.SOUTH);
-        firstPage.setName("query-page-first");previous.setName("query-page-previous");next.setName("query-page-next");lastPage.setName("query-page-last");pageNumber.setName("query-page-number");totalLabel.setName("query-total-rows");countRows.setName("query-count-rows");pageSizeChoice.setName("query-page-size");elapsed.setName("query-elapsed");
+        firstPage.setName("query-page-first");previous.setName("query-page-previous");next.setName("query-page-next");lastPage.setName("query-page-last");
+        firstPage.setIcon(IconFactory.of(IconFactory.Kind.FIRST_PAGE,15));previous.setIcon(IconFactory.of(IconFactory.Kind.PREVIOUS_PAGE,15));next.setIcon(IconFactory.of(IconFactory.Kind.NEXT_PAGE,15));lastPage.setIcon(IconFactory.of(IconFactory.Kind.LAST_PAGE,15));
+        pageNumber.setName("query-page-number");totalLabel.setName("query-total-rows");countRows.setName("query-count-rows");pageSizeChoice.setName("query-page-size");elapsed.setName("query-elapsed");
         for(JButton button:List.of(firstPage,previous,next,lastPage))button.setMargin(new Insets(2,7,2,7));pageNumber.setHorizontalAlignment(JTextField.RIGHT);pageNumber.setMaximumSize(new Dimension(60,26));countRows.setMargin(new Insets(2,7,2,7));
         UiLanguage.tooltip(firstPage,UiLanguage.key("Primera página"));UiLanguage.tooltip(previous,UiLanguage.key("Página anterior"));UiLanguage.tooltip(next,UiLanguage.key("Página siguiente"));UiLanguage.tooltip(lastPage,UiLanguage.key("Última página"));UiLanguage.tooltip(pageNumber,UiLanguage.key("Escribe el número de página y presiona Enter"));
         changingPageSize=true;String initialSize=""+pageSize;if(!java.util.Set.of("100","500","1000").contains(initialSize))pageSizeChoice.insertItemAt(initialSize,0);pageSizeChoice.setSelectedItem(initialSize);changingPageSize=false;

@@ -104,7 +104,17 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 
 ## Fase 4 — Migraciones, rollback y sandbox
 
-Pendiente. Requiere comparación normalizada, dependencias y un entorno temporal autorizado por motor.
+**Estado: iniciada.**
+
+- La comparación visual genera el paquete completo de revisión: `up.sql`, `down.sql`, `verify.sql` y `.metadata.json` con huellas SHA-256, motor y origen.
+- Los archivos auxiliares `down`, `verify` y `metadata` no se descubren como migraciones ejecutables.
+- La ejecución mantiene validación de dependencias, checksum, transacciones cuando el motor las admite y cancelación.
+
+### Pendiente
+
+- Ejecutar `verify.sql` en un sandbox temporal autorizado por motor antes de aplicar.
+- Añadir rollback por dependencias y validación de objetos existentes en destino.
+- Probar el paquete generado en versiones y permisos reales de cada motor.
 
 ## Fase 5 — CLI y MCP Server
 

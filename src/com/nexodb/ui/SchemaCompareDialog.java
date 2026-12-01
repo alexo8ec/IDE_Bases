@@ -4,6 +4,7 @@ import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.MetadataCatalog;
+import com.nexodb.db.MigrationArtifactService;
 import com.nexodb.db.SchemaMetadataReader;
 import com.nexodb.db.SchemaMetadataReader.SchemaDef;
 import com.nexodb.db.SchemaMetadataReader.DbObject;
@@ -362,7 +363,18 @@ public final class SchemaCompareDialog extends CenteredDialog {
     }
 
     private void saveMigration(){
-        if(lastComparison==null||lastComparison.script().isBlank())return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);String configured=com.nexodb.util.AppSettings.get("migrations.folder","");if(!configured.isBlank())chooser.setCurrentDirectory(Path.of(configured).toFile());if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;String description=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Descripción de la migración:"),"sincronizar_esquema");if(description==null)return;String safe=description.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","_").replaceAll("^_+|_+$","");if(safe.isBlank()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Escribe una descripción válida."));return;}try{Path folder=chooser.getSelectedFile().toPath().toAbsolutePath();Files.createDirectories(folder);String version=java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));Path file=folder.resolve("V"+version+"__"+safe+".sql"),down=folder.resolve("V"+version+"__"+safe+".down.sql");Files.writeString(file,lastComparison.script(),StandardCharsets.UTF_8);Files.writeString(down,rollbackScript(lastComparison.script()),StandardCharsets.UTF_8);com.nexodb.util.AppSettings.put("migrations.folder",folder.toString());JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Migración y rollback creados para revisión:")+"\n"+file+"\n"+down);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Guardar migración"),JOptionPane.ERROR_MESSAGE);}
+        if(lastComparison==null||lastComparison.script().isBlank())return;
+        JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        String configured=com.nexodb.util.AppSettings.get("migrations.folder","");if(!configured.isBlank())chooser.setCurrentDirectory(Path.of(configured).toFile());
+        if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;
+        String description=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Descripción de la migración:"),"sincronizar_esquema");if(description==null)return;
+        String safe=description.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","_").replaceAll("^_+|_+$","");if(safe.isBlank()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Escribe una descripción válida."));return;}
+        try{
+            Path folder=chooser.getSelectedFile().toPath().toAbsolutePath();String version=java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+            MigrationArtifactService.Artifact artifact=MigrationArtifactService.write(folder,version,description,lastComparison.script(),rollbackScript(lastComparison.script()),comparisonTarget==null?null:comparisonTarget.profile().type(),"visual-schema-comparison");
+            com.nexodb.util.AppSettings.put("migrations.folder",folder.toString());
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Paquete de migración creado para revisión:")+"\n"+artifact.up()+"\n"+artifact.down()+"\n"+artifact.verify()+"\n"+artifact.metadata());
+        }catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Guardar migración"),JOptionPane.ERROR_MESSAGE);}
     }
     private static String rollbackScript(String script){StringBuilder out=new StringBuilder("-- AdisDB · Rollback generado automáticamente\n-- Revisa cada sentencia antes de ejecutarla; los cambios destructivos quedan comentados.\n\n");String[] lines=script.split("\\R");for(int i=lines.length-1;i>=0;i--){String line=lines[i].trim();if(line.isBlank()||line.startsWith("--"))continue;java.util.regex.Matcher create=java.util.regex.Pattern.compile("(?i)^CREATE TABLE\\s+(.+?)\\s*\\(.*").matcher(line);if(create.find()){out.append("-- DROP TABLE ").append(create.group(1)).append("; -- revisar dependencias\n");continue;}java.util.regex.Matcher add=java.util.regex.Pattern.compile("(?i)^ALTER TABLE\\s+(.+?)\\s+ADD COLUMN\\s+([^\\s]+).*").matcher(line);if(add.find()){out.append("-- ALTER TABLE ").append(add.group(1)).append(" DROP COLUMN ").append(add.group(2)).append("; -- revisar datos y dependencias\n");continue;}out.append("-- Sin rollback automático: ").append(line).append('\n');}return out.toString();}
 

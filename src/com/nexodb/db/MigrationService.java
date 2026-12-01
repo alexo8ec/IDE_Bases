@@ -48,7 +48,10 @@ public final class MigrationService {
         List<Migration> result = new ArrayList<>();
         Set<String> versions = new HashSet<>();
         try (Stream<Path> files = Files.list(root)) {
-            for (Path file : files.filter(Files::isRegularFile).filter(path -> !path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".down.sql")).sorted().toList()) {
+            for (Path file : files.filter(Files::isRegularFile).filter(path -> {
+                String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+                return !name.endsWith(".down.sql") && !name.endsWith(".verify.sql") && !name.endsWith(".metadata.json");
+            }).sorted().toList()) {
                 Matcher match = FILE.matcher(file.getFileName().toString());
                 if (!match.matches()) continue;
                 String version = match.group(1), description = match.group(2).replace('_',' ').replace('-',' ').trim();

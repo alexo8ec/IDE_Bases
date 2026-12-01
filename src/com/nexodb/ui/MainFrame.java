@@ -3590,8 +3590,8 @@ public final class MainFrame extends JFrame {
      * leaving a discoverable vertical label at the edge of the window. */
     private final class VerticalExplorerTab extends JComponent {
         VerticalExplorerTab() {
-            setPreferredSize(new Dimension(31, 170));
-            setMinimumSize(new Dimension(31, 80));
+            setPreferredSize(new Dimension(35, 170));
+            setMinimumSize(new Dimension(35, 80));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setToolTipText(tr("Mostrar explorador de objetos"));
         }
@@ -3605,12 +3605,13 @@ public final class MainFrame extends JFrame {
                 // sits near the top edge instead of being centered over the full
                 // height of the window.
                 g.setColor(ThemeManager.color(0x616161, 0xA0A0A0));
-                g.setFont(getFont().deriveFont(Font.PLAIN, 10f));
+                Font base = UIManager.getFont("Label.font");
+                g.setFont((base == null ? getFont() : base).deriveFont(Font.PLAIN, 13f));
                 g.rotate(-Math.PI / 2);
                 String text = tr("Explorador de objetos");
                 int textWidth = g.getFontMetrics().stringWidth(text);
                 int x = -(textWidth + 10);
-                int y = getWidth() / 2 + 4;
+                int y = getWidth() / 2 + 5;
                 g.drawString(text, x, y);
             } finally {
                 g.dispose();

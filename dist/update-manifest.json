@@ -1,12 +1,12 @@
 {
-  "version": "0.19.63",
+  "version": "0.19.64",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "0dc8a6a21f54e85693640eeec1a8280af7beea49856853f91d6e09ceba207cb7",
-  "notes": "AdisDB 0.19.63: estilo Visual Studio 2026 en claro y oscuro, notificaciones de actualización más claras y detalle central de instalación.",
+  "sha256": "a75874f5d4565ec74325e322b529268a31db0bdbfbf22509b795621066c54846",
+  "notes": "AdisDB 0.19.64: migraciones visuales con up, down, verify y metadatos; paginación con iconos vectoriales y acciones SQL contextuales.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "0dc8a6a21f54e85693640eeec1a8280af7beea49856853f91d6e09ceba207cb7"
+      "sha256": "a75874f5d4565ec74325e322b529268a31db0bdbfbf22509b795621066c54846"
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",

@@ -115,6 +115,7 @@ public final class QueryPanel extends JPanel {
     private final JCheckBox autoCommit = new JCheckBox("Auto-commit", true);
     private final JButton execute = UiLanguage.text(new JButton(tr("Ejecutar")), UiLanguage.key("Ejecutar"));
     private final JButton cancel = UiLanguage.text(new JButton(tr("Cancelar")), UiLanguage.key("Cancelar"));
+    private JButton formatButton, findButton;
     private final JButton commit = new JButton("Commit");
     private final JButton rollback = new JButton("Rollback");
     private final JButton export = UiLanguage.text(new JButton(tr("Exportar…")), UiLanguage.key("Exportar…"));
@@ -229,7 +230,7 @@ public final class QueryPanel extends JPanel {
         JButton close=new JButton(IconFactory.of(IconFactory.Kind.CLOSE,13));close.setMargin(new Insets(1,3,1,3));close.setFocusable(false);close.putClientProperty("JButton.buttonType","toolBarButton");
         UiLanguage.tooltip(close,UiLanguage.key("Cerrar consulta"));close.addActionListener(event->closeQuery(pane));label.add(close);
         queryTabs.setTabComponentAt(queryEditors.size()-1,label);
-        pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();if(pane==QueryPanel.this.editor)syncSplitPreview();}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
+        pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();if(pane==QueryPanel.this.editor){syncSplitPreview();updateActions();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
         pane.onUndoStateChanged(this::updateEditorActions);pane.addCaretListener(event->scheduleDraft());refreshTitle(pane);return pane;
     }
     private boolean canChangeQuery(){return !fileBusy&&!savingResult&&!queryRunning&&externalBusy==0&&finishResultEditing()&&!savingResult;}
@@ -538,9 +539,9 @@ public final class QueryPanel extends JPanel {
         styleAction(commit, IconFactory.Kind.COMMIT, tr("Confirmar la transacción"));
         styleAction(rollback, IconFactory.Kind.ROLLBACK, tr("Revertir la transacción"));
         styleAction(export, IconFactory.Kind.EXPORT, tr("Exportar resultados (Ctrl+Shift+E)"));
-        JButton format = new JButton();
+        JButton format = formatButton = new JButton();
         styleAction(format, IconFactory.Kind.FORMAT, tr("Formatear SQL (Ctrl+Shift+F)"));
-        JButton find = UiLanguage.button("Buscar en SQL");
+        JButton find = findButton = UiLanguage.button("Buscar en SQL");
         styleAction(find, IconFactory.Kind.SEARCH, tr("Buscar en SQL (Ctrl+F)"));
         styleAction(splitEditorButton, IconFactory.Kind.DIAGRAM, tr("Dividir el editor SQL para comparar la consulta activa"));
         splitEditorButton.addActionListener(event -> toggleEditorSplit());
@@ -1045,7 +1046,12 @@ public final class QueryPanel extends JPanel {
     private void updateActions() {
         boolean connected = session != null && session.isOpen();
         boolean running = savingResult || queryRunning || externalBusy>0;
-        execute.setEnabled(connected && !running);
+        boolean hasSql = editor != null && !editor.getText().isBlank();
+        execute.setEnabled(connected && hasSql && !running);
+        if (formatButton != null) formatButton.setEnabled(hasSql && !running);
+        if (findButton != null) findButton.setEnabled(hasSql);
+        splitEditorButton.setEnabled(hasSql && !running);
+        saveSqlButton.setEnabled(editor != null && hasSql && !fileBusy);
         boolean resultCancelable=outputTabs.getSelectedComponent() instanceof QueryResultPanel panel&&panel.canCancel();
         cancel.setEnabled(connected&&(queryRunning&&!savingResult||resultCancelable));
         boolean manual = connected && !autoCommit.isSelected();
