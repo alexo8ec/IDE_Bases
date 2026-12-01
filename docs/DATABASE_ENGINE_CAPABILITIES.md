@@ -1,6 +1,6 @@
-# AdisDB 0.19.82 — Matriz real de capacidades por motor
+# AdisDB 0.19.83 — Matriz real de capacidades por motor
 
-**Corte:** 1 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.82-win64.zip`.
+**Corte:** 1 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.83-win64.zip`.
 
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 
@@ -49,7 +49,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 ## Plan de verificación
 
 1. Ejecutar la matriz contra instancias fijadas de MySQL, MariaDB, SQL Server Developer, PostgreSQL, SQLite, MongoDB y Oracle Free.
-2. Registrar versión, edición, driver, permisos y extensiones en cada conexión; la versión 0.19.82 todavía no declara esa matriz como cerrada.
+2. Ejecutar la matriz real por versión, edición, driver, permisos y extensiones en cada conexión; 0.19.83 registra los hechos JDBC no destructivos, pero no declara como concedida una escritura que no se haya verificado.
 3. Convertir una fila a `IMPLEMENTED` solo después de verificar lectura, creación, modificación, error esperado y liberación de recursos.
 4. Mantener las capacidades específicas detrás de adaptadores; el editor no debe inventar SQL de otro motor.
 5. Repetir las pruebas con permisos de solo lectura, DDL, DML y administración para distinguir “no soportado” de “sin permiso”.

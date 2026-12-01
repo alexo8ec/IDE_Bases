@@ -16,6 +16,7 @@ public final class MetadataFixture {
             case "getDatabaseProductVersion" -> "fixture-1.0";
             case "getDriverName" -> "fixture-driver";
             case "getDriverVersion" -> "fixture-driver-1.0";
+            case "getUserName" -> "tester";
             default -> handler.invoke(p,m,a);
         });
         Connection connection=(Connection)Proxy.newProxyInstance(MetadataFixture.class.getClassLoader(),new Class<?>[]{Connection.class},(p,m,a)->switch(m.getName()) {

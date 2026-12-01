@@ -45,6 +45,29 @@ public final class MetadataCatalog {
         PROCEDURES, FUNCTIONS, TRIGGERS, EVENTS, SEQUENCES, SCHEMAS, USERS, ROLES
     }
 
+    /** Result of a non-destructive permission observation for one connection. */
+    public enum PermissionState { GRANTED, DENIED, UNKNOWN }
+
+    /**
+     * Permission facts deliberately distinguish an observed grant from a value
+     * that would require a write probe.  AdisDB never performs a write just to
+     * discover whether the current user can write.
+     */
+    public record PermissionSnapshot(PermissionState catalogRead, PermissionState objectRead,
+                                     PermissionState write, Map<String, String> evidence) {
+        public PermissionSnapshot {
+            catalogRead = catalogRead == null ? PermissionState.UNKNOWN : catalogRead;
+            objectRead = objectRead == null ? PermissionState.UNKNOWN : objectRead;
+            write = write == null ? PermissionState.UNKNOWN : write;
+            evidence = Collections.unmodifiableMap(new LinkedHashMap<>(evidence == null ? Map.of() : evidence));
+        }
+
+        public static PermissionSnapshot unknown() {
+            return new PermissionSnapshot(PermissionState.UNKNOWN, PermissionState.UNKNOWN,
+                    PermissionState.UNKNOWN, Map.of());
+        }
+    }
+
     /** Controls how much relationship metadata is read for a snapshot. */
     public record ReadOptions(int relationTableLimit, boolean includeIndexes) {
         public ReadOptions { relationTableLimit = Math.max(0, relationTableLimit); }
@@ -53,13 +76,24 @@ public final class MetadataCatalog {
     }
 
     public record EngineIdentity(DatabaseType type, String product, String productVersion,
-                                 String driver, String driverVersion, boolean readOnly) {
+                                 String edition, String driver, String driverVersion,
+                                 String user, boolean readOnly, PermissionSnapshot permissions) {
+        /** Source-compatible constructor for integrations created before 0.19.83. */
+        public EngineIdentity(DatabaseType type, String product, String productVersion,
+                              String driver, String driverVersion, boolean readOnly) {
+            this(type, product, productVersion, "", driver, driverVersion, "", readOnly,
+                    PermissionSnapshot.unknown());
+        }
+
         public EngineIdentity {
             type = Objects.requireNonNull(type, "type");
             product = clean(product);
             productVersion = clean(productVersion);
+            edition = clean(edition);
             driver = clean(driver);
             driverVersion = clean(driverVersion);
+            user = clean(user);
+            permissions = permissions == null ? PermissionSnapshot.unknown() : permissions;
         }
 
         private static String clean(String value) { return value == null ? "" : value.trim(); }
@@ -179,7 +213,7 @@ public final class MetadataCatalog {
         String selectedDatabase = database == null ? "" : database.trim();
         SchemaMetadataReader.SchemaDef schema = SchemaMetadataReader.read(session, selectedDatabase, selected);
         List<String> warnings = new ArrayList<>();
-        EngineIdentity engine = identity(session.connection(), session.profile().type(), warnings);
+        EngineIdentity engine = identity(session, session.profile().type(), warnings);
         List<String> tables = schema.objects().values().stream().filter(object -> "TABLE".equals(object.type()))
                 .map(SchemaMetadataReader.DbObject::name).toList();
         boolean relationsComplete = options.relationTableLimit() > 0 && tables.size() <= options.relationTableLimit();
@@ -313,16 +347,40 @@ public final class MetadataCatalog {
         } catch (SQLException error) { warnings.add("No se pudieron leer los índices de " + table + ": " + error.getMessage()); }
     }
 
-    private static EngineIdentity identity(Connection connection, DatabaseType type, List<String> warnings) {
+    private static EngineIdentity identity(JdbcSession session, DatabaseType type,
+                                           List<String> warnings) {
+        Connection connection = session.connection();
         try {
             DatabaseMetaData metadata = connection.getMetaData();
-            return new EngineIdentity(type, optional(metadata.getDatabaseProductName()),
-                    optional(metadata.getDatabaseProductVersion()), optional(metadata.getDriverName()),
-                    optional(metadata.getDriverVersion()), safeReadOnly(connection, warnings));
+            String product = optional(metadata.getDatabaseProductName());
+            String productVersion = optional(metadata.getDatabaseProductVersion());
+            boolean readOnly = safeReadOnly(connection, warnings);
+            Map<String, String> evidence = new LinkedHashMap<>();
+            evidence.put("jdbc.catalog", "GRANTED");
+            evidence.put("jdbc.columns", "GRANTED");
+            evidence.put("session.readOnly", Boolean.toString(readOnly));
+            evidence.put("write.probe", "NOT_EXECUTED");
+            PermissionState write = readOnly ? PermissionState.DENIED : PermissionState.UNKNOWN;
+            PermissionSnapshot permissions = new PermissionSnapshot(PermissionState.GRANTED,
+                    PermissionState.GRANTED, write, evidence);
+            return new EngineIdentity(type, product, productVersion, detectEdition(type, productVersion),
+                    optional(metadata.getDriverName()), optional(metadata.getDriverVersion()),
+                    optional(metadata.getUserName()), readOnly, permissions);
         } catch (SQLException error) {
             warnings.add("No se pudo leer la identidad completa del motor: " + error.getMessage());
-            return new EngineIdentity(type, "", "", "", "", safeReadOnly(connection, warnings));
+            return new EngineIdentity(type, "", "", "", "", "", "", safeReadOnly(connection, warnings),
+                    PermissionSnapshot.unknown());
         }
+    }
+
+    private static String detectEdition(DatabaseType type, String version) {
+        if (version == null || version.isBlank()) return "";
+        String lower = version.toLowerCase(Locale.ROOT);
+        if (type == DatabaseType.SQLSERVER) {
+            for (String candidate : List.of("enterprise", "standard", "developer", "express", "web", "evaluation", "azure"))
+                if (lower.contains(candidate)) return candidate.substring(0, 1).toUpperCase(Locale.ROOT) + candidate.substring(1);
+        }
+        return "";
     }
 
     private static boolean safeReadOnly(Connection connection, List<String> warnings) {

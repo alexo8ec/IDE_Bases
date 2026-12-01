@@ -54,6 +54,10 @@ public final class MetadataCatalogTest {
         equal(2, first.columnCount());
         equal(DatabaseType.MYSQL, first.engine().type());
         equal("MySQL", first.engine().product());
+        equal("tester", first.engine().user());
+        equal(MetadataCatalog.PermissionState.GRANTED, first.engine().permissions().catalogRead());
+        equal(MetadataCatalog.PermissionState.UNKNOWN, first.engine().permissions().write());
+        equal("NOT_EXECUTED", first.engine().permissions().evidence().get("write.probe"));
         equal(true, first.relationsComplete());
         equal(1, first.relations().primaryKeys().get("table:clientes").size());
         equal(1, first.relations().indexes().get("table:clientes").size());

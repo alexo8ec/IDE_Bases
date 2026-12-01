@@ -1,16 +1,16 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.82**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.83**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.82.md](docs/reporte-estado-0.19.82.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.83.md](docs/reporte-estado-0.19.83.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.82
+## Estado verificable actual — 0.19.83
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
-- **Fase 1 · núcleo y catálogo (iniciada):** `MetadataCatalog` ofrece snapshots inmutables con identidad del motor, versión de producto/controlador, modo de solo lectura, capacidades, advertencias y huella SHA-256. La lectura adaptativa evita consultas por tabla en catálogos grandes; los snapshots se reutilizan durante 15 segundos por sesión y el botón de comparación puede invalidarlos explícitamente.
+- **Fase 1 · núcleo y catálogo (iniciada):** `MetadataCatalog` ofrece snapshots inmutables con identidad del motor, usuario, edición detectable, versión de producto/controlador, modo de solo lectura, capacidades, advertencias y huella SHA-256. También conserva permisos observados sin ejecutar escrituras: lectura de catálogo/objetos, escritura denegada en sesiones de solo lectura y escritura no comprobada cuando requiere una matriz específica por motor. La lectura adaptativa evita consultas por tabla en catálogos grandes; los snapshots se reutilizan durante 15 segundos por sesión y el botón de comparación puede invalidarlos explícitamente.
 - **Fase 2 · base ↔ repositorio (iniciada):** se normalizan tablas, columnas, claves e índices del repositorio y se generan paquetes revisables de migración con `up.sql`, `down.sql`, `verify.sql` y `metadata.json`. Los cambios destructivos no se aplican automáticamente.
 - **Fase 3 · tres vías (iniciada):** `ThreeWaySchemaDiff` compara base conectada, `HEAD` y espacio de trabajo local, marca conflictos y evita diseñar migraciones desde conflictos.
 - **Fase 3 · revisión visual:** Database DevOps incorpora una pestaña de tres vías con las definiciones de base, repositorio y espacio local; permite registrar una resolución explícita sin ejecutar SQL ni modificar Git.
@@ -35,17 +35,17 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. Las 126 fuentes de prueba y las pruebas dirigidas de catálogo/relaciones compilan contra el paquete principal. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La ejecución Java queda pendiente en este entorno porque el proceso no termina de forma determinista incluso para pruebas estáticas.
+La compilación completa con `build.ps1` terminó correctamente. Las fuentes de prueba compilan contra el paquete principal y pasan las pruebas dirigidas de `MetadataCatalog`, `SchemaMetadataReader`, `ThreeWaySchemaDiff`, paginación, pestañas de consulta y proyectos SQL. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La batería integral sigue limitada por el acceso al portapapeles de Windows en `QueryGridIntegrationTest`.
 
-Paquete Windows publicado: [AdisDB-win64.zip](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip). El manifiesto de actualización se encuentra en [dist/update-manifest.json](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) y valida el paquete con SHA-256.
+Paquete Windows local generado: [AdisDB-0.19.83-win64.zip](dist/AdisDB-0.19.83-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json); la publicación remota queda pendiente de verificar contra GitHub.
 
 ### Lo que todavía falta
 
-Siguen pendientes la confirmación final integrada al despliegue, la lectura explícita de edición y permisos efectivos por conexión, dependencias derivadas de vistas/procedimientos/funciones, sandbox de `verify.sql`, pruebas reales por versión y permisos de cada motor, CRUD/agregaciones/Explain nativos de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
+Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, dependencias derivadas de vistas/procedimientos/funciones, sandbox de `verify.sql`, CRUD/agregaciones/Explain nativos de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
 
 ## Automatización Git por proyecto — 0.19.46
 
-Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.82.md](docs/reporte-estado-0.19.82.md).
+Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.83.md](docs/reporte-estado-0.19.83.md).
 
 ## Administración específica por motor — 0.19.00
 
