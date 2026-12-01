@@ -19,12 +19,12 @@ public final class VisualDatabasePanel extends JPanel {
     private final JdbcSession session;private final String database;private final boolean designer;
     private final Consumer<String> sqlConsumer;private final Consumer<SchemaItem> structureConsumer;private final Runnable schemaChanged;
     private final DefaultListModel<String> names=new DefaultListModel<>();private final JList<String> tables=new JList<>(names);
-    private final JPanel canvas=new JPanel(null){protected void paintComponent(Graphics g){super.paintComponent(g);g.setColor(ThemeManager.color(0xF8FAFC,0x252A31));g.fillRect(0,0,getWidth(),getHeight());paintGrid((Graphics2D)g);paintLinks((Graphics2D)g);}};
+    private final JPanel canvas=new JPanel(null){protected void paintComponent(Graphics g){super.paintComponent(g);g.setColor(ThemeManager.color(0xF8FAFC,0x252A31));g.fillRect(0,0,getWidth(),getHeight());paintGrid((Graphics2D)g);paintLinks((Graphics2D)g);}};private final JScrollPane canvasScroll=new JScrollPane(canvas);
     private final JCheckBox graphPaper=UiLanguage.text(new JCheckBox("",true),UiLanguage.key("Cuadrícula"));
     private final Map<String,Card> cards=new LinkedHashMap<>();private final Map<String,SchemaMetadataReader.DbObject> metadata=new LinkedHashMap<>();
     private final List<VisualQuery.Join> joins=new ArrayList<>();private final SqlEditorPane preview=new SqlEditorPane();private VisualQuery.Join selectedJoin;
     private final Map<String,ForeignKeyDefinition> foreignKeys=new LinkedHashMap<>();private int relationshipLoadGeneration;
-    private Card dragCard;private String dragColumn;private Point dragPoint;private ColumnHit dropTarget;
+    private Card dragCard;private String dragColumn;private Point dragPoint;private ColumnHit dropTarget;private Point panStart,panOrigin;
     private record ColumnHit(Card card,String column) {}
     private final DefaultTableModel fields=new DefaultTableModel(new Object[]{"✓",tr("Tabla"),tr("Columna"),tr("Agregado"),"Alias",tr("Orden"),tr("Criterio")},0){public Class<?> getColumnClass(int col){return col==0?Boolean.class:String.class;}public boolean isCellEditable(int r,int c){return c!=1&&c!=2;}};
     private final JTable grid=new JTable(fields);private final JComboBox<String> joinType=new JComboBox<>();
@@ -47,7 +47,7 @@ public final class VisualDatabasePanel extends JPanel {
         bar.addSeparator();bar.add(graphPaper);graphPaper.addActionListener(e->canvas.repaint());
         JPanel list=new JPanel(new BorderLayout(4,5));UiLanguage.placeholder(filter,"Buscar tablas…");list.add(filter,BorderLayout.NORTH);list.add(new JScrollPane(tables));tables.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         filter.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){void update(){refreshNames();}public void insertUpdate(javax.swing.event.DocumentEvent e){update();}public void removeUpdate(javax.swing.event.DocumentEvent e){update();}public void changedUpdate(javax.swing.event.DocumentEvent e){}});
-        canvas.setPreferredSize(new Dimension(1800,1200));canvas.setBackground(ThemeManager.color(0xF8FAFC,0x252A31));JSplitPane horizontal=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,list,new JScrollPane(canvas));horizontal.setDividerLocation(220);horizontal.setResizeWeight(.15);
+        canvas.setPreferredSize(new Dimension(1800,1200));canvas.setBackground(ThemeManager.color(0xF8FAFC,0x252A31));canvas.setFocusable(true);canvas.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME,InputEvent.CTRL_DOWN_MASK),"diagram-home");canvas.getActionMap().put("diagram-home",new AbstractAction(){public void actionPerformed(ActionEvent e){homeDiagram();}});canvas.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_END,InputEvent.CTRL_DOWN_MASK),"diagram-end");canvas.getActionMap().put("diagram-end",new AbstractAction(){public void actionPerformed(ActionEvent e){endDiagram();}});JSplitPane horizontal=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,list,canvasScroll);horizontal.setDividerLocation(220);horizontal.setResizeWeight(.15);
         if(designer)add(horizontal,BorderLayout.CENTER);else{
             preview.setEditable(false);UiLanguage.headers(grid);grid.setRowHeight(25);grid.getColumnModel().getColumn(0).setMaxWidth(40);grid.getColumnModel().getColumn(3).setCellEditor(new DefaultCellEditor(new JComboBox<>(new String[]{"","COUNT","SUM","AVG","MIN","MAX"})));grid.getColumnModel().getColumn(5).setCellEditor(new DefaultCellEditor(new JComboBox<>(new String[]{"","ASC","DESC"})));
             JPanel options=new JPanel(new BorderLayout(4,4));options.add(new JScrollPane(grid));JButton delete=button("Quitar columna");delete.addActionListener(e->{int row=grid.getSelectedRow();if(row>=0)fields.removeRow(grid.convertRowIndexToModel(row));});JPanel fieldActions=new JPanel(new FlowLayout(FlowLayout.RIGHT,3,0));fieldActions.add(delete);options.add(fieldActions,BorderLayout.SOUTH);
@@ -64,6 +64,8 @@ public final class VisualDatabasePanel extends JPanel {
             public void mouseReleased(MouseEvent e){if(designer)canvasMenu(e);else queryJoinMenu(e);}
             public void mouseClicked(MouseEvent e){if(!SwingUtilities.isLeftMouseButton(e))return;if(designer){if(e.getClickCount()==2){var key=relationshipAt(e.getPoint());if(key!=null)editRelationship(key);}}else{selectedJoin=queryJoinAt(e.getPoint());canvas.repaint();if(selectedJoin!=null&&e.getClickCount()==2)editQueryJoin(selectedJoin);}}
         });
+        canvas.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){if(!SwingUtilities.isMiddleMouseButton(e))return;canvas.requestFocusInWindow();JViewport viewport=canvasViewport();if(viewport==null)return;panStart=e.getPoint();panOrigin=viewport.getViewPosition();canvas.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));}public void mouseReleased(MouseEvent e){if(SwingUtilities.isMiddleMouseButton(e)){panStart=null;panOrigin=null;canvas.setCursor(Cursor.getDefaultCursor());}}});
+        canvas.addMouseMotionListener(new MouseMotionAdapter(){public void mouseDragged(MouseEvent e){if(panStart==null||panOrigin==null)return;JViewport viewport=canvasViewport();if(viewport==null)return;int x=Math.max(0,Math.min(canvas.getWidth()-viewport.getWidth(),panOrigin.x-(e.getX()-panStart.x)));int y=Math.max(0,Math.min(canvas.getHeight()-viewport.getHeight(),panOrigin.y-(e.getY()-panStart.y)));viewport.setViewPosition(new Point(x,y));}});
         load();
     }
     private static JButton button(String text){return UiLanguage.text(new JButton(tr(text)),UiLanguage.key(text));}
@@ -174,7 +176,7 @@ public final class VisualDatabasePanel extends JPanel {
     private void canvasMenu(MouseEvent e){
         if(!e.isPopupTrigger())return;ForeignKeyDefinition key=relationshipAt(e.getPoint());JPopupMenu menu=new JPopupMenu();
         if(key!=null){menu.add(new JMenuItem(Objects.toString(key.name(),"FK"))).setEnabled(false);menu.add(menuItem("Modificar relación…",()->editRelationship(key)));menu.add(menuItem("Eliminar relación…",()->deleteRelationship(key)));menu.addSeparator();}
-        menu.add(menuItem("Agregar tabla",()->tables.getSelectedValuesList().forEach(this::addTable)));menu.add(menuItem("Nueva tabla…",this::createTable));menu.add(menuItem("Actualizar",this::load));menu.add(menuItem("Cancelar relación",this::cancelRelation));menu.show(canvas,e.getX(),e.getY());
+        menu.add(menuItem("Agregar tabla",()->tables.getSelectedValuesList().forEach(this::addTable)));menu.add(menuItem("Nueva tabla…",this::createTable));menu.add(menuItem("Actualizar",this::load));menu.addSeparator();menu.add(menuItem("Centrar diagrama",this::centerDiagram));menu.add(menuItem("Ir al inicio",this::homeDiagram));menu.add(menuItem("Cancelar relación",this::cancelRelation));menu.show(canvas,e.getX(),e.getY());
     }
     private void editRelationship(ForeignKeyDefinition key){
         if(key.parentDatabase()!=null&&!database.equals(key.parentDatabase())||!metadata.containsKey(key.parentTable())){structureConsumer.accept(item(key.table()));return;}
@@ -423,6 +425,10 @@ public final class VisualDatabasePanel extends JPanel {
     private static String escapeHtml(String value){return Objects.toString(value,"").replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;");}
     private void arrangeCards(){List<DiagramLayout.Node> nodes=cards.values().stream().map(card->new DiagramLayout.Node(card.name,card.getWidth(),card.getHeight())).toList();Map<String,DiagramLayout.Placement> placements=new HashMap<>();for(DiagramLayout.Placement placement:DiagramLayout.arrange(nodes))placements.put(placement.id(),placement);for(Card card:cards.values()){DiagramLayout.Placement placement=placements.get(card.name);if(placement!=null)card.setBounds(placement.x(),placement.y(),placement.width(),placement.height());}canvas.revalidate();canvas.repaint();}
     private void growCanvas(){int width=1800,height=1200;for(Card card:cards.values()){width=Math.max(width,card.getX()+card.getWidth()+80);height=Math.max(height,card.getY()+card.getHeight()+80);}canvas.setPreferredSize(new Dimension(width,height));canvas.revalidate();canvas.repaint();}
+    private JViewport canvasViewport(){return (JViewport)SwingUtilities.getAncestorOfClass(JViewport.class,canvas);}
+    private void centerDiagram(){JViewport viewport=canvasViewport();if(viewport==null)return;int x=Math.max(0,(canvas.getWidth()-viewport.getWidth())/2),y=Math.max(0,(canvas.getHeight()-viewport.getHeight())/2);viewport.setViewPosition(new Point(x,y));canvas.requestFocusInWindow();}
+    private void homeDiagram(){JViewport viewport=canvasViewport();if(viewport==null)return;viewport.setViewPosition(new Point(0,0));canvas.requestFocusInWindow();}
+    private void endDiagram(){JViewport viewport=canvasViewport();if(viewport==null)return;viewport.setViewPosition(new Point(Math.max(0,canvas.getWidth()-viewport.getWidth()),Math.max(0,canvas.getHeight()-viewport.getHeight())));canvas.requestFocusInWindow();}
     private final class Card extends JPanel {
         final String name,alias;final JList<String> columns;int fkReadGeneration;Color tint;
         Card(SchemaMetadataReader.DbObject object,String alias){super(new BorderLayout(0,0));this.name=object.name();this.alias=alias;tint=new Color(PALETTE[Math.floorMod(name.hashCode(),PALETTE.length)]);setTint(tint);
