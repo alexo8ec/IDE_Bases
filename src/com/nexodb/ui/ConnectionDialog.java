@@ -6,6 +6,7 @@ import com.nexodb.db.JdbcSession;
 import com.nexodb.db.DriverDownloadService;
 import com.nexodb.db.PostgresSupport;
 import com.nexodb.db.SQLiteSupport;
+import com.nexodb.db.SshTunnel;
 import com.nexodb.model.AuthenticationMode;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
@@ -604,7 +605,13 @@ public final class ConnectionDialog extends CenteredDialog {
             if(ssh.host().isBlank())return fail("Escribe el host del servidor SSH.",sshHost);
             if(ssh.username().isBlank())return fail("Escribe el usuario SSH.",sshUsername);
             if(ssh.authentication()==SshConfig.Authentication.PASSWORD&&sshPassword.getPassword().length==0&&!(hadStoredSshPassword&&rememberSshPassword.isSelected()))return fail("Escribe la contraseña SSH o conserva la contraseña guardada.",sshPassword);
-            if(ssh.authentication()==SshConfig.Authentication.PRIVATE_KEY&&(ssh.privateKey().isBlank()||!new File(ssh.privateKey()).isFile()))return fail("Selecciona una clave privada SSH válida.",sshPrivateKey);
+            if (ssh.authentication() == SshConfig.Authentication.PRIVATE_KEY) {
+                try {
+                    SshTunnel.validatePrivateKeyPath(ssh.privateKey());
+                } catch (IllegalArgumentException error) {
+                    return fail(error.getMessage(), sshPrivateKey);
+                }
+            }
             if(ssh.strictHostKeyChecking()&&(ssh.knownHosts().isBlank()||!new File(ssh.knownHosts()).isFile()))return fail("Selecciona un archivo known_hosts válido o desactiva la verificación explícitamente.",sshKnownHosts);
         }
         return true;
