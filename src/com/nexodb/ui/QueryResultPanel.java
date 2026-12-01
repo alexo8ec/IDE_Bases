@@ -198,7 +198,7 @@ final class QueryResultPanel extends JPanel {
         model.onChange(()->{updateActions();table.repaint();});
         setAvailable(origin,false);
         estimatedRows=result.rows().size()+(result.truncated()?1:0);if(!result.truncated())totalRows=result.rows().size();
-        if(pageable){PageKey first=new PageKey(0,pageSize);pageCache.put(first,result);List<QueryPaging.Order> order=seekOrder();if(initialKeysetReady(order)){keysetPages.add(first);rememberNextAnchor(0,pageSize,result,order);keysetActive=true;}else if(result.truncated()&&!order.isEmpty())SwingUtilities.invokeLater(()->loadPage(0,pageSize,(fresh,error)->{},false));}
+        if(pageable){PageKey first=new PageKey(0,pageSize);pageCache.put(first,result);List<QueryPaging.Order> order=seekOrder();if(initialKeysetReady(order)){keysetPages.add(first);rememberNextAnchor(0,pageSize,result,order);keysetActive=true;}}
         updateCount();if(totalRows<0&&pageable)countTimer.restart();schedulePrefetch();
         loadReferences();
     }
