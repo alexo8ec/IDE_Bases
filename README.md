@@ -1,12 +1,12 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.77**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.78**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.77.md](docs/reporte-estado-0.19.77.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.78.md](docs/reporte-estado-0.19.78.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.77
+## Estado verificable actual — 0.19.78
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -22,6 +22,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **MongoDB · integración en conexiones:** el menú contextual de una conexión MongoDB abre el explorador nativo con host, puerto, usuario y base precargados, sin copiar la contraseña.
 - **MongoDB · catálogo en el explorador:** las bases se obtienen del catálogo disponible y cada base muestra una carpeta **Colecciones**; no se presentan colecciones como tablas ni se ofrecen acciones relacionales incompatibles.
 - **Database DevOps · área de trabajo estable:** la tabla de cambios y sus casillas permanecen visibles junto a Migración, Rollback y Tres vías; el divisor se coloca después de mostrar la ventana para evitar que la selección desaparezca.
+- **Diagramas ER · lectura rápida de relaciones:** PostgreSQL y Oracle cargan las claves foráneas del esquema con una consulta de catálogo por motor, evitando una llamada JDBC por cada tabla en diagramas grandes.
 - **Fase 3 · diseño seguro:** las resoluciones explícitas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y los conflictos sin resolver siguen excluidos.
 - **Fase 3.1 · diagramas ER:** el layout por alturas reales evita que las tarjetas se monten; la verificación cubre 901 tablas sin intersecciones.
 - **Fase 3.2 · entrega y licenciamiento:** el centro de notificaciones, el detalle central de actualización, la licencia visible y la paleta clara/oscura ya están integrados. Los botones estándar y deshabilitados conservan contraste legible sin depender del hover.
@@ -29,7 +30,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente y las 126 fuentes de prueba compilan contra el paquete principal. La prueba dirigida `MongoCatalogSupportTest` cubre deduplicación insensible a mayúsculas, selección de base y etiquetas de colecciones. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La ejecución Java queda pendiente en este entorno porque el proceso no termina de forma determinista incluso para pruebas estáticas.
+La compilación completa con `build.ps1` terminó correctamente y las 126 fuentes de prueba compilan contra el paquete principal. `ForeignKeyDefinitionTest` cubre ahora las consultas de catálogo de PostgreSQL y Oracle, además de las reglas existentes; `MongoCatalogSupportTest` cubre deduplicación insensible a mayúsculas, selección de base y etiquetas de colecciones. `ButtonContrastTest` y las pruebas que abren ventanas requieren una sesión gráfica; no se presentan como aprobadas por ejecución headless. La ejecución Java queda pendiente en este entorno porque el proceso no termina de forma determinista incluso para pruebas estáticas.
 
 Paquete Windows publicado: [AdisDB-win64.zip](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip). El manifiesto de actualización se encuentra en [dist/update-manifest.json](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) y valida el paquete con SHA-256.
 

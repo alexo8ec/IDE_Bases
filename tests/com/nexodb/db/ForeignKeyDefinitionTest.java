@@ -27,6 +27,10 @@ public final class ForeignKeyDefinitionTest {
         }
         String replacement=definition.replaceSql(definition,DatabaseType.MYSQL,"`");
         equal(2L,replacement.chars().filter(c->c==';').count());equal(true,replacement.contains("DROP FOREIGN KEY `FK_CHILD_PARENT`;\nALTER TABLE"));equal(true,replacement.contains("ADD CONSTRAINT `FK_CHILD_PARENT`"));
+        equal(true,ForeignKeyDefinition.catalogQuery(DatabaseType.POSTGRESQL).contains("information_schema.table_constraints"));
+        equal(true,ForeignKeyDefinition.catalogQuery(DatabaseType.POSTGRESQL).contains("tc.table_schema=?"));
+        equal(true,ForeignKeyDefinition.catalogQuery(DatabaseType.ORACLE).contains("all_constraints"));
+        equal(true,ForeignKeyDefinition.catalogQuery(DatabaseType.ORACLE).contains("ac.owner=?"));
         var escaped=new ForeignKeyDefinition("db`x","child","fk`name","db`x","parent",List.of(new ForeignKeyDefinition.ColumnPair("a`b","id")),"RESTRICT","NO ACTION");equal(true,escaped.createSql("`").contains("`a``b`"));
         boolean rejected=false;try{new ForeignKeyDefinition("PUBLIC","CHILD","bad","PUBLIC","PARENT",pairs,"CASCADE; DROP TABLE parent","RESTRICT").createSql("\"");}catch(IllegalArgumentException expected){rejected=true;}equal(true,rejected);
         System.out.println("ForeignKeyDefinitionTest: OK (composite metadata order, enforcement/cascade/drop/self-reference, transaction guard, recoverable MySQL replacement, quoting and actions)");
