@@ -60,7 +60,7 @@ public final class QueryPanel extends JPanel {
     private static final Pattern TABLE_NAME_PATTERN = Pattern.compile(
             "(?is)\\b(?:FROM|UPDATE|INTO|TABLE)\\s+((?:[`\"\\w$-]+\\.)?[`\"\\w$-]+)");
     private SqlEditorPane editor;
-    private final JTabbedPane queryTabs = new JTabbedPane();
+    private final JTabbedPane queryTabs = new SafeTabbedPane();
     private final List<SqlEditorPane> queryEditors = new ArrayList<>();
     private static final class DocumentState {
         Path path;
@@ -183,7 +183,9 @@ public final class QueryPanel extends JPanel {
         configureCompletionPopup();
         add(buildToolbar(), BorderLayout.NORTH);
         JPanel queries=new JPanel(new BorderLayout());editorHost=new JPanel(new BorderLayout());editorHost.add(queryTabs,BorderLayout.CENTER);queries.add(editorHost,BorderLayout.CENTER);
-        queryTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+        // Wrapping avoids the JDK scroll-tab lifecycle race when the theme
+        // is rebuilt while a detached query workspace is being previewed.
+        queryTabs.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
         UiLanguage.tooltip(newQueryButton,UiLanguage.key("Crear consulta o abrir una herramienta"));newQueryButton.setFocusable(false);newQueryButton.setMargin(new Insets(3,10,3,10));
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
         JPanel tabActions=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));tabActions.setOpaque(false);tabActions.add(newQueryButton);queryTabs.putClientProperty("JTabbedPane.trailingComponent",tabActions);

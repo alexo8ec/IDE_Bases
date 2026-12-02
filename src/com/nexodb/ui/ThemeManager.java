@@ -5,6 +5,8 @@ import com.nexodb.util.AppSettings;
 import javax.swing.*;
 import java.awt.*;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.*;
 
@@ -42,8 +44,21 @@ public final class ThemeManager {
     }
     public static boolean isDark() { return FlatLaf.isLafDark(); }
     public static Color color(int light, int dark) { return new Color(FlatLaf.isLafDark() ? dark : light); }
+    /** Updates a detached component tree without leaving scroll-tab UI listeners behind. */
+    static void updateComponentTreeUI(Component root) {
+        if (root == null) return;
+        List<JTabbedPane> scrollTabs = new ArrayList<>();
+        collectScrollableTabs(root, scrollTabs);
+        SwingUtilities.updateComponentTreeUI(root);
+        restoreScrollableTabsLater(scrollTabs);
+    }
     private static void apply() {
         boolean dark = "dark".equals(preference) || ("system".equals(preference) && systemDark);
+        // BasicTabbedPaneUI can receive a queued viewport resize after its
+        // ScrollableTabSupport has been detached during a look-and-feel swap.
+        // Temporarily using wrap layout removes that support before the swap;
+        // the original scroll policy is restored only after the new UI exists.
+        List<JTabbedPane> scrollTabs = suspendScrollableTabs();
         if (dark) FlatDarkLaf.setup(); else FlatLightLaf.setup();
         UIManager.put("Component.arc", 4);
         UIManager.put("Button.arc", 3);
@@ -175,9 +190,38 @@ public final class ThemeManager {
         UIManager.put("Table.showVerticalLines", false);
         UIManager.put("Table.intercellSpacing", new Dimension(0, 1));
         FlatLaf.updateUI();
+        restoreScrollableTabsLater(scrollTabs);
         for(Window window:Window.getWindows())if(window instanceof MainFrame main){
             UiDesign.enhance(window);
             main.refreshTheme();
+        }
+    }
+    private static List<JTabbedPane> suspendScrollableTabs() {
+        List<JTabbedPane> tabs = new ArrayList<>();
+        for (Window window : Window.getWindows()) collectScrollableTabs(window, tabs);
+        return tabs;
+    }
+    private static void collectScrollableTabs(Component component, List<JTabbedPane> tabs) {
+        if (component instanceof JTabbedPane pane && pane.getTabLayoutPolicy() == JTabbedPane.SCROLL_TAB_LAYOUT) {
+            tabs.add(pane);
+            pane.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
+        }
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) collectScrollableTabs(child, tabs);
+        }
+    }
+    private static void restoreScrollableTabsLater(List<JTabbedPane> tabs) {
+        if (tabs.isEmpty()) return;
+        SwingUtilities.invokeLater(() -> restoreScrollableTabs(tabs));
+    }
+    private static void restoreScrollableTabs(List<JTabbedPane> tabs) {
+        for (JTabbedPane pane : tabs) {
+            // A detached/headless component tree has no viewport to scroll.
+            // Do not recreate ScrollableTabSupport there; it can receive a
+            // late resize event after the temporary look-and-feel transition.
+            if (pane.isDisplayable() || SwingUtilities.getWindowAncestor(pane) != null) {
+                pane.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+            }
         }
     }
     static boolean detectSystemDark() {

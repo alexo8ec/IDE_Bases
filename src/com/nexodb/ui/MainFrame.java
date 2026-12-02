@@ -127,7 +127,7 @@ public final class MainFrame extends JFrame {
     private JToggleButton objectsToggle;
     private boolean connectionsVisible = true;
     private boolean objectsVisible = true;
-    private final JTabbedPane workspaceTabs = new JTabbedPane();
+    private final JTabbedPane workspaceTabs = new SafeTabbedPane();
     private JPanel workspaceHost;
     private JPanel workspaceEmpty;
     private JSplitPane mainSplit;

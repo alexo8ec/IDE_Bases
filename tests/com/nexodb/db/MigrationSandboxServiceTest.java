@@ -32,6 +32,8 @@ public final class MigrationSandboxServiceTest {
                 equal(MigrationSandboxService.RollbackClass.COMPENSATING, evidence.rollbackClass());
                 equal(2, evidence.appliedStatements());
                 equal(1, evidence.verifyStatements());
+                equal(1, evidence.assertions().size());
+                equal(true, evidence.assertions().get(0).passed());
                 equal(1, evidence.cleanupStatements());
                 if (progress.size() < 4) throw new AssertionError("Missing sandbox progress events");
                 try (var check = DriverManager.getConnection("jdbc:h2:mem:adisdb_sandbox;DB_CLOSE_DELAY=-1");
@@ -70,6 +72,22 @@ public final class MigrationSandboxServiceTest {
                 equal(true, rejected);
             }
 
+            try (var connection = DriverManager.getConnection("jdbc:h2:mem:adisdb_sandbox_production;DB_CLOSE_DELAY=-1")) {
+                boolean rejected = false;
+                try {
+                    MigrationSandboxService.run(DatabaseType.H2,
+                            () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "production", "prod", true, connection),
+                            artifact, () -> false);
+                } catch (IllegalArgumentException expected) { rejected = true; }
+                equal(true, rejected);
+            }
+
+            String redacted = MigrationSandboxService.redactJdbcUrl(
+                    "jdbc:postgresql://user:super-secret@db.example/app?password=top-secret&ssl=true&token=abc");
+            if (redacted.contains("super-secret") || redacted.contains("top-secret") || redacted.contains("abc"))
+                throw new AssertionError("Sandbox evidence leaked a credential: " + redacted);
+            if (!redacted.contains("<redacted>")) throw new AssertionError("Credential redaction marker missing");
+
             try (var connection = DriverManager.getConnection("jdbc:h2:mem:adisdb_sandbox_cancel;DB_CLOSE_DELAY=-1")) {
                 AtomicBoolean cancel = new AtomicBoolean(true);
                 var evidence = MigrationSandboxService.run(DatabaseType.H2,
@@ -82,13 +100,16 @@ public final class MigrationSandboxServiceTest {
             Path failing = Files.createTempDirectory("adisdb-sandbox-failing-");
             try (var connection = DriverManager.getConnection("jdbc:h2:mem:adisdb_sandbox_failing;DB_CLOSE_DELAY=-1")) {
                 Files.writeString(failing.resolve("up.sql"), "CREATE TABLE clientes(id INT PRIMARY KEY);\n");
-                Files.writeString(failing.resolve("verify.sql"), "SELECT 1 WHERE 1=0;\n");
+                Files.writeString(failing.resolve("verify.sql"), "SELECT 1;\nSELECT 1 WHERE 1=0;\n");
                 Files.writeString(failing.resolve("down.sql"), "DROP TABLE clientes;\n");
                 var evidence = MigrationSandboxService.run(DatabaseType.H2,
                         () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "verify-failure", true, connection),
                         failing, () -> false);
                 equal(false, evidence.success());
                 equal(false, evidence.verifyPassed());
+                equal(2, evidence.assertions().size());
+                equal(true, evidence.assertions().get(0).passed());
+                equal(false, evidence.assertions().get(1).passed());
                 equal(true, evidence.cleanupSucceeded());
                 equal(true, evidence.recovered());
             } finally {

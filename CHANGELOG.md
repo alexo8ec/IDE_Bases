@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.103 — sandbox visible y protección de destinos
+
+- Database DevOps incorpora **Validar sandbox** junto al diseño de migraciones; la carpeta del artefacto se puede elegir y la ejecución queda bloqueada hasta inyectar un proveedor de destino aislado real.
+- El servicio rechaza explícitamente entornos `production`, `prod` y `produccion`, además de exigir la marca de aislamiento existente.
+- La evidencia de sandbox redacta contraseñas, tokens y credenciales incrustadas en URLs JDBC.
+- `SafeTabbedPane` y las pestañas de consulta en modo envolvente eliminan la carrera de `BasicTabbedPaneUI` durante cambios de tema y recuperación del espacio de trabajo.
+- Pruebas dirigidas de sandbox H2 y apariencia pasan; la batería completa de 0.19.102 también pasó antes de estas mejoras.
+
 ## 0.19.102 — sandbox aislado para migraciones
 
 - `MigrationSandboxService` ejecuta artefactos con `up.sql`, `verify.sql` y `down.sql` opcional únicamente contra una conexión declarada como aislada.

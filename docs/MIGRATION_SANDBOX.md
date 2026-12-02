@@ -26,7 +26,7 @@ Cada fase comprueba cancelación y publica progreso. La conexión se usa dentro 
 transacción controlada, se intenta limpiar con `down.sql` cuando una fase falla y siempre se
 restaura el modo transaccional antes de cerrar el destino.
 
-## Evidencia disponible en 0.19.102
+## Evidencia disponible en 0.19.103
 
 La prueba `MigrationSandboxServiceTest` abre un H2 en memoria real, aplica una tabla y un
 registro, ejecuta `verify.sql`, ejecuta `down.sql`, compara la huella estructural y comprueba
@@ -43,11 +43,15 @@ se requieren laboratorios reales por motor, permisos y versiones.
 
 1. Seleccionar cambios en la tabla superior.
 2. Diseñar la migración y revisar `up.sql`, `verify.sql`, `down.sql` y `metadata.json`.
-3. Ejecutar el artefacto en un destino temporal autorizado para el motor.
-4. Revisar la evidencia y solo después aplicar la migración en la conexión objetivo.
+3. Pulsar **Validar sandbox** y elegir la carpeta de la migración. La pantalla muestra el estado del laboratorio y la evidencia; en la compilación actual el botón de ejecución permanece bloqueado hasta que la aplicación reciba un proveedor aislado real (por ejemplo, H2 en memoria o Testcontainers).
+4. En un laboratorio configurado, ejecutar el artefacto y revisar la evidencia: destino, sentencias, verificación, limpieza, huellas y advertencias.
+5. Solo después aplicar la migración en la conexión objetivo.
 
 El sandbox no aplica cambios a la conexión objetivo y no sustituye la revisión de riesgo,
-permisos, copias de seguridad ni la confirmación del usuario.
+permisos, copias de seguridad ni la confirmación del usuario. Los entornos identificados como
+`production`, `prod` o `produccion` se rechazan incluso si una fábrica los marca como aislados.
+Las URLs JDBC que llegan a la evidencia se redactan para no exponer contraseñas, tokens ni
+claves incrustadas.
 
 ## Pendiente
 

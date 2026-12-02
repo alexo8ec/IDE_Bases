@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.102, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.103, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -191,6 +191,13 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 
 - La prueba de laboratorio H2 confirma aplicación, verificación, limpieza compensatoria, recuperación de la huella estructural y restauración de la conexión.
 - La documentación operativa y sus límites están en [docs/MIGRATION_SANDBOX.md](docs/MIGRATION_SANDBOX.md).
+
+### Entregado en 0.19.103
+
+- Database DevOps incorpora el flujo visual **Validar sandbox** para seleccionar el artefacto generado y mostrar el estado del laboratorio; si no existe un proveedor aislado inyectado, la acción se mantiene deshabilitada y explica el motivo.
+- `MigrationSandboxService` bloquea entornos de producción aunque el destino se marque accidentalmente como aislado y redacta secretos de la URL JDBC en la evidencia.
+- El ciclo de apariencia usa pestañas seguras durante reconstrucciones del tema; las pestañas de consulta evitan la carrera de `BasicTabbedPaneUI` sin mover los paneles del espacio de trabajo.
+- Evidencia: `MigrationSandboxServiceTest` (H2 real), `AppearanceTest` y la batería completa de pruebas de 0.19.102; la matriz de motores reales sigue pendiente.
 
 ## Orden de trabajo siguiente
 

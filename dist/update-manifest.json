@@ -1,7 +1,7 @@
 {
-  "version": "0.19.102",
+  "version": "0.19.103",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.102-win64.zip",
-  "sha256": "729983a6066a77a7200e9ce218eafcecdda3156df0a76bc980f2a27f71291e3d",
-  "notes": "AdisDB 0.19.102: MigrationSandboxService ejecuta artefactos con up.sql, verify.sql y down.sql opcional únicamente contra una conexión declarada como aislada. Los artefactos generan comprobaciones de existencia de tablas según el motor; verify.sql debe devolver filas de evidencia para aprobarse. La ejecución publica progreso y admite cancelación cooperativa; la evidencia conserva motor, producto, versión, controlador, huellas estructurales, sentencias y errores. Si existe down.sql, se intenta una limpieza compensatoria incluso cuando la verificación falla. No se presenta como rollback transaccional universal."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.103-win64.zip",
+  "sha256": "7002fb4d1e2d72ca0d9a5cff0220e7622b975a13f5b838304fe9b5818a0e17a8",
+  "notes": "AdisDB 0.19.103: Database DevOps incorpora Validar sandbox junto al diseño de migraciones; la carpeta del artefacto se puede elegir y la ejecución queda bloqueada hasta inyectar un proveedor de destino aislado real. El servicio rechaza explícitamente entornos production, prod y produccion, además de exigir la marca de aislamiento existente. La evidencia de sandbox redacta contraseñas, tokens y credenciales incrustadas en URLs JDBC. SafeTabbedPane y las pestañas de consulta en modo envolvente eliminan la carrera de BasicTabbedPaneUI durante cambios de tema y recuperación del espacio de trabajo."
 }

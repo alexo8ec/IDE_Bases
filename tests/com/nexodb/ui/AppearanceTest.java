@@ -40,18 +40,21 @@ public final class AppearanceTest {
                 snapshot(panel, "light-en");
                 Style style = field(editor, "defaultStyle", Style.class);
                 Color light = StyleConstants.getForeground(style);
+                ThemeManager.updateComponentTreeUI(panel);
                 FlatDarkLaf.setup();
-                SwingUtilities.updateComponentTreeUI(panel);
+                ThemeManager.updateComponentTreeUI(panel);
                 Color dark = StyleConstants.getForeground(style);
                 if (light.equals(dark) || dark.getRed() < 180) throw new AssertionError("SQL text did not adapt to dark theme");
                 if (!sql.equals(editor.getText())) throw new AssertionError("Theme change modified SQL text");
                 if (editor.getBackground().getRed() > 100) throw new AssertionError("SQL editor background stayed light");
                 snapshot(panel, "dark-en");
+                ThemeManager.updateComponentTreeUI(panel);
                 FlatLightLaf.setup();
-                SwingUtilities.updateComponentTreeUI(panel);
+                ThemeManager.updateComponentTreeUI(panel);
                 if (StyleConstants.getForeground(style).getRed() > 100) throw new AssertionError("Light theme not restored");
                 I18n.initialize("es");
                 if (!I18n.tr("Guardar y conectar").equals("Guardar y conectar")) throw new AssertionError("Spanish not restored");
+                panel.removeNotify();
             } catch (Exception error) { throw new RuntimeException(error); }
         });
         System.out.println("AppearanceTest: OK");

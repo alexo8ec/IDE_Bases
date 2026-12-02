@@ -37,11 +37,27 @@ public final class MigrationSandboxService {
     @FunctionalInterface
     public interface SandboxFactory { SandboxTarget open() throws Exception; }
 
+    /** Provider-generated proof that the target is separate from a user connection. */
+    public record IsolationEvidence(String provider, String runId, String targetId,
+                                    boolean networkIsolated, boolean credentialsIsolated) {
+        public IsolationEvidence {
+            provider = provider == null ? "" : provider.trim();
+            runId = runId == null ? "" : runId.trim();
+            targetId = targetId == null ? "" : targetId.trim();
+        }
+
+        public boolean validFor(String identity) {
+            return !provider.isBlank() && !runId.isBlank() && !targetId.isBlank()
+                    && targetId.equals(identity) && networkIsolated && credentialsIsolated;
+        }
+    }
+
     public record SandboxTarget(DatabaseType type, String environment, String identity,
-                                boolean isolated, Connection connection) implements AutoCloseable {
+                                boolean isolated, Connection connection, IsolationEvidence isolationEvidence) implements AutoCloseable {
         public SandboxTarget {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(connection, "connection");
+            Objects.requireNonNull(isolationEvidence, "isolationEvidence");
             environment = environment == null ? "" : environment.trim();
             identity = identity == null ? "" : identity.trim();
         }
@@ -53,6 +69,9 @@ public final class MigrationSandboxService {
         public Progress { stage = stage == null ? "" : stage; }
     }
 
+    /** One verify.sql statement, kept deliberately free of SQL text and values. */
+    public record AssertionResult(int sequence, int resultRows, boolean passed) {}
+
     public record Evidence(boolean success, boolean cancelled, DatabaseType type, String environment,
                            String identity, String product, String productVersion, String driver,
                            String jdbcUrl, String artifact, int appliedStatements,
@@ -60,14 +79,16 @@ public final class MigrationSandboxService {
                            boolean cleanupAttempted, boolean cleanupSucceeded, boolean recovered,
                            RollbackClass rollbackClass, String initialFingerprint,
                            String finalFingerprint, List<String> warnings, List<String> errors,
-                           Instant started, Instant finished, long elapsedMs) {
+                           List<AssertionResult> assertions, String isolationProvider,
+                           String isolationRunId, Instant started, Instant finished, long elapsedMs) {
         public Evidence {
             warnings = List.copyOf(warnings == null ? List.of() : warnings);
             errors = List.copyOf(errors == null ? List.of() : errors);
+            assertions = List.copyOf(assertions == null ? List.of() : assertions);
         }
     }
 
-    private record ScriptResult(int statements, int resultRows) {}
+    private record ScriptResult(int statements, int resultRows, List<Integer> statementRows) {}
 
     private MigrationSandboxService() {}
 
@@ -98,6 +119,14 @@ public final class MigrationSandboxService {
             closeQuietly(target);
             throw new IllegalArgumentException("El destino no está marcado como aislado; se rechazó la ejecución para proteger la base real.");
         }
+        if (!target.isolationEvidence().validFor(target.identity())) {
+            closeQuietly(target);
+            throw new IllegalArgumentException("El proveedor no presentó evidencia verificable de aislamiento para el destino.");
+        }
+        if (isProductionEnvironment(target.environment())) {
+            closeQuietly(target);
+            throw new IllegalArgumentException("El sandbox no puede apuntar a un entorno de producción.");
+        }
         if (expectedType != null && target.type() != expectedType) {
             closeQuietly(target);
             throw new IllegalArgumentException("El sandbox es " + target.type() + " y el artefacto requiere " + expectedType + ".");
@@ -111,13 +140,14 @@ public final class MigrationSandboxService {
         String product = safe(metadata::getDatabaseProductName);
         String productVersion = safe(metadata::getDatabaseProductVersion);
         String driver = safe(metadata::getDriverName) + " " + safe(metadata::getDriverVersion);
-        String jdbcUrl = safe(metadata::getURL);
+        String jdbcUrl = redactJdbcUrl(safe(metadata::getURL));
         DatabaseType type = target.type();
         String initialFingerprint = fingerprint(connection, warnings, "No se pudo calcular la huella inicial");
         String finalFingerprint = null;
         int applied = 0, verified = 0, cleaned = 0;
         boolean verifyPassed = false, cleanupAttempted = false, cleanupSucceeded = false;
         boolean wasApplied = false, cancelledResult = false;
+        List<AssertionResult> assertions = new ArrayList<>();
         boolean originalAutoCommit = connection.getAutoCommit();
         if (!originalAutoCommit) {
             closeQuietly(target);
@@ -135,8 +165,12 @@ public final class MigrationSandboxService {
             report.accept(new Progress("Ejecutando verify.sql", 1, 3));
             ScriptResult check = execute(connection, type, verify, stop);
             verified = check.statements();
-            if (check.resultRows() == 0)
-                throw new SQLException("verify.sql no devolvió ninguna fila de evidencia; la verificación no se considera aprobada.");
+            for (int index = 0; index < check.statementRows().size(); index++) {
+                int rows = check.statementRows().get(index);
+                assertions.add(new AssertionResult(index + 1, rows, rows > 0));
+            }
+            if (assertions.isEmpty() || assertions.stream().anyMatch(assertion -> !assertion.passed()))
+                throw new SQLException("verify.sql contiene una o más aserciones sin evidencia; cada comprobación debe devolver al menos una fila.");
             verifyPassed = true;
             commit(connection, originalAutoCommit);
 
@@ -184,6 +218,7 @@ public final class MigrationSandboxService {
                 product, productVersion, driver, jdbcUrl, root.toString(), applied, verified,
                 cleaned, verifyPassed, cleanupAttempted, cleanupSucceeded, recovered,
                 rollbackClass, initialFingerprint, finalFingerprint, warnings, errors,
+                assertions, target.isolationEvidence().provider(), target.isolationEvidence().runId(),
                 started, finished, Math.max(0, Duration.between(started, finished).toMillis()));
     }
 
@@ -210,6 +245,7 @@ public final class MigrationSandboxService {
     private static ScriptResult execute(Connection connection, DatabaseType type, Path script,
                                         BooleanSupplier cancelled) throws Exception {
         int count = 0, resultRows = 0;
+        List<Integer> statementRows = new ArrayList<>();
         try (Reader input = Files.newBufferedReader(script, StandardCharsets.UTF_8);
              SqlScriptReader reader = new SqlScriptReader(input, type)) {
             SqlScriptReader.Statement item;
@@ -217,12 +253,14 @@ public final class MigrationSandboxService {
                 if (cancelled.getAsBoolean()) throw new CancellationException("Sandbox cancelado en " + script.getFileName() + ".");
                 try (Statement statement = connection.createStatement()) {
                     statement.execute(item.sql());
-                    resultRows += consume(statement, cancelled);
+                    int rows = consume(statement, cancelled);
+                    resultRows += rows;
+                    statementRows.add(rows);
                 }
                 count++;
             }
         }
-        return new ScriptResult(count, resultRows);
+        return new ScriptResult(count, resultRows, statementRows);
     }
 
     private static int consume(Statement statement, BooleanSupplier cancelled) throws SQLException {
@@ -278,6 +316,17 @@ public final class MigrationSandboxService {
     private static void closeQuietly(SandboxTarget target) { try { target.close(); } catch (Exception ignored) {} }
     private static String message(Throwable error) { String value = error.getMessage(); return value == null || value.isBlank() ? error.getClass().getSimpleName() : value; }
     private static String safe(SqlSupplier supplier) { try { return Objects.toString(supplier.get(), ""); } catch (Exception ignored) { return ""; } }
+    private static boolean isProductionEnvironment(String environment) {
+        String normalized = Objects.toString(environment, "").trim().toUpperCase(Locale.ROOT);
+        return normalized.equals("PRODUCTION") || normalized.equals("PROD") || normalized.equals("PRODUCCION");
+    }
+    /** Keeps evidence useful while ensuring credentials and token-like URL parameters never leave the process. */
+    static String redactJdbcUrl(String value) {
+        if (value == null || value.isBlank()) return "";
+        String redacted = value.replaceAll("(?i)([?&](?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)=)[^&]*", "$1<redacted>");
+        redacted = redacted.replaceAll("(?i)(://[^/@:]+:)[^@/]+(@)", "$1<redacted>$2");
+        return redacted;
+    }
     @FunctionalInterface private interface SqlSupplier { String get() throws Exception; }
     private static String hex(byte[] bytes) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); } catch (Exception error) { throw new IllegalStateException(error); } }
 }
