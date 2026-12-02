@@ -4,6 +4,7 @@ import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.SchemaItem;
+import com.nexodb.db.TransferCompatibilityPolicy;
 import com.nexodb.model.DatabaseType;
 
 import javax.swing.*;
@@ -14,7 +15,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Copies a table between databases or active connections without exposing credentials. */
 public final class TableCopyDialog extends CenteredDialog {
@@ -27,6 +31,7 @@ public final class TableCopyDialog extends CenteredDialog {
     private final JCheckBox copyData = UiLanguage.text(new JCheckBox(tr("Copiar datos"), true), UiLanguage.key("Copiar datos"));
     private final JCheckBox replace = UiLanguage.text(new JCheckBox(tr("Reemplazar la tabla si ya existe"), false), UiLanguage.key("Reemplazar la tabla si ya existe"));
     private final JComboBox<DataMode> dataMode = new JComboBox<>(DataMode.values());
+    private final JComboBox<TransferCompatibilityPolicy.Mode> compatibility = new JComboBox<>(TransferCompatibilityPolicy.Mode.values());
     private final JButton copy = UiLanguage.text(new JButton(tr("Copiar tabla")), UiLanguage.key("Copiar tabla"));
     private final JButton verify = UiLanguage.text(new JButton(tr("Verificar copia")), UiLanguage.key("Verificar copia"));
     private final JButton close = UiLanguage.text(new JButton(tr("Cerrar")), UiLanguage.key("Cerrar"));
@@ -73,6 +78,7 @@ public final class TableCopyDialog extends CenteredDialog {
         options.add(copyStructure); options.add(copyData); options.add(replace);
         row(form, gc, tr("Opciones"), options);
         row(form, gc, tr("Modo de datos"), dataMode);
+        row(form, gc, tr("Política de compatibilidad"), compatibility);
         root.add(form, BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new BorderLayout(8, 8));
@@ -166,7 +172,8 @@ public final class TableCopyDialog extends CenteredDialog {
         new SwingWorker<CopyReport, Integer>() {
             @Override protected CopyReport doInBackground() throws Exception {
                 return copyTable(source, sourceTable, target, database, name, copyStructure.isSelected(), copyData.isSelected(),
-                        replace.isSelected(), dataMode.getSelectedItem() == DataMode.MISSING_ONLY);
+                        replace.isSelected(), dataMode.getSelectedItem() == DataMode.MISSING_ONLY,
+                        (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
             }
             @Override protected void done() {
                 setRunning(false, "");
@@ -197,6 +204,7 @@ public final class TableCopyDialog extends CenteredDialog {
         progress.setVisible(running); copy.setEnabled(!running); verify.setEnabled(!running); close.setEnabled(!running);
         targetConnection.setEnabled(!running); targetDatabase.setEnabled(!running); targetName.setEnabled(!running);
         copyStructure.setEnabled(!running); copyData.setEnabled(!running); dataMode.setEnabled(!running);
+        compatibility.setEnabled(!running);
         replace.setEnabled(!running && copyStructure.isSelected());
         if (!text.isBlank()) state.setText(text);
     }
@@ -234,6 +242,13 @@ public final class TableCopyDialog extends CenteredDialog {
 
     static CopyReport copyTable(JdbcSession source, SchemaItem table, JdbcSession target, String targetDatabase,
                                 String targetName, boolean structure, boolean data, boolean replace, boolean missingOnly) throws Exception {
+        return copyTable(source, table, target, targetDatabase, targetName, structure, data, replace, missingOnly,
+                TransferCompatibilityPolicy.Mode.COMPATIBLE);
+    }
+
+    static CopyReport copyTable(JdbcSession source, SchemaItem table, JdbcSession target, String targetDatabase,
+                                String targetName, boolean structure, boolean data, boolean replace, boolean missingOnly,
+                                TransferCompatibilityPolicy.Mode compatibilityMode) throws Exception {
         List<ColumnDef> columns = columns(source, table);
         if (columns.isEmpty()) throw new SQLException(tr("La tabla de origen no tiene columnas visibles."));
         String destination = qualified(target, targetDatabase, targetName);
@@ -241,18 +256,42 @@ public final class TableCopyDialog extends CenteredDialog {
         List<String> resultWarnings = new ArrayList<>();
         if (structure) {
             if (exists && !replace && !missingOnly) throw new SQLException(tr("La tabla de destino ya existe. Activa “Reemplazar” o usa “Solo filas faltantes”."));
+            if (exists && replace) {
+                return copyReplacingWithStaging(source, table, target, targetDatabase, targetName, columns, data, compatibilityMode);
+            }
             if (!exists || replace) try (Statement statement = target.connection().createStatement()) {
+                CreatePlan plan = createSql(source, table, target, targetDatabase, targetName, columns, Set.of(), compatibilityMode);
+                // Validate policy and generate the primary plan before touching an existing table.
+                // A STRICT rejection must never remove the destination as a side effect.
                 if (exists) statement.executeUpdate("DROP TABLE " + destination);
-                CreatePlan plan = createSql(source, table, target, targetDatabase, targetName, columns, true);
                 try {
                     statement.executeUpdate(plan.sql());
                     resultWarnings = plan.warnings();
                 } catch (SQLException error) {
-                    if (!isDefaultDefinitionError(error)) throw error;
-                    CreatePlan fallback = createSql(source, table, target, targetDatabase, targetName, columns, false);
-                    statement.executeUpdate(fallback.sql());
-                    resultWarnings = new ArrayList<>(fallback.warnings());
-                    resultWarnings.add("Se omitieron todos los valores predeterminados porque el destino rechazó una definición del origen: " + error.getMessage());
+                    if (!isDefaultDefinitionError(error) || (compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT
+                            && error.getMessage() != null && error.getMessage().contains("modo estricto"))) throw error;
+                    String invalidColumn = invalidDefaultColumn(error.getMessage());
+                    Set<String> omitted = invalidColumn == null ? Set.of() : Set.of(invalidColumn);
+                    CreatePlan fallback = createSql(source, table, target, targetDatabase, targetName, columns,
+                            invalidColumn == null ? allDefaultColumns(columns) : omitted, compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT
+                                    ? TransferCompatibilityPolicy.Mode.BEST_EFFORT : compatibilityMode);
+                    try {
+                        statement.executeUpdate(fallback.sql());
+                        resultWarnings = new ArrayList<>(fallback.warnings());
+                        resultWarnings.add(invalidColumn == null
+                                ? "Se omitieron los valores predeterminados no portables porque el destino rechazó la definición: " + error.getMessage()
+                                : "Se omitió únicamente el valor predeterminado de " + invalidColumn + " porque el destino lo rechazó: " + error.getMessage());
+                    } catch (SQLException retryError) {
+                        // Some drivers report only a generic DEFAULT error. Keep the copy recoverable
+                        // by retrying without defaults, while retaining the original diagnostics.
+                        if (invalidColumn != null && isDefaultDefinitionError(retryError)) {
+                            CreatePlan safe = createSql(source, table, target, targetDatabase, targetName, columns,
+                                    allDefaultColumns(columns), TransferCompatibilityPolicy.Mode.BEST_EFFORT);
+                            statement.executeUpdate(safe.sql());
+                            resultWarnings = new ArrayList<>(safe.warnings());
+                            resultWarnings.add("Se omitieron los valores predeterminados no portables después de dos rechazos del destino: " + retryError.getMessage());
+                        } else throw retryError;
+                    }
                 }
             }
         } else if (!exists) {
@@ -260,6 +299,129 @@ public final class TableCopyDialog extends CenteredDialog {
         }
         CopyData result = data ? copyRows(source, table, target, destination, columns, missingOnly) : new CopyData(0, 0);
         return new CopyReport(destination, result.inserted(), result.skipped(), resultWarnings);
+    }
+
+    /**
+     * Replaces an existing table only after the new structure and data have been prepared in a
+     * temporary table. Engines without a reliable rename primitive fail closed instead of
+     * dropping the existing destination.
+     */
+    private static CopyReport copyReplacingWithStaging(JdbcSession source, SchemaItem table, JdbcSession target,
+                                                       String database, String targetName, List<ColumnDef> columns,
+                                                       boolean data, TransferCompatibilityPolicy.Mode compatibilityMode) throws Exception {
+        if (!supportsStagingSwap(target.profile().type())) {
+            throw new SQLException("El motor " + target.profile().type().displayName()
+                    + " no ofrece un intercambio seguro de tablas en esta versión; no se reemplazó el destino.");
+        }
+        String stageName = stagingName(target, database, targetName);
+        String destination = qualified(target, database, targetName);
+        String staging = qualified(target, database, stageName);
+        List<String> warnings = new ArrayList<>();
+        try {
+            CreatedTable created = createTableWithFallback(source, table, target, database, stageName, columns, compatibilityMode);
+            warnings.addAll(created.warnings());
+            CopyData copied = data ? copyRows(source, table, target, staging, columns, false) : new CopyData(0, 0);
+            swapTables(target, database, targetName, stageName);
+            warnings.add("La tabla existente se conservó hasta validar la estructura y los datos en staging.");
+            return new CopyReport(destination, copied.inserted(), copied.skipped(), warnings);
+        } catch (Exception error) {
+            dropQuietly(target, staging);
+            throw error;
+        }
+    }
+
+    private static CreatedTable createTableWithFallback(JdbcSession source, SchemaItem table, JdbcSession target,
+                                                        String database, String name, List<ColumnDef> columns,
+                                                        TransferCompatibilityPolicy.Mode compatibilityMode) throws SQLException {
+        String destination = qualified(target, database, name);
+        List<String> warnings = new ArrayList<>();
+        try (Statement statement = target.connection().createStatement()) {
+            CreatePlan plan = createSql(source, table, target, database, name, columns, Set.of(), compatibilityMode);
+            try {
+                statement.executeUpdate(plan.sql());
+                warnings.addAll(plan.warnings());
+                return new CreatedTable(destination, warnings);
+            } catch (SQLException error) {
+                if (!isDefaultDefinitionError(error) || (compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT
+                        && error.getMessage() != null && error.getMessage().contains("modo estricto"))) throw error;
+                String invalidColumn = invalidDefaultColumn(error.getMessage());
+                Set<String> omitted = invalidColumn == null ? allDefaultColumns(columns) : Set.of(invalidColumn);
+                CreatePlan fallback = createSql(source, table, target, database, name, columns, omitted,
+                        compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT
+                                ? TransferCompatibilityPolicy.Mode.BEST_EFFORT : compatibilityMode);
+                try {
+                    statement.executeUpdate(fallback.sql());
+                    warnings.addAll(fallback.warnings());
+                    warnings.add(invalidColumn == null
+                            ? "Se omitieron los valores predeterminados no portables porque el destino rechazó la definición: " + error.getMessage()
+                            : "Se omitió únicamente el valor predeterminado de " + invalidColumn + " porque el destino lo rechazó: " + error.getMessage());
+                    return new CreatedTable(destination, warnings);
+                } catch (SQLException retryError) {
+                    if (invalidColumn == null || !isDefaultDefinitionError(retryError)) throw retryError;
+                    CreatePlan safe = createSql(source, table, target, database, name, columns,
+                            allDefaultColumns(columns), TransferCompatibilityPolicy.Mode.BEST_EFFORT);
+                    statement.executeUpdate(safe.sql());
+                    warnings.addAll(safe.warnings());
+                    warnings.add("Se omitieron los valores predeterminados no portables después de dos rechazos del destino: " + retryError.getMessage());
+                    return new CreatedTable(destination, warnings);
+                }
+            }
+        }
+    }
+
+    private static String stagingName(JdbcSession target, String database, String targetName) throws SQLException {
+        String base = targetName + "__adisdb_stage_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String candidate = base;
+        for (int index = 0; index < 5 && tableExists(target, database, candidate); index++)
+            candidate = targetName + "__adisdb_stage_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        if (tableExists(target, database, candidate)) throw new SQLException("No se pudo reservar una tabla temporal de staging.");
+        return candidate;
+    }
+
+    private static boolean supportsStagingSwap(DatabaseType type) {
+        return switch (type) {
+            case MYSQL, MARIADB, POSTGRESQL, ORACLE, SQLITE, H2 -> true;
+            default -> false;
+        };
+    }
+
+    private static void swapTables(JdbcSession target, String database, String targetName, String stageName) throws SQLException {
+        String quote = identifierQuote(target);
+        String destination = qualified(target, database, targetName);
+        String staging = qualified(target, database, stageName);
+        String backupName = targetName + "__adisdb_backup_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String backup = qualified(target, database, backupName);
+        try (Statement statement = target.connection().createStatement()) {
+            if (target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB) {
+                statement.executeUpdate("RENAME TABLE " + destination + " TO " + backup + ", " + staging + " TO " + destination);
+                try { statement.executeUpdate("DROP TABLE " + backup); } catch (SQLException cleanup) {
+                    // The replacement is already complete; report that the recoverable backup remains.
+                    throw new SQLException("La tabla fue reemplazada, pero no se pudo limpiar el respaldo " + backupName + ".", cleanup);
+                }
+                return;
+            }
+            String renamed = renameTableSql(target.profile().type(), destination, backupName, quote);
+            String promote = renameTableSql(target.profile().type(), staging, targetName, quote);
+            statement.executeUpdate(renamed);
+            try {
+                statement.executeUpdate(promote);
+            } catch (SQLException promoteError) {
+                try { statement.executeUpdate(renameTableSql(target.profile().type(), backup, targetName, quote)); }
+                catch (SQLException restoreError) { promoteError.addSuppressed(restoreError); }
+                throw promoteError;
+            }
+            statement.executeUpdate("DROP TABLE " + backup);
+        }
+    }
+
+    private static String renameTableSql(DatabaseType type, String qualifiedName, String newName, String quote) {
+        if (type == DatabaseType.ORACLE) return "ALTER TABLE " + qualifiedName + " RENAME TO " + quote(newName, quote);
+        return "ALTER TABLE " + qualifiedName + " RENAME TO " + quote(newName, quote);
+    }
+
+    private static void dropQuietly(JdbcSession target, String table) {
+        try (Statement statement = target.connection().createStatement()) { statement.executeUpdate("DROP TABLE " + table); }
+        catch (SQLException ignored) { }
     }
 
     private static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
@@ -308,12 +470,8 @@ public final class TableCopyDialog extends CenteredDialog {
     }
 
     private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
-                                         String name, List<ColumnDef> columns) throws SQLException {
-        return createSql(source, table, target, database, name, columns, true);
-    }
-
-    private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
-                                         String name, List<ColumnDef> columns, boolean includeDefaults) throws SQLException {
+                                         String name, List<ColumnDef> columns, Set<String> omittedDefaults,
+                                         TransferCompatibilityPolicy.Mode compatibilityMode) throws SQLException {
         String quote = identifierQuote(target);
         List<String> warnings = new ArrayList<>();
         StringBuilder sql = new StringBuilder("CREATE TABLE ").append(qualified(target, database, name)).append(" (\n");
@@ -322,10 +480,15 @@ public final class TableCopyDialog extends CenteredDialog {
             if (i > 0) sql.append(",\n");
             sql.append("  ").append(quote(col.name(), quote)).append(' ').append(typeFor(col, target.profile().type()));
             if (!col.nullable()) sql.append(" NOT NULL");
-            String portableDefault = includeDefaults ? portableDefault(col, target.profile().type()) : null;
-            if (!col.autoIncrement() && portableDefault != null) sql.append(" DEFAULT ").append(portableDefault);
-            else if (!col.autoIncrement() && col.defaultValue() != null && !col.defaultValue().isBlank()) {
-                warnings.add(col.name() + ": valor predeterminado omitido por incompatibilidad (" + col.defaultValue() + ")");
+            boolean forcedOmit = omittedDefaults.stream().anyMatch(omittedName -> omittedName.equalsIgnoreCase(col.name()));
+            String translated = forcedOmit ? null : portableDefault(col, target.profile().type());
+            TransferCompatibilityPolicy.Decision decision = TransferCompatibilityPolicy.defaultDecision(
+                    compatibilityMode, col.name(), col.defaultValue(), translated);
+            if (!decision.safe()) throw new SQLException("El modo estricto rechazó el DEFAULT de " + col.name() + ": " + decision.detail());
+            if (!col.autoIncrement() && decision.action() != TransferCompatibilityPolicy.Action.OMIT && !decision.translated().isBlank()) {
+                sql.append(" DEFAULT ").append(decision.translated());
+            } else if (!col.autoIncrement() && !decision.original().isBlank()) {
+                warnings.add(col.name() + ": valor predeterminado omitido (" + decision.original() + ") — " + decision.detail());
             }
             if (col.autoIncrement()) {
                 if (target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB) sql.append(" AUTO_INCREMENT");
@@ -342,9 +505,29 @@ public final class TableCopyDialog extends CenteredDialog {
         return new CreatePlan(sql.append("\n)").toString(), warnings);
     }
 
+    private static Set<String> allDefaultColumns(List<ColumnDef> columns) {
+        Set<String> names = new HashSet<>();
+        for (ColumnDef column : columns) if (column.defaultValue() != null && !column.defaultValue().isBlank()) names.add(column.name());
+        return names;
+    }
+
     private static boolean isDefaultDefinitionError(SQLException error) {
-        String message = error.getMessage() == null ? "" : error.getMessage().toLowerCase(java.util.Locale.ROOT);
+        String message = error.getMessage() == null ? "" : error.getMessage().toLowerCase(Locale.ROOT);
         return message.contains("default") || message.contains("created_at") || message.contains("invalid column definition");
+    }
+
+    static String invalidDefaultColumn(String message) {
+        if (message == null || message.isBlank()) return null;
+        String[] patterns = {
+                "(?i)invalid\\s+default\\s+value\\s+for\\s+['\\\"`]([^'\\\"`]+)['\\\"`]",
+                "(?i)default\\s+value\\s+for\\s+(?:column\\s+)?['\\\"`]([^'\\\"`]+)['\\\"`]\\s+is\\s+invalid",
+                "(?i)column\\s+['\\\"`]([^'\\\"`]+)['\\\"`].*default"
+        };
+        for (String expression : patterns) {
+            Matcher matcher = Pattern.compile(expression).matcher(message);
+            if (matcher.find()) return matcher.group(1).trim();
+        }
+        return null;
     }
 
     private static Verification verifyTable(JdbcSession source, SchemaItem table, JdbcSession target,
@@ -507,6 +690,7 @@ public final class TableCopyDialog extends CenteredDialog {
     static record ColumnDef(String name, int jdbcType, String typeName, int size, int scale, boolean nullable,
                              String defaultValue, boolean autoIncrement) {}
     private record CreatePlan(String sql, List<String> warnings) {}
+    private record CreatedTable(String destination, List<String> warnings) {}
     private record RowKey(List<String> values) {}
     private record CopyData(int inserted, int skipped) {}
     private record Verification(long sourceRows, long targetRows, long missing, long extra, boolean hasKeys) {}

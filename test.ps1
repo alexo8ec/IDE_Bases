@@ -152,6 +152,10 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba de revisión de tres vías falló.' 
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de visibilidad de Database DevOps falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.TableCopyDialectTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de copia de tablas multimotor falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.TransferCompatibilityPolicyTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de políticas de compatibilidad de transferencia falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.TableCopyStagingTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de staging para reemplazo de tablas falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ResultNumericAlignmentTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de alineación numérica falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DiagramLayoutTest

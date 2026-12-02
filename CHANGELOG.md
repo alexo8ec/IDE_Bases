@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.107 — reemplazo seguro mediante staging
+
+- El reemplazo de tablas existentes prepara estructura y datos en una tabla temporal antes de intercambiarla.
+- MySQL, MariaDB, PostgreSQL, Oracle, SQLite y H2 usan renombrado controlado; los motores sin intercambio seguro rechazan la operación sin borrar el destino.
+- Si falla la promoción, se intenta restaurar el nombre original y se limpia el staging restante.
+- Se añadió una prueba de integración H2 que verifica que las filas antiguas no sobreviven y que el reemplazo queda protegido.
+
+## 0.19.106 — copia segura de defaults por columna
+
+- La copia de tablas identifica la columna exacta cuando MySQL u otro motor rechaza un `DEFAULT`, incluyendo casos como `updated_at`.
+- El reintento omite únicamente el default rechazado y conserva los demás defaults portables; solo usa un modo sin defaults como último recurso cuando el controlador no informa la columna.
+- El mensaje de compatibilidad conserva el error original y explica qué decisión se tomó, sin modificar la tabla de origen.
+- Se añadieron regresiones para los formatos habituales de error de defaults y la extracción de la columna afectada.
+
 ## 0.19.105 — copia tolerante y alineación numérica
 
 - La copia de tablas reintenta la creación sin defaults cuando el motor de destino rechaza una definición heredada, evitando errores como `Invalid default value for 'created_at'`.

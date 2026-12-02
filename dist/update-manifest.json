@@ -1,7 +1,7 @@
 {
-  "version": "0.19.105",
+  "version": "0.19.106",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.105-win64.zip",
-  "sha256": "d2dd3a8265ffb7493f8ac83fa9c05b4b9af6b73d56a070a3ca45993c363a5912",
-  "notes": "AdisDB 0.19.105: La copia de tablas reintenta la creación sin defaults cuando el motor de destino rechaza una definición heredada, evitando errores como Invalid default value for 'created_at'. El resultado de la copia informa qué defaults se omitieron y conserva la tabla de origen intacta. Las columnas DECIMAL, NUMERIC, DOUBLE, FLOAT, REAL, BIGINT, INT, SMALLINT y TINYINT se alinean a la derecha en las cuadrículas de resultados. Se añadieron regresiones para el fallback de DDL y la alineación numérica."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.106-win64.zip",
+  "sha256": "1cc706621ffd596f60e0f2a52297a914bd231de655c72d10256d92db348308c6",
+  "notes": "AdisDB 0.19.106: La copia de tablas identifica la columna exacta cuando MySQL u otro motor rechaza un DEFAULT, incluyendo casos como updated_at. El reintento omite únicamente el default rechazado y conserva los demás defaults portables; solo usa un modo sin defaults como último recurso cuando el controlador no informa la columna. El mensaje de compatibilidad conserva el error original y explica qué decisión se tomó, sin modificar la tabla de origen. Se añadieron regresiones para los formatos habituales de error de defaults y la extracción de la columna afectada."
 }

@@ -1,14 +1,14 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.105**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.107**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.105.md](docs/reporte-estado-0.19.105.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.107.md](docs/reporte-estado-0.19.107.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](docs/REAL_ENGINE_LABS.md) y se aprovisiona con [labs/docker-compose.yml](labs/docker-compose.yml). Sus perfiles y credenciales son independientes de las conexiones de usuario; si Docker no está disponible, el estado se conserva como **BLOCKED**.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.105
+## Estado verificable actual — 0.19.107
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -49,7 +49,9 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Catálogo · particiones nativas:** MySQL/MariaDB, PostgreSQL y Oracle enumeran particiones visibles mediante sus catálogos nativos; la cobertura es parcial y no declara subparticiones ni pruebas de servidor real como terminadas.
 - **Database DevOps · divisor resistente:** si una pestaña se abre antes de tener tamaño real y el selector de cambios queda colapsado, el divisor se recupera automáticamente sin interferir con un ajuste manual válido.
 - **Copia de tablas multimotor:** la ventana adapta tipos JDBC y defaults al motor de destino, conserva reanudación por clave primaria y muestra advertencias cuando una definición no puede trasladarse sin riesgo.
-- **Copia tolerante:** si el destino rechaza un default heredado, se reintenta la estructura sin defaults y se informa cada omisión, evitando bloquear la copia completa.
+- **Copia con políticas explícitas:** la ventana de copia permite `Estricta`, `Compatible` y `Mejor esfuerzo`. La política estricta detiene pérdidas semánticas; las otras registran traducciones y omisiones.
+- **Reemplazo seguro:** las tablas existentes se mantienen intactas mientras se prepara el staging; el intercambio solo ocurre después de copiar la estructura y los datos.
+- **Defaults por columna:** si el destino rechaza `updated_at`, `created_at` u otra columna, el reintento omite solamente ese default y conserva los demás; el modo sin defaults queda como último recurso para controladores que no informan la columna.
 - **Resultados numéricos:** los campos enteros, decimales y de coma flotante se muestran alineados a la derecha para facilitar lectura y comparación.
 - **Proyectos SQL · selección estable:** el árbol de proyectos permite seleccionar por ruta real aunque existan archivos internos antes que los scripts; la prueba ya no depende de una fila fija del árbol.
 - **Fase 3 · diseño seguro:** las resoluciones explícitas se respetan en la vista previa y en `up.sql`; `metadata.json` conserva el origen elegido y los conflictos sin resolver siguen excluidos.
@@ -60,9 +62,9 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. La batería integral de `test.ps1` pasó en sesión gráfica, incluida `TableCopyDialectTest`, `ResultNumericAlignmentTest`, `VersionHistoryTest`, el cliente IA con conexión local temporal, `MigrationSandboxServiceTest`, `SandboxProvidersTest` y `PackagedVersionTest` para 0.19.105.
+La compilación completa con `build.ps1` terminó correctamente. La batería integral de `test.ps1` pasó en 0.19.107, incluida `TransferCompatibilityPolicyTest`, `TableCopyDialectTest`, `TableCopyStagingTest`, IA con conexión local temporal, catálogo, Database DevOps, sandbox H2, MongoDB, paginación y pruebas gráficas/headless.
 
-Paquete Windows generado: [AdisDB-0.19.105-win64.zip](dist/AdisDB-0.19.105-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json) y debe publicarse junto con el ZIP para que el actualizador lo ofrezca.
+Paquete Windows generado: [AdisDB-0.19.107-win64.zip](dist/AdisDB-0.19.107-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json) y debe publicarse junto con el ZIP para que el actualizador lo ofrezca.
 
 ### Lo que todavía falta
 
@@ -70,7 +72,7 @@ Siguen pendientes la matriz real por versión, edición y permisos efectivos de 
 
 ## Automatización Git por proyecto — 0.19.46
 
-Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.105.md](docs/reporte-estado-0.19.105.md).
+Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.107.md](docs/reporte-estado-0.19.107.md).
 
 ## Administración específica por motor — 0.19.00
 

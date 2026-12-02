@@ -16,6 +16,10 @@ public final class TableCopyDialectTest {
                 "created_at", Types.TIMESTAMP, "datetime", 0, 0, true, "'0000-00-00 00:00:00'", false);
         check(TableCopyDialog.portableDefault(zeroDate, DatabaseType.POSTGRESQL) == null,
                 "las fechas cero no deben copiarse como DEFAULT");
+        check("updated_at".equals(TableCopyDialog.invalidDefaultColumn("Invalid default value for 'updated_at'")),
+                "debe identificar la columna exacta del default rechazado");
+        check("updated_at".equals(TableCopyDialog.invalidDefaultColumn("Invalid default value for column `updated_at` is invalid")),
+                "debe identificar defaults reportados con formato alternativo");
 
         TableCopyDialog.ColumnDef text = new TableCopyDialog.ColumnDef(
                 "description", Types.VARCHAR, "varchar", 180, 0, true, null, false);

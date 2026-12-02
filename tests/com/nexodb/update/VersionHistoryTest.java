@@ -1,5 +1,6 @@
 package com.nexodb.update;
 
+import com.nexodb.util.AppVersion;
 import java.util.List;
 
 /** Verifies the release history parser and the changelog embedded in the package. */
@@ -11,7 +12,7 @@ public final class VersionHistoryTest {
         check(parsed.get(0).changes().size() == 2, "no se conservaron las novedades");
         List<VersionHistory.Entry> shipped = VersionHistory.load();
         check(!shipped.isEmpty(), "el changelog no está incluido en el paquete");
-        check(shipped.get(0).version().equals("0.19.105"), "la primera versión no coincide con VERSION");
+        check(shipped.get(0).version().equals(AppVersion.current()), "la primera versión no coincide con VERSION");
         System.out.println("VersionHistoryTest: OK (historial embebido y parser de novedades)");
     }
 

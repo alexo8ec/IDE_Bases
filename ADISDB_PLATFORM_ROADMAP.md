@@ -2,7 +2,19 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.105, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.107, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.107
+
+- Reemplazo protegido de tablas con staging, validación previa de estructura/datos e intercambio controlado por dialecto.
+- Los motores sin una operación de intercambio confiable rechazan el reemplazo sin eliminar la tabla existente.
+- Prueba de integración H2 para datos nuevos, limpieza y preservación del destino durante la preparación.
+
+### Entregado en 0.19.106
+
+- Política de compatibilidad explícita para copia de tablas: `STRICT`, `COMPATIBLE` y `BEST_EFFORT`.
+- Identificación individual del `DEFAULT` rechazado por el motor de destino, con reintento por columna y advertencia auditable.
+- Pruebas de regresión para errores MySQL habituales (`created_at`/`updated_at`) y decisiones de transferencia.
 
 ### Entregado en 0.19.105
 

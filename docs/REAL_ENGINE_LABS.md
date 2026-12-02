@@ -6,7 +6,7 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto local distinto y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
-## Estado al corte 0.19.105
+## Estado al corte 0.19.107
 
 | Motor | Imagen fijada | Perfil Compose | Estado |
 |---|---|---|---|
