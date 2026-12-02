@@ -1,7 +1,7 @@
 {
-  "version": "0.19.104",
+  "version": "0.19.105",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.104-win64.zip",
-  "sha256": "5cfee4e2164fceb16b3769c91d828bc37e4b03e94facefe4a94b810408e045ae",
-  "notes": "AdisDB 0.19.104: La copia de tablas adapta tipos JDBC a MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 en lugar de reutilizar literalmente el tipo del motor de origen. Los valores predeterminados no portables (fechas cero, ON UPDATE, nextval(...) y casts PostgreSQL) se omiten de forma segura y se muestran como advertencias al terminar la copia. CURRENT_TIMESTAMP se traduce según el tipo de columna y el motor de destino (CURRENT_DATE, SYSDATETIME() o CURRENT_TIMESTAMP). La operación conserva copia por lotes, reanudación por clave primaria, reemplazo opcional y verificación posterior sin modificar el origen."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.105-win64.zip",
+  "sha256": "d2dd3a8265ffb7493f8ac83fa9c05b4b9af6b73d56a070a3ca45993c363a5912",
+  "notes": "AdisDB 0.19.105: La copia de tablas reintenta la creación sin defaults cuando el motor de destino rechaza una definición heredada, evitando errores como Invalid default value for 'created_at'. El resultado de la copia informa qué defaults se omitieron y conserva la tabla de origen intacta. Las columnas DECIMAL, NUMERIC, DOUBLE, FLOAT, REAL, BIGINT, INT, SMALLINT y TINYINT se alinean a la derecha en las cuadrículas de resultados. Se añadieron regresiones para el fallback de DDL y la alineación numérica."
 }

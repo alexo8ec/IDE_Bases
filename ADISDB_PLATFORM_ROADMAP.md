@@ -2,7 +2,12 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.104, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.105, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.105
+
+- La copia multimotor reintenta una definición de tabla sin defaults cuando el destino rechaza una expresión heredada y presenta las omisiones al usuario.
+- Las columnas numéricas de resultados se alinean a la derecha y quedan cubiertas por una prueba de tipos JDBC.
 
 ### Entregado en 0.19.104
 

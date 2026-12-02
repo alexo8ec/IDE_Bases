@@ -83,6 +83,9 @@ if ($LASTEXITCODE -ne 0) { throw 'La compilacion fallo.' }
 if (Test-Path -LiteralPath $resourceRoot) {
     Copy-Item -Path (Join-Path $resourceRoot '*') -Destination $classesRoot -Recurse -Force
 }
+$changelogResource = Join-Path $classesRoot 'com\nexodb\update\changelog.md'
+New-Item -ItemType Directory -Path (Split-Path -Parent $changelogResource) -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $projectRoot 'CHANGELOG.md') -Destination $changelogResource -Force
 $versionResource = Join-Path $classesRoot 'com\nexodb\version.txt'
 New-Item -ItemType Directory -Path (Split-Path -Parent $versionResource) -Force | Out-Null
 [System.IO.File]::WriteAllText($versionResource,$version,[System.Text.UTF8Encoding]::new($false))

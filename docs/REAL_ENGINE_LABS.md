@@ -6,16 +6,16 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto local distinto y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
-## Estado al corte 0.19.103
+## Estado al corte 0.19.105
 
 | Motor | Imagen fijada | Perfil Compose | Estado |
 |---|---|---|---|
-| MySQL | `mysql:8.4.3` | `mysql` | BLOCKED: Docker y credenciales no verificadas en esta sesión |
-| MariaDB | `mariadb:11.4.3` | `mariadb` | BLOCKED: Docker y credenciales no verificadas en esta sesión |
-| PostgreSQL | `postgres:16.4` | `postgres` | BLOCKED: Docker y credenciales no verificadas en esta sesión |
+| MySQL | `mysql:8.4.3` | `mysql` | BLOCKED: Docker no está instalado/disponible en esta sesión; credenciales no verificadas |
+| MariaDB | `mariadb:11.4.3` | `mariadb` | BLOCKED: Docker no está instalado/disponible en esta sesión; credenciales no verificadas |
+| PostgreSQL | `postgres:16.4` | `postgres` | BLOCKED: Docker no está instalado/disponible en esta sesión; credenciales no verificadas |
 | SQL Server | `2022-CU15-ubuntu-22.04` | `sqlserver` | BLOCKED: imagen pesada/licencia y Docker no verificados |
 | Oracle Free | `23.5-slim` | `oracle` | BLOCKED: recursos/licencia y Docker no verificados |
-| MongoDB | `mongo:8.0.3` | `mongo` | BLOCKED: Docker y credenciales no verificadas en esta sesión |
+| MongoDB | `mongo:8.0.3` | `mongo` | BLOCKED: Docker no está instalado/disponible en esta sesión; credenciales no verificadas |
 | SQLite | controlador local | — | CONTRACT_TESTED; requiere matriz de archivos reales |
 | H2 | `build/h2-test.jar` | — | INTEGRATION_TESTED; no sustituye un motor de producción |
 

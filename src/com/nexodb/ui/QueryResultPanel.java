@@ -692,6 +692,8 @@ final class QueryResultPanel extends JPanel {
             Font font=grid.getFont().deriveFont(value==null||value==QueryEditSupport.DefaultValue.INSTANCE?Font.ITALIC:Font.PLAIN);
             if(model.isDeleted(index))font=font.deriveFont(java.util.Map.of(TextAttribute.STRIKETHROUGH,TextAttribute.STRIKETHROUGH_ON));setFont(font);
             int modelColumn=grid.convertColumnIndexToModel(column);boolean automatic=value==QueryEditSupport.DefaultValue.INSTANCE&&model.isNewRow(index)&&target!=null&&modelColumn<target.columns().size()&&target.columns().get(modelColumn).autoIncrement();
+            setHorizontalAlignment(isNumericType(model.jdbcType(modelColumn)) || value instanceof Number
+                    ? SwingConstants.RIGHT : SwingConstants.LEFT);
             setText(value==null?"(NULL)":automatic?"(AUTO)":String.valueOf(value));
             boolean dirty=model.isChanged(index,grid.convertColumnIndexToModel(column)),dark=com.formdev.flatlaf.FlatLaf.isLafDark();
             if(!selected&&!marked){Color background=UIManager.getColor("Table.background");setBackground(model.isDeleted(index)?(dark?new Color(85,34,34):new Color(255,221,221)):model.isNewRow(index)?(dark?new Color(25,69,49):new Color(222,247,230)):dirty?(dark?new Color(83,67,22):new Color(255,243,190)):background);setForeground(UIManager.getColor("Table.foreground"));}
@@ -700,5 +702,14 @@ final class QueryResultPanel extends JPanel {
             setToolTipText(model.isDeleted(index)?tr("Fila pendiente de eliminar"):automatic?tr("MySQL generará este identificador automáticamente al guardar."):dirty?tr("Cambio sin guardar"):arrow?tr(specialized?"Doble clic para abrir el editor completo.":"Doble clic para editar; clic en ▾ para abrir el menú."):null);return this;
         }
         protected void paintComponent(Graphics graphics){super.paintComponent(graphics);if(arrow){graphics.setColor(getForeground());int x=getWidth()-12,y=getHeight()/2;graphics.drawLine(x-3,y-1,x,y+2);graphics.drawLine(x,y+2,x+3,y-1);if(reference)graphics.drawString("…",getWidth()-36,y+4);}}
+    }
+
+    static boolean isNumericType(int jdbcType) {
+        return switch (jdbcType) {
+            case java.sql.Types.TINYINT, java.sql.Types.SMALLINT, java.sql.Types.INTEGER,
+                 java.sql.Types.BIGINT, java.sql.Types.DECIMAL, java.sql.Types.NUMERIC,
+                 java.sql.Types.REAL, java.sql.Types.FLOAT, java.sql.Types.DOUBLE -> true;
+            default -> false;
+        };
     }
 }

@@ -243,9 +243,17 @@ public final class TableCopyDialog extends CenteredDialog {
             if (exists && !replace && !missingOnly) throw new SQLException(tr("La tabla de destino ya existe. Activa “Reemplazar” o usa “Solo filas faltantes”."));
             if (!exists || replace) try (Statement statement = target.connection().createStatement()) {
                 if (exists) statement.executeUpdate("DROP TABLE " + destination);
-                CreatePlan plan = createSql(source, table, target, targetDatabase, targetName, columns);
-                statement.executeUpdate(plan.sql());
-                resultWarnings = plan.warnings();
+                CreatePlan plan = createSql(source, table, target, targetDatabase, targetName, columns, true);
+                try {
+                    statement.executeUpdate(plan.sql());
+                    resultWarnings = plan.warnings();
+                } catch (SQLException error) {
+                    if (!isDefaultDefinitionError(error)) throw error;
+                    CreatePlan fallback = createSql(source, table, target, targetDatabase, targetName, columns, false);
+                    statement.executeUpdate(fallback.sql());
+                    resultWarnings = new ArrayList<>(fallback.warnings());
+                    resultWarnings.add("Se omitieron todos los valores predeterminados porque el destino rechazó una definición del origen: " + error.getMessage());
+                }
             }
         } else if (!exists) {
             throw new SQLException(tr("La tabla de destino no existe. Activa “Copiar estructura”."));
@@ -301,6 +309,11 @@ public final class TableCopyDialog extends CenteredDialog {
 
     private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
                                          String name, List<ColumnDef> columns) throws SQLException {
+        return createSql(source, table, target, database, name, columns, true);
+    }
+
+    private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
+                                         String name, List<ColumnDef> columns, boolean includeDefaults) throws SQLException {
         String quote = identifierQuote(target);
         List<String> warnings = new ArrayList<>();
         StringBuilder sql = new StringBuilder("CREATE TABLE ").append(qualified(target, database, name)).append(" (\n");
@@ -309,7 +322,7 @@ public final class TableCopyDialog extends CenteredDialog {
             if (i > 0) sql.append(",\n");
             sql.append("  ").append(quote(col.name(), quote)).append(' ').append(typeFor(col, target.profile().type()));
             if (!col.nullable()) sql.append(" NOT NULL");
-            String portableDefault = portableDefault(col, target.profile().type());
+            String portableDefault = includeDefaults ? portableDefault(col, target.profile().type()) : null;
             if (!col.autoIncrement() && portableDefault != null) sql.append(" DEFAULT ").append(portableDefault);
             else if (!col.autoIncrement() && col.defaultValue() != null && !col.defaultValue().isBlank()) {
                 warnings.add(col.name() + ": valor predeterminado omitido por incompatibilidad (" + col.defaultValue() + ")");
@@ -327,6 +340,11 @@ public final class TableCopyDialog extends CenteredDialog {
             sql.append(')');
         }
         return new CreatePlan(sql.append("\n)").toString(), warnings);
+    }
+
+    private static boolean isDefaultDefinitionError(SQLException error) {
+        String message = error.getMessage() == null ? "" : error.getMessage().toLowerCase(java.util.Locale.ROOT);
+        return message.contains("default") || message.contains("created_at") || message.contains("invalid column definition");
     }
 
     private static Verification verifyTable(JdbcSession source, SchemaItem table, JdbcSession target,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.105 — copia tolerante y alineación numérica
+
+- La copia de tablas reintenta la creación sin defaults cuando el motor de destino rechaza una definición heredada, evitando errores como `Invalid default value for 'created_at'`.
+- El resultado de la copia informa qué defaults se omitieron y conserva la tabla de origen intacta.
+- Las columnas `DECIMAL`, `NUMERIC`, `DOUBLE`, `FLOAT`, `REAL`, `BIGINT`, `INT`, `SMALLINT` y `TINYINT` se alinean a la derecha en las cuadrículas de resultados.
+- Se añadieron regresiones para el fallback de DDL y la alineación numérica.
+
 ## 0.19.104 — copia de tablas multimotor y defaults portables
 
 - La copia de tablas adapta tipos JDBC a MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 en lugar de reutilizar literalmente el tipo del motor de origen.

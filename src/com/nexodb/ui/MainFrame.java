@@ -12,6 +12,7 @@ import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.model.SshConfig;
 import com.nexodb.update.UpdateService;
+import com.nexodb.update.VersionHistory;
 import com.nexodb.util.ProfileStore;
 import com.nexodb.util.SecretStore;
 import com.nexodb.util.DataExporter;
@@ -528,6 +529,10 @@ public final class MainFrame extends JFrame {
                 IconFactory.of(IconFactory.Kind.INFO, 16), JLabel.LEADING);
         warning.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
         footer.add(warning, BorderLayout.CENTER);
+        JButton history = new JButton(tr("Historial de versiones…"), IconFactory.of(IconFactory.Kind.HISTORY, 15));
+        history.putClientProperty("JButton.buttonType", "toolBarButton");
+        history.addActionListener(e -> { dialog.dispose(); showVersionHistory(); });
+        footer.add(history, BorderLayout.WEST);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
         JButton install = new JButton(tr("Actualizar"), IconFactory.of(IconFactory.Kind.UPDATE, 15));
@@ -548,6 +553,84 @@ public final class MainFrame extends JFrame {
         dialog.setContentPane(root);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         dialog.setSize(720, 430);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void showVersionHistory() {
+        JDialog dialog = new JDialog(this, tr("Historial de versiones"), Dialog.ModalityType.APPLICATION_MODAL);
+        JPanel root = new JPanel(new BorderLayout(12, 12));
+        root.setBorder(new EmptyBorder(16, 18, 14, 18));
+        root.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        JLabel heading = new JLabel(tr("Historial de versiones"), IconFactory.of(IconFactory.Kind.HISTORY, 20), JLabel.LEADING);
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD, 17f));
+        root.add(heading, BorderLayout.NORTH);
+
+        List<VersionHistory.Entry> entries = VersionHistory.load();
+        DefaultListModel<VersionHistory.Entry> model = new DefaultListModel<>();
+        entries.forEach(model::addElement);
+        JList<VersionHistory.Entry> versions = new JList<>(model);
+        versions.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        versions.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                                     boolean selected, boolean focused) {
+                JLabel label = (JLabel) super.getListCellRendererComponent(list, value, index, selected, focused);
+                if (value instanceof VersionHistory.Entry entry) {
+                    label.setText(entry.heading());
+                    label.setBorder(new EmptyBorder(8, 9, 8, 9));
+                }
+                return label;
+            }
+        });
+        JScrollPane versionScroll = new JScrollPane(versions);
+        versionScroll.setPreferredSize(new Dimension(245, 300));
+
+        JTextArea details = new JTextArea();
+        details.setEditable(false);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        details.setOpaque(false);
+        details.setBorder(new EmptyBorder(5, 8, 5, 8));
+        JScrollPane detailScroll = new JScrollPane(details);
+        detailScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.color(0xD7D7DB, 0x3F3F46)));
+        detailScroll.getViewport().setOpaque(false);
+        detailScroll.setOpaque(false);
+        JPanel content = new JPanel(new BorderLayout(12, 0));
+        content.setOpaque(false);
+        content.add(versionScroll, BorderLayout.WEST);
+        content.add(detailScroll, BorderLayout.CENTER);
+        root.add(content, BorderLayout.CENTER);
+
+        JLabel status = new JLabel(entries.isEmpty() ? tr("No hay historial disponible en este paquete.")
+                : tr("Selecciona una versión para ver sus novedades."));
+        status.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        JButton close = new JButton(tr("Cerrar"));
+        close.addActionListener(e -> dialog.dispose());
+        JPanel footer = new JPanel(new BorderLayout(8, 0));
+        footer.setOpaque(false);
+        footer.add(status, BorderLayout.CENTER);
+        JPanel closePanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        closePanel.setOpaque(false);
+        closePanel.add(close);
+        footer.add(closePanel, BorderLayout.EAST);
+        root.add(footer, BorderLayout.SOUTH);
+        versions.addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting()) return;
+            VersionHistory.Entry entry = versions.getSelectedValue();
+            if (entry == null) return;
+            StringBuilder text = new StringBuilder(entry.heading());
+            if (!entry.changes().isEmpty()) {
+                text.append("\n\n");
+                entry.changes().forEach(change -> text.append("• ").append(change).append("\n"));
+            }
+            details.setText(text.toString());
+            details.setCaretPosition(0);
+            status.setText(entry.changes().size() + tr(" novedades registradas."));
+        });
+        if (!entries.isEmpty()) versions.setSelectedIndex(0);
+        dialog.setContentPane(root);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.setSize(780, 500);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
     }
@@ -1297,15 +1380,19 @@ public final class MainFrame extends JFrame {
         view.add(preferences);
         help.setIcon(IconFactory.of(IconFactory.Kind.INFO, 16));
         JMenuItem updates = UiLanguage.text(new JMenuItem(tr("Buscar actualizaciones…")), UiLanguage.key("Buscar actualizaciones…"));
+        JMenuItem versionHistory = UiLanguage.text(new JMenuItem(tr("Historial de versiones…")), UiLanguage.key("Historial de versiones…"));
         JMenuItem updateChannel = UiLanguage.text(new JMenuItem(tr("Canal de actualizaciones (administrador)…")), UiLanguage.key("Canal de actualizaciones (administrador)…"));
         JMenuItem about = UiLanguage.text(new JMenuItem(tr("Acerca de AdisDB")), UiLanguage.key("Acerca de AdisDB"));
         updates.setIcon(IconFactory.of(IconFactory.Kind.UPDATE));
+        versionHistory.setIcon(IconFactory.of(IconFactory.Kind.HISTORY));
         updateChannel.setIcon(IconFactory.of(IconFactory.Kind.SETTINGS));
         about.setIcon(IconFactory.of(IconFactory.Kind.INFO));
         updates.addActionListener(e -> checkForUpdates(true));
+        versionHistory.addActionListener(e -> showVersionHistory());
         updateChannel.addActionListener(e -> configureUpdateChannel());
         about.addActionListener(e -> showAbout());
         help.add(updates);
+        help.add(versionHistory);
         help.add(updateChannel);
         help.addSeparator();
         help.add(about);
