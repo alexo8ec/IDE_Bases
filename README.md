@@ -1,14 +1,14 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.107**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.109**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.107.md](docs/reporte-estado-0.19.107.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [docs/reporte-estado-0.19.109.md](docs/reporte-estado-0.19.109.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](docs/REAL_ENGINE_LABS.md) y se aprovisiona con [labs/docker-compose.yml](labs/docker-compose.yml). Sus perfiles y credenciales son independientes de las conexiones de usuario; si Docker no está disponible, el estado se conserva como **BLOCKED**.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.107
+## Estado verificable actual — 0.19.109
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -19,6 +19,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Database DevOps · lectura guiada:** la comparación muestra una barra de progreso mientras lee el catálogo y el repositorio, conserva los resultados anteriores durante una actualización y mantiene visible la tabla de cambios con casillas, selección de fila y acciones de migración en un área dividida.
 - **Database DevOps · cancelación segura:** la lectura puede cancelarse desde la misma barra de progreso; se interrumpe el recorrido de metadatos y se conserva la comparación anterior.
 - **Database DevOps · lectura aislada:** el catálogo se lee en segundo plano usando una conexión auxiliar de solo lectura; la conexión principal permanece disponible para conectar otra base o ejecutar una consulta.
+- **Database DevOps · protección contra bloqueo JDBC:** si no hay una conexión auxiliar disponible, la comparación no reutiliza la conexión principal; informa el motivo y permite reintentar. Al cancelar, la auxiliar se cierra para liberar controladores que dejaron una llamada de metadatos esperando.
 - **Database DevOps · tres vías visible:** la tabla de diferencias y las tres fuentes mantienen alturas mínimas legibles; la ventana ya no puede comprimir la revisión hasta mostrar solo una franja indistinguible.
 - **PostgreSQL · rutinas nativas:** funciones y procedimientos se enumeran desde `pg_catalog.pg_proc`, incluyendo sus argumentos de identidad para distinguir sobrecargas.
 - **PostgreSQL · bases por SSH:** la carpeta **Bases de datos** consulta `pg_catalog.pg_database` sobre la conexión JDBC ya abierta; las bases disponibles también aparecen cuando el servidor se alcanza mediante túnel SSH.
@@ -62,9 +63,9 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. La batería integral de `test.ps1` pasó en 0.19.107, incluida `TransferCompatibilityPolicyTest`, `TableCopyDialectTest`, `TableCopyStagingTest`, IA con conexión local temporal, catálogo, Database DevOps, sandbox H2, MongoDB, paginación y pruebas gráficas/headless.
+La compilación completa con `build.ps1` terminó correctamente. La batería integral de `test.ps1` se verificó antes de esta corrección; la prueba dirigida de Database DevOps pasó después del cambio. La ejecución completa posterior quedó limitada por permisos del entorno para el servidor local de IA y el portapapeles.
 
-Paquete Windows generado: [AdisDB-0.19.107-win64.zip](dist/AdisDB-0.19.107-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json) y debe publicarse junto con el ZIP para que el actualizador lo ofrezca.
+Paquete Windows generado: [AdisDB-0.19.109-win64.zip](dist/AdisDB-0.19.109-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json) y debe publicarse junto con el ZIP para que el actualizador lo ofrezca.
 
 ### Lo que todavía falta
 
@@ -72,7 +73,7 @@ Siguen pendientes la matriz real por versión, edición y permisos efectivos de 
 
 ## Automatización Git por proyecto — 0.19.46
 
-Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.107.md](docs/reporte-estado-0.19.107.md).
+Desde **Git → Automatización del proyecto…** se generan de forma revisable `.gitignore`, `.gitattributes` para archivos grandes, una validación CI/CD de GitHub Actions, la plantilla de carpetas para migraciones/seeds/rollback/objetos y un snapshot seguro del espacio de trabajo. El mismo flujo revisa posibles secretos antes de preparar o confirmar cambios. No se hacen commits, pushes ni cambios de base de datos automáticamente. El detalle actualizado y la lista de pendientes están en [docs/reporte-estado-0.19.109.md](docs/reporte-estado-0.19.109.md).
 
 ## Administración específica por motor — 0.19.00
 

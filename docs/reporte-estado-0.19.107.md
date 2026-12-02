@@ -1,7 +1,7 @@
 # Informe de estado de AdisDB 0.19.107
 
 **Corte:** 2 de diciembre de 2026  
-**Estado:** compilación local; publicación Git pendiente del usuario  
+**Estado:** compilación y paquete portable generados; publicación Git pendiente del usuario
 **Entrega:** reemplazo seguro de tablas mediante staging.
 
 ## Cambios verificables
@@ -17,6 +17,13 @@
 - `TableCopyStagingTest`: OK con H2 real.
 - `TransferCompatibilityPolicyTest` y `TableCopyDialectTest`: OK.
 - `test.ps1`: batería integral aprobada después del cambio.
+
+## Artefacto entregable
+
+- Paquete: `dist/AdisDB-0.19.107-win64.zip`
+- Tamaño: 39.789.108 bytes
+- SHA-256: `92fd7d90d063625853c8034213a5555e71195e6f661e288e64b982487d0d968f`
+- Manifiesto: `dist/update-manifest.json` actualizado a 0.19.107.
 
 ## Pendientes
 

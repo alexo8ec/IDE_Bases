@@ -41,6 +41,10 @@ public final class ManagedConnection implements InvocationHandler {
         if(!Proxy.isProxyClass(connection.getClass())||!(Proxy.getInvocationHandler(connection) instanceof ManagedConnection managed))throw new SQLException("La conexión no admite sesiones auxiliares.");
         return managed.openReadOnlySibling();
     }
+    static boolean supportsReadOnlySibling(Connection connection){
+        return connection != null && Proxy.isProxyClass(connection.getClass())
+                && Proxy.getInvocationHandler(connection) instanceof ManagedConnection;
+    }
     /** Account DDL can implicitly commit; never run it over an active user transaction. */
     public static boolean hasActiveTransaction(Connection connection)throws SQLException{
         synchronized(connection){

@@ -1,7 +1,7 @@
 {
-  "version": "0.19.106",
+  "version": "0.19.108",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.106-win64.zip",
-  "sha256": "1cc706621ffd596f60e0f2a52297a914bd231de655c72d10256d92db348308c6",
-  "notes": "AdisDB 0.19.106: La copia de tablas identifica la columna exacta cuando MySQL u otro motor rechaza un DEFAULT, incluyendo casos como updated_at. El reintento omite únicamente el default rechazado y conserva los demás defaults portables; solo usa un modo sin defaults como último recurso cuando el controlador no informa la columna. El mensaje de compatibilidad conserva el error original y explica qué decisión se tomó, sin modificar la tabla de origen. Se añadieron regresiones para los formatos habituales de error de defaults y la extracción de la columna afectada."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.108-win64.zip",
+  "sha256": "171230ca899642a46bf39fc6e04bff4b8875c5ff23fab097a96478bad90adf47",
+  "notes": "AdisDB 0.19.108: La lectura de catálogo y repositorio de Database DevOps queda registrada como operación en segundo plano. Se respeta el límite de tiempo configurado y se puede cancelar la lectura sin perder los resultados anteriores. Si un controlador JDBC deja de responder, la interfaz informa que se agotó el tiempo en lugar de aparentar un bloqueo. Las actualizaciones de Swing se ejecutan en el hilo correcto, incluso cuando el tiempo máximo cancela automáticamente la operación."
 }

@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -40,9 +41,16 @@ public final class BackgroundOperations {
         private final Entry entry;
         private Operation(Entry entry){this.entry=entry;}
         public long id(){return entry.id;}
-        public void awaitTurn()throws InterruptedException{
+        public void awaitTurn()throws InterruptedException{try{awaitTurn(0);}catch(TimeoutException impossible){throw new IllegalStateException(impossible);}}
+        /** Waits for a concurrency slot, also bounding time spent queued. */
+        public void awaitTurn(long timeoutMillis)throws InterruptedException,TimeoutException{
+            long deadline=timeoutMillis>0?System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis):Long.MAX_VALUE;
             synchronized(LOCK){
-                while(entry.state==State.QUEUED&&!canStart(entry)){LOCK.wait(250);}
+                while(entry.state==State.QUEUED&&!canStart(entry)){
+                    long remaining=deadline-System.nanoTime();
+                    if(remaining<=0){finish(entry,State.TIMED_OUT,"Se alcanzó el tiempo máximo mientras esperaba un turno");throw new TimeoutException("La operación esperó demasiado para iniciar.");}
+                    LOCK.wait(Math.min(250,Math.max(1,TimeUnit.NANOSECONDS.toMillis(remaining))));
+                }
                 if(entry.state!=State.QUEUED)throw new CancellationException("La operación fue cancelada antes de comenzar.");
                 running++;entry.slot=true;entry.state=State.RUNNING;entry.startedAt=Instant.now();scheduleTimeout(entry);changed();
             }

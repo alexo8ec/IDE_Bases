@@ -2,7 +2,18 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.107, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.109, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.109
+
+- Database DevOps informa el avance de la comparación por fases: catálogo, repositorio local, `HEAD`, comparación de objetos y preparación final.
+- La barra deja de parecer congelada después de leer el catálogo: muestra porcentaje y una descripción de la fase activa, sin bloquear la ventana.
+- La operación en segundo plano conserva cancelación, límite de tiempo y los resultados anteriores si la lectura falla.
+
+### Entregado en 0.19.108
+
+- Database DevOps controla la lectura de catálogo con operación en segundo plano, cancelación y tiempo máximo.
+- Los resultados anteriores se conservan cuando una lectura se cancela o supera el límite configurado.
 
 ### Entregado en 0.19.107
 

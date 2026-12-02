@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.19.109 — progreso visible en Database DevOps
+
+- La comparación de Database DevOps muestra avance por fases y porcentaje mientras lee el catálogo, el repositorio y los objetos.
+- Se mantiene la cancelación, el límite de tiempo y la conservación de la última comparación válida.
+- La interfaz informa qué etapa está ejecutando para distinguir una lectura lenta de un bloqueo real.
+
+## 0.19.108 — comparación DevOps con límite y cancelación segura
+
+- La lectura de catálogo y repositorio de Database DevOps queda registrada como operación en segundo plano.
+- Se respeta el límite de tiempo configurado y se puede cancelar la lectura sin perder los resultados anteriores.
+- Si un controlador JDBC deja de responder, la interfaz informa que se agotó el tiempo en lugar de aparentar un bloqueo.
+- Las actualizaciones de Swing se ejecutan en el hilo correcto, incluso cuando el tiempo máximo cancela automáticamente la operación.
+- Una conexión auxiliar ocupada ya no hace que DevOps reutilice la conexión principal; la lectura falla de forma segura y se puede reintentar.
+- Las operaciones en cola también respetan el tiempo máximo; ya no pueden quedar esperando un turno indefinidamente.
+
 ## 0.19.107 — reemplazo seguro mediante staging
 
 - El reemplazo de tablas existentes prepara estructura y datos en una tabla temporal antes de intercambiarla.

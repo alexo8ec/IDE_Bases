@@ -448,6 +448,8 @@ public final class JdbcSession implements AutoCloseable {
     public Connection connection() { return connection; }
     public ReadLease borrowReadOnly()throws Exception{return borrowReadOnly(30_000);}
     public ReadLease borrowReadOnly(long timeoutMillis)throws Exception{if(readPool==null)throw new SQLException("Una sesión auxiliar no puede crear más conexiones auxiliares.");return readPool.borrow(timeoutMillis);}
+    /** True when this session can create an isolated read-only sibling. */
+    public boolean supportsReadOnlySibling(){return ManagedConnection.supportsReadOnlySibling(connection);}
     public boolean isOpen() {
         try { return !connection.isClosed(); }
         catch (SQLException e) { return false; }
