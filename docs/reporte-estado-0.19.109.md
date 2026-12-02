@@ -20,6 +20,13 @@
 - `VersionHistoryTest`: OK.
 - La batería completa requiere una sesión Windows interactiva para las pruebas que dependen de servidor local de IA y portapapeles; no se presenta como aprobada por esta ejecución.
 
+## Artefacto entregable
+
+- Paquete: `dist/AdisDB-0.19.109-win64.zip`
+- Tamaño: 39.791.781 bytes
+- SHA-256: `72a12e86d05e36a7020a1a16c07b61941dec426ac84861f79a17eebd23820420`
+- Manifiesto: `dist/update-manifest.json` actualizado a 0.19.109.
+
 ## Pendientes reales
 
 - Ejecutar laboratorios reales por versión y permisos para MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2.

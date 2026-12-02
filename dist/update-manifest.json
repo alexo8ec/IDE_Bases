@@ -1,7 +1,7 @@
 {
-  "version": "0.19.108",
+  "version": "0.19.109",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.108-win64.zip",
-  "sha256": "171230ca899642a46bf39fc6e04bff4b8875c5ff23fab097a96478bad90adf47",
-  "notes": "AdisDB 0.19.108: La lectura de catálogo y repositorio de Database DevOps queda registrada como operación en segundo plano. Se respeta el límite de tiempo configurado y se puede cancelar la lectura sin perder los resultados anteriores. Si un controlador JDBC deja de responder, la interfaz informa que se agotó el tiempo en lugar de aparentar un bloqueo. Las actualizaciones de Swing se ejecutan en el hilo correcto, incluso cuando el tiempo máximo cancela automáticamente la operación."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.109-win64.zip",
+  "sha256": "72a12e86d05e36a7020a1a16c07b61941dec426ac84861f79a17eebd23820420",
+  "notes": "AdisDB 0.19.109: La comparación de Database DevOps muestra avance por fases y porcentaje mientras lee el catálogo, el repositorio y los objetos. Se mantiene la cancelación, el límite de tiempo y la conservación de la última comparación válida. La interfaz informa qué etapa está ejecutando para distinguir una lectura lenta de un bloqueo real."
 }
