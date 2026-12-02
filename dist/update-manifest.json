@@ -1,7 +1,7 @@
 {
-  "version": "0.19.109",
+  "version": "0.19.110",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.109-win64.zip",
-  "sha256": "72a12e86d05e36a7020a1a16c07b61941dec426ac84861f79a17eebd23820420",
-  "notes": "AdisDB 0.19.109: La comparación de Database DevOps muestra avance por fases y porcentaje mientras lee el catálogo, el repositorio y los objetos. Se mantiene la cancelación, el límite de tiempo y la conservación de la última comparación válida. La interfaz informa qué etapa está ejecutando para distinguir una lectura lenta de un bloqueo real."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.110-win64.zip",
+  "sha256": "3cd596612d5762e0ddb063dfd3db9c201bb33a52f8b0b55470931daaa0342df1",
+  "notes": "AdisDB 0.19.110: Database DevOps recibe el resultado de la validación del sandbox y lo muestra en el estado del panel. La interfaz conserva la revisión explícita de evidencia y no convierte una validación fallida en permiso de aplicación."
 }

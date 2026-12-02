@@ -10,12 +10,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
+import java.util.function.Consumer;
 
 /** Reviewable sandbox runner. It never invents a target: a real isolated provider must be injected. */
 final class MigrationSandboxDialog {
     private MigrationSandboxDialog() {}
 
     static void show(Component owner, DatabaseType type, Path initial, MigrationSandboxService.SandboxFactory factory) {
+        show(owner, type, initial, factory, ignored -> {});
+    }
+
+    static void show(Component owner, DatabaseType type, Path initial, MigrationSandboxService.SandboxFactory factory,
+                     Consumer<MigrationSandboxService.Evidence> resultConsumer) {
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(owner), "Validación en sandbox", Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setLayout(new BorderLayout(10, 10));
         JPanel content = new JPanel(new BorderLayout(8, 8));
@@ -61,6 +67,7 @@ final class MigrationSandboxDialog {
                     try {
                         MigrationSandboxService.Evidence result = get();
                         evidence.setText(format(result));
+                        if (resultConsumer != null) resultConsumer.accept(result);
                     } catch (CancellationException error) { evidence.setText("Ejecución cancelada."); }
                     catch (Exception error) { evidence.setText("No se pudo ejecutar el sandbox: " + Objects.toString(error.getMessage(), error.toString())); }
                     finally { run.setEnabled(factory != null); browse.setEnabled(true); progress.setVisible(false); }

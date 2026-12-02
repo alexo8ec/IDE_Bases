@@ -2,7 +2,13 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.109, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.110, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.110
+
+- El resultado de la validación del sandbox vuelve al panel Database DevOps y queda visible en el estado de la migración.
+- La interfaz distingue “Sandbox aprobado” de “Sandbox no aprobado” y recuerda revisar la evidencia antes de aplicar cambios.
+- La ejecución sigue protegida: no se habilita un destino real ni se presenta una validación fallida como autorización de despliegue.
 
 ### Entregado en 0.19.109
 

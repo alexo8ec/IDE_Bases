@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.110 — resultado del sandbox visible en DevOps
+
+- Database DevOps recibe el resultado de la validación del sandbox y lo muestra en el estado del panel.
+- La interfaz conserva la revisión explícita de evidencia y no convierte una validación fallida en permiso de aplicación.
+
 ## 0.19.109 — progreso visible en Database DevOps
 
 - La comparación de Database DevOps muestra avance por fases y porcentaje mientras lee el catálogo, el repositorio y los objetos.
