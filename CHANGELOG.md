@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.19.112 — aprobación verificable de migraciones
+
+- El sandbox muestra **Aprobar resultado** solamente después de una ejecución exitosa.
+- Se genera `approval.json` con una huella criptográfica del artefacto y de la evidencia del entorno aislado.
+- La aprobación deja de coincidir si cambia cualquier archivo de la migración o el contexto verificado.
+
+## 0.19.111 — prevalidación del artefacto sandbox
+
+- El diálogo del sandbox solo habilita la ejecución cuando encuentra `up.sql` y `verify.sql`.
+- La interfaz informa si existe `down.sql` y diferencia limpieza compensatoria de limpieza manual.
+
 ## 0.19.110 — resultado del sandbox visible en DevOps
 
 - Database DevOps recibe el resultado de la validación del sandbox y lo muestra en el estado del panel.

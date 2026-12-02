@@ -2,7 +2,19 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.110, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.112, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.112
+
+- La revisión final del sandbox permite crear una aprobación explícita ligada al contenido exacto de `up.sql`, `down.sql`, `verify.sql` y `metadata.json`.
+- La aprobación también queda ligada al motor, entorno, identidad del destino aislado, ejecución del proveedor y huellas estructurales obtenidas.
+- Cualquier modificación del artefacto invalida la aprobación; no se habilita una aprobación automática ni se ejecuta SQL desde esta acción.
+
+### Entregado en 0.19.111
+
+- El diálogo de sandbox valida la carpeta antes de habilitar la ejecución.
+- `up.sql` y `verify.sql` son obligatorios; `down.sql` se identifica como limpieza compensatoria opcional.
+- La pantalla explica el estado del artefacto antes de iniciar una operación sobre el destino aislado.
 
 ### Entregado en 0.19.110
 

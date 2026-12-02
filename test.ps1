@@ -275,6 +275,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de migraciones avanzadas fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.MigrationSandboxServiceTest
     if ($LASTEXITCODE -ne 0) { throw 'La prueba del sandbox de migraciones fallo.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.MigrationApprovalServiceTest
+    if ($LASTEXITCODE -ne 0) { throw 'La prueba de aprobacion criptografica de migraciones fallo.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.SandboxProvidersTest
     if ($LASTEXITCODE -ne 0) { throw 'La prueba de proveedores de sandbox fallo.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.QuerySafetyTest

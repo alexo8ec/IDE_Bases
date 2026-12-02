@@ -1,7 +1,7 @@
 {
-  "version": "0.19.110",
+  "version": "0.19.112",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.110-win64.zip",
-  "sha256": "3cd596612d5762e0ddb063dfd3db9c201bb33a52f8b0b55470931daaa0342df1",
-  "notes": "AdisDB 0.19.110: Database DevOps recibe el resultado de la validación del sandbox y lo muestra en el estado del panel. La interfaz conserva la revisión explícita de evidencia y no convierte una validación fallida en permiso de aplicación."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.112-win64.zip",
+  "sha256": "fa18ae988ce08b7d006c0a8eb919be0edbc2a7c7ed491a8c42852993a4d3fe94",
+  "notes": "AdisDB 0.19.112: El sandbox muestra Aprobar resultado solamente después de una ejecución exitosa. Se genera approval.json con una huella criptográfica del artefacto y de la evidencia del entorno aislado. La aprobación deja de coincidir si cambia cualquier archivo de la migración o el contexto verificado."
 }

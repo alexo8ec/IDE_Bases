@@ -1,10 +1,13 @@
 package com.nexodb.ui;
 
 import com.nexodb.db.MigrationSandboxService;
+import com.nexodb.db.MigrationApprovalService;
 import com.nexodb.model.DatabaseType;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,15 +25,23 @@ final class MigrationSandboxDialog {
 
     static void show(Component owner, DatabaseType type, Path initial, MigrationSandboxService.SandboxFactory factory,
                      Consumer<MigrationSandboxService.Evidence> resultConsumer) {
+        show(owner, type, initial, factory, resultConsumer, ignored -> {});
+    }
+
+    static void show(Component owner, DatabaseType type, Path initial, MigrationSandboxService.SandboxFactory factory,
+                     Consumer<MigrationSandboxService.Evidence> resultConsumer, Consumer<Path> approvalConsumer) {
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(owner), "Validación en sandbox", Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setLayout(new BorderLayout(10, 10));
         JPanel content = new JPanel(new BorderLayout(8, 8));
         content.setBorder(new EmptyBorder(12, 14, 12, 14));
         JTextField folder = new JTextField(initial == null ? "" : initial.toAbsolutePath().normalize().toString());
         JButton browse = UiLanguage.button("Elegir carpeta…");
+        JLabel artifactStatus = new JLabel(" ");
         JPanel selector = new JPanel(new BorderLayout(8, 0));
         selector.add(folder, BorderLayout.CENTER); selector.add(browse, BorderLayout.EAST);
-        content.add(selector, BorderLayout.NORTH);
+        JPanel selectorBlock = new JPanel(new BorderLayout(4, 4));
+        selectorBlock.add(selector, BorderLayout.NORTH); selectorBlock.add(artifactStatus, BorderLayout.SOUTH);
+        content.add(selectorBlock, BorderLayout.NORTH);
         JTextArea evidence = new JTextArea(16, 72);
         evidence.setEditable(false); evidence.setLineWrap(true); evidence.setWrapStyleWord(true);
         evidence.setText(factory == null
@@ -41,8 +52,48 @@ final class MigrationSandboxDialog {
         JProgressBar progress = new JProgressBar(0, 3); progress.setStringPainted(true); progress.setVisible(false);
         content.add(progress, BorderLayout.SOUTH);
         dialog.add(content, BorderLayout.CENTER);
-        JButton run = UiLanguage.button("Ejecutar sandbox"), close = UiLanguage.button("Cerrar");
-        run.setEnabled(factory != null); close.addActionListener(e -> dialog.dispose());
+        JButton run = UiLanguage.button("Ejecutar sandbox"), approve = UiLanguage.button("Aprobar resultado"), close = UiLanguage.button("Cerrar");
+        final MigrationSandboxService.Evidence[] completed = new MigrationSandboxService.Evidence[1];
+        Runnable updateArtifactState = () -> {
+            Path candidate;
+            try { candidate = Path.of(folder.getText().trim()); }
+            catch (Exception error) { candidate = null; }
+            boolean valid = candidate != null && Files.isDirectory(candidate)
+                    && Files.isRegularFile(candidate.resolve("up.sql"))
+                    && Files.isRegularFile(candidate.resolve("verify.sql"));
+            if (candidate == null || !Files.isDirectory(candidate)) {
+                artifactStatus.setText("Selecciona una carpeta de migración válida.");
+                artifactStatus.setForeground(new Color(170, 80, 70));
+            } else if (!valid) {
+                artifactStatus.setText("Faltan up.sql o verify.sql; down.sql es opcional para la limpieza compensatoria.");
+                artifactStatus.setForeground(new Color(170, 80, 70));
+            } else {
+                artifactStatus.setText(Files.isRegularFile(candidate.resolve("down.sql"))
+                        ? "Artefacto listo · up.sql · verify.sql · down.sql"
+                        : "Artefacto listo · up.sql · verify.sql · limpieza manual (sin down.sql)");
+                artifactStatus.setForeground(new Color(60, 130, 90));
+            }
+            run.setEnabled(factory != null && valid);
+        };
+        folder.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent event) { updateArtifactState.run(); }
+            public void removeUpdate(DocumentEvent event) { updateArtifactState.run(); }
+            public void changedUpdate(DocumentEvent event) { updateArtifactState.run(); }
+        });
+        close.addActionListener(e -> dialog.dispose());
+        approve.setEnabled(false);
+        approve.addActionListener(e -> {
+            MigrationSandboxService.Evidence result = completed[0];
+            if (result == null || !result.success()) return;
+            try {
+                MigrationApprovalService.Approval approval = MigrationApprovalService.write(Path.of(result.artifact()), result);
+                evidence.append("\n\nAprobación creada: " + approval.approvalHash());
+                approve.setEnabled(false);
+                if (approvalConsumer != null) approvalConsumer.accept(Path.of(result.artifact()).resolve("approval.json"));
+            } catch (Exception error) {
+                evidence.append("\n\nNo se pudo crear la aprobación: " + error.getMessage());
+            }
+        });
         browse.addActionListener(e -> {
             JFileChooser chooser = new JFileChooser(folder.getText().isBlank() ? null : Path.of(folder.getText()).toFile());
             chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
@@ -53,7 +104,11 @@ final class MigrationSandboxDialog {
             try { artifact = Path.of(folder.getText().trim()); }
             catch (Exception error) { evidence.setText("Carpeta inválida: " + error.getMessage()); return; }
             if (!Files.isDirectory(artifact)) { evidence.setText("La carpeta no existe: " + artifact); return; }
+            if (!Files.isRegularFile(artifact.resolve("up.sql")) || !Files.isRegularFile(artifact.resolve("verify.sql"))) {
+                evidence.setText("El artefacto debe contener up.sql y verify.sql. down.sql es opcional."); return;
+            }
             run.setEnabled(false); browse.setEnabled(false); progress.setVisible(true); progress.setValue(0);
+            completed[0] = null; approve.setEnabled(false);
             SwingWorker<MigrationSandboxService.Evidence, MigrationSandboxService.Progress> worker = new SwingWorker<>() {
                 protected MigrationSandboxService.Evidence doInBackground() throws Exception {
                     return MigrationSandboxService.run(type, factory, artifact, this::isCancelled, value -> publish(value));
@@ -66,17 +121,20 @@ final class MigrationSandboxDialog {
                 protected void done() {
                     try {
                         MigrationSandboxService.Evidence result = get();
+                        completed[0] = result;
                         evidence.setText(format(result));
+                        approve.setEnabled(result.success());
                         if (resultConsumer != null) resultConsumer.accept(result);
                     } catch (CancellationException error) { evidence.setText("Ejecución cancelada."); }
                     catch (Exception error) { evidence.setText("No se pudo ejecutar el sandbox: " + Objects.toString(error.getMessage(), error.toString())); }
-                    finally { run.setEnabled(factory != null); browse.setEnabled(true); progress.setVisible(false); }
+                    finally { updateArtifactState.run(); browse.setEnabled(true); progress.setVisible(false); }
                 }
             };
             worker.execute();
         });
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); actions.add(run); actions.add(close);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); actions.add(run); actions.add(approve); actions.add(close);
         dialog.add(actions, BorderLayout.SOUTH);
+        updateArtifactState.run();
         dialog.pack(); dialog.setMinimumSize(new Dimension(760, 480)); dialog.setLocationRelativeTo(owner); dialog.setVisible(true);
     }
 
