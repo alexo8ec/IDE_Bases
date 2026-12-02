@@ -80,6 +80,7 @@ final class MigrationSandboxDialog {
                 .append(" · Entorno: ").append(evidence.environment())
                 .append(" · Destino: ").append(evidence.identity())
                 .append("\nArtefacto: ").append(evidence.artifact())
+                .append("\nAislamiento: ").append(evidence.isolationProvider()).append(" · ejecución ").append(evidence.isolationRunId())
                 .append("\nAplicadas: ").append(evidence.appliedStatements())
                 .append(" · Verificación: ").append(evidence.verifyPassed() ? "OK" : "FALLÓ")
                 .append(" · Aserciones: ").append(evidence.assertions().stream().filter(MigrationSandboxService.AssertionResult::passed).count())

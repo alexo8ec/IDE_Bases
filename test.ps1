@@ -148,6 +148,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de comparación de tres vías fall
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de revisión de tres vías falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DatabaseDevOpsPanelTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de visibilidad de Database DevOps falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.TableCopyDialectTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de copia de tablas multimotor falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DiagramLayoutTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de distribución del diagrama fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ComparisonSelectionTest
@@ -265,6 +267,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de migraciones avanzadas fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.MigrationSandboxServiceTest
     if ($LASTEXITCODE -ne 0) { throw 'La prueba del sandbox de migraciones fallo.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.SandboxProvidersTest
+    if ($LASTEXITCODE -ne 0) { throw 'La prueba de proveedores de sandbox fallo.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.QuerySafetyTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seguridad de consultas fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.WorkbenchToolsWindowTest

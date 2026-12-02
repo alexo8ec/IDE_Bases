@@ -1,6 +1,6 @@
-# AdisDB 0.19.103 — Matriz real de capacidades por motor
+# AdisDB 0.19.104 — Matriz real de capacidades por motor
 
-**Corte:** 1 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.103-win64.zip`.
+**Corte:** 1 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.104-win64.zip`.
 
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 
@@ -30,6 +30,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | MongoDB | Conexión documental, bases, colecciones, lectura BSON, MQL y explorador nativo | 5+ según driver | Driver MongoDB nativo / Atlas SQL JDBC | URI, TLS y roles MongoDB | `PARTIAL` | URI, límites, snapshot acotado, filtro/proyección/ordenamiento/paginación, índices, agregación, menú contextual y compilación verificadas; servidor real pendiente | `MongoNativeClient`, `MongoCatalogSupport`, `NativeDataExplorerPanel`, `MainFrame`, `JdbcSession` | CRUD, Explain, edición de documentos y pruebas reales |
 | Oracle | Conexión, esquemas, tablas, vistas, vistas materializadas, PL/SQL, packages, secuencias, sinónimos, tipos, jobs, triggers y rutinas nativas en todos los propietarios visibles | 19c+ según driver/licencia | JDBC Oracle + `ALL_PROCEDURES`/`ALL_ARGUMENTS` | `USER_*`, `ALL_*`, `DBA_*` según permisos | `PARTIAL` | SQL del adaptador y compilación verificadas; servidor real pendiente | `JdbcSession`, `SchemaObjectLister`, `MetadataCatalog`, `MainFrame` | PDB, Data Pump, DBMS_XPLAN y pruebas reales por permisos |
 | Oracle | Particiones de tablas visibles para el usuario | 19c+ según driver/licencia | `ALL_TAB_PARTITIONS` | Privilegios de lectura `ALL_*` | `PARTIAL` | Contrato SQL verificado; laboratorio real pendiente | `SchemaObjectLister`, `JdbcDatabaseAdapter`, `MetadataCatalog` | Subparticiones, intervalos y pruebas por PDB/permisos |
+| JDBC relacional | Copia de tabla entre conexiones | MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 | Metadatos JDBC y permisos DDL/DML en destino | Lectura en origen; creación/escritura en destino | `PARTIAL` | Traducción de tipos y defaults verificada por `TableCopyDialectTest`; servidor real por motor pendiente | `TableCopyDialog` | Tipos propietarios, índices, triggers, particiones, rutinas y permisos |
 
 ## Capacidades transversales
 

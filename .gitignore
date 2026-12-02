@@ -69,6 +69,7 @@ __pycache__/
 *.key
 /.signing/
 /.env.signing*
+/labs/.env
 /license-issuer/build/
 /license-issuer/private-dist/
 *.nexolicense

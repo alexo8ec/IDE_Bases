@@ -53,16 +53,28 @@ public final class MigrationSandboxService {
     }
 
     public record SandboxTarget(DatabaseType type, String environment, String identity,
-                                boolean isolated, Connection connection, IsolationEvidence isolationEvidence) implements AutoCloseable {
+                                boolean isolated, Connection connection, IsolationEvidence isolationEvidence,
+                                AutoCloseable resources) implements AutoCloseable {
+        public SandboxTarget(DatabaseType type, String environment, String identity,
+                             boolean isolated, Connection connection, IsolationEvidence isolationEvidence) {
+            this(type, environment, identity, isolated, connection, isolationEvidence, () -> {});
+        }
+
         public SandboxTarget {
             Objects.requireNonNull(type, "type");
             Objects.requireNonNull(connection, "connection");
             Objects.requireNonNull(isolationEvidence, "isolationEvidence");
+            Objects.requireNonNull(resources, "resources");
             environment = environment == null ? "" : environment.trim();
             identity = identity == null ? "" : identity.trim();
         }
 
-        @Override public void close() throws Exception { connection.close(); }
+        @Override public void close() throws Exception {
+            Exception failure = null;
+            try { connection.close(); } catch (Exception error) { failure = error; }
+            try { resources.close(); } catch (Exception error) { if (failure == null) failure = error; }
+            if (failure != null) throw failure;
+        }
     }
 
     public record Progress(String stage, int completed, int total) {

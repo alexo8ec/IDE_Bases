@@ -178,6 +178,12 @@ public final class TableCopyDialog extends CenteredDialog {
                             tr("La copia terminó correctamente.\n\nDestino: ") + report.destination()
                                     + tr("\nFilas insertadas: ") + report.inserted() + tr("\nFilas que ya existían: ") + report.skipped(),
                             tr("Copia completada"), JOptionPane.INFORMATION_MESSAGE);
+                    if (!report.warnings().isEmpty()) {
+                        JOptionPane.showMessageDialog(DialogPosition.owner(TableCopyDialog.this),
+                                tr("La estructura se creó omitiendo valores predeterminados no portables:\n\n")
+                                        + String.join("\n", report.warnings()),
+                                tr("Advertencias de compatibilidad"), JOptionPane.WARNING_MESSAGE);
+                    }
                 } catch (Exception error) {
                     Throwable cause = error.getCause() == null ? error : error.getCause();
                     UiLanguage.text(state, UiLanguage.key("No se pudo copiar la tabla."));
@@ -232,17 +238,20 @@ public final class TableCopyDialog extends CenteredDialog {
         if (columns.isEmpty()) throw new SQLException(tr("La tabla de origen no tiene columnas visibles."));
         String destination = qualified(target, targetDatabase, targetName);
         boolean exists = tableExists(target, targetDatabase, targetName);
+        List<String> resultWarnings = new ArrayList<>();
         if (structure) {
             if (exists && !replace && !missingOnly) throw new SQLException(tr("La tabla de destino ya existe. Activa “Reemplazar” o usa “Solo filas faltantes”."));
             if (!exists || replace) try (Statement statement = target.connection().createStatement()) {
                 if (exists) statement.executeUpdate("DROP TABLE " + destination);
-                statement.executeUpdate(createSql(source, table, target, targetDatabase, targetName, columns));
+                CreatePlan plan = createSql(source, table, target, targetDatabase, targetName, columns);
+                statement.executeUpdate(plan.sql());
+                resultWarnings = plan.warnings();
             }
         } else if (!exists) {
             throw new SQLException(tr("La tabla de destino no existe. Activa “Copiar estructura”."));
         }
         CopyData result = data ? copyRows(source, table, target, destination, columns, missingOnly) : new CopyData(0, 0);
-        return new CopyReport(destination, result.inserted(), result.skipped());
+        return new CopyReport(destination, result.inserted(), result.skipped(), resultWarnings);
     }
 
     private static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
@@ -290,16 +299,21 @@ public final class TableCopyDialog extends CenteredDialog {
         }
     }
 
-    private static String createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
-                                    String name, List<ColumnDef> columns) throws SQLException {
+    private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
+                                         String name, List<ColumnDef> columns) throws SQLException {
         String quote = identifierQuote(target);
+        List<String> warnings = new ArrayList<>();
         StringBuilder sql = new StringBuilder("CREATE TABLE ").append(qualified(target, database, name)).append(" (\n");
         for (int i = 0; i < columns.size(); i++) {
             ColumnDef col = columns.get(i);
             if (i > 0) sql.append(",\n");
             sql.append("  ").append(quote(col.name(), quote)).append(' ').append(typeFor(col, target.profile().type()));
             if (!col.nullable()) sql.append(" NOT NULL");
-            if (col.defaultValue() != null && !col.defaultValue().isBlank() && !col.autoIncrement()) sql.append(" DEFAULT ").append(col.defaultValue());
+            String portableDefault = portableDefault(col, target.profile().type());
+            if (!col.autoIncrement() && portableDefault != null) sql.append(" DEFAULT ").append(portableDefault);
+            else if (!col.autoIncrement() && col.defaultValue() != null && !col.defaultValue().isBlank()) {
+                warnings.add(col.name() + ": valor predeterminado omitido por incompatibilidad (" + col.defaultValue() + ")");
+            }
             if (col.autoIncrement()) {
                 if (target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB) sql.append(" AUTO_INCREMENT");
                 else if (target.profile().type() == DatabaseType.SQLSERVER) sql.append(" IDENTITY(1,1)");
@@ -312,7 +326,7 @@ public final class TableCopyDialog extends CenteredDialog {
             for (int i = 0; i < primary.size(); i++) { if (i > 0) sql.append(", "); sql.append(quote(primary.get(i), quote)); }
             sql.append(')');
         }
-        return sql.append("\n)").toString();
+        return new CreatePlan(sql.append("\n)").toString(), warnings);
     }
 
     private static Verification verifyTable(JdbcSession source, SchemaItem table, JdbcSession target,
@@ -380,19 +394,52 @@ public final class TableCopyDialog extends CenteredDialog {
         return value.toString();
     }
 
-    private static String typeFor(ColumnDef column, DatabaseType target) {
+    static String typeFor(ColumnDef column, DatabaseType target) {
         int type = column.jdbcType();
-        if (target == DatabaseType.POSTGRESQL && type == Types.TINYINT) return "SMALLINT";
-        if (target == DatabaseType.SQLSERVER && type == Types.BOOLEAN) return "BIT";
-        String name = column.typeName();
-        boolean sized = switch (type) {
-            case Types.CHAR, Types.VARCHAR, Types.NCHAR, Types.NVARCHAR, Types.BINARY, Types.VARBINARY -> true;
-            case Types.DECIMAL, Types.NUMERIC -> true;
-            default -> false;
+        int size = Math.max(column.size(), 1);
+        return switch (type) {
+            case Types.BIT, Types.BOOLEAN -> target == DatabaseType.SQLSERVER || target == DatabaseType.MYSQL || target == DatabaseType.MARIADB ? "BIT" : "BOOLEAN";
+            case Types.TINYINT, Types.SMALLINT -> target == DatabaseType.ORACLE ? "NUMBER(5)" : "SMALLINT";
+            case Types.INTEGER -> target == DatabaseType.ORACLE ? "NUMBER(10)" : "INTEGER";
+            case Types.BIGINT -> target == DatabaseType.ORACLE ? "NUMBER(19)" : "BIGINT";
+            case Types.REAL -> "REAL";
+            case Types.FLOAT, Types.DOUBLE -> target == DatabaseType.ORACLE ? "BINARY_DOUBLE" : "DOUBLE PRECISION";
+            case Types.DECIMAL, Types.NUMERIC -> column.scale() >= 0 ? "DECIMAL(" + size + "," + column.scale() + ")" : "DECIMAL(" + size + ")";
+            case Types.CHAR, Types.NCHAR -> target == DatabaseType.SQLSERVER ? "NCHAR(" + size + ")" : "CHAR(" + size + ")";
+            case Types.VARCHAR, Types.NVARCHAR -> target == DatabaseType.SQLSERVER ? (size > 4000 ? "NVARCHAR(MAX)" : "NVARCHAR(" + size + ")") : (size > 0 ? "VARCHAR(" + size + ")" : "TEXT");
+            case Types.LONGVARCHAR, Types.CLOB, Types.NCLOB, Types.LONGNVARCHAR -> target == DatabaseType.SQLSERVER ? "NVARCHAR(MAX)" : target == DatabaseType.ORACLE ? "CLOB" : "TEXT";
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> target == DatabaseType.POSTGRESQL ? "BYTEA" : target == DatabaseType.SQLSERVER ? "VARBINARY(MAX)" : target == DatabaseType.ORACLE ? "BLOB" : "BLOB";
+            case Types.DATE -> "DATE";
+            case Types.TIME, Types.TIME_WITH_TIMEZONE -> target == DatabaseType.SQLSERVER ? "TIME" : "TIME";
+            case Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> target == DatabaseType.SQLSERVER ? "DATETIME2" : target == DatabaseType.ORACLE ? "TIMESTAMP" : "TIMESTAMP";
+            case Types.SQLXML -> target == DatabaseType.SQLSERVER || target == DatabaseType.POSTGRESQL ? "XML" : "CLOB";
+            case Types.OTHER, Types.JAVA_OBJECT -> target == DatabaseType.POSTGRESQL ? "JSONB" : target == DatabaseType.MYSQL || target == DatabaseType.MARIADB ? "JSON" : "TEXT";
+            default -> portableTypeName(column.typeName(), target);
         };
-        if (!sized || column.size() <= 0 || name.contains("(")) return name;
-        if ((type == Types.DECIMAL || type == Types.NUMERIC) && column.scale() >= 0) return name + "(" + column.size() + "," + column.scale() + ")";
-        return name + "(" + column.size() + ")";
+    }
+
+    static String portableDefault(ColumnDef column, DatabaseType target) {
+        String value = column.defaultValue();
+        if (value == null || value.isBlank()) return null;
+        String normalized = value.trim();
+        String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("on update") || lower.contains("nextval(") || lower.contains("0000-00-00") || lower.contains("::")) return null;
+        if (lower.equals("current_timestamp") || lower.startsWith("current_timestamp(") || lower.equals("now()")) {
+            if (column.jdbcType() == Types.DATE) {
+                return target == DatabaseType.SQLSERVER ? "CAST(GETDATE() AS DATE)" : target == DatabaseType.ORACLE ? "CURRENT_DATE" : "CURRENT_DATE";
+            }
+            return target == DatabaseType.SQLSERVER ? "SYSDATETIME()" : target == DatabaseType.ORACLE ? "CURRENT_TIMESTAMP" : "CURRENT_TIMESTAMP";
+        }
+        return normalized;
+    }
+
+    private static String portableTypeName(String typeName, DatabaseType target) {
+        String name = typeName == null || typeName.isBlank() ? "TEXT" : typeName.trim();
+        String upper = name.toUpperCase(java.util.Locale.ROOT).replace(" UNSIGNED", "").replace(" ZEROFILL", "");
+        if (upper.equals("DATETIME") || upper.startsWith("DATETIME(")) return target == DatabaseType.SQLSERVER ? "DATETIME2" : "TIMESTAMP";
+        if (upper.equals("TINYINT(1)")) return target == DatabaseType.SQLSERVER ? "BIT" : "BOOLEAN";
+        if (upper.startsWith("ENUM") || upper.startsWith("SET")) return target == DatabaseType.POSTGRESQL ? "TEXT" : "VARCHAR(255)";
+        return upper;
     }
 
     private static List<ColumnDef> columns(JdbcSession session, SchemaItem table) throws SQLException {
@@ -439,12 +486,20 @@ public final class TableCopyDialog extends CenteredDialog {
     private record SessionOption(JdbcSession session) {
         @Override public String toString() { return session.profile().name() + " · " + session.profile().host() + ":" + session.profile().port(); }
     }
-    private record ColumnDef(String name, int jdbcType, String typeName, int size, int scale, boolean nullable,
+    static record ColumnDef(String name, int jdbcType, String typeName, int size, int scale, boolean nullable,
                              String defaultValue, boolean autoIncrement) {}
+    private record CreatePlan(String sql, List<String> warnings) {}
     private record RowKey(List<String> values) {}
     private record CopyData(int inserted, int skipped) {}
     private record Verification(long sourceRows, long targetRows, long missing, long extra, boolean hasKeys) {}
-    public record CopyReport(String destination, int inserted, int skipped) {}
+    public record CopyReport(String destination, int inserted, int skipped, List<String> warnings) {
+        public CopyReport {
+            warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
+        public CopyReport(String destination, int inserted, int skipped) {
+            this(destination, inserted, skipped, List.of());
+        }
+    }
 
     private enum DataMode {
         MISSING_ONLY("Solo filas faltantes / reanudar (recomendado)"),

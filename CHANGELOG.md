@@ -1,9 +1,19 @@
 # Changelog
 
+## 0.19.104 — copia de tablas multimotor y defaults portables
+
+- La copia de tablas adapta tipos JDBC a MySQL/MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y H2 en lugar de reutilizar literalmente el tipo del motor de origen.
+- Los valores predeterminados no portables (fechas cero, `ON UPDATE`, `nextval(...)` y casts PostgreSQL) se omiten de forma segura y se muestran como advertencias al terminar la copia.
+- `CURRENT_TIMESTAMP` se traduce según el tipo de columna y el motor de destino (`CURRENT_DATE`, `SYSDATETIME()` o `CURRENT_TIMESTAMP`).
+- La operación conserva copia por lotes, reanudación por clave primaria, reemplazo opcional y verificación posterior sin modificar el origen.
+- Se añadió `TableCopyDialectTest` para comprobar tipos binarios, longitudes y defaults incompatibles.
+
 ## 0.19.103 — sandbox visible y protección de destinos
 
 - Database DevOps incorpora **Validar sandbox** junto al diseño de migraciones; la carpeta del artefacto se puede elegir y la ejecución queda bloqueada hasta inyectar un proveedor de destino aislado real.
+- Las sesiones H2 ya aprovisionan automáticamente un destino en memoria aislado desde esa pantalla; los demás motores conservan el bloqueo hasta conectar su proveedor de laboratorio real.
 - El servicio rechaza explícitamente entornos `production`, `prod` y `produccion`, además de exigir la marca de aislamiento existente.
+- La marca de aislamiento ya no es suficiente: el proveedor debe entregar evidencia de red, credenciales, destino y ejecución; cada aserción de `verify.sql` queda registrada por separado.
 - La evidencia de sandbox redacta contraseñas, tokens y credenciales incrustadas en URLs JDBC.
 - `SafeTabbedPane` y las pestañas de consulta en modo envolvente eliminan la carrera de `BasicTabbedPaneUI` durante cambios de tema y recuperación del espacio de trabajo.
 - Pruebas dirigidas de sandbox H2 y apariencia pasan; la batería completa de 0.19.102 también pasó antes de estas mejoras.

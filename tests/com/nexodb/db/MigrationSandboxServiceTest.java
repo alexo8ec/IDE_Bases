@@ -23,7 +23,7 @@ public final class MigrationSandboxServiceTest {
                 var progress = new java.util.ArrayList<MigrationSandboxService.Progress>();
                 MigrationSandboxService.Evidence evidence = MigrationSandboxService.run(
                         DatabaseType.H2,
-                        () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "h2:adisdb_sandbox", true, connection),
+                        () -> target("h2:adisdb_sandbox", connection),
                         artifact, () -> false, progress::add);
                 equal(true, evidence.success());
                 equal(true, evidence.verifyPassed());
@@ -34,6 +34,8 @@ public final class MigrationSandboxServiceTest {
                 equal(1, evidence.verifyStatements());
                 equal(1, evidence.assertions().size());
                 equal(true, evidence.assertions().get(0).passed());
+                equal("h2-memory", evidence.isolationProvider());
+                equal("run-h2:adisdb_sandbox", evidence.isolationRunId());
                 equal(1, evidence.cleanupStatements());
                 if (progress.size() < 4) throw new AssertionError("Missing sandbox progress events");
                 try (var check = DriverManager.getConnection("jdbc:h2:mem:adisdb_sandbox;DB_CLOSE_DELAY=-1");
@@ -51,7 +53,7 @@ public final class MigrationSandboxServiceTest {
                 if (!verifySql.contains("INFORMATION_SCHEMA.TABLES")) throw new AssertionError("Generated verify.sql did not inspect the table catalog");
                 try (var connection = DriverManager.getConnection("jdbc:h2:mem:adisdb_generated;DB_CLOSE_DELAY=-1")) {
                     var evidence = MigrationSandboxService.run(DatabaseType.H2,
-                            () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "generated", true, connection),
+                            () -> target("generated", connection),
                             generated.up().getParent(), () -> false);
                     equal(true, evidence.success());
                     equal(true, evidence.recovered());
@@ -66,7 +68,8 @@ public final class MigrationSandboxServiceTest {
                 boolean rejected = false;
                 try {
                     MigrationSandboxService.run(DatabaseType.H2,
-                            () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "not-isolated", false, connection),
+                            () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "not-isolated", false, connection,
+                                    new MigrationSandboxService.IsolationEvidence("h2", "run-rejected", "not-isolated", true, true)),
                             artifact, () -> false);
                 } catch (IllegalArgumentException expected) { rejected = true; }
                 equal(true, rejected);
@@ -76,7 +79,7 @@ public final class MigrationSandboxServiceTest {
                 boolean rejected = false;
                 try {
                     MigrationSandboxService.run(DatabaseType.H2,
-                            () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "production", "prod", true, connection),
+                            () -> target("prod", "production", connection),
                             artifact, () -> false);
                 } catch (IllegalArgumentException expected) { rejected = true; }
                 equal(true, rejected);
@@ -91,7 +94,7 @@ public final class MigrationSandboxServiceTest {
             try (var connection = DriverManager.getConnection("jdbc:h2:mem:adisdb_sandbox_cancel;DB_CLOSE_DELAY=-1")) {
                 AtomicBoolean cancel = new AtomicBoolean(true);
                 var evidence = MigrationSandboxService.run(DatabaseType.H2,
-                        () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "cancel", true, connection),
+                        () -> target("cancel", connection),
                         artifact, cancel::get);
                 equal(true, evidence.cancelled());
                 equal(false, evidence.success());
@@ -103,7 +106,7 @@ public final class MigrationSandboxServiceTest {
                 Files.writeString(failing.resolve("verify.sql"), "SELECT 1;\nSELECT 1 WHERE 1=0;\n");
                 Files.writeString(failing.resolve("down.sql"), "DROP TABLE clientes;\n");
                 var evidence = MigrationSandboxService.run(DatabaseType.H2,
-                        () -> new MigrationSandboxService.SandboxTarget(DatabaseType.H2, "test", "verify-failure", true, connection),
+                        () -> target("verify-failure", connection),
                         failing, () -> false);
                 equal(false, evidence.success());
                 equal(false, evidence.verifyPassed());
@@ -127,5 +130,14 @@ public final class MigrationSandboxServiceTest {
 
     private static void equal(Object expected, Object actual) {
         if (!Objects.equals(expected, actual)) throw new AssertionError("Expected " + expected + " got " + actual);
+    }
+
+    private static MigrationSandboxService.SandboxTarget target(String identity, java.sql.Connection connection) {
+        return target(identity, "test", connection);
+    }
+
+    private static MigrationSandboxService.SandboxTarget target(String identity, String environment, java.sql.Connection connection) {
+        return new MigrationSandboxService.SandboxTarget(DatabaseType.H2, environment, identity, true, connection,
+                new MigrationSandboxService.IsolationEvidence("h2-memory", "run-" + identity, identity, true, true));
     }
 }

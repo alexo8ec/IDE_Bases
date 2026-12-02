@@ -2,7 +2,13 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.103, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.104, compilado para Windows el 1 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.104
+
+- Copia de tablas entre conexiones y motores con traducción de tipos JDBC, tamaños, binarios, temporales y columnas autoincrementales.
+- Defaults incompatibles se omiten con advertencia visible; la copia no altera la tabla de origen y mantiene modo de reanudación por clave primaria.
+- Prueba automatizada de compatibilidad de DDL y defaults: `TableCopyDialectTest`.
 
 ## Fase 1 — Consolidación del núcleo y catálogo
 
@@ -198,6 +204,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - `MigrationSandboxService` bloquea entornos de producción aunque el destino se marque accidentalmente como aislado y redacta secretos de la URL JDBC en la evidencia.
 - El ciclo de apariencia usa pestañas seguras durante reconstrucciones del tema; las pestañas de consulta evitan la carrera de `BasicTabbedPaneUI` sin mover los paneles del espacio de trabajo.
 - Evidencia: `MigrationSandboxServiceTest` (H2 real), `AppearanceTest` y la batería completa de pruebas de 0.19.102; la matriz de motores reales sigue pendiente.
+- Se añadió `labs/docker-compose.yml` y `docs/REAL_ENGINE_LABS.md` con versiones fijadas y perfiles separados. Los motores reales se mantienen `BLOCKED` hasta disponer de Docker y secretos locales de laboratorio.
+- El flujo H2 de **Validar sandbox** ya usa `SandboxProviders.h2InMemory`; los demás motores esperan proveedores Docker/Testcontainers específicos y no se presentan como verificados.
 
 ## Orden de trabajo siguiente
 
