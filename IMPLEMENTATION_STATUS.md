@@ -24,8 +24,12 @@
 - SQLite/H2: proveedores temporales locales; SQLite usa un archivo de prueba que se elimina al finalizar.
 - Limpieza de fallos Docker: los recursos parciales se eliminan también si `compose up --wait` falla antes de abrir JDBC.
 - Aprovisionamiento integrado: el IDE copia el Compose incluido y genera credenciales aleatorias en `%LOCALAPPDATA%\\AdisDB\\labs` (o en `ADISDB_LABS_DIR`) sin exigir editar `.env` a mano.
+- Corrección de sandbox SQLite: el proveedor crea el archivo temporal antes de abrir JDBC; evita el error de archivo SQLite inexistente al validar migraciones desde una conexión SQLite.
+- Build reproducible: `build.ps1` acepta `-BuildRoot` o `ADISDB_BUILD_DIR` para compilar fuera de carpetas sincronizadas; la ruta `build` se mantiene por defecto y se verificó una salida aislada.
+- Revisión de tres vías: la lista de objetos y las tres fuentes usan un divisor vertical arrastrable, alturas mínimas y una ayuda visible; `ThreeWayReviewPanelTest` evita que el contenido se monte o desaparezca.
 - Verificación de entrega corregida: `tools/verify-release-artifacts.ps1` comprueba el manifiesto STABLE versionado, el SHA-256 real del ZIP y `app/adisdb-version.txt` cuando no existe un manifiesto multiplataforma.
 - Actualización desde manifiesto con hash SHA-256, centro de notificaciones, licencia visible y documentación de release.
+- Distribución multiplataforma 0.19.118: DEB Linux x64/arm64 y ZIP macOS x64/arm64 generados offline con runtimes Temurin 17 nativos, hashes `.sha256` y catálogo `dist/platform-packages.json`.
 
 ## Parcial
 
@@ -51,13 +55,16 @@
 - Paquete actual: `dist/AdisDB-0.19.116-win64.zip`, 39.512.339 bytes, SHA-256 `ec4a25786c63a1edc905c5dfc4b65f2b5f97d4749f48c6542b4b105112a66732`.
 - `tools/verify-release-artifacts.ps1`: OK; el manifiesto, el hash, el marcador interno y la configuración del lanzador coinciden con 0.19.116.
 - La comprobación de laboratorios 0.19.117 no encontró Docker en el entorno; MySQL/MariaDB, PostgreSQL, SQL Server y Oracle siguen `BLOCKED` sin evidencia inventada.
+- `tools/verify-platforms.py`: validación estructural OK para los cuatro paquetes Linux/macOS (SHA-256, arquitectura, permisos, lanzadores, JAR, metadatos y licencias). El chequeo automático de `bash -n` no puede ejecutarse en este runner Windows por una restricción de Git Bash y queda como comprobación pendiente en Linux/macOS.
 - `SandboxProvidersTest`: OK; selecciona los cinco proveedores Docker y el proveedor SQLite sin arrancar contenedores. La disponibilidad host sigue `BLOCKED` para Docker porque `docker` no está instalado.
 - Paquete anterior: `dist/AdisDB-0.19.117-win64.zip`, 39.521.109 bytes, SHA-256 `24c71f74753522b8166a92143ef09aedb612d45c9f1742b08c178b051f6285e`.
 - `tools/verify-release-artifacts.ps1`: OK; verificó manifiesto, SHA-256 y marcador interno de la entrega anterior antes de regenerar la nueva.
 - `SandboxProvidersTest`: OK para MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite y rechazo correcto de MongoDB; `MigrationEnvironmentPolicyTest`: OK.
 - `MigrationSandboxServiceTest`: OK contra H2 real en memoria; aislamiento, `verify.sql`, limpieza compensatoria y cancelación verificados.
-- Paquete actual: `dist/AdisDB-0.19.118-win64.zip`, 39.524.204 bytes, SHA-256 `1f384d2eddae92995e814b84dda6fb5dec8b00736de34231edc3fc48a5bae030`.
+- Paquete de prueba regenerado: `dist/AdisDB-0.19.118-win64.zip`, 39.356.028 bytes, SHA-256 `221faa80e08b78d8575c9da593153d59b0ed580d056cd37dc6570be6f827ed00`.
 - `tools/verify-release-artifacts.ps1`: OK; el manifiesto, el hash, el marcador interno y la configuración del lanzador coinciden con 0.19.118.
+- Auditoría local del 3 de diciembre de 2026: `build.ps1`, `SandboxProvidersTest`, `MigrationSandboxServiceTest`, `MigrationApprovalServiceTest`, `MigrationEnvironmentPolicyTest`, `TableCopyStagingTest`, `DatabaseDevOpsPanelTest`, `ThreeWayReviewPanelTest` y las pruebas SQLite: OK. El runner integral se detuvo en `AiClientTest` por la restricción de loopback del entorno; la prueba pasó al repetirla con permiso local. Ver `docs/AUDIT-0.19.118-2026-12-03.md`.
+- Paquetes multiplataforma generados: `dist/AdisDB-0.19.118-linux-x64.deb`, `dist/AdisDB-0.19.118-linux-arm64.deb`, `dist/AdisDB-0.19.118-macos-x64.zip` y `dist/AdisDB-0.19.118-macos-arm64.zip`; sus hashes y runtimes quedan registrados en `dist/platform-packages.json`.
 
 ## Próxima tarea exacta
 

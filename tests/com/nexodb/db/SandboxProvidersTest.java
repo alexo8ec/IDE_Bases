@@ -16,6 +16,7 @@ public final class SandboxProvidersTest {
         require(SandboxProviders.dockerCompose(DatabaseType.ORACLE) != null, "Oracle provider missing");
         require(SandboxProviders.sqliteFile("test") != null, "SQLite provider missing");
         require(SandboxProviders.dockerCompose(DatabaseType.MONGODB) == null, "MongoDB must not accept SQL migrations");
+        verifySqliteLifecycle();
         Path temporaryLabs = Files.createTempDirectory("adisdb-provider-test-");
         String previous = System.getProperty("adisdb.labs.dir");
         try {
@@ -31,6 +32,19 @@ public final class SandboxProvidersTest {
             }
         }
         System.out.println("SandboxProvidersTest: OK (real-engine provider selection)");
+    }
+
+    private static void verifySqliteLifecycle() throws Exception {
+        MigrationSandboxService.SandboxTarget target = SandboxProviders.sqliteFile("sqlite-regression").open();
+        try {
+            require(target.isIsolated() && target.connection() != null && !target.connection().isClosed(),
+                    "SQLite sandbox did not open an isolated connection");
+            try (var statement = target.connection().createStatement(); var rows = statement.executeQuery("SELECT 1")) {
+                require(rows.next() && rows.getInt(1) == 1, "SQLite sandbox did not execute a query");
+            }
+        } finally {
+            target.close();
+        }
     }
 
     private static void require(boolean value, String message) {

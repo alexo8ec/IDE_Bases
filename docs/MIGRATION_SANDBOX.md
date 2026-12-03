@@ -30,6 +30,8 @@ restaura el modo transaccional antes de cerrar el destino.
 
 ## Evidencia disponible en 0.19.118
 
+El proveedor SQLite fue corregido para crear el archivo temporal antes de abrir JDBC; `SandboxProvidersTest` confirma conexión, `SELECT 1` y limpieza del destino. H2 continúa siendo evidencia exclusiva de H2 y no de los motores Docker.
+
 La prueba `MigrationSandboxServiceTest` abre un H2 en memoria real, aplica una tabla y un
 registro, ejecuta `verify.sql`, ejecuta `down.sql`, compara la huella estructural y comprueba
 que un destino no aislado y una cancelación se rechazan de forma segura. Esto es una prueba

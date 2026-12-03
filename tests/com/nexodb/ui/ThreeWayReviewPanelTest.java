@@ -11,6 +11,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.swing.JSplitPane;
+import javax.swing.SwingUtilities;
+import java.awt.Component;
+import java.awt.Container;
 
 public final class ThreeWayReviewPanelTest {
     public static void main(String[] args) throws Exception {
@@ -36,11 +40,32 @@ public final class ThreeWayReviewPanelTest {
             throw new AssertionError("Repository source was not rendered");
         if (!panel.sourceText(ThreeWayReviewPanel.Resolution.LOCAL).contains("nombre"))
             throw new AssertionError("Local source was not rendered");
+        panel.setSize(1000, 560);
+        panel.doLayout();
+        panel.validate();
+        JSplitPane split = find(panel, JSplitPane.class);
+        if (split == null) throw new AssertionError("Three-way panel has no draggable source divider");
+        split.setSize(980, 430);
+        split.doLayout();
+        if (split.getTopComponent().getHeight() < 90 || split.getBottomComponent().getHeight() < 160)
+            throw new AssertionError("Three-way panel collapsed one of its review areas: top="
+                    + split.getTopComponent().getHeight() + ", bottom=" + split.getBottomComponent().getHeight());
         panel.resolve(ThreeWayReviewPanel.Resolution.LOCAL);
         if (panel.resolutionFor("table:clientes") != ThreeWayReviewPanel.Resolution.LOCAL)
             throw new AssertionError("Explicit local resolution was not recorded");
         System.out.println("ThreeWayReviewPanelTest: OK (tres fuentes y resolución explícita)");
         System.exit(0);
+    }
+
+    private static <T extends Component> T find(Component root, Class<T> type) {
+        if (type.isInstance(root)) return type.cast(root);
+        if (root instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                T found = find(child, type);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static SchemaRepositoryReader.Entry entry(String name, String script, String fingerprint) {

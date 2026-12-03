@@ -2,7 +2,9 @@
 
 La comparación describe alcance funcional observable, no una medición de rendimiento. No se atribuyen capacidades a otros productos sin una prueba reproducible con el mismo servidor, dataset y hardware.
 
-| Capacidad | AdisDB 0.19.99 | DBeaver | DataGrip | Navicat/dbForge | Estado de AdisDB |
+**Corte actual:** AdisDB 0.19.118 · 3 de diciembre de 2026. La referencia a AdisDB 0.19.99 queda conservada como historial y no debe usarse para decidir si una capacidad ya está implementada.
+
+| Capacidad | AdisDB 0.19.118 | DBeaver | DataGrip | Navicat/dbForge | Estado de AdisDB |
 |---|---|---|---|---|---|
 | Conectores relacionales | MySQL/MariaDB, SQL Server, PostgreSQL, Oracle, SQLite, H2 | Amplios | Amplios | Amplios | PARTIAL; adaptadores por motor en consolidación |
 | MongoDB/Redis | Explorador nativo con lectura MQL inicial | Extensiones/conectores | Conectores según edición | Soporte según producto | PARTIAL; Mongo CRUD, Explain y edición documental pendientes |
@@ -19,3 +21,22 @@ La comparación describe alcance funcional observable, no una medición de rendi
 ## Conclusión
 
 AdisDB ya tiene una base diferenciadora en la combinación de catálogo normalizado, revisión Database DevOps, asistente y distribución multiplataforma. La brecha principal frente a IDE maduros no es la cantidad de pantallas, sino la verificación real por motor, la profundidad de los adaptadores, el sandbox de migraciones, el análisis semántico SQL y la operación reproducible.
+
+## Auditoría reproducida en 0.19.118
+
+| Flujo | Implementación actual | Evidencia de esta sesión | Resultado | Limitación profesional |
+|---|---|---|---|---|
+| Conectar, catálogo y consulta | Catálogo normalizado, lectura asíncrona, cancelación y resultados protegidos | `build.ps1`; pruebas de catálogo y cancelación de la suite | PASSED | Faltan matrices por versión, edición y privilegios reales |
+| Database DevOps | Base/repositorio/tres vías, artefactos revisables, aprobación y destino explícito | `DatabaseDevOpsPanelTest`, `ThreeWaySchemaDiffTest`, `ThreeWayReviewPanelTest` | PASSED | Docker y servidores reales bloqueados en este entorno |
+| Sandbox | H2 y SQLite locales; Compose generado automáticamente para cinco motores | `MigrationSandboxServiceTest`, `SandboxProvidersTest` | PARCIAL/BLOCKED | El IDE no puede sustituir el daemon Docker del sistema |
+| Transferencia | Traducción de tipos/defaults, staging y reanudación por clave | `TableCopyStagingTest`, `TransferCompatibilityPolicyTest` | PASSED | Índices, triggers, rutinas, permisos y checkpoints multimotor pendientes |
+| Distribución | Versión 0.19.118, ZIP y manifiesto con SHA-256 verificados | `tools/verify-release-artifacts.ps1` | PASSED | Firma pública y downgrade protection pendientes |
+| IA / automatización | Cliente IA con contrato local; CLI/MCP aún no producto estable | `AiClientTest` (loopback permitido) | PARCIAL/BLOCKED | Requiere consentimiento, token privado, Tailscale y revisión humana |
+
+Las etiquetas `DBeaver`, `DataGrip` y `Navicat/dbForge` de la tabla superior son referencias funcionales acotadas, no afirmaciones de rendimiento ni de paridad completa; no se ejecutó una comparación externa en esta sesión.
+
+## Tres siguientes entregas
+
+1. **P0 — Laboratorio real multimotor.** Criterio: PostgreSQL, MySQL/MariaDB, SQL Server y Oracle ejecutan `up.sql`, rechazan un `verify.sql` fallido, invalidan una aprobación modificada y limpian contenedor/volumen con roles de lectura, DML y DDL documentados.
+2. **P0 — Distribución confiable.** Criterio: manifiesto firmado verificablemente, downgrade rechazado, actualización restringida probada y evidencia independiente para escritorio/Android.
+3. **P1 — Automatización gobernada.** Criterio: CLI/MCP expone introspección y prevalidación usando los mismos servicios, exige destino/aprobación/permisos y deja auditoría sin secretos antes de ejecutar cualquier SQL.

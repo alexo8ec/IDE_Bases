@@ -38,8 +38,11 @@ if ($desktopManifest.platforms) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
-        $marker = $archive.GetEntry('app/adisdb-version.txt')
-        $jar = $archive.GetEntry('app/nexodb-studio.jar')
+        # Compress-Archive writes backslashes on Windows while ZIP readers and
+        # manifests conventionally use forward slashes. Normalize both forms.
+        $entries = @($archive.Entries)
+        $marker = $entries | Where-Object { ($_.FullName -replace '\\','/') -eq 'app/adisdb-version.txt' } | Select-Object -First 1
+        $jar = $entries | Where-Object { ($_.FullName -replace '\\','/') -eq 'app/nexodb-studio.jar' } | Select-Object -First 1
         if (-not $marker -or -not $jar) { throw 'El ZIP no contiene el marcador de versión y el JAR principal.' }
         $reader = New-Object IO.StreamReader($marker.Open())
         try { if ($reader.ReadToEnd().Trim() -ne $Version) { throw 'El marcador interno del ZIP no coincide con VERSION.' } } finally { $reader.Dispose() }

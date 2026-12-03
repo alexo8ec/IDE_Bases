@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.19.118 — sandbox SQLite temporal
+## 0.19.118 — sandbox SQLite y consolidación profesional
+
+- Corregido el sandbox SQLite: crea el archivo temporal antes de abrir JDBC y valida su ciclo de vida.
+- El panel de revisión de tres vías incorpora un separador arrastrable y alturas mínimas para evitar contenido montado o invisible.
+- `build.ps1` acepta `-BuildRoot` y `ADISDB_BUILD_DIR` para compilar fuera de rutas sincronizadas; la ruta predeterminada no cambia.
+- Evidencia y bloqueos actualizados en `docs/AUDIT-0.19.118-2026-12-03.md`, las matrices y el estado de implementación.
 
 - SQLite ya puede validar migraciones sobre un archivo temporal aislado que se elimina al terminar.
 - El flujo integrado ahora cubre H2, SQLite, MySQL, MariaDB, PostgreSQL, SQL Server y Oracle; MongoDB sigue separado por no usar SQL.

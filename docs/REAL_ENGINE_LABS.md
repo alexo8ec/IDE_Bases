@@ -8,6 +8,8 @@ laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puerto
 
 ## Estado al corte 0.19.118
 
+La ejecución de esta auditoría volvió a detectar el mismo bloqueo: no existe `docker`/daemon disponible. Se verificó que el build puede trasladarse a una carpeta aislada, pero eso no sustituye el runtime necesario para iniciar los motores.
+
 Los proveedores de la aplicación ya están integrados. La comprobación de esta entrega no encontró el ejecutable `docker` en el entorno de compilación; por eso la ejecución de contenedores sigue `BLOCKED` aquí. No se usaron credenciales de producción.
 
 | Motor | Imagen fijada | Perfil Compose | Estado |

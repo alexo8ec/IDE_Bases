@@ -130,7 +130,8 @@ $changelogPath = Join-Path $projectRoot 'CHANGELOG.md'
 if (Test-Path -LiteralPath $changelogPath) {
     $changelog = Get-Content -Raw -LiteralPath $changelogPath
     $versionPattern = [regex]::Escape($version)
-    $entry = [regex]::Match($changelog, "(?ms)^##[ \t]+$versionPattern(?:[ \t]+—[^\r\n]*)?\r?\n(?<body>.*?)(?=^##[ \t]|\z)")
+    $ellipsis = [char]0x2026
+    $entry = [regex]::Match($changelog, "(?ms)^##[ \t]+$versionPattern(?:[ \t]+[^\r\n]*)?\r?\n(?<body>.*?)(?=^##[ \t]|\z)")
     if ($entry.Success) {
         $bullets = [regex]::Matches($entry.Groups['body'].Value, '(?m)^\s*-\s+(.+?)\s*$') |
             ForEach-Object { $_.Groups[1].Value.Trim() } |
@@ -138,7 +139,7 @@ if (Test-Path -LiteralPath $changelogPath) {
         if ($bullets.Count -gt 0) {
             $summary = ($bullets | Select-Object -First 4) -join ' '
             $summary = $summary -replace '\*\*', '' -replace '`', ''
-            if ($summary.Length -gt 720) { $summary = $summary.Substring(0, 717).TrimEnd() + '…' }
+            if ($summary.Length -gt 720) { $summary = $summary.Substring(0, 717).TrimEnd() + $ellipsis }
             $notes = "AdisDB ${version}: $summary"
         }
     }

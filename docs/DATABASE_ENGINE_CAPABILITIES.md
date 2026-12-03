@@ -2,6 +2,8 @@
 
 **Corte:** 3 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.118-win64.zip`.
 
+La auditoría del mismo corte confirmó el ciclo SQLite temporal (`SandboxProvidersTest`) y mantiene los laboratorios MySQL/MariaDB/PostgreSQL/SQL Server/Oracle como pendientes de servidor real mientras Docker no esté disponible.
+
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 
 Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFIED`.

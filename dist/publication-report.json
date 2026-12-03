@@ -2,12 +2,12 @@
     "product":  "AdisDB",
     "desktopVersion":  "0.19.118",
     "androidVersion":  "0.18.33",
-    "generatedAtUtc":  "2026-12-03T11:01:07.3023453+00:00",
+    "generatedAtUtc":  "2026-12-03T13:29:23.6613625+00:00",
     "reproducibleBuild":  true,
     "signaturesRequired":  false,
     "artifacts":  {
                       "file":  "AdisDB-0.19.118-win64.zip",
-                      "bytes":  39524204,
-                      "sha256":  "1f384d2eddae92995e814b84dda6fb5dec8b00736de34231edc3fc48a5bae030"
+                      "bytes":  39356028,
+                      "sha256":  "221faa80e08b78d8575c9da593153d59b0ed580d056cd37dc6570be6f827ed00"
                   }
 }

@@ -33,8 +33,8 @@
 
 ## Entrega
 
-- Paquete: `dist/AdisDB-0.19.118-win64.zip` — 39.524.204 bytes.
-- SHA-256: `1f384d2eddae92995e814b84dda6fb5dec8b00736de34231edc3fc48a5bae030`.
+- Paquete de prueba regenerado: `dist/AdisDB-0.19.118-win64.zip` — 39.356.028 bytes.
+- SHA-256: `221faa80e08b78d8575c9da593153d59b0ed580d056cd37dc6570be6f827ed00`.
 - El ZIP incluye `app/labs/docker-compose.yml` y `app/labs/.env.example`.
 - `tools/verify-release-artifacts.ps1`: OK; manifiesto, versión interna, configuración del lanzador y SHA-256 coinciden.
 - No se hizo `push`.

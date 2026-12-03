@@ -1,7 +1,7 @@
 {
-  "version": "0.19.118",
-  "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.118-win64.zip",
-  "sha256": "1f384d2eddae92995e814b84dda6fb5dec8b00736de34231edc3fc48a5bae030",
-  "notes": "AdisDB 0.19.118: sandbox aislado por motor con SQLite/H2 temporales y Docker Compose para MySQL, MariaDB, PostgreSQL, SQL Server y Oracle."
+    "version":  "0.19.118",
+    "channel":  "STABLE",
+    "downloadUrl":  "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.118-win64.zip",
+    "sha256":  "221faa80e08b78d8575c9da593153d59b0ed580d056cd37dc6570be6f827ed00",
+    "notes":  "AdisDB 0.19.118: Corregido el sandbox SQLite: crea el archivo temporal antes de abrir JDBC y valida su ciclo de vida. El panel de revisiÃ³n de tres vÃ­as incorpora un separador arrastrable y alturas mÃ­nimas para evitar contenido montado o invisible. build.ps1 acepta -BuildRoot y ADISDB_BUILD_DIR para compilar fuera de rutas sincronizadas; la ruta predeterminada no cambia. Evidencia y bloqueos actualizados en docs/AUDIT-0.19.118-2026-12-03.md, las matrices y el estado de implementaciÃ³n."
 }

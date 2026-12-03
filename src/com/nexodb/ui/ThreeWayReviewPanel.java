@@ -78,6 +78,7 @@ public final class ThreeWayReviewPanel extends JPanel {
         sources.add(source("Espacio local", localText));
 
         JPanel actions = new JPanel(new BorderLayout(8, 0));
+        actions.setBorder(new EmptyBorder(4, 0, 0, 0));
         actions.add(status, BorderLayout.CENTER);
         JPanel resolutionButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         resolutionButtons.add(useBase);
@@ -89,16 +90,27 @@ public final class ThreeWayReviewPanel extends JPanel {
         useLocal.addActionListener(event -> resolve(Resolution.LOCAL));
         setActionsEnabled(false);
 
-        JPanel bottom = new JPanel(new BorderLayout(8, 8));
-        bottom.setMinimumSize(new Dimension(500, 205));
-        bottom.add(sources, BorderLayout.CENTER);
-        bottom.add(actions, BorderLayout.SOUTH);
-        setMinimumSize(new Dimension(500, 320));
-        add(new JLabel("Comparación de tres vías · revisión explícita, sin aplicar cambios"), BorderLayout.NORTH);
+        sources.setMinimumSize(new Dimension(500, 180));
         JScrollPane changesScroll = new JScrollPane(changes);
-        changesScroll.setMinimumSize(new Dimension(500, 105));
-        add(changesScroll, BorderLayout.CENTER);
-        add(bottom, BorderLayout.SOUTH);
+        changesScroll.setMinimumSize(new Dimension(500, 100));
+        JSplitPane sourceSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, changesScroll, sources);
+        sourceSplit.setResizeWeight(.30);
+        sourceSplit.setDividerSize(8);
+        sourceSplit.setContinuousLayout(true);
+        sourceSplit.setOneTouchExpandable(true);
+        sourceSplit.setBorder(null);
+        sourceSplit.setToolTipText("Arrastra el separador para dar más espacio a la lista o a las tres fuentes.");
+        setMinimumSize(new Dimension(500, 320));
+        JPanel heading = new JPanel(new BorderLayout());
+        heading.add(new JLabel("Comparación de tres vías · revisión explícita, sin aplicar cambios"), BorderLayout.WEST);
+        JLabel help = new JLabel("Selecciona una fila y arrastra el separador para revisar las tres fuentes.");
+        help.setForeground(new Color(120, 130, 145));
+        heading.add(help, BorderLayout.EAST);
+        add(heading, BorderLayout.NORTH);
+        JPanel center = new JPanel(new BorderLayout(0, 4));
+        center.add(sourceSplit, BorderLayout.CENTER);
+        center.add(actions, BorderLayout.SOUTH);
+        add(center, BorderLayout.CENTER);
     }
 
     private JPanel source(String title, JTextArea text) {

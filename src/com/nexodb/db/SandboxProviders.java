@@ -54,6 +54,9 @@ public final class SandboxProviders {
             File driver = sqliteDriver();
             Path root = Files.createTempDirectory("adisdb-sqlite-sandbox-");
             Path database = root.resolve("sandbox.sqlite");
+            // JdbcSession validates SQLite paths before opening the driver. Create
+            // the empty file first so a fresh sandbox is accepted by the adapter.
+            Files.createFile(database);
             ConnectionProfile profile = new ConnectionProfile(
                     "sandbox-" + runId, "AdisDB SQLite sandbox " + runId, DatabaseType.SQLITE, "", 0,
                     database.toString(), "", "jdbc:sqlite:" + database.toAbsolutePath(), "org.sqlite.JDBC",

@@ -2,10 +2,31 @@
 
 Esta matriz separa el estado de implementación del nivel de evidencia. Una compilación correcta no se considera una prueba de motor real ni una verificación gráfica.
 
+**Corte reproducido:** 0.19.118 · 3 de diciembre de 2026 · commit `85aa027`
+La matriz 0.19.99 que aparece en documentos históricos no representa el estado actual. Las filas heredadas se conservan para rastrear cobertura, pero el bloque siguiente es la fuente de verdad de esta auditoría.
+
 ## Estados
 
 - **IMPLEMENTATION:** `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED`.
 - **VERIFICATION:** `UNIT_TESTED`, `CONTRACT_TESTED`, `INTEGRATION_TESTED`, `REAL_ENGINE_VERIFIED`, `UI_VERIFIED`, `NOT_VERIFIED`, `BLOCKED`.
+- **SESSION_RESULT:** `PASSED`, `FAILED`, `BLOCKED`, `NOT_RUN`.
+
+`UI_VERIFIED` solo se usa cuando existe una ejecución gráfica reproducible del escenario; una prueba Swing headless no alcanza ese nivel. `BUILD_VERIFIED` describe una compilación o verificador de artefactos, no una prueba de motor.
+
+## Evidencia reproducida en esta sesión
+
+| Escenario | Implementación | Evidencia | Resultado de sesión | Motor / versión / driver / rol | Commit · comando · fecha | Evidencia redactada | Limitación |
+|---|---|---|---|---|---|---|---|
+| Compilación y paquete | IMPLEMENTED | BUILD_VERIFIED | PASSED | Java 17.0.20; sin motor | `85aa027` · `build.ps1` · 2026-12-03 | `Compilacion lista`; `verify-release-artifacts.ps1` verificó 0.19.118 | No incluye firma pública ni laboratorio Docker |
+| Sandbox H2 en memoria | IMPLEMENTED | INTEGRATION_TESTED | PASSED | H2 local 2.x (`build/h2-test.jar`); rol de prueba | `85aa027` · `MigrationSandboxServiceTest` · 2026-12-03 | aislamiento, `verify.sql`, limpieza compensatoria y cancelación OK | H2 no acredita compatibilidad de otro motor |
+| Sandbox SQLite temporal | IMPLEMENTED | INTEGRATION_TESTED | PASSED | SQLite JDBC local; archivo temporal; rol de prueba | `85aa027` + cambios locales · `SandboxProvidersTest`, `SQLiteConnectionTest`, `SQLiteMetadataReaderTest` · 2026-12-03 | archivo creado antes de abrirlo, SELECT, solo lectura, rollback y `table_xinfo` OK | WAL, FTS y bases adjuntas no cubiertos |
+| Proveedores Docker Compose | IMPLEMENTED | CONTRACT_TESTED | BLOCKED | MySQL/MariaDB/PostgreSQL/SQL Server/Oracle; Docker CLI/daemon ausente | `85aa027` · `SandboxProvidersTest`; `Get-Command docker` · 2026-12-03 | selección de proveedores y aprovisionamiento de Compose/env OK; Docker no disponible | Falta servidor aislado, versión, edición, driver y permisos efectivos |
+| Aprobación ligada al artefacto | IMPLEMENTED | INTEGRATION_TESTED | PASSED | H2 local; rol de prueba | `85aa027` · `MigrationApprovalServiceTest` · 2026-12-03 | hash, lectura, validación e invalidación tras cambiar artefacto OK | Falta revalidación contra cada motor real |
+| Políticas por ambiente y destino | IMPLEMENTED | INTEGRATION_TESTED | PASSED | Fixture JDBC; rol de prueba | `85aa027` · `MigrationEnvironmentPolicyTest` · 2026-12-03 | solo lectura, producción, destino cerrado y aprobación incompleta bloqueados | Privilegios reales del servidor pendientes |
+| Copia con staging | IMPLEMENTED | INTEGRATION_TESTED | PASSED | H2 local; rol de prueba | `85aa027` · `TableCopyStagingTest`, `TransferCompatibilityPolicyTest` · 2026-12-03 | reemplazo protegido, preservación y políticas STRICT/COMPATIBLE/BEST_EFFORT OK | Faltan pruebas reales multimotor |
+| Comparación DevOps y tres vías | IMPLEMENTED | INTEGRATION_TESTED | PASSED | Fixture JDBC; sin servidor real | `85aa027` · `DatabaseDevOpsPanelTest`, `ThreeWaySchemaDiffTest`, `ThreeWayReviewPanelTest` · 2026-12-03 | selector visible tras comparación asíncrona; panel tres vías redimensionable y fuentes accesibles | UI completa y HiDPI requieren sesión gráfica |
+| Cliente IA | PARTIAL | CONTRACT_TESTED | BLOCKED | HTTP local de prueba; rol de prueba | `85aa027` · `AiClientTest` · 2026-12-03 | PASSED con permiso de loopback; ejecución estándar quedó bloqueada por `Permission denied: connect` del entorno | No se contactó Vicky ni servicios externos; token y Tailscale no se verificaron |
+| Laboratorios reales | PARTIAL | REAL_ENGINE_VERIFIED | BLOCKED | Todos los motores Docker | `85aa027` · sin Docker disponible · 2026-12-03 | No se ejecutó ningún servidor real ni se usaron credenciales | Requiere Docker/Podman, imágenes fijadas, drivers y credenciales temporales |
 
 ## Quality gate P0.1
 

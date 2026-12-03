@@ -1,8 +1,17 @@
+param(
+    [string]$BuildRoot = $env:ADISDB_BUILD_DIR
+)
+
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $sourceRoot = Join-Path $projectRoot 'src'
 $resourceRoot = Join-Path $projectRoot 'resources'
-$buildRoot = Join-Path $projectRoot 'build'
+if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
+    $BuildRoot = Join-Path $projectRoot 'build'
+} elseif (-not [IO.Path]::IsPathRooted($BuildRoot)) {
+    $BuildRoot = Join-Path $projectRoot $BuildRoot
+}
+$buildRoot = [IO.Path]::GetFullPath($BuildRoot)
 $classesRoot = Join-Path $buildRoot 'classes'
 $jarPath = Join-Path $buildRoot 'nexodb-studio.jar'
 $bundledDriversRoot = Join-Path $buildRoot 'drivers'

@@ -4,6 +4,8 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 
 **Corte actual:** 0.19.118, compilado para Windows el 3 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
+**Nota de auditoría:** el proveedor SQLite crea el archivo temporal antes de abrirlo y el panel de tres vías es redimensionable; el build admite una salida aislada para evitar bloqueos de OneDrive. Estas correcciones tienen pruebas locales, pero no sustituyen la matriz de motores reales.
+
 ### Entregado en 0.19.118
 
 - SQLite puede ejecutar el artefacto en un archivo temporal aislado y eliminarlo al finalizar.
