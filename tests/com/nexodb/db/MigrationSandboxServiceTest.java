@@ -4,14 +4,43 @@ import com.nexodb.model.DatabaseType;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Real isolated H2 lab for the migration sandbox contract. */
+/** Isolated H2 and optional native MariaDB tests for the migration sandbox. */
 public final class MigrationSandboxServiceTest {
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("--mariadb-fixture")) {
+            int port = Integer.parseInt(args[1]);
+            if (port <= 1024 || port == 3306) throw new IllegalArgumentException("Use an isolated MariaDB fixture port");
+            String database = "adisdb_sandbox_fixture_" + UUID.randomUUID().toString().replace("-", "");
+            String url = "jdbc:mariadb://127.0.0.1:" + port;
+            try (var server = DriverManager.getConnection(url + "/?sslMode=disable", "root", "");
+                 var setup = server.createStatement()) {
+                setup.executeUpdate("CREATE DATABASE " + database);
+                try {
+                    String databaseUrl = url + "/" + database + "?sslMode=disable";
+                    ConnectionFactory factory = () -> DriverManager.getConnection(databaseUrl, "root", "");
+                    verifyPartialAndDrift(DatabaseType.MARIADB, factory);
+                    verifyCancellationDuringUp(DatabaseType.MARIADB, factory);
+                    verifyMariaDbPermissions(server, database, databaseUrl);
+                    System.out.println("MariaDB fixture: " + server.getMetaData().getDatabaseProductVersion()
+                            + " · " + server.getMetaData().getDriverVersion()
+                            + " · partial DDL, cancellation, closure and restricted privileges verified");
+                } finally {
+                    setup.executeUpdate("DROP DATABASE " + database);
+                }
+            }
+            return;
+        }
         Path artifact = Files.createTempDirectory("adisdb-sandbox-artifact-");
         try {
             Files.writeString(artifact.resolve("up.sql"),
@@ -125,7 +154,199 @@ public final class MigrationSandboxServiceTest {
                 for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
             }
         }
+        verifyPartialAndDrift(DatabaseType.H2,
+                () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_rollback_drift;DB_CLOSE_DELAY=-1"));
+        verifyCancellationDuringUp(DatabaseType.H2,
+                () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_rollback_cancel;DB_CLOSE_DELAY=-1"));
         System.out.println("MigrationSandboxServiceTest: OK (aislamiento H2, verify, limpieza y cancelación)");
+    }
+
+    @FunctionalInterface
+    private interface ConnectionFactory { Connection open() throws Exception; }
+
+    private static void verifyCancellationDuringUp(DatabaseType type, ConnectionFactory factory) throws Exception {
+        String table = type == DatabaseType.H2 ? "CANCEL_TARGET" : "cancel_target";
+        Path artifact = Files.createTempDirectory("adisdb-sandbox-cancel-after-ddl-");
+        Path up = artifact.resolve("up.sql"), verify = artifact.resolve("verify.sql"), down = artifact.resolve("down.sql");
+        try (var connection = factory.open(); var monitor = factory.open()) {
+            Files.writeString(up, "CREATE TABLE " + table + "(id INT PRIMARY KEY);\n"
+                    + "INSERT INTO " + table + " VALUES (1);");
+            Files.writeString(verify, "SELECT 1;");
+            Files.writeString(down, "DROP TABLE " + table + ";");
+            String identity = "cancel-after-ddl";
+            var proof = new MigrationSandboxService.IsolationEvidence("fixture", "partial-cancel", identity, true, true);
+            var closed = new AtomicInteger();
+            var target = new MigrationSandboxService.SandboxTarget(type, "TESTING", identity, true, connection,
+                    proof, closed::incrementAndGet);
+
+            // Both fixture engines expose committed DDL to another connection.
+            // Cancel once the first statement is visible, before the following INSERT.
+            var evidence = MigrationSandboxService.run(type, () -> target, artifact, () -> tableExists(monitor, table));
+            equal(true, evidence.cancelled());
+            equal(false, evidence.success());
+            equal(1, evidence.appliedStatements());
+            equal(0, evidence.verifyStatements());
+            equal(1, evidence.cleanupStatements());
+            equal(true, evidence.recovered());
+            equal(false, tableExists(monitor, table));
+            equal(true, connection.isClosed());
+            equal(1, closed.get());
+        } finally {
+            for (Path file : List.of(up, verify, down, artifact)) Files.deleteIfExists(file);
+        }
+    }
+
+    private static boolean tableExists(Connection connection, String table) {
+        try (var tables = connection.getMetaData().getTables(connection.getCatalog(), null, table, new String[]{"TABLE"})) {
+            while (tables.next()) {
+                if (table.equals(tables.getString("TABLE_NAME"))) return true;
+            }
+            return false;
+        } catch (SQLException error) {
+            throw new IllegalStateException("Could not observe the isolated fixture table", error);
+        }
+    }
+
+    private static void verifyMariaDbPermissions(Connection admin, String schema, String url) throws Exception {
+        String run = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String password = UUID.randomUUID().toString();
+        String reader = "adisdb_r_" + run, writer = "adisdb_w_" + run, designer = "adisdb_d_" + run;
+        List<String> accounts = new ArrayList<>();
+        try (var setup = admin.createStatement()) {
+            setup.executeUpdate("CREATE TABLE " + schema + ".permissions_sample(id INT PRIMARY KEY, label VARCHAR(40))");
+            setup.executeUpdate("INSERT INTO " + schema + ".permissions_sample VALUES (1, 'original')");
+            try {
+                createAccount(setup, accounts, reader, password, schema, "SELECT");
+                createAccount(setup, accounts, writer, password, schema, "SELECT, INSERT, UPDATE, DELETE");
+                createAccount(setup, accounts, designer, password, schema, "SELECT, CREATE, ALTER, DROP");
+
+                try (var connection = DriverManager.getConnection(url, reader, password); var sql = connection.createStatement()) {
+                    equal("original", rowLabel(sql, 1));
+                    rejectsMariaDbPermission(sql, "INSERT INTO permissions_sample VALUES (2, 'blocked')");
+                    rejectsMariaDbPermission(sql, "CREATE TABLE denied_reader(id INT)");
+                }
+
+                try (var connection = DriverManager.getConnection(url, writer, password); var sql = connection.createStatement()) {
+                    connection.setAutoCommit(false);
+                    equal(1, sql.executeUpdate("INSERT INTO permissions_sample VALUES (2, 'added')"));
+                    equal(1, sql.executeUpdate("UPDATE permissions_sample SET label='edited' WHERE id=2"));
+                    equal("edited", rowLabel(sql, 2));
+                    equal(1, sql.executeUpdate("DELETE FROM permissions_sample WHERE id=2"));
+                    equal(1, sql.executeUpdate("UPDATE permissions_sample SET label='temporary' WHERE id=1"));
+                    connection.rollback();
+                    equal("original", rowLabel(sql, 1));
+                    rejectsMariaDbPermission(sql, "ALTER TABLE permissions_sample ADD COLUMN denied_writer INT");
+                }
+
+                try (var connection = DriverManager.getConnection(url, designer, password); var sql = connection.createStatement()) {
+                    equal("original", rowLabel(sql, 1));
+                    sql.executeUpdate("CREATE TABLE ddl_sample(id INT PRIMARY KEY)");
+                    sql.executeUpdate("ALTER TABLE ddl_sample ADD COLUMN label VARCHAR(40)");
+                    rejectsMariaDbPermission(sql, "INSERT INTO ddl_sample VALUES (1, 'blocked')");
+                    sql.executeUpdate("DROP TABLE ddl_sample");
+                }
+
+                verifySandboxPrivileges(url, password, reader, writer, designer);
+            } finally {
+                if (!accounts.isEmpty()) setup.executeUpdate("DROP USER " + String.join(", ", accounts));
+            }
+        }
+    }
+
+    private static void verifySandboxPrivileges(String url, String password, String reader, String writer, String designer) throws Exception {
+        Path folder = Files.createTempDirectory("adisdb-sandbox-role-");
+        Path up = folder.resolve("up.sql"), verify = folder.resolve("verify.sql"), down = folder.resolve("down.sql");
+        try {
+            Files.writeString(up, "CREATE TABLE role_migration(id INT PRIMARY KEY);");
+            Files.writeString(verify, "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'role_migration';");
+            Files.writeString(down, "DROP TABLE role_migration;");
+            for (String user : List.of(reader, writer, designer)) {
+                String identity = "migration-role-" + user;
+                var proof = new MigrationSandboxService.IsolationEvidence("fixture", identity, identity, true, true);
+                var evidence = MigrationSandboxService.run(DatabaseType.MARIADB, () ->
+                        new MigrationSandboxService.SandboxTarget(DatabaseType.MARIADB, "TESTING", identity, true,
+                                DriverManager.getConnection(url, user, password), proof), folder, () -> false);
+                boolean canChangeStructure = user.equals(designer);
+                equal(canChangeStructure, evidence.success());
+                equal(canChangeStructure ? 1 : 0, evidence.appliedStatements());
+                equal(canChangeStructure, evidence.recovered());
+            }
+        } finally {
+            for (Path file : List.of(up, verify, down, folder)) Files.deleteIfExists(file);
+        }
+    }
+
+    private static void createAccount(java.sql.Statement setup, List<String> accounts, String username,
+                                      String password, String schema, String privileges) throws SQLException {
+        String account = "'" + username + "'@'127.0.0.1'";
+        setup.executeUpdate("CREATE USER " + account + " IDENTIFIED BY '" + password + "'");
+        accounts.add(account);
+        setup.executeUpdate("GRANT " + privileges + " ON " + schema + ".* TO " + account);
+    }
+
+    private static void rejectsMariaDbPermission(java.sql.Statement sql, String query) throws SQLException {
+        try {
+            sql.execute(query);
+            throw new AssertionError("Expected MariaDB to deny: " + query);
+        } catch (SQLException error) {
+            if (error.getErrorCode() != 1142 && error.getErrorCode() != 1044) throw error;
+        }
+    }
+
+    private static String rowLabel(java.sql.Statement sql, int id) throws SQLException {
+        try (var rows = sql.executeQuery("SELECT label FROM permissions_sample WHERE id=" + id)) {
+            if (!rows.next()) throw new AssertionError("Missing fixture row " + id);
+            return rows.getString(1);
+        }
+    }
+
+    private static void verifyPartialAndDrift(DatabaseType type, ConnectionFactory factory) throws Exception {
+        Path artifact = Files.createTempDirectory("adisdb-sandbox-rollback-");
+        Path up = artifact.resolve("up.sql"), verify = artifact.resolve("verify.sql"), down = artifact.resolve("down.sql");
+        String identity = "sandbox-regression";
+        var proof = new MigrationSandboxService.IsolationEvidence("fixture", "partial-ddl", identity, true, true);
+        MigrationSandboxService.SandboxFactory target = () -> new MigrationSandboxService.SandboxTarget(
+                type, "TESTING", identity, true, factory.open(), proof);
+        try {
+            try (var setup = factory.open(); var statement = setup.createStatement()) {
+                statement.executeUpdate("CREATE TABLE baseline(id INT PRIMARY KEY)");
+            }
+            Files.writeString(up, "CREATE TABLE partial_table(id INT PRIMARY KEY);\nINSERT INTO missing_table VALUES (1);");
+            Files.writeString(verify, "SELECT 1;");
+            Files.writeString(down, "DROP TABLE IF EXISTS partial_table;");
+            var partial = MigrationSandboxService.run(type, target, artifact, () -> false);
+            equal(false, partial.success());
+            equal(1, partial.appliedStatements());
+            equal(true, partial.cleanupAttempted());
+            equal(true, partial.cleanupSucceeded());
+            equal(true, partial.recovered());
+
+            Files.writeString(up, "ALTER TABLE baseline ADD COLUMN unexpected INT;");
+            Files.writeString(down, "SELECT 1;");
+            var drift = MigrationSandboxService.run(type, target, artifact, () -> false);
+            equal(true, drift.verifyPassed());
+            equal(true, drift.cleanupSucceeded());
+            equal(false, drift.recovered());
+            equal(false, drift.success());
+            try {
+                MigrationApprovalService.write(artifact, drift);
+                throw new AssertionError("Column drift should block approval");
+            } catch (IllegalArgumentException expected) {
+                equal(false, Files.exists(artifact.resolve("approval.json")));
+            }
+
+            Files.writeString(up, "SELECT 1;");
+            try {
+                MigrationSandboxService.run(type, () -> new MigrationSandboxService.SandboxTarget(type, "TESTING",
+                        identity, true, factory.open(), proof, () -> { throw new java.io.IOException("fixture cleanup failed"); }),
+                        artifact, () -> false);
+                throw new AssertionError("Provider cleanup failure should block approval");
+            } catch (java.io.IOException expected) {
+                equal("fixture cleanup failed", expected.getMessage());
+            }
+        } finally {
+            for (Path file : java.util.List.of(up, verify, down, artifact)) Files.deleteIfExists(file);
+        }
     }
 
     private static void equal(Object expected, Object actual) {

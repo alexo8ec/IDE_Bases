@@ -28,7 +28,7 @@ public final class SandboxProviders {
         return () -> {
             String runId = "h2-" + Instant.now().toEpochMilli() + "-" + UUID.randomUUID();
             File driver = h2Driver();
-            String database = "mem:adisdb_sandbox_" + UUID.randomUUID().toString().replace('-', '_') + ";DB_CLOSE_DELAY=-1";
+            String database = "mem:adisdb_sandbox_" + UUID.randomUUID().toString().replace('-', '_');
             ConnectionProfile profile = new ConnectionProfile(
                     "sandbox-" + runId, "AdisDB H2 sandbox " + runId, DatabaseType.H2, "", 0,
                     database, "sa", "jdbc:h2:" + database, "org.h2.Driver", driver.getAbsolutePath(),
@@ -133,10 +133,14 @@ public final class SandboxProviders {
             } finally {
                 java.util.Arrays.fill(secret, '\0');
             }
+            JdbcSession owner = session;
+            AutoCloseable cleanup = () -> {
+                try (resources; owner) { /* Close JDBC before stopping the container. */ }
+            };
             MigrationSandboxService.SandboxTarget target = new MigrationSandboxService.SandboxTarget(
                     spec.type(), "TESTING", project + "/" + spec.composeProfile(), true, session.connection(),
                     new MigrationSandboxService.IsolationEvidence("Docker Compose " + spec.label(), runId,
-                            project + "/" + spec.composeProfile(), true, true), resources);
+                            project + "/" + spec.composeProfile(), true, true), cleanup);
             return target;
         } catch (Exception error) {
             if (session != null) try { session.close(); } catch (Exception cleanup) { error.addSuppressed(cleanup); }

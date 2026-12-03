@@ -1,6 +1,6 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.120**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.121**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
 El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), el reporte publicado [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), el reporte anterior [docs/reporte-estado-0.19.118.md](docs/reporte-estado-0.19.118.md), la [auditoría reproducida](docs/AUDIT-0.19.118-2026-12-03.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
@@ -8,7 +8,7 @@ El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](do
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.120
+## Estado verificable actual — 0.19.121
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -70,7 +70,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 La compilación dirigida de todas las fuentes con JDK 17 terminó correctamente y el JAR fue actualizado. `SandboxProvidersTest`, `MigrationEnvironmentPolicyTest`, `MigrationSandboxServiceTest` y `MigrationApprovalServiceTest` pasaron; las dos últimas ejecutaron H2 real en memoria y verificaron aislamiento, `verify.sql`, limpieza compensatoria, cancelación, creación de aprobación y rechazo tras modificar el artefacto. En esta sesión `build.ps1` no devolvió control durante la limpieza de `build/classes` bajo OneDrive, por lo que el paquete se regeneró con las clases verificadas. Docker no está instalado aquí; por eso la ejecución real de los laboratorios queda pendiente y no se presenta como prueba pasada.
 
-La entrega 0.19.120 incluye [Windows x64](dist/AdisDB-0.19.120-win64.zip), [Linux x64](dist/AdisDB-0.19.120-linux-x64.deb), [Linux ARM64](dist/AdisDB-0.19.120-linux-arm64.deb), [macOS Intel](dist/AdisDB-0.19.120-macos-x64.zip) y [macOS Apple Silicon](dist/AdisDB-0.19.120-macos-arm64.zip). El [manifiesto del canal](dist/update-manifest.json) selecciona el paquete de actualización y el [inventario de la entrega](dist/release-manifest.json) incluye el instalador de Windows.
+La entrega 0.19.121 incluye [Windows x64](dist/AdisDB-0.19.121-win64.zip), [Linux x64](dist/AdisDB-0.19.121-linux-x64.deb), [Linux ARM64](dist/AdisDB-0.19.121-linux-arm64.deb), [macOS Intel](dist/AdisDB-0.19.121-macos-x64.zip) y [macOS Apple Silicon](dist/AdisDB-0.19.121-macos-arm64.zip). Al conectar desde un perfil guardado, una clave de base o SSH que no pueda recuperarse se puede ingresar de nuevo sin recrear el perfil. El [manifiesto del canal](dist/update-manifest.json) selecciona el paquete de actualización y el [inventario de la entrega](dist/release-manifest.json) incluye el instalador de Windows.
 
 ### Lo que todavía falta
 

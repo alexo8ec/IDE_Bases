@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.118 · 3 de diciembre de 2026
+**Corte:** 0.19.120 publicada, con mejoras locales posteriores · 3 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -20,7 +20,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 3 — Laboratorios multimotor
 
-**Estado: PARTIAL/BLOCKED.** Los proveedores Docker Compose para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle ya están integrados, y SQLite/H2 usan destinos temporales locales. Los laboratorios Docker siguen bloqueados en esta máquina porque Docker y las credenciales aisladas no están disponibles.
+**Estado: PARTIAL/BLOCKED.** Los proveedores Docker Compose para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle ya están integrados, y SQLite/H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio de migración en una instancia temporal. Los laboratorios Docker siguen bloqueados en esta máquina porque el runtime no está disponible.
 
 ### Fase 4 — Núcleo multimotor y transferencias
 

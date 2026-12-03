@@ -1,8 +1,8 @@
 # AdisDB — estado de implementación
 
-**Versión actual:** 0.19.120
+**Versión actual de escritorio:** 0.19.121
 **Fecha:** 3 de diciembre de 2026
-**Estado del repositorio:** cambios locales preparados; no se hizo `push`.
+**Entrega de referencia:** 0.19.120 publicada en el canal de `main`. La entrega 0.19.121 está preparada localmente.
 
 ## Entregado y verificable en código
 
@@ -77,8 +77,28 @@
 
 - Los clientes nuevos reconocen el enlace oficial histórico de GitHub Releases y el enlace actual de `main`. El flujo de publicación estable ofrece el mismo manifiesto en ambos enlaces y conserva la entrada de Windows que leen los clientes antiguos.
 - El mismo SELECT sobre tablas de 58, 57 y 58 columnas pasó con Connector/J y un servidor MariaDB temporal, usando USE entre bases. Las pruebas de diagnóstico también pasaron con finales de línea de Windows.
-- Se generaron y verificaron los cinco paquetes de actualización, además del instalador de Windows. Para activar la entrega remota, hay que subir los archivos a `main` y ejecutar **Publicar AdisDB** con `STABLE` y `prebuilt`.
+- Verificación remota del 3 de diciembre: el manifiesto de `main` sirve 0.19.120 para las cinco plataformas. El enlace histórico de GitHub Releases sigue sirviendo 0.10.4. Falta sincronizarlo con **Publicar AdisDB**, `STABLE` y `prebuilt`.
+
+## Mejora local posterior a 0.19.120
+
+- El sandbox compensa una aplicación parcial y bloquea la aprobación si, después de `down.sql`, cambia la estructura de tablas, vistas o columnas según JDBC.
+- SQLite consume cada resultado JDBC una vez y completa la verificación de la migración. Si el proveedor falla al cerrar, la ejecución no devuelve una aprobación válida.
+- Evidencia nativa en MariaDB 10.4.32 con JDBC 4.0.0. Quedan por probar los proveedores Docker, sus versiones fijadas y los perfiles restringidos en esos contenedores.
+
+### Ampliación de pruebas
+
+- H2 y MariaDB comprobaron cancelación durante `up.sql`, compensación del primer DDL y cierre de conexión y recursos.
+- En MariaDB 10.4.32 se verificaron permisos efectivos con cuentas de lectura, datos y estructura. La matriz de Docker para motores y versiones fijados sigue pendiente.
+- La prueba del artefacto exige que `verify.sql` compruebe la tabla en el esquema de PostgreSQL. Esta prueba se incorporó a los comandos de pruebas de Windows y Unix.
+- La batería dirigida pasó 22 de 22 pruebas de migración, catálogo, consultas y actualización. La integración nativa adicional de MariaDB también pasó. El compilado de prueba y las verificaciones se generaron en `build/qa-migration-permissions`.
+
+## Entrega local de escritorio 0.19.121
+
+- Desde un perfil guardado, AdisDB recupera las credenciales en segundo plano y solicita únicamente la que falta o no pudo abrirse. Conserva la otra credencial y guarda la nueva después de una conexión exitosa.
+- La prueba de actualización abrió una instancia temporal de MariaDB con los controladores MySQL y MariaDB. La 0.19.121 reutilizó la credencial de prueba protegida por Windows que guardó la 0.19.120.
+- El instalador y el ZIP de Windows, los DEB de Linux y los ZIP de macOS quedaron verificados. Los cinco paquetes de actualización incluyen sus dependencias JDBC y SSH y coinciden con los SHA-256 del manifiesto. La instalación y conexión nativas en Linux y macOS siguen pendientes de prueba.
+- Para distribuirla desde la aplicación, publica la entrega y el manifiesto estable juntos.
 
 ## Próxima tarea exacta
 
-Ejecutar los laboratorios Docker por motor, versión, edición y permisos. La política local no sustituye los privilegios efectivos del servidor.
+Ejecutar los laboratorios Docker por motor, versión, edición y permisos. Después, verificar instalación y actualización en Linux y macOS, completar la firma de distribución y ampliar la paridad de transferencias y automatización. Las prioridades se detallan en `ADISDB_MASTER_ROADMAP.md`.

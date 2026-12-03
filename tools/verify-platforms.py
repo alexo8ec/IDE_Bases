@@ -9,6 +9,22 @@ EXPECTED_JAR = (ROOT/'build/nexodb-studio.jar').read_bytes()
 def check(condition, message):
     if not condition: raise AssertionError(message)
 
+def expected_connection_files():
+    build = ROOT/'build'
+    result = {}
+    for pattern in ('drivers/mysql-connector-j-*.jar', 'drivers/mariadb-java-client-*.jar', 'lib/jsch-*.jar'):
+        files = sorted(build.glob(pattern))
+        check(files, f'Missing connection dependency in build: {pattern}')
+        for file in files:
+            result[file.relative_to(build).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
+    return result
+
+CONNECTION_FILES = expected_connection_files()
+
+def check_connection_files(read, prefix):
+    for name, expected in CONNECTION_FILES.items():
+        check(hashlib.sha256(read(prefix+name)).hexdigest() == expected, 'Incorrect connection dependency: '+name)
+
 def safe(name):
     check(not name.startswith('/') and '..' not in PurePosixPath(name).parts, 'Unsafe path: '+name)
 
@@ -59,6 +75,7 @@ def deb(path, platform):
         check(b'\r' not in script and b'"$root/runtime/bin/java"' in script,'Invalid Linux launcher')
         shell_syntax(script,platform+'.sh')
         check(archive.extractfile(base+'app/nexodb-studio.jar').read()==EXPECTED_JAR,'Incorrect app JAR')
+        check_connection_files(lambda name: archive.extractfile(name).read(), base+'app/')
         desktop=archive.extractfile('usr/share/applications/com.nexodb.studio.desktop').read()
         check(desktop.startswith(b'[Desktop Entry]') and b'Name=AdisDB\n' in desktop,'Missing AdisDB desktop entry')
         check(any('/runtime/legal/' in name for name in archive.getnames()),'Missing runtime licenses')
@@ -86,21 +103,24 @@ def mac(path, platform):
         shell_syntax(archive.read('Instalar AdisDB.command'),platform+'-install.sh')
         binary(archive.read(base+'runtime/Contents/Home/bin/java')[:20],platform)
         check(archive.read(base+'Resources/app/nexodb-studio.jar')==EXPECTED_JAR,'Incorrect app JAR')
+        check_connection_files(archive.read, base+'Resources/app/')
         check(any('/Home/legal/' in name for name in archive.namelist()),'Missing runtime licenses')
 
 def main():
     with zipfile.ZipFile(ROOT/'dist'/f'AdisDB-{VERSION}-win64.zip') as archive:
         check(archive.testzip() is None,'Windows ZIP CRC failure')
-        check(archive.read('app/nexodb-studio.jar')==EXPECTED_JAR,'Windows app JAR differs')
+        entries = {name.replace('\\','/'): name for name in archive.namelist()}
+        check(archive.read(entries['app/nexodb-studio.jar'])==EXPECTED_JAR,'Windows app JAR differs')
+        check_connection_files(lambda name: archive.read(entries[name]), 'app/')
         check(archive.read('AdisDB.exe')==archive.read('NexoDB Studio.exe'),'Legacy updater launcher differs')
         check(archive.read('app/AdisDB.cfg')==archive.read('app/NexoDB Studio.cfg'),'Legacy updater configuration differs')
         check('jdk.crypto.ec' in archive.read('runtime/release').decode(),'Windows TLS module missing')
-    print('Windows update ZIP: OK (CRC, application and TLS module)',flush=True)
+    print('Windows update ZIP: OK (CRC, application, JDBC/SSH dependencies and TLS module)',flush=True)
     for platform in ('linux-x64','linux-arm64','macos-x64','macos-arm64'):
         path=ROOT/'dist'/f'AdisDB-{VERSION}-{platform}.{ "deb" if platform.startswith("linux") else "zip"}'
         expected=path.with_suffix(path.suffix+'.sha256').read_text().split()[0]
         check(hashlib.sha256(path.read_bytes()).hexdigest()==expected,'Package SHA-256 mismatch')
         (deb if platform.startswith('linux') else mac)(path,platform)
-        print(path.name+': OK (SHA-256, native CPU, permissions, runtime, application and licenses)',flush=True)
+        print(path.name+': OK (SHA-256, native CPU, permissions, runtime, application, JDBC/SSH dependencies and licenses)',flush=True)
 
 if __name__=='__main__': main()

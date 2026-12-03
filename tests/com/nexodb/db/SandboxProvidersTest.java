@@ -17,6 +17,7 @@ public final class SandboxProvidersTest {
         require(SandboxProviders.sqliteFile("test") != null, "SQLite provider missing");
         require(SandboxProviders.dockerCompose(DatabaseType.MONGODB) == null, "MongoDB must not accept SQL migrations");
         verifySqliteLifecycle();
+        verifySqliteRollback();
         Path temporaryLabs = Files.createTempDirectory("adisdb-provider-test-");
         String previous = System.getProperty("adisdb.labs.dir");
         try {
@@ -37,13 +38,30 @@ public final class SandboxProvidersTest {
     private static void verifySqliteLifecycle() throws Exception {
         MigrationSandboxService.SandboxTarget target = SandboxProviders.sqliteFile("sqlite-regression").open();
         try {
-            require(target.isIsolated() && target.connection() != null && !target.connection().isClosed(),
+            require(target.isolated() && !target.connection().isClosed(),
                     "SQLite sandbox did not open an isolated connection");
             try (var statement = target.connection().createStatement(); var rows = statement.executeQuery("SELECT 1")) {
                 require(rows.next() && rows.getInt(1) == 1, "SQLite sandbox did not execute a query");
             }
         } finally {
             target.close();
+        }
+        require(target.connection().isClosed(), "SQLite sandbox connection remained open");
+    }
+
+    private static void verifySqliteRollback() throws Exception {
+        Path artifact = Files.createTempDirectory("adisdb-sqlite-migration-");
+        try {
+            MigrationArtifactService.Artifact files = MigrationArtifactService.write(artifact, "1", "sqlite_lab",
+                    "CREATE TABLE lab_item(id INTEGER PRIMARY KEY);", "DROP TABLE lab_item;",
+                    DatabaseType.SQLITE, "fixture");
+            var evidence = MigrationSandboxService.run(DatabaseType.SQLITE, SandboxProviders.sqliteFile("sqlite-rollback"),
+                    files.up().getParent(), () -> false);
+            require(evidence.success() && evidence.recovered(), "SQLite sandbox rollback failed: " + evidence.errors());
+        } finally {
+            try (var files = Files.walk(artifact)) {
+                for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
+            }
         }
     }
 

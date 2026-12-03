@@ -72,7 +72,10 @@ public final class MigrationSandboxService {
         @Override public void close() throws Exception {
             Exception failure = null;
             try { connection.close(); } catch (Exception error) { failure = error; }
-            try { resources.close(); } catch (Exception error) { if (failure == null) failure = error; }
+            try { resources.close(); } catch (Exception error) {
+                if (failure == null) failure = error;
+                else if (failure != error) failure.addSuppressed(error);
+            }
             if (failure != null) throw failure;
         }
     }
@@ -100,7 +103,12 @@ public final class MigrationSandboxService {
         }
     }
 
-    private record ScriptResult(int statements, int resultRows, List<Integer> statementRows) {}
+    private static final class ScriptRun {
+        int statements;
+        final List<Integer> statementRows = new ArrayList<>();
+    }
+    private record StructureObject(String catalog, String schema, String name, String type) {}
+    private record ArtifactFiles(Path root, Path up, Path verify, Path down, boolean hasDown) {}
 
     private MigrationSandboxService() {}
 
@@ -121,31 +129,29 @@ public final class MigrationSandboxService {
         Path down = root.resolve("down.sql");
         boolean hasDown = Files.isRegularFile(down);
         Instant started = Instant.now();
-        List<String> warnings = new ArrayList<>();
-        List<String> errors = new ArrayList<>();
-        if (!hasDown) warnings.add("El artefacto no tiene down.sql; la limpieza será manual.");
-
         SandboxTarget target = factory.open();
         if (target == null) throw new IllegalStateException("El sandbox no devolvió un destino.");
+        try (target) {
+            return runOnTarget(expectedType, target, new ArtifactFiles(root, up, verify, down, hasDown), started, stop, report);
+        }
+    }
+
+    private static Evidence runOnTarget(DatabaseType expectedType, SandboxTarget target, ArtifactFiles artifact,
+                                        Instant started, BooleanSupplier stop, Consumer<Progress> report) throws Exception {
         if (!target.isolated()) {
-            closeQuietly(target);
             throw new IllegalArgumentException("El destino no está marcado como aislado; se rechazó la ejecución para proteger la base real.");
         }
         if (!target.isolationEvidence().validFor(target.identity())) {
-            closeQuietly(target);
             throw new IllegalArgumentException("El proveedor no presentó evidencia verificable de aislamiento para el destino.");
         }
         if (isProductionEnvironment(target.environment())) {
-            closeQuietly(target);
             throw new IllegalArgumentException("El sandbox no puede apuntar a un entorno de producción.");
         }
         if (expectedType != null && target.type() != expectedType) {
-            closeQuietly(target);
             throw new IllegalArgumentException("El sandbox es " + target.type() + " y el artefacto requiere " + expectedType + ".");
         }
         Connection connection = target.connection();
         if (connection.isClosed()) {
-            closeQuietly(target);
             throw new SQLException("El destino del sandbox está cerrado.");
         }
         DatabaseMetaData metadata = connection.getMetaData();
@@ -154,31 +160,31 @@ public final class MigrationSandboxService {
         String driver = safe(metadata::getDriverName) + " " + safe(metadata::getDriverVersion);
         String jdbcUrl = redactJdbcUrl(safe(metadata::getURL));
         DatabaseType type = target.type();
+        boolean hasDown = artifact.hasDown();
+        List<String> warnings = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        if (!hasDown) warnings.add("El artefacto no tiene down.sql; la limpieza será manual.");
         String initialFingerprint = fingerprint(connection, warnings, "No se pudo calcular la huella inicial");
         String finalFingerprint = null;
-        int applied = 0, verified = 0, cleaned = 0;
+        ScriptRun application = new ScriptRun(), checks = new ScriptRun(), cleanup = new ScriptRun();
         boolean verifyPassed = false, cleanupAttempted = false, cleanupSucceeded = false;
-        boolean wasApplied = false, cancelledResult = false;
+        boolean cancelledResult = false;
         List<AssertionResult> assertions = new ArrayList<>();
         boolean originalAutoCommit = connection.getAutoCommit();
         if (!originalAutoCommit) {
-            closeQuietly(target);
             throw new SQLException("El sandbox debe recibir una conexión sin una transacción abierta.");
         }
         try {
             connection.setAutoCommit(false);
             report.accept(new Progress("Aplicando up.sql", 0, 3));
             if (stop.getAsBoolean()) throw new CancellationException("Sandbox cancelado antes de aplicar up.sql.");
-            ScriptResult result = execute(connection, type, up, stop);
-            applied = result.statements();
+            execute(connection, type, artifact.up(), stop, application);
             commit(connection, originalAutoCommit);
-            wasApplied = true;
 
             report.accept(new Progress("Ejecutando verify.sql", 1, 3));
-            ScriptResult check = execute(connection, type, verify, stop);
-            verified = check.statements();
-            for (int index = 0; index < check.statementRows().size(); index++) {
-                int rows = check.statementRows().get(index);
+            execute(connection, type, artifact.verify(), stop, checks);
+            for (int index = 0; index < checks.statementRows.size(); index++) {
+                int rows = checks.statementRows.get(index);
                 assertions.add(new AssertionResult(index + 1, rows, rows > 0));
             }
             if (assertions.isEmpty() || assertions.stream().anyMatch(assertion -> !assertion.passed()))
@@ -189,8 +195,7 @@ public final class MigrationSandboxService {
             report.accept(new Progress(hasDown ? "Ejecutando down.sql" : "Capturando estado final", 2, 3));
             if (hasDown) {
                 cleanupAttempted = true;
-                ScriptResult rollback = execute(connection, type, down, () -> false);
-                cleaned = rollback.statements();
+                execute(connection, type, artifact.down(), () -> false, cleanup);
                 commit(connection, originalAutoCommit);
                 cleanupSucceeded = true;
             }
@@ -202,11 +207,12 @@ public final class MigrationSandboxService {
             errors.add(message(error));
             rollbackQuietly(connection, errors);
         } finally {
-            if (wasApplied && hasDown && !cleanupAttempted) {
+            // MySQL/MariaDB and other engines may commit DDL even when a later
+            // statement fails or the user cancels before up.sql finishes.
+            if (application.statements > 0 && hasDown && !cleanupAttempted) {
                 cleanupAttempted = true;
                 try {
-                    ScriptResult rollback = execute(connection, type, down, () -> false);
-                    cleaned = rollback.statements();
+                    execute(connection, type, artifact.down(), () -> false, cleanup);
                     commit(connection, originalAutoCommit);
                     cleanupSucceeded = true;
                 } catch (Exception cleanupError) {
@@ -218,17 +224,16 @@ public final class MigrationSandboxService {
             restoreAutoCommit(connection, originalAutoCommit, errors);
             report.accept(new Progress("Sandbox finalizado", 3, 3));
         }
-        closeQuietly(target);
         boolean recovered = hasDown && cleanupSucceeded && initialFingerprint != null
                 && initialFingerprint.equals(finalFingerprint);
         if (hasDown && cleanupSucceeded && !recovered)
-            warnings.add("down.sql terminó, pero la huella estructural final no coincide con la inicial.");
+            errors.add("down.sql terminó, pero no se pudo confirmar que la estructura volviera a su estado inicial.");
         RollbackClass rollbackClass = hasDown ? RollbackClass.COMPENSATING : RollbackClass.MANUAL;
-        boolean success = !cancelledResult && errors.isEmpty() && verifyPassed && (!hasDown || cleanupSucceeded);
+        boolean success = !cancelledResult && errors.isEmpty() && verifyPassed && (!hasDown || recovered);
         Instant finished = Instant.now();
         return new Evidence(success, cancelledResult, type, target.environment(), target.identity(),
-                product, productVersion, driver, jdbcUrl, root.toString(), applied, verified,
-                cleaned, verifyPassed, cleanupAttempted, cleanupSucceeded, recovered,
+                product, productVersion, driver, jdbcUrl, artifact.root().toString(), application.statements, checks.statements,
+                cleanup.statements, verifyPassed, cleanupAttempted, cleanupSucceeded, recovered,
                 rollbackClass, initialFingerprint, finalFingerprint, warnings, errors,
                 assertions, target.isolationEvidence().provider(), target.isolationEvidence().runId(),
                 started, finished, Math.max(0, Duration.between(started, finished).toMillis()));
@@ -254,29 +259,23 @@ public final class MigrationSandboxService {
         return file;
     }
 
-    private static ScriptResult execute(Connection connection, DatabaseType type, Path script,
-                                        BooleanSupplier cancelled) throws Exception {
-        int count = 0, resultRows = 0;
-        List<Integer> statementRows = new ArrayList<>();
+    private static void execute(Connection connection, DatabaseType type, Path script,
+                                BooleanSupplier cancelled, ScriptRun run) throws Exception {
         try (Reader input = Files.newBufferedReader(script, StandardCharsets.UTF_8);
              SqlScriptReader reader = new SqlScriptReader(input, type)) {
             SqlScriptReader.Statement item;
             while ((item = reader.next()) != null) {
                 if (cancelled.getAsBoolean()) throw new CancellationException("Sandbox cancelado en " + script.getFileName() + ".");
                 try (Statement statement = connection.createStatement()) {
-                    statement.execute(item.sql());
-                    int rows = consume(statement, cancelled);
-                    resultRows += rows;
-                    statementRows.add(rows);
+                    boolean hasResult = statement.execute(item.sql());
+                    run.statements++;
+                    run.statementRows.add(consume(statement, hasResult, cancelled));
                 }
-                count++;
             }
         }
-        return new ScriptResult(count, resultRows, statementRows);
     }
 
-    private static int consume(Statement statement, BooleanSupplier cancelled) throws SQLException {
-        boolean rows = statement.getResultSet() != null;
+    private static int consume(Statement statement, boolean rows, BooleanSupplier cancelled) throws SQLException {
         int resultRows = 0;
         while (true) {
             if (cancelled.getAsBoolean()) throw new CancellationException("Sandbox cancelado durante la lectura del resultado.");
@@ -291,22 +290,54 @@ public final class MigrationSandboxService {
     private static String fingerprint(Connection connection, List<String> warnings, String warning) {
         try {
             DatabaseMetaData metadata = connection.getMetaData();
+            List<StructureObject> objects = new ArrayList<>();
             List<String> rows = new ArrayList<>();
             try (ResultSet tables = metadata.getTables(connection.getCatalog(), null, "%", new String[]{"TABLE", "VIEW"})) {
                 while (tables.next()) {
-                    String catalog = Objects.toString(tables.getString("TABLE_CAT"), "");
-                    String schema = Objects.toString(tables.getString("TABLE_SCHEM"), "");
-                    String name = Objects.toString(tables.getString("TABLE_NAME"), "");
-                    String kind = Objects.toString(tables.getString("TABLE_TYPE"), "");
-                    rows.add(kind + "|" + catalog + "|" + schema + "|" + name);
+                    objects.add(new StructureObject(tables.getString("TABLE_CAT"), tables.getString("TABLE_SCHEM"),
+                            tables.getString("TABLE_NAME"), tables.getString("TABLE_TYPE")));
                 }
             }
-            rows.sort(String::compareToIgnoreCase);
+            String escape = metadata.getSearchStringEscape();
+            for (StructureObject object : objects) {
+                String key = signature(object.type(), object.catalog(), object.schema(), object.name());
+                rows.add("object" + key);
+                boolean hasColumns = false;
+                try (ResultSet columns = metadata.getColumns(object.catalog(), escapePattern(object.schema(), escape),
+                        escapePattern(object.name(), escape), "%")) {
+                    while (columns.next()) {
+                        // Some drivers omit or ignore search-pattern escaping.
+                        if (!Objects.equals(object.name(), columns.getString("TABLE_NAME"))
+                                || !Objects.equals(object.schema(), columns.getString("TABLE_SCHEM"))
+                                || !Objects.equals(object.catalog(), columns.getString("TABLE_CAT"))) continue;
+                        hasColumns = true;
+                        rows.add("column" + key + signature(columns.getString("ORDINAL_POSITION"), columns.getString("COLUMN_NAME"),
+                                columns.getString("DATA_TYPE"), columns.getString("TYPE_NAME"), columns.getString("COLUMN_SIZE"),
+                                columns.getString("DECIMAL_DIGITS"), columns.getString("NULLABLE"), columns.getString("COLUMN_DEF")));
+                    }
+                }
+                if (!hasColumns) throw new SQLException("El controlador no informó las columnas de " + object.name() + ".");
+            }
+            rows.sort(String::compareTo);
             return hex(String.join("\n", rows).getBytes(StandardCharsets.UTF_8));
         } catch (Exception error) {
             warnings.add(warning + ": " + message(error));
             return null;
         }
+    }
+
+    private static String escapePattern(String value, String escape) {
+        if (value == null || escape == null || escape.isEmpty()) return value;
+        return value.replace(escape, escape + escape).replace("%", escape + "%").replace("_", escape + "_");
+    }
+
+    private static String signature(String... fields) {
+        StringBuilder value = new StringBuilder();
+        for (String field : fields) {
+            if (field == null) value.append("-1:");
+            else value.append(field.length()).append(':').append(field);
+        }
+        return value.toString();
     }
 
     private static void commit(Connection connection, boolean originalAutoCommit) throws SQLException {
@@ -325,7 +356,6 @@ public final class MigrationSandboxService {
         catch (Exception error) { errors.add("No se pudo restaurar el modo transaccional: " + message(error)); }
     }
 
-    private static void closeQuietly(SandboxTarget target) { try { target.close(); } catch (Exception ignored) {} }
     private static String message(Throwable error) { String value = error.getMessage(); return value == null || value.isBlank() ? error.getClass().getSimpleName() : value; }
     private static String safe(SqlSupplier supplier) { try { return Objects.toString(supplier.get(), ""); } catch (Exception ignored) { return ""; } }
     private static boolean isProductionEnvironment(String environment) {

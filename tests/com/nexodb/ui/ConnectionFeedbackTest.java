@@ -12,6 +12,7 @@ import java.nio.file.*;
 
 public final class ConnectionFeedbackTest {
     public static void main(String[] args)throws Exception {
+        verifySavedCredentials();
         I18n.initialize("en");
         SwingUtilities.invokeAndWait(()->{
             try {
@@ -36,7 +37,39 @@ public final class ConnectionFeedbackTest {
         if (!sshMessage.contains("servidor SSH") || sshMessage.contains("getsockopt")) {
             throw new AssertionError("El diagnóstico SSH perdió el mensaje útil: " + sshMessage);
         }
-        I18n.initialize("es");System.out.println("ConnectionFeedbackTest: OK (prominent result, both themes, no password/URL)");
+        I18n.initialize("es");System.out.println("ConnectionFeedbackTest: OK (credential recovery, both themes, no password/URL)");
+    }
+
+    private static void verifySavedCredentials() throws Exception {
+        var ssh = new SshConfig(true, "localhost", 22, "fixture", SshConfig.Authentication.PASSWORD,
+                "", "", false, 0, 10, 30);
+        var profile = new ConnectionProfile("fixture", "Stored profile", DatabaseType.MYSQL, "localhost", 3306,
+                "", "", "", "", "", AuthenticationMode.DATABASE, ssh, true);
+        String sshId = SshConfig.secretId(profile.id());
+        var databaseFailure = MainFrame.readConnectionCredentials(profile, id -> {
+            if (id.equals(profile.id())) throw new java.io.IOException("The test vault denied access");
+            if (id.equals(sshId)) return new char[]{'s'};
+            throw new AssertionError(id);
+        });
+        if (!databaseFailure.unreadable() || databaseFailure.database() != null
+                || !java.util.Arrays.equals(new char[]{'s'}, databaseFailure.ssh())) {
+            throw new AssertionError("Database failure must preserve the valid SSH credential");
+        }
+        var sshFailure = MainFrame.readConnectionCredentials(profile, id -> {
+            if (id.equals(sshId)) throw new java.io.IOException("The test vault denied access");
+            return new char[]{'d'};
+        });
+        if (!sshFailure.unreadable() || sshFailure.ssh() != null
+                || !java.util.Arrays.equals(new char[]{'d'}, sshFailure.database())) {
+            throw new AssertionError("SSH failure must preserve the valid database credential");
+        }
+        var empty = MainFrame.readConnectionCredentials(profile, id -> id.equals(sshId) ? null : new char[0]);
+        if (empty.unreadable() || empty.database() == null || empty.database().length != 0 || empty.ssh() != null) {
+            throw new AssertionError("An explicitly empty password must differ from a missing credential");
+        }
+        var integrated = new ConnectionProfile("windows", "Integrated", DatabaseType.MARIADB, "", 3306,
+                "", "", "", "", "", AuthenticationMode.WINDOWS, true);
+        MainFrame.readConnectionCredentials(integrated, id -> { throw new AssertionError("Integrated authentication needs no password lookup"); });
     }
     private static String text(Component component){
         String value=component instanceof JLabel label?label.getText():component instanceof JTextComponent input?input.getText():"";

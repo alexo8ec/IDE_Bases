@@ -23,6 +23,33 @@ Los proveedores de la aplicación ya están integrados. La comprobación de esta
 | SQLite | controlador local | — | CONTRACT_TESTED; requiere matriz de archivos reales |
 | H2 | `build/h2-test.jar` | — | INTEGRATION_TESTED; no sustituye un motor de producción |
 
+## Avance posterior a 0.19.120
+
+El laboratorio nativo temporal de **MariaDB 10.4.32 con JDBC 4.0.0** pasó la prueba de
+compensación de DDL parcial y el rechazo de una columna que quedó después de `down.sql`.
+La cancelación después del primer `CREATE TABLE` detuvo el `INSERT` siguiente, ejecutó
+`down.sql` y cerró la conexión y los recursos de la prueba. Una segunda conexión
+confirmó que la tabla quedó eliminada.
+
+| Cuenta de laboratorio | Permitido y comprobado | Denegado y comprobado |
+|---|---|---|
+| Lectura | `SELECT` | `INSERT`, `CREATE TABLE` |
+| Datos | `SELECT`, `INSERT`, `UPDATE`, `DELETE` y reversión de una transacción | `ALTER TABLE` |
+| Estructura | `SELECT`, `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` | `INSERT` |
+
+Las tres cuentas ejecutaron el mismo artefacto real mediante el sandbox. Las cuentas de
+lectura y datos fueron rechazadas antes de aplicar sentencias. La cuenta de estructura
+completó `up.sql`, `verify.sql` y `down.sql` y recuperó la huella inicial.
+
+Esta evidencia corresponde al servicio de migración con MariaDB local. El proveedor Docker
+y la matriz de roles de MariaDB 11.4.3 siguen pendientes.
+
+Para repetir el caso nativo, compila las pruebas y ejecuta
+`com.nexodb.db.MigrationSandboxServiceTest --mariadb-fixture <puerto>` con el controlador
+MariaDB en el classpath. Usa una instancia desechable que escuche solo en loopback, con
+un puerto distinto de 3306 y el usuario `root` de esa instancia. La prueba crea y elimina
+un catálogo y tres cuentas con nombres aleatorios.
+
 ## Preparación local
 
 1. Instala Docker Desktop y confirma que el daemon esté activo.

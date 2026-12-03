@@ -9,6 +9,7 @@ import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
 import com.nexodb.db.StoredObjectService;
 import com.nexodb.model.ConnectionProfile;
+import com.nexodb.model.AuthenticationMode;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.model.SshConfig;
 import com.nexodb.update.UpdateService;
@@ -156,6 +157,7 @@ public final class MainFrame extends JFrame {
     private final WorkspaceLayoutStore workspaceLayouts=WorkspaceLayoutStore.configured();
     private final Timer recoveryTimer;
     private final Map<String, JdbcSession> sessions = new LinkedHashMap<>();
+    private final Set<String> readingConnectionCredentials = new HashSet<>();
     private JdbcSession session;
     private int busyDepth;
     private int searchGeneration;
@@ -1988,18 +1990,78 @@ public final class MainFrame extends JFrame {
             setStatus(new Object[]{UiLanguage.key("Conexión activa: "), profile.name()});
             return;
         }
-        char[] databaseSecret=new char[0],sshSecret=new char[0];boolean needDatabase=profile.type()!=DatabaseType.SQLITE&&!secretStore.has(profile.id()),needSsh=profile.ssh().enabled()&&!secretStore.has(SshConfig.secretId(profile.id()));
-        try{
-            if(!needDatabase&&profile.type()!=DatabaseType.SQLITE){char[] stored=secretStore.load(profile.id());databaseSecret=stored==null?new char[0]:stored;}
-            if(!needSsh&&profile.ssh().enabled()){char[] stored=secretStore.load(SshConfig.secretId(profile.id()));sshSecret=stored==null?new char[0]:stored;}
-        }catch(Exception error){showError(tr("Windows no pudo recuperar la contraseña protegida"),error);Arrays.fill(databaseSecret,'\0');Arrays.fill(sshSecret,'\0');return;}
+        if (!readingConnectionCredentials.add(profile.id())) return;
+        updateConnectionActions();
+        setBusy(true);
+        new SwingWorker<SavedConnectionCredentials, Void>() {
+            @Override protected SavedConnectionCredentials doInBackground() throws Exception {
+                return readConnectionCredentials(profile, secretStore::load);
+            }
+
+            @Override protected void done() {
+                readingConnectionCredentials.remove(profile.id());
+                setBusy(false);
+                updateConnectionActions();
+                try {
+                    SavedConnectionCredentials saved = get();
+                    if (!isDisplayable() || !java.util.Collections.list(profileModel.elements()).contains(profile)) {
+                        clearCredential(saved.database());
+                        clearCredential(saved.ssh());
+                        return;
+                    }
+                    connectWithCredentials(profile, saved);
+                } catch (Exception error) {
+                    showError(tr("No se pudieron recuperar las credenciales"), rootCause(error));
+                }
+            }
+        }.execute();
+    }
+
+    @FunctionalInterface
+    interface CredentialLookup { char[] load(String id) throws IOException, InterruptedException; }
+
+    record SavedConnectionCredentials(char[] database, char[] ssh, boolean unreadable) {}
+
+    static SavedConnectionCredentials readConnectionCredentials(ConnectionProfile profile, CredentialLookup lookup)
+            throws InterruptedException {
+        char[] database = new char[0], ssh = new char[0];
+        boolean unreadable = false;
+        try {
+            if (profile.type() != DatabaseType.SQLITE && profile.authenticationMode() != AuthenticationMode.WINDOWS) {
+                try { database = lookup.load(profile.id()); }
+                catch (IOException | IllegalArgumentException | SecurityException error) { database = null; unreadable = true; }
+            }
+            if (profile.ssh().enabled()) {
+                try { ssh = lookup.load(SshConfig.secretId(profile.id())); }
+                catch (IOException | IllegalArgumentException | SecurityException error) { ssh = null; unreadable = true; }
+            }
+            return new SavedConnectionCredentials(database, ssh, unreadable);
+        } catch (InterruptedException interrupted) {
+            clearCredential(database);
+            clearCredential(ssh);
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        }
+    }
+
+    private static void clearCredential(char[] secret) {
+        if (secret != null) Arrays.fill(secret, '\0');
+    }
+
+    private void connectWithCredentials(ConnectionProfile profile, SavedConnectionCredentials saved) {
+        char[] databaseSecret = saved.database(), sshSecret = saved.ssh();
+        boolean needDatabase = databaseSecret == null, needSsh = sshSecret == null;
         if(!needDatabase&&!needSsh){connect(profile,databaseSecret,sshSecret,false,false);return;}
         JPanel panel=new JPanel(new GridBagLayout());GridBagConstraints g=new GridBagConstraints();g.insets=new Insets(4,4,4,4);g.fill=GridBagConstraints.HORIZONTAL;g.gridx=0;g.gridy=0;g.weightx=0;
         JPasswordField databasePassword=new JPasswordField(24),sshPassword=new JPasswordField(24);JCheckBox rememberDatabase=new JCheckBox(tr("Recordar contraseña de base de datos"),SecretStore.isSupported()),rememberSsh=new JCheckBox("Recordar contraseña/frase SSH",SecretStore.isSupported());
         if(needDatabase){panel.add(new JLabel(tr("Contraseña de base de datos:")),g);g.gridx=1;g.weightx=1;panel.add(databasePassword,g);g.gridx=1;g.gridy++;panel.add(rememberDatabase,g);g.gridy++;}
         if(needSsh){g.gridx=0;g.weightx=0;panel.add(new JLabel(profile.ssh().authentication()==SshConfig.Authentication.PRIVATE_KEY?"Frase de clave SSH:":"Contraseña SSH:"),g);g.gridx=1;g.weightx=1;panel.add(sshPassword,g);g.gridy++;panel.add(rememberSsh,g);}
+        if (saved.unreadable()) {
+            g.gridx=0;g.gridy++;g.gridwidth=2;
+            panel.add(new JLabel(tr("No se pudo leer una clave guardada. Puedes ingresarla de nuevo.")),g);
+        }
         rememberDatabase.setEnabled(SecretStore.isSupported());rememberSsh.setEnabled(SecretStore.isSupported());
-        if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),panel,tr("Conectar"),JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION){Arrays.fill(databaseSecret,'\0');Arrays.fill(sshSecret,'\0');return;}
+        if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),panel,tr("Conectar"),JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION){clearCredential(databaseSecret);clearCredential(sshSecret);return;}
         if(needDatabase)databaseSecret=databasePassword.getPassword();if(needSsh)sshSecret=sshPassword.getPassword();
         connect(profile,databaseSecret,sshSecret,needDatabase&&rememberDatabase.isSelected(),needSsh&&rememberSsh.isSelected());
     }
@@ -2102,7 +2164,8 @@ public final class MainFrame extends JFrame {
                     setStatus(new Object[]{UiLanguage.key("Conectado a "), next.connection().getMetaData().getDatabaseProductName()});
                     refreshConnectionObjects(next);
                 } catch (Exception ex) {
-                    showError(tr("No se pudo conectar"), rootCause(ex));
+                    JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
+                            ConnectionDialog.connectionFailureMessage(ex), tr("No se pudo conectar"), JOptionPane.ERROR_MESSAGE);
                     setStatus(new Object[]{UiLanguage.key("Error de conexión")});
                 } finally {
                     Arrays.fill(savedCandidate, '\0');
@@ -3779,7 +3842,8 @@ public final class MainFrame extends JFrame {
     private void updateConnectionActions() {
         boolean connected = session != null && session.isOpen();
         ConnectionProfile selected = profileList.getSelectedValue();
-        connectButton.setEnabled(selected != null && !sessions.containsKey(selected.id()));
+        connectButton.setEnabled(selected != null && !sessions.containsKey(selected.id())
+                && !readingConnectionCredentials.contains(selected.id()));
         disconnectButton.setEnabled(connected);
         refreshButton.setEnabled(connected);
         compareButton.setEnabled(connected);

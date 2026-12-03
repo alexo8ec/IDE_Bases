@@ -120,7 +120,8 @@ public final class JdbcSession implements AutoCloseable {
 
     public static JdbcSession open(ConnectionProfile profile,char[] password,char[] sshSecret,IntConsumer driverProgress)throws Exception{
         profile = SQLiteSupport.prepare(profile);
-        if (profile.authenticationMode() == AuthenticationMode.WINDOWS && !com.nexodb.util.SecretStore.isSupported()) {
+        if (profile.authenticationMode() == AuthenticationMode.WINDOWS
+                && !System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows")) {
             throw new IllegalArgumentException("La autenticación integrada de Windows requiere Windows. Edita el perfil y elige usuario y contraseña.");
         }
         profile = PostgresSupport.initialProfile(profile);

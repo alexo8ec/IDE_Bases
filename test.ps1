@@ -212,6 +212,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de integración con el programador
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del ejecutor independiente fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ScheduledTasksPanelTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la interfaz de tareas y respaldos fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.MigrationArtifactServiceTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del artefacto de migracion fallaron.' }
 if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.AiSchemaContextTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del contexto de esquema para IA fallaron.' }

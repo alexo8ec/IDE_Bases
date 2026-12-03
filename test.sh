@@ -20,10 +20,13 @@ for test in db.PlanDiagnosticsTest util.SqlTextTest CoreTest db.JdbcSessionTest 
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" "com.nexodb.$test"
 done
 java -Dnexodb.disableDraftPersistence=true -cp "$test_classes:$classpath" com.nexodb.ui.DialogPositionTest
+java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.MigrationArtifactServiceTest
 if [[ -f "$root/build/sqlite-test.jar" ]]; then
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.SQLiteConnectionTest
 fi
 if [[ -f "$root/build/h2-test.jar" ]]; then
+  java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath:$root/build/h2-test.jar" com.nexodb.db.MigrationSandboxServiceTest
+  java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath:$root/build/h2-test.jar" com.nexodb.db.MigrationApprovalServiceTest
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.AiSchemaContextTest
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.ui.AiAssistantContextTest
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.QueryPagingTest

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.121 — recuperación de conexiones y validación de migraciones
+
+- La recuperación de contraseñas guardadas se ejecuta en segundo plano. Si falta una credencial de base o SSH, puedes ingresarla de nuevo desde el mismo perfil.
+- La conexión muestra el diagnóstico de JDBC o SSH y guarda una credencial nueva solo después de conectar correctamente.
+- El sandbox intenta revertir migraciones aplicadas parcialmente y bloquea la aprobación si la estructura no vuelve a su estado inicial. SQLite valida sus resultados sin leerlos dos veces.
+
 ## 0.19.120 — actualizaciones compatibles y consultas MySQL entre bases
 
 - Los enlaces oficiales antiguos y actuales resuelven al mismo canal estable. La publicación estable también prepara el manifiesto para los clientes que usan GitHub Releases.

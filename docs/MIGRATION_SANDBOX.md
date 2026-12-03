@@ -24,24 +24,24 @@ La ejecución informa:
 - clasificación de reversión: `COMPENSATING` cuando existe `down.sql` o `MANUAL` cuando no existe.
 - prueba de aislamiento utilizada y su identificador de ejecución, sin incluir credenciales.
 
-Cada fase comprueba cancelación y publica progreso. La conexión se usa dentro de una
-transacción controlada, se intenta limpiar con `down.sql` cuando una fase falla y siempre se
-restaura el modo transaccional antes de cerrar el destino.
+Cada fase comprueba cancelación y publica progreso. Si una sentencia de `up.sql` se
+ejecuta y una posterior falla o se cancela, el sandbox conserva el número de sentencias
+ejecutadas e intenta aplicar `down.sql`. Así puede compensar DDL que el motor haya
+confirmado automáticamente. El proveedor cierra el destino incluso si falla la
+preparación o la ejecución. Un fallo de cierre impide la aprobación.
 
-## Evidencia disponible en 0.19.118
+## Evidencia del cambio en desarrollo
 
 El proveedor SQLite fue corregido para crear el archivo temporal antes de abrir JDBC; `SandboxProvidersTest` confirma conexión, `SELECT 1` y limpieza del destino. H2 continúa siendo evidencia exclusiva de H2 y no de los motores Docker.
 
-La prueba `MigrationSandboxServiceTest` abre un H2 en memoria real, aplica una tabla y un
-registro, ejecuta `verify.sql`, ejecuta `down.sql`, compara la huella estructural y comprueba
-que un destino no aislado y una cancelación se rechazan de forma segura. Esto es una prueba
-de integración de H2; no simula una conexión de MySQL, MariaDB, PostgreSQL, SQL Server u
-Oracle.
+La prueba `MigrationSandboxServiceTest` cubre el flujo en H2 y permite repetir los casos
+de compensación parcial y cambio residual de columna en una instancia MariaDB aislada.
+`SandboxProvidersTest` cubre una migración completa con el proveedor de archivo SQLite.
 
-La huella es estructural (tablas y vistas visibles por JDBC), no una copia de datos. La
-igualdad de huellas demuestra recuperación de la estructura observada, no que un script haya
-restaurado cada valor ni que el motor soporte DDL transaccional. Para esa garantía todavía
-se requieren laboratorios reales por motor, permisos y versiones.
+La huella incluye tablas, vistas y sus columnas observadas por JDBC. Si existe
+`down.sql`, la aprobación exige que ambas huellas estén disponibles y coincidan. Este
+alcance cubre tipos, tamaño, nulabilidad y valores por defecto de columnas. La
+verificación de filas, índices, restricciones, permisos y rutinas sigue pendiente.
 
 ## Uso previsto en Database DevOps
 
