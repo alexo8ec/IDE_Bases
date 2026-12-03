@@ -23,6 +23,7 @@ public final class UpdateServiceTest {
         equal("macos-arm64", UpdateService.platformKey("Mac OS X", "aarch64"));
         equal("linux-x64", UpdateService.platformKey("Linux", "x86_64"));
         equal("linux-arm64", UpdateService.platformKey("Linux", "arm64"));
+        verifyManifestLinks();
         equal(Path.of("/Users/test/Applications/AdisDB.app").toAbsolutePath().normalize(),
                 UpdateService.findMacApplication(Path.of("/Users/test/Applications/AdisDB.app/Contents/Resources/app/nexodb-studio.jar")).orElseThrow());
         equal(Path.of("/Applications/NexoDB Studio.app").toAbsolutePath().normalize(),
@@ -69,6 +70,25 @@ public final class UpdateServiceTest {
         if(System.getProperty("os.name","").startsWith("Windows"))verifyRebrandUpdater();
         verifyMacUpdater();
         System.out.println("UpdateServiceTest: OK (multi-platform manifests, hashes and Windows/macOS in-place updaters)");
+    }
+
+    private static void verifyManifestLinks() {
+        String github = "https://github.com/alexo8ec/IDE_Bases";
+        String raw = "https://raw.githubusercontent.com/alexo8ec/IDE_Bases";
+        String suffix = "/dist/update-manifest.json";
+        URI official = URI.create(raw + "/main" + suffix);
+        for (String alias : List.of(github + "/releases/latest/download/update-manifest.json",
+                github + "/blob/main" + suffix, github + "/raw/refs/heads/main" + suffix,
+                raw + "/refs/heads/main" + suffix, official.toString())) {
+            equal(official, UpdateService.canonicalManifestUri(URI.create(alias)));
+        }
+        for (String unchanged : List.of(raw + "/main/dist/channels/beta/update-manifest.json",
+                github + "/releases/download/v0.10.4/update-manifest.json",
+                "https://update.example.com" + suffix, official + "?mirror=1",
+                "https://other@github.com/alexo8ec/IDE_Bases/releases/latest/download/update-manifest.json")) {
+            URI uri = URI.create(unchanged);
+            equal(uri, UpdateService.canonicalManifestUri(uri));
+        }
     }
 
     private static void verifyRelease(Path manifestPath) throws Exception {

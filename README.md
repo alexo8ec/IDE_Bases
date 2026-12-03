@@ -1,6 +1,6 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.119**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.120**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
 El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), el reporte publicado [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), el reporte anterior [docs/reporte-estado-0.19.118.md](docs/reporte-estado-0.19.118.md), la [auditoría reproducida](docs/AUDIT-0.19.118-2026-12-03.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
@@ -8,7 +8,7 @@ El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](do
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.119
+## Estado verificable actual — 0.19.120
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -70,7 +70,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 La compilación dirigida de todas las fuentes con JDK 17 terminó correctamente y el JAR fue actualizado. `SandboxProvidersTest`, `MigrationEnvironmentPolicyTest`, `MigrationSandboxServiceTest` y `MigrationApprovalServiceTest` pasaron; las dos últimas ejecutaron H2 real en memoria y verificaron aislamiento, `verify.sql`, limpieza compensatoria, cancelación, creación de aprobación y rechazo tras modificar el artefacto. En esta sesión `build.ps1` no devolvió control durante la limpieza de `build/classes` bajo OneDrive, por lo que el paquete se regeneró con las clases verificadas. Docker no está instalado aquí; por eso la ejecución real de los laboratorios queda pendiente y no se presenta como prueba pasada.
 
-La entrega 0.19.119 incluye [Windows x64](dist/AdisDB-0.19.119-win64.zip), [Linux x64](dist/AdisDB-0.19.119-linux-x64.deb), [Linux ARM64](dist/AdisDB-0.19.119-linux-arm64.deb), [macOS Intel](dist/AdisDB-0.19.119-macos-x64.zip) y [macOS Apple Silicon](dist/AdisDB-0.19.119-macos-arm64.zip). Para activar la actualización desde AdisDB, publica los cinco archivos junto con el [manifiesto del canal](dist/update-manifest.json) que los referencia. El [inventario de la entrega](dist/release-manifest.json) incluye además el instalador de Windows.
+La entrega 0.19.120 incluye [Windows x64](dist/AdisDB-0.19.120-win64.zip), [Linux x64](dist/AdisDB-0.19.120-linux-x64.deb), [Linux ARM64](dist/AdisDB-0.19.120-linux-arm64.deb), [macOS Intel](dist/AdisDB-0.19.120-macos-x64.zip) y [macOS Apple Silicon](dist/AdisDB-0.19.120-macos-arm64.zip). El [manifiesto del canal](dist/update-manifest.json) selecciona el paquete de actualización y el [inventario de la entrega](dist/release-manifest.json) incluye el instalador de Windows.
 
 ### Lo que todavía falta
 
@@ -124,7 +124,7 @@ El flujo `.github/workflows/publish.yml` se ejecuta manualmente desde **Actions 
 
 El flujo no firma Windows ni macOS: esas firmas quedan excluidas hasta disponer de certificados públicos. Android mantiene su firma de actualización; por eso el repositorio debe tener los secretos `ADISDB_ANDROID_KEYSTORE_BASE64` y `ADISDB_ANDROID_SIGNING_PROPERTIES`.
 
-Cuando se dispara con una etiqueta, también crea una entrega de GitHub con los instaladores, manifiestos y `SHA256SUMS.txt`. Las ejecuciones están serializadas para no publicar dos versiones a la vez. Para publicar **0.19.07**, sube primero los cambios locales, crea la etiqueta `v0.19.07` y ejecuta el flujo; la aplicación consultará el mismo `dist/update-manifest.json` que se publica en `main`.
+Una publicación estable actualiza también el enlace histórico `releases/latest/download/update-manifest.json`. Para publicar los paquetes ya generados, sube la entrega completa a `main` y ejecuta **Publicar AdisDB** con `STABLE` y `prebuilt` activado. El flujo comprueba archivos y hashes, exige que el manifiesto esté accesible en `main`, publica la entrega de GitHub y contrasta el enlace histórico con el canal actual.
 
 Antes de crear una etiqueta conviene comprobar localmente:
 

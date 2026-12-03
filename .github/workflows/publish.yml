@@ -3,6 +3,10 @@ name: Publicar AdisDB
 on:
   workflow_dispatch:
     inputs:
+      prebuilt:
+        description: Publicar en GitHub Releases los paquetes estables ya presentes en main
+        type: boolean
+        default: false
       channel:
         description: Canal que se publicará
         required: true
@@ -25,6 +29,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.event_name != 'workflow_dispatch' || !inputs.prebuilt
     runs-on: windows-latest
     env:
       ADISDB_ANDROID_KEYSTORE_BASE64: ${{ secrets.ADISDB_ANDROID_KEYSTORE_BASE64 }}
@@ -113,24 +118,28 @@ jobs:
             git push origin HEAD:main
           }
 
-      - name: Crear entrega de GitHub para etiquetas
-        if: startsWith(github.ref, 'refs/tags/v') && env.ADISDB_CHANNEL == 'STABLE'
+      - name: Sincronizar el enlace histórico de GitHub Releases
+        if: env.ADISDB_CHANNEL == 'STABLE'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+        run: ./tools/publish-legacy-update.ps1 -Repository ${{ github.repository }}
+
+  publish-prebuilt:
+    if: github.event_name == 'workflow_dispatch' && inputs.prebuilt
+    runs-on: windows-latest
+    steps:
+      - name: Comprobar rama y canal
+        shell: pwsh
+        env:
+          SELECTED_CHANNEL: ${{ inputs.channel }}
         run: |
-          $version = (Get-Content VERSION -Raw).Trim()
-          $files = @(
-            "dist/installer/AdisDB-setup.exe",
-            "dist/AdisDB-win64.zip",
-            "dist/AdisDB-linux-x64.deb",
-            "dist/AdisDB-linux-arm64.deb",
-            "dist/AdisDB-macos-x64.zip",
-            "dist/AdisDB-macos-arm64.zip",
-            "dist/AdisDB-android.apk",
-            "dist/update-manifest.json",
-            "dist/release-manifest.json",
-            "dist/android-update-manifest.json",
-            "dist/SHA256SUMS.txt"
-          )
-          gh release create $env:GITHUB_REF_NAME @files --title "AdisDB $version" --notes "Publicación reproducible de AdisDB $version. Compilación interna sin firma pública; hashes verificados para Windows, Linux, macOS y Android." --verify-tag
+          if ($env:GITHUB_REF -ne 'refs/heads/main' -or $env:SELECTED_CHANNEL -ne 'STABLE') {
+            throw 'La publicación de paquetes preparados solo está disponible en main y STABLE.'
+          }
+      - uses: actions/checkout@v4
+      - name: Publicar el manifiesto compatible y los paquetes verificados
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/publish-legacy-update.ps1 -Repository ${{ github.repository }}

@@ -82,9 +82,9 @@ public final class QueryBatchTest {
             session.execute("CREATE SCHEMA FIRST_DB", 1);
             session.execute("CREATE SCHEMA \"SECOND DB\"", 1);
             session.execute("CREATE TABLE FIRST_DB.sales(id INT)", 1);
-            session.execute("CREATE TABLE \"SECOND DB\".sales(id INT)", 1);
+            session.execute("CREATE TABLE \"SECOND DB\".sales(id INT, extra INT DEFAULT 200)", 1);
             session.execute("INSERT INTO FIRST_DB.sales VALUES (11), (12), (13), (14)", 1);
-            session.execute("INSERT INTO \"SECOND DB\".sales VALUES (21), (22), (23)", 1);
+            session.execute("INSERT INTO \"SECOND DB\".sales(id) VALUES (21), (22), (23)", 1);
             var busy = new AtomicBoolean();
             var panelRef = new AtomicReference<QueryPanel>();
             SwingUtilities.invokeAndWait(() -> {
@@ -127,6 +127,19 @@ public final class QueryBatchTest {
 
             run(panel, busy, "SELECT a.id + b.id FROM FIRST_DB.sales a CROSS JOIN `SECOND DB`.sales b WHERE a.id = 11 AND b.id = 21", 0, -1);
             equal(List.of(32), values(panel));
+
+            String repeat = "SELECT * FROM sales LIMIT 2";
+            run(panel, busy, "USE FIRST_DB;\r\n" + repeat + ";\r\nUSE `SECOND DB`;\r\n" + repeat, 0, -1);
+            SwingUtilities.invokeAndWait(() -> {
+                var tabs = field(panel, "outputTabs", JTabbedPane.class);
+                var widths = new ArrayList<Integer>();
+                for (int i = 0; i < tabs.getTabCount(); i++) {
+                    if (tabs.getComponentAt(i) instanceof QueryResultPanel grid) widths.add(grid.result().columns().size());
+                }
+                equal(List.of(1, 2), widths);
+            });
+            run(panel, busy, "USE FIRST_DB;\r\n" + repeat + ";\r\nUSE `SECOND DB`;\r\nSELECT * FROM missing_table", 0, -1);
+            equal(Set.of(4), field(panel, "editor", SqlEditorPane.class).errorLines().keySet());
         }
     }
 

@@ -1,6 +1,6 @@
 # AdisDB — estado de implementación
 
-**Versión actual:** 0.19.119
+**Versión actual:** 0.19.120
 **Fecha:** 3 de diciembre de 2026
 **Estado del repositorio:** cambios locales preparados; no se hizo `push`.
 
@@ -72,6 +72,12 @@
 - `dist/update-manifest.json` ofrece un paquete por plataforma y conserva los campos de compatibilidad para Windows. `dist/release-manifest.json` y `dist/SHA256SUMS.txt` inventarían y verifican los archivos de entrega.
 - El actualizador seleccionó y verificó localmente los cinco paquetes. Las pruebas de consulta entre bases, paginación, seguridad de consultas, historial y actualización pasaron. La verificación cruzada comprobó los archivos y lanzadores desde Windows. Falta probar instalación y arranque en Linux y macOS.
 - Entrega generada localmente. El canal HTTPS requiere publicar el manifiesto y los paquetes en las rutas indicadas para que AdisDB los ofrezca.
+
+## Entrega de escritorio 0.19.120
+
+- Los clientes nuevos reconocen el enlace oficial histórico de GitHub Releases y el enlace actual de `main`. El flujo de publicación estable ofrece el mismo manifiesto en ambos enlaces y conserva la entrada de Windows que leen los clientes antiguos.
+- El mismo SELECT sobre tablas de 58, 57 y 58 columnas pasó con Connector/J y un servidor MariaDB temporal, usando USE entre bases. Las pruebas de diagnóstico también pasaron con finales de línea de Windows.
+- Se generaron y verificaron los cinco paquetes de actualización, además del instalador de Windows. Para activar la entrega remota, hay que subir los archivos a `main` y ejecutar **Publicar AdisDB** con `STABLE` y `prebuilt`.
 
 ## Próxima tarea exacta
 

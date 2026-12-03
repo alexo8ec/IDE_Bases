@@ -309,7 +309,9 @@ public final class JdbcSession implements AutoCloseable {
         if (profile.type() == DatabaseType.MYSQL) {
             props.setProperty("useInformationSchema", "true");
             props.setProperty("useCursorFetch", "true");
-            props.setProperty("cacheResultSetMetadata", "true");
+            // Connector/J keys result metadata by SQL text. The same SELECT can
+            // return a different set of columns after switching databases.
+            props.setProperty("cacheResultSetMetadata", "false");
             props.setProperty("cachePrepStmts", "true");
             props.setProperty("prepStmtCacheSize", "250");
             props.setProperty("prepStmtCacheSqlLimit", "2048");

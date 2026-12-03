@@ -782,8 +782,14 @@ public final class QueryPanel extends JPanel {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Conecta primero una base de datos."), tr("Sin conexión"), JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        SqlEditorPane executedEditor=editor;String executedDocument=editor.getText();String raw=editor.getSelectedText();int selectionOffset=raw==null||raw.isEmpty()?0:editor.getSelectionStart();if(raw==null||raw.isEmpty())raw=executedDocument;
-        String sql = SqlText.selectedOrAll(editor);int scriptOffset=selectionOffset+Math.max(0,raw.indexOf(sql));executedEditor.clearErrors();
+        SqlEditorPane executedEditor = editor;
+        String executedDocument = editor.documentText();
+        int start = editor.getSelectionStart(), end = editor.getSelectionEnd();
+        int selectionOffset = start == end ? 0 : start;
+        String raw = start == end ? executedDocument : executedDocument.substring(start, end);
+        String sql = raw.trim();
+        int scriptOffset = selectionOffset + raw.indexOf(sql);
+        executedEditor.clearErrors();
         if (sql.isBlank()) return;
         List<String> statements;
         try {
@@ -872,7 +878,7 @@ public final class QueryPanel extends JPanel {
                         if (outcome.error() != null) {
                             errors++;
                             var diagnostic=com.nexodb.db.SqlDiagnostic.analyze(outcome.error(),outcome.sql(),executedDocument,statementOffsets.get(outcome.index()-1));
-                            appendMessage(tr("Error en sentencia ") + outcome.index(), diagnostic.display());Runnable locate=()->locateError(executedEditor,executedDocument,diagnostic);if(executedEditor.getText().equals(executedDocument))executedEditor.markError(diagnostic.line(),diagnostic.column(),diagnostic.explanation());addDiagnosticTab("Error " + outcome.index(),diagnostic,locate);if(firstError==null)firstError=locate;
+                            appendMessage(tr("Error en sentencia ") + outcome.index(), diagnostic.display());Runnable locate=()->locateError(executedEditor,executedDocument,diagnostic);if(executedEditor.documentText().equals(executedDocument))executedEditor.markError(diagnostic.line(),diagnostic.column(),diagnostic.explanation());addDiagnosticTab("Error " + outcome.index(),diagnostic,locate);if(firstError==null)firstError=locate;
                         } else if (outcome.result().hasRows()) {
                             QueryResult result = outcome.result();
                             totalRows += result.rows().size();
@@ -916,7 +922,7 @@ public final class QueryPanel extends JPanel {
         if (!namespace.catalog().isBlank()) return namespace.catalog();
         return selected.isBlank() ? namespace.schema() : selected;
     }
-    private void locateError(SqlEditorPane target,String snapshot,com.nexodb.db.SqlDiagnostic diagnostic){if(!queryEditors.contains(target))return;if(!target.getText().equals(snapshot)){statusConsumer.accept(tr("El texto cambió desde la ejecución; la posición del error corresponde a la versión ejecutada."));return;}int index=queryEditors.indexOf(target);queryTabs.setSelectedIndex(index);target.goToError(diagnostic.line(),diagnostic.column());}
+    private void locateError(SqlEditorPane target,String snapshot,com.nexodb.db.SqlDiagnostic diagnostic){if(!queryEditors.contains(target))return;if(!target.documentText().equals(snapshot)){statusConsumer.accept(tr("El texto cambió desde la ejecución; la posición del error corresponde a la versión ejecutada."));return;}int index=queryEditors.indexOf(target);queryTabs.setSelectedIndex(index);target.goToError(diagnostic.line(),diagnostic.column());}
     private void addDiagnosticTab(String title,com.nexodb.db.SqlDiagnostic diagnostic,Runnable locate){int messagesIndex=outputTabs.indexOfComponent(messagesScroll);outputTabs.insertTab(uniqueTabName(title),IconFactory.of(IconFactory.Kind.INFO,16),new SqlErrorPanel(diagnostic,locate),null,Math.max(0,messagesIndex));}
 
     private void recordHistory(JdbcSession origin,String database,String sql,long millis,long rows,String error){try{history.add(new QueryHistoryStore.Entry(java.time.Instant.now(),origin.profile().name(),database,sql,millis,rows,error==null?"":error));}catch(Exception failure){SwingUtilities.invokeLater(()->statusConsumer.accept(tr("No se pudo guardar el historial SQL.")));}}

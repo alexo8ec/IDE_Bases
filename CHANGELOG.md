@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.120 — actualizaciones compatibles y consultas MySQL entre bases
+
+- Los enlaces oficiales antiguos y actuales resuelven al mismo canal estable. La publicación estable también prepara el manifiesto para los clientes que usan GitHub Releases.
+- Connector/J vuelve a leer los metadatos de cada resultado. Repetir un SELECT después de USE funciona con tablas del mismo nombre que tienen columnas distintas.
+- El diagnóstico de SQL usa las posiciones del documento del editor con finales de línea de Windows o Unix.
+
 ## 0.19.119 — consultas entre bases y actualización multiplataforma
 
 - Ejecuta varias instrucciones USE en un mismo script para consultar bases del mismo servidor en MySQL, MariaDB y SQL Server.

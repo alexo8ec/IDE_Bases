@@ -1,40 +1,40 @@
 {
   "product": "AdisDB",
   "suite": "AdisOne",
-  "version": "0.19.119",
+  "version": "0.19.120",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
-  "notes": "AdisDB 0.19.119: Ejecuta varias instrucciones USE en un mismo script para consultar bases del mismo servidor en MySQL, MariaDB y SQL Server. Cada resultado conserva su base original al paginar, contar, filtrar, exportar o recargar. Un cambio de base fallido detiene el script antes de ejecutar más sentencias. El canal de escritorio ofrece paquetes para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon, con verificación SHA-256 por plataforma.",
+  "notes": "AdisDB 0.19.120: Los enlaces oficiales antiguos y actuales resuelven al mismo canal estable. La publicación estable también prepara el manifiesto para los clientes que usan GitHub Releases. Connector/J vuelve a leer los metadatos de cada resultado. Repetir un SELECT después de USE funciona con tablas del mismo nombre que tienen columnas distintas. El diagnóstico de SQL usa las posiciones del documento del editor con finales de línea de Windows o Unix.",
   "installer": {
-    "file": "AdisDB-0.19.119.exe",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-0.19.119.exe",
-    "sha256": "81217836999d2dc88fe350029955f879f34f7bc44359a83ea2533e119f093677"
+    "file": "AdisDB-0.19.120.exe",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-0.19.120.exe",
+    "sha256": "bfbf9ccdbaad6b6ed6f2f863944ca4744407fabe9aa831ca0ba77681d5cdaa8e"
   },
   "portable": {
-    "file": "AdisDB-0.19.119-win64.zip",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-win64.zip",
-    "sha256": "3bfd3010f64bb17495a29a3fb4c6cb4ce36ec662777c87da4c29074c76c90f36"
+    "file": "AdisDB-0.19.120-win64.zip",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.120-win64.zip",
+    "sha256": "8ddf6ba63393519a6ec1008c3bcfca51812697df2cef78732dad469f5ff1cfd8"
   },
   "platforms": {
     "windows-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-win64.zip",
-      "sha256": "3bfd3010f64bb17495a29a3fb4c6cb4ce36ec662777c87da4c29074c76c90f36"
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.120-win64.zip",
+      "sha256": "8ddf6ba63393519a6ec1008c3bcfca51812697df2cef78732dad469f5ff1cfd8"
     },
     "linux-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-linux-x64.deb",
-      "sha256": "89a2c6295dbb7eae51ba1ac3052a2b5981277fe7a5b080b9e1914870f0ffd9c4"
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.120-linux-x64.deb",
+      "sha256": "4c78a905f7e7b36c509ccd25fb04f838fb5c05b660df9e096f235fcf702258bc"
     },
     "linux-arm64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-linux-arm64.deb",
-      "sha256": "2814fcfa58c1a5e2447712637d804be47d559af656c41dab4ee0d9411d8bcc6a"
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.120-linux-arm64.deb",
+      "sha256": "94c2406e09a1b669672269b9ea0132646c154d53211a1e20ae929796fca621cd"
     },
     "macos-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-macos-x64.zip",
-      "sha256": "2481b9102208c72ef685f7121f37d7154b0d60a75b71dd33560c16769fba067e"
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.120-macos-x64.zip",
+      "sha256": "9e71b4a97265a96d0359259f829758b1434ab6003064b32de58b967a7e99fe94"
     },
     "macos-arm64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-macos-arm64.zip",
-      "sha256": "8e625a3d0fb35039544dac03f6b9a837f293f27e4b86ea620d45943c4544a365"
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.120-macos-arm64.zip",
+      "sha256": "89433159aef7b0497c7b0e8245519714d6116791c620013ba17f0be1c48d949a"
     }
   },
   "android": {

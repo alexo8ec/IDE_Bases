@@ -18,6 +18,10 @@ import java.util.prefs.Preferences;
 
 public final class UpdateService {
     public static final String CURRENT_VERSION = com.nexodb.util.AppVersion.current();
+    private static final String OFFICIAL_REPOSITORY = "/alexo8ec/IDE_Bases";
+    private static final String MANIFEST_PATH = "/dist/update-manifest.json";
+    private static final URI OFFICIAL_MANIFEST = URI.create("https://raw.githubusercontent.com"
+            + OFFICIAL_REPOSITORY + "/main" + MANIFEST_PATH);
     private static volatile String sessionManifestUrl = "";
 
     public record UpdateInfo(String version, String downloadUrl, String sha256, String notes) {}
@@ -33,8 +37,7 @@ public final class UpdateService {
         if (!configured.isBlank()) return configured;
         String systemValue = System.getProperty("nexodb.updateManifest", "").trim();
         if (!systemValue.isBlank()) return systemValue;
-        return System.getenv().getOrDefault("NEXODB_UPDATE_URL",
-                "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json").trim();
+        return System.getenv().getOrDefault("NEXODB_UPDATE_URL", OFFICIAL_MANIFEST.toString()).trim();
     }
 
     public void setManifestUrl(String url) {
@@ -53,19 +56,49 @@ public final class UpdateService {
         if (manifestUrl.isBlank()) {
             throw new IllegalStateException("Todavía no se ha configurado el canal de actualizaciones.");
         }
-        URI uri = URI.create(manifestUrl);
-        String json;
-        if ("file".equalsIgnoreCase(uri.getScheme())) {
-            json = Files.readString(Path.of(uri), StandardCharsets.UTF_8);
-        } else {
-            validateRemoteUri(uri, "El canal de actualizaciones");
-            Path manifest = Files.createTempFile("nexodb-manifest-", ".json");
-            try {
-                com.nexodb.util.SecureDownload.fetch(uri, manifest, 1024 * 1024, Duration.ofSeconds(25), null);
-                json = Files.readString(manifest, StandardCharsets.UTF_8);
-            } finally { Files.deleteIfExists(manifest); }
+        URI uri = canonicalManifestUri(URI.create(manifestUrl));
+        try {
+            return parseManifest(readManifest(uri));
+        } catch (MissingPlatformException missing) {
+            if (!uri.equals(OFFICIAL_MANIFEST)) throw missing;
+            // The two branch URLs can have different cached responses during publication.
+            URI fresh = URI.create(OFFICIAL_MANIFEST.toString().replace("/main/", "/refs/heads/main/")
+                    + "?installed=" + CURRENT_VERSION);
+            return parseManifest(readManifest(fresh));
         }
-        return parseManifest(json);
+    }
+
+    static URI canonicalManifestUri(URI uri) {
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1
+                || uri.getRawQuery() != null || uri.getRawFragment() != null) return uri;
+        String path = uri.getRawPath();
+        if (path == null || !path.regionMatches(true, 0, OFFICIAL_REPOSITORY + "/", 0, OFFICIAL_REPOSITORY.length() + 1)) return uri;
+        String suffix = path.substring(OFFICIAL_REPOSITORY.length());
+        if ("github.com".equalsIgnoreCase(uri.getHost()) && (suffix.equals("/releases/latest/download/update-manifest.json")
+                || suffix.equals("/blob/main" + MANIFEST_PATH)
+                || suffix.equals("/raw/main" + MANIFEST_PATH)
+                || suffix.equals("/raw/refs/heads/main" + MANIFEST_PATH))) return OFFICIAL_MANIFEST;
+        if ("raw.githubusercontent.com".equalsIgnoreCase(uri.getHost())
+                && (suffix.equals("/main" + MANIFEST_PATH) || suffix.equals("/refs/heads/main" + MANIFEST_PATH))) {
+            return OFFICIAL_MANIFEST;
+        }
+        return uri;
+    }
+
+    private String readManifest(URI uri) throws Exception {
+        if ("file".equalsIgnoreCase(uri.getScheme())) {
+            return Files.readString(Path.of(uri), StandardCharsets.UTF_8);
+        }
+        validateRemoteUri(uri, "El canal de actualizaciones");
+        Path manifest = Files.createTempFile("nexodb-manifest-", ".json");
+        try {
+            com.nexodb.util.SecureDownload.fetch(uri, manifest, 1024 * 1024, Duration.ofSeconds(25), null);
+            return Files.readString(manifest, StandardCharsets.UTF_8);
+        } finally { Files.deleteIfExists(manifest); }
+    }
+
+    private static final class MissingPlatformException extends IllegalStateException {
+        MissingPlatformException(String message) { super(message); }
     }
 
     public Path download(UpdateInfo update, IntConsumer progress) throws Exception {
@@ -181,11 +214,11 @@ public final class UpdateService {
         java.util.Map<?, ?> asset = root;
         if (root.get("platforms") instanceof java.util.Map<?, ?> platforms) {
             if (!(platforms.get(platform) instanceof java.util.Map<?, ?> selected)) {
-                throw new IllegalStateException("Esta versión todavía no tiene un paquete para " + platform + ".");
+                throw new MissingPlatformException("Esta versión todavía no tiene un paquete para " + platform + ".");
             }
             asset = selected;
         } else if (!platform.startsWith("windows-")) {
-            throw new IllegalStateException("El canal solo contiene un paquete de Windows. Aún no hay una actualización para " + platform + ".");
+            throw new MissingPlatformException("El canal solo contiene un paquete de Windows. Aún no hay una actualización para " + platform + ".");
         }
         String downloadUrl = string(asset, "downloadUrl");
         String sha256 = string(asset, "sha256").toLowerCase(Locale.ROOT);
