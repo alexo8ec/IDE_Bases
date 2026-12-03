@@ -5,35 +5,35 @@ import com.nexodb.model.DatabaseType;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.Objects;
 
-/** Verifies that the GUI provider opens a separate H2 target and closes its owner. */
+/** Verifies provider selection without starting containers. */
 public final class SandboxProvidersTest {
     public static void main(String[] args) throws Exception {
-        Path artifact = Files.createTempDirectory("adisdb-provider-artifact-");
-        String previous = System.getProperty("adisdb.h2.driver");
+        require(SandboxProviders.dockerCompose(DatabaseType.MYSQL) != null, "MySQL provider missing");
+        require(SandboxProviders.dockerCompose(DatabaseType.MARIADB) != null, "MariaDB provider missing");
+        require(SandboxProviders.dockerCompose(DatabaseType.POSTGRESQL) != null, "PostgreSQL provider missing");
+        require(SandboxProviders.dockerCompose(DatabaseType.SQLSERVER) != null, "SQL Server provider missing");
+        require(SandboxProviders.dockerCompose(DatabaseType.ORACLE) != null, "Oracle provider missing");
+        require(SandboxProviders.sqliteFile("test") != null, "SQLite provider missing");
+        require(SandboxProviders.dockerCompose(DatabaseType.MONGODB) == null, "MongoDB must not accept SQL migrations");
+        Path temporaryLabs = Files.createTempDirectory("adisdb-provider-test-");
+        String previous = System.getProperty("adisdb.labs.dir");
         try {
-            System.setProperty("adisdb.h2.driver", Path.of("build", "h2-test.jar").toAbsolutePath().toString());
-            Files.writeString(artifact.resolve("up.sql"), "CREATE TABLE laboratorio(id INT PRIMARY KEY);\n");
-            Files.writeString(artifact.resolve("verify.sql"),
-                    "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME='LABORATORIO';\n");
-            Files.writeString(artifact.resolve("down.sql"), "DROP TABLE laboratorio;\n");
-            var evidence = MigrationSandboxService.run(DatabaseType.H2,
-                    SandboxProviders.h2InMemory("provider-test"), artifact, () -> false);
-            equal(true, evidence.success());
-            equal(true, evidence.isolationProvider().contains("H2"));
-            equal(true, evidence.assertions().get(0).passed());
+            System.setProperty("adisdb.labs.dir", temporaryLabs.toString());
+            Path prepared = SandboxProviders.prepareLabsForTesting();
+            require(Files.isRegularFile(prepared.resolve("docker-compose.yml")), "Compose template was not prepared");
+            require(Files.isRegularFile(prepared.resolve(".env")), "Lab credentials were not generated");
+            require(Files.readString(prepared.resolve(".env")).contains("MYSQL_PASSWORD="), "Generated credentials are incomplete");
         } finally {
-            if (previous == null) System.clearProperty("adisdb.h2.driver");
-            else System.setProperty("adisdb.h2.driver", previous);
-            try (var files = Files.walk(artifact)) {
+            if (previous == null) System.clearProperty("adisdb.labs.dir"); else System.setProperty("adisdb.labs.dir", previous);
+            try (var files = Files.walk(temporaryLabs)) {
                 for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
             }
         }
-        System.out.println("SandboxProvidersTest: OK (proveedor H2 aislado para la interfaz)");
+        System.out.println("SandboxProvidersTest: OK (real-engine provider selection)");
     }
 
-    private static void equal(Object expected, Object actual) {
-        if (!Objects.equals(expected, actual)) throw new AssertionError(expected + " != " + actual);
+    private static void require(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
     }
 }

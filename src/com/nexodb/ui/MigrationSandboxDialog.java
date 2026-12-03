@@ -45,9 +45,16 @@ final class MigrationSandboxDialog {
         JTextArea evidence = new JTextArea(16, 72);
         evidence.setEditable(false); evidence.setLineWrap(true); evidence.setWrapStyleWord(true);
         evidence.setText(factory == null
-                ? "El proveedor de sandbox aislado todavía no está configurado para esta conexión.\n"
-                + "La ejecución queda bloqueada para proteger la base real. Selecciona una carpeta para revisar el artefacto; un adaptador H2/Testcontainers podrá inyectarse sin cambiar esta pantalla."
-                : "Listo para ejecutar únicamente contra el destino aislado proporcionado.");
+                ? "Este motor no admite artefactos SQL en el sandbox integrado.\n"
+                + "La ejecución queda bloqueada para proteger la base real. Usa H2 para una prueba local o configura el laboratorio Docker del motor."
+                : type == DatabaseType.H2
+                ? "Listo para ejecutar contra un destino H2 en memoria creado para esta prueba.\n"
+                + "La conexión real no se reutiliza y el destino se cierra al finalizar."
+                : type == DatabaseType.SQLITE
+                ? "Listo para ejecutar contra un archivo SQLite temporal creado para esta prueba.\n"
+                + "La conexión real no se reutiliza y el archivo temporal se elimina al finalizar."
+                : "Listo para preparar un laboratorio " + type.displayName() + " aislado con Docker Compose.\n"
+                + "AdisDB prepara automáticamente el Compose y credenciales locales; creará un proyecto temporal y lo eliminará al terminar.");
         content.add(new JScrollPane(evidence), BorderLayout.CENTER);
         JProgressBar progress = new JProgressBar(0, 3); progress.setStringPainted(true); progress.setVisible(false);
         content.add(progress, BorderLayout.SOUTH);

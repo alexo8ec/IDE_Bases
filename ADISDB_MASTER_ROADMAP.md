@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.116 · 3 de diciembre de 2026
+**Corte:** 0.19.118 · 3 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -14,11 +14,11 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 2 — Database DevOps y migraciones
 
-**Estado: PARTIAL.** Existen comparación base/repositorio, tres vías, artefactos `up.sql`/`down.sql`/`verify.sql`, sandbox H2, progreso, aprobación criptográficamente ligada al artefacto, bloqueo en el servicio de migraciones, una revisión final con selección de ambiente, perfiles persistentes sin secretos, elección de una conexión destino independiente, auditoría local y políticas diferenciadas por ambiente. Faltan laboratorios reales y la verificación efectiva de privilegios en cada servidor.
+**Estado: PARTIAL.** Existen comparación base/repositorio, tres vías, artefactos `up.sql`/`down.sql`/`verify.sql`, sandbox H2/SQLite, proveedores Docker Compose para MySQL/MariaDB/PostgreSQL/SQL Server/Oracle, progreso, aprobación criptográficamente ligada al artefacto, bloqueo en el servicio de migraciones, una revisión final con selección de ambiente, perfiles persistentes sin secretos, elección de una conexión destino independiente, auditoría local y políticas diferenciadas por ambiente. Faltan ejecutar laboratorios reales y verificar privilegios efectivos en cada servidor.
 
 ### Fase 3 — Laboratorios multimotor
 
-**Estado: BLOCKED/PENDING.** Docker/Testcontainers y credenciales de laboratorio deben estar disponibles para verificar MySQL/MariaDB, PostgreSQL, SQL Server y Oracle con versiones y permisos documentados. H2 no representa esos motores.
+**Estado: PARTIAL/BLOCKED.** Los proveedores Docker Compose para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle ya están integrados, y SQLite/H2 usan destinos temporales locales. Los laboratorios Docker siguen bloqueados en esta máquina porque Docker y las credenciales aisladas no están disponibles.
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
@@ -34,7 +34,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Ejecutar laboratorios reales por motor, versión, edición y permisos; registrar `VERIFIED`, `PARTIAL`, `BLOCKED` o `FAILED`.
+1. Ejecutar los proveedores Docker por motor, versión, edición y permisos; registrar `VERIFIED`, `PARTIAL`, `BLOCKED` o `FAILED`.
 2. Completar seguridad de distribución: firma verificable de manifiestos, downgrade protection y pruebas de actualización restringida.
 3. Completar la paridad de transferencias y el despliegue controlado por ambiente.
 4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.

@@ -6,9 +6,9 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto local distinto y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
-## Estado al corte 0.19.116
+## Estado al corte 0.19.118
 
-La comprobación de esta entrega no encontró el ejecutable `docker` en el entorno de compilación. Los estados `BLOCKED` de la tabla siguen vigentes; no se ejecutaron contenedores ni se usaron credenciales de producción.
+Los proveedores de la aplicación ya están integrados. La comprobación de esta entrega no encontró el ejecutable `docker` en el entorno de compilación; por eso la ejecución de contenedores sigue `BLOCKED` aquí. No se usaron credenciales de producción.
 
 | Motor | Imagen fijada | Perfil Compose | Estado |
 |---|---|---|---|
@@ -24,9 +24,10 @@ La comprobación de esta entrega no encontró el ejecutable `docker` en el entor
 ## Preparación local
 
 1. Instala Docker Desktop y confirma que el daemon esté activo.
-2. Copia `labs/.env.example` a `labs/.env` y reemplaza todos los valores por secretos
-   exclusivos del laboratorio. El archivo `.env` no debe entrar en Git.
-3. Levanta un solo motor para empezar, por ejemplo:
+2. AdisDB prepara automáticamente una copia privada de `docker-compose.yml` y genera
+   `labs/.env` en `%LOCALAPPDATA%\\AdisDB\\labs`. Para una ubicación controlada, define
+   `ADISDB_LABS_DIR`; el archivo `.env` nunca debe entrar en Git.
+3. También puedes levantar un solo motor manualmente para inspeccionarlo, por ejemplo:
 
    ```text
    docker compose --env-file labs/.env -f labs/docker-compose.yml --profile postgres up -d
@@ -50,7 +51,7 @@ solo ya no es suficiente. La conexión de trabajo de AdisDB nunca debe entregars
 
 ## Próximo trabajo
 
-- Añadir proveedores Java para Docker/Testcontainers sin incorporar credenciales al código.
+- Añadir una variante opcional basada en Testcontainers para CI, sin incorporar credenciales al código.
 - Crear usuarios de solo lectura, DML y DDL por motor mediante scripts de inicialización
   controlados.
 - Ejecutar la matriz de catálogo, migraciones, compensación y cierre de recursos por versión.

@@ -2,7 +2,21 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.116, compilado para Windows el 3 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.118, compilado para Windows el 3 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.118
+
+- SQLite puede ejecutar el artefacto en un archivo temporal aislado y eliminarlo al finalizar.
+- H2, SQLite, MySQL, MariaDB, PostgreSQL, SQL Server y Oracle tienen una ruta de proveedor en la pantalla de sandbox; MongoDB permanece fuera por ser documental.
+- La primera ejecución prepara automáticamente el Compose incluido y credenciales aleatorias privadas en `%LOCALAPPDATA%\\AdisDB\\labs`; no exige editar `.env` manualmente.
+
+### Entregado en 0.19.117
+
+- `SandboxProviders` prepara laboratorios temporales de MySQL, MariaDB, PostgreSQL, SQL Server y Oracle usando el Compose fijado en `labs/docker-compose.yml`.
+- Cada ejecución usa un proyecto Compose, volumen y credencial de laboratorio independientes; la conexión JDBC nunca es la conexión real de la interfaz.
+- El proveedor exige `labs/.env`, valida Docker antes de iniciar, espera el healthcheck y elimina contenedor, red y volumen al terminar.
+- La interfaz habilita el flujo cuando el motor tiene proveedor y devuelve instrucciones concretas cuando faltan Docker, `labs/.env` o una contraseña.
+- MongoDB no se ofrece para migraciones SQL; mantiene su flujo documental separado.
 
 ### Entregado en 0.19.116
 
@@ -269,7 +283,7 @@ Este documento separa el estado comprobable del producto de las maquetas y propu
 - El ciclo de apariencia usa pestañas seguras durante reconstrucciones del tema; las pestañas de consulta evitan la carrera de `BasicTabbedPaneUI` sin mover los paneles del espacio de trabajo.
 - Evidencia: `MigrationSandboxServiceTest` (H2 real), `AppearanceTest` y la batería completa de pruebas de 0.19.102; la matriz de motores reales sigue pendiente.
 - Se añadió `labs/docker-compose.yml` y `docs/REAL_ENGINE_LABS.md` con versiones fijadas y perfiles separados. Los motores reales se mantienen `BLOCKED` hasta disponer de Docker y secretos locales de laboratorio.
-- El flujo H2 de **Validar sandbox** ya usa `SandboxProviders.h2InMemory`; los demás motores esperan proveedores Docker/Testcontainers específicos y no se presentan como verificados.
+- **Validar sandbox** usa `SandboxProviders.h2InMemory` para H2, `SandboxProviders.sqliteFile` para SQLite y `SandboxProviders.dockerCompose` para MySQL, MariaDB, PostgreSQL, SQL Server y Oracle. La integración del proveedor está entregada; la ejecución por versión, edición y permisos permanece pendiente cuando Docker esté disponible.
 
 ## Orden de trabajo siguiente
 

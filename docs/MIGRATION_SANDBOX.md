@@ -28,7 +28,7 @@ Cada fase comprueba cancelación y publica progreso. La conexión se usa dentro 
 transacción controlada, se intenta limpiar con `down.sql` cuando una fase falla y siempre se
 restaura el modo transaccional antes de cerrar el destino.
 
-## Evidencia disponible en 0.19.103
+## Evidencia disponible en 0.19.118
 
 La prueba `MigrationSandboxServiceTest` abre un H2 en memoria real, aplica una tabla y un
 registro, ejecuta `verify.sql`, ejecuta `down.sql`, compara la huella estructural y comprueba
@@ -46,7 +46,7 @@ se requieren laboratorios reales por motor, permisos y versiones.
 1. Seleccionar cambios en la tabla superior.
 2. Diseñar la migración y revisar `up.sql`, `verify.sql`, `down.sql` y `metadata.json`.
 3. Pulsar **Validar sandbox** y elegir la carpeta de la migración. Para una conexión H2, AdisDB aprovisiona automáticamente un destino H2 en memoria independiente y descarga el controlador fijado si aún no está disponible.
-4. En un laboratorio configurado, ejecutar el artefacto y revisar la evidencia: destino, sentencias, verificación, limpieza, huellas y advertencias. Para MySQL/MariaDB, PostgreSQL, SQL Server, Oracle y MongoDB se requiere todavía el proveedor Docker/Testcontainers correspondiente; la pantalla permanece bloqueada hasta entonces.
+4. En un laboratorio configurado, ejecutar el artefacto y revisar la evidencia: destino, sentencias, verificación, limpieza, huellas y advertencias. SQLite usa un archivo temporal; MySQL/MariaDB, PostgreSQL, SQL Server y Oracle se preparan mediante Docker Compose cuando `docker` y `labs/.env` están disponibles. MongoDB permanece fuera de este flujo porque el artefacto es SQL.
 5. Solo después aplicar la migración en la conexión objetivo.
 
 El sandbox no aplica cambios a la conexión objetivo y no sustituye la revisión de riesgo,
@@ -57,7 +57,7 @@ claves incrustadas.
 
 ## Pendiente
 
-- laboratorios reproducibles con MySQL/MariaDB, PostgreSQL, SQL Server y Oracle reales;
+- ejecutar la matriz reproducible con MySQL/MariaDB, PostgreSQL, SQL Server y Oracle en una máquina con Docker y credenciales aisladas;
 - validación específica de datos, procedimientos, triggers, particiones y extensiones;
 - clasificación de DDL transaccional por versión y capacidades reales del servidor;
 - integración visual del diálogo de evidencia en el flujo de diseño de migraciones.

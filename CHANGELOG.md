@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.118 — sandbox SQLite temporal
+
+- SQLite ya puede validar migraciones sobre un archivo temporal aislado que se elimina al terminar.
+- El flujo integrado ahora cubre H2, SQLite, MySQL, MariaDB, PostgreSQL, SQL Server y Oracle; MongoDB sigue separado por no usar SQL.
+- Añadida la prueba de selección del proveedor SQLite.
+- Si el arranque de Docker falla después de crear recursos, el proyecto temporal se limpia automáticamente y el error original conserva el detalle de la limpieza.
+- La primera ejecución prepara automáticamente el Compose y credenciales privadas del laboratorio; ya no es obligatorio copiar o editar `labs/.env` manualmente.
+
+## 0.19.117 — sandbox real por motor
+
+- Database DevOps ahora prepara laboratorios aislados de MySQL, MariaDB, PostgreSQL, SQL Server y Oracle mediante Docker Compose.
+- Cada ejecución usa un proyecto y volumen temporales, credenciales tomadas de `labs/.env` y una conexión JDBC separada.
+- El laboratorio se elimina automáticamente al terminar, incluso si la validación falla; no se reutiliza la conexión real.
+- La interfaz muestra cómo preparar Docker y `labs/.env`; si falta alguna dependencia, informa el motivo concreto.
+- MongoDB continúa fuera de este flujo porque los artefactos generados son migraciones SQL.
+- Añadida prueba de selección de proveedores reales sin arrancar contenedores.
+
 ## 0.19.116 — políticas por ambiente para Database DevOps
 
 - Añadidas reglas explícitas para laboratorio, staging y producción antes de promover migraciones.

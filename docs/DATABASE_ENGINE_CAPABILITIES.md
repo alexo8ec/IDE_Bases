@@ -1,6 +1,6 @@
-# AdisDB 0.19.116 — Matriz real de capacidades por motor
+# AdisDB 0.19.118 — Matriz real de capacidades por motor
 
-**Corte:** 3 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.116-win64.zip`.
+**Corte:** 3 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.118-win64.zip`.
 
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 
@@ -45,7 +45,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | Diseñador visual de tablas y columnas | `PARTIAL` | `VisualDatabasePanel`, `TableDesignPanel`, `CreateTableDefinition` | Confirmar por motor la introspección de defaults, computed/generated, índices, claves y opciones de versión |
 | Temas, paneles redimensionables y áreas de trabajo | `IMPLEMENTED` | `ThemeManager`, `UiDesign`, `MainFrame` | Pruebas visuales automatizadas en todos los monitores |
 | Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `SqlProjectService`, `QueryPanel`, `GitProjectAutomation`, `MigrationPanel`, `SchemaCompareDialog`, `DataCompareDialog` | Selección de filas individuales, resolución visual de conflictos, runner CI/CD por motor y pruebas remotas con permisos reales |
-| Database DevOps | `PARTIAL` | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `SchemaMetadataReader`, `MetadataCatalog`, `MetadataDependencyReader`, `ThreeWaySchemaDiff`, `MigrationSandboxService`, `MigrationApprovalService`, `MigrationEnvironmentPolicy`, `MigrationDeploymentDialog`, `MigrationEnvironmentStore`, `MigrationPanel`, `JdbcSession`, `SqlProjectService` | La ejecución rechaza artefactos protegidos sin aprobación válida o con motor distinto, persiste el perfil destino sin secretos, bloquea vínculos no abiertos, aplica compuertas de solo lectura y confirmación reforzada en producción, y revalida el plan; faltan laboratorios reales por versión y permisos |
+| Database DevOps | `PARTIAL` | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `SchemaMetadataReader`, `MetadataCatalog`, `MetadataDependencyReader`, `ThreeWaySchemaDiff`, `MigrationSandboxService`, `MigrationApprovalService`, `MigrationEnvironmentPolicy`, `MigrationDeploymentDialog`, `MigrationEnvironmentStore`, `MigrationPanel`, `SandboxProviders`, `JdbcSession`, `SqlProjectService` | La ejecución rechaza artefactos protegidos sin aprobación válida o con motor distinto, persiste el perfil destino sin secretos, bloquea vínculos no abiertos, aplica compuertas de solo lectura y confirmación reforzada en producción, prepara automáticamente el laboratorio privado y puede crear laboratorios Docker aislados para cinco motores; la ejecución real por versión y permisos sigue pendiente |
 | Importación/exportación y respaldos | `PARTIAL` | `DataExporter`, paneles de herramientas | Detección/versionado de herramientas nativas |
 | Diagramas, comparación, migración y generador visual | `PARTIAL` | `VisualDatabasePanel`, `DiagramLayout`, `ForeignKeyDefinition`, servicios de comparación | Relaciones completas, scripts destructivos y mapeo entre motores; la navegación base para diagramas grandes ya está disponible |
 | Actualizaciones, licencias y notificaciones | `PARTIAL` | `UpdateService`, `NotificationCenter`, `LicenseDialog`, `ThemeManager` | Firma verificable del manifiesto, actualización completa por sistema operativo y preferencias editoriales persistentes |

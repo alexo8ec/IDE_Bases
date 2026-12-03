@@ -1,7 +1,7 @@
 {
-  "version": "0.19.116",
+  "version": "0.19.118",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.116-win64.zip",
-  "sha256": "ec4a25786c63a1edc905c5dfc4b65f2b5f97d4749f48c6542b4b105112a66732",
-  "notes": "AdisDB 0.19.116: políticas por ambiente, bloqueo de destinos solo lectura y confirmación reforzada en producción."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.118-win64.zip",
+  "sha256": "1f384d2eddae92995e814b84dda6fb5dec8b00736de34231edc3fc48a5bae030",
+  "notes": "AdisDB 0.19.118: sandbox aislado por motor con SQLite/H2 temporales y Docker Compose para MySQL, MariaDB, PostgreSQL, SQL Server y Oracle."
 }

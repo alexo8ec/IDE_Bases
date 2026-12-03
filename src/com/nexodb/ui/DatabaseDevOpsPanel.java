@@ -29,7 +29,12 @@ public final class DatabaseDevOpsPanel extends JPanel {
     private final JTable table=new JTable(model);private final JTextArea preview=new JTextArea();private final ThreeWayReviewPanel threeWayPanel=new ThreeWayReviewPanel();private final JLabel status=new JLabel(" "),progressText=new JLabel(),selectionHint=new JLabel(),baseLabel=new JLabel(),repoLabel=new JLabel(),diffLabel=new JLabel(),modifiedLabel=new JLabel(),newLabel=new JLabel(),riskLabel=new JLabel();private final JProgressBar progress=new JProgressBar();private final JButton cancelComparison=UiLanguage.button("Cancelar");private final List<Change> changes=new ArrayList<>();private volatile SwingWorker<List<Change>,Void> comparisonWorker;private volatile BackgroundOperations.Operation comparisonOperation;private volatile JdbcSession.ReadLease catalogLease;private volatile boolean catalogUsingOrigin;private volatile MetadataCatalog.Snapshot catalog;private volatile ThreeWaySchemaDiff.Result threeWay;private volatile List<SchemaRepositoryReader.Entry> repositoryEntries=List.of(),localEntries=List.of();private volatile String comparisonWarning="";
     public DatabaseDevOpsPanel(JdbcSession session,String database,SqlProjectService project,Consumer<String> openSql){this(session,database,project,openSql,null);}
     public DatabaseDevOpsPanel(JdbcSession session,String database,SqlProjectService project,Consumer<String> openSql,MigrationSandboxService.SandboxFactory sandboxFactory){super(new BorderLayout(10,10));this.session=session;this.database=Objects.toString(database,"");this.project=project;this.openSql=openSql;this.sandboxFactory=sandboxFactory!=null?sandboxFactory:defaultSandboxFactory(session);setBorder(new EmptyBorder(12,14,12,14));build();refresh();}
-    private static MigrationSandboxService.SandboxFactory defaultSandboxFactory(JdbcSession session){return session.profile().type()==com.nexodb.model.DatabaseType.H2?SandboxProviders.h2InMemory("h2-lab"):null;}
+    private static MigrationSandboxService.SandboxFactory defaultSandboxFactory(JdbcSession session){
+        com.nexodb.model.DatabaseType type=session.profile().type();
+        if(type==com.nexodb.model.DatabaseType.H2)return SandboxProviders.h2InMemory("h2-lab");
+        if(type==com.nexodb.model.DatabaseType.SQLITE)return SandboxProviders.sqliteFile("sqlite-lab");
+        return SandboxProviders.dockerCompose(type);
+    }
     public JdbcSession origin(){return session;} public String database(){return database;} public Path projectRoot(){return project.root();}
     private void build(){
         threeWayPanel.setResolutionChanged(this::showPreview);
