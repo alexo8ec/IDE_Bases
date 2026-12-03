@@ -1,5 +1,7 @@
 # Informe de estado de AdisDB 0.19.112
 
+> Este informe corresponde a la versión terminada y publicada 0.19.112. La siguiente entrega en desarrollo es 0.19.113.
+
 **Corte:** 2 de diciembre de 2026  
 **Estado:** aprobación verificable de migraciones compilada; publicación Git pendiente del usuario  
 **Entrega:** el sandbox puede generar una aprobación ligada al artefacto y al entorno aislado.
@@ -21,7 +23,7 @@
 
 ## Pendientes reales
 
-- Consumir `approval.json` en una pantalla final de despliegue y rechazar artefactos sin aprobación coincidente.
+- La versión siguiente consume `approval.json` en el servicio de migraciones y rechaza artefactos DevOps sin aprobación coincidente; queda pendiente la pantalla final de despliegue.
 - Proveedores aislados reales para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle.
 - Firma externa del manifiesto de actualización y aceptación en sistemas con permisos restringidos.
 

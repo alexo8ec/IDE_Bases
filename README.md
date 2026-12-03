@@ -1,14 +1,14 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.112**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión actual de escritorio es **0.19.113**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
-El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
+El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), el reporte publicado [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), el reporte local de esta entrega [docs/reporte-estado-0.19.113.md](docs/reporte-estado-0.19.113.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](docs/REAL_ENGINE_LABS.md) y se aprovisiona con [labs/docker-compose.yml](labs/docker-compose.yml). Sus perfiles y credenciales son independientes de las conexiones de usuario; si Docker no está disponible, el estado se conserva como **BLOCKED**.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.112
+## Estado verificable actual — 0.19.113
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -60,12 +60,15 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 - **Fase 3.2 · entrega y licenciamiento:** el centro de notificaciones, el detalle central de actualización, la licencia visible y la paleta clara/oscura ya están integrados. Los botones estándar y deshabilitados conservan contraste legible sin depender del hover.
 - **Fase 4 · migraciones (iniciada):** el descubridor reconoce migraciones por carpeta y planas, valida dependencias, checksum, cancelación y rollback revisable.
 - **Fase 4 · sandbox aislado:** `MigrationSandboxService` ejecuta `up.sql`, `verify.sql` y la limpieza opcional `down.sql` únicamente sobre una conexión marcada como aislada; el artefacto genera comprobaciones de tablas por motor y una verificación sin filas se considera fallida. Devuelve evidencia de producto, versión, huellas estructurales, progreso, cancelación y resultado de compensación. Una validación exitosa puede crear `approval.json`, ligado criptográficamente al artefacto y al entorno aislado; modificar cualquiera de esos datos invalida la aprobación. La cobertura verificada en esta entrega es H2 en memoria; los laboratorios reales de los demás motores siguen pendientes. Consulta [docs/MIGRATION_SANDBOX.md](docs/MIGRATION_SANDBOX.md).
+- **Fase 4 · aprobación en despliegue:** los artefactos marcados por Database DevOps se rechazan antes de ejecutar si falta `approval.json`, si cambió su contenido o si el motor aprobado no coincide con el motor de destino. Las migraciones antiguas conservan compatibilidad.
+- **Fase 4 · revisión final:** antes de aplicar se muestra una pantalla con destino, motor, migraciones pendientes y controles de aprobación; el despliegue requiere una acción explícita y registra el resultado en la auditoría local sin guardar SQL ni credenciales.
+- **Fase 4 · promoción controlada:** la revisión exige seleccionar `laboratorio`, `staging` o `produccion` y confirmar el ambiente elegido; la conexión seleccionada sigue siendo el destino efectivo hasta enlazar perfiles independientes por ambiente.
 
 ### Verificación de esta entrega
 
-La compilación completa con `build.ps1` terminó correctamente. La batería integral de `test.ps1` se verificó antes de esta corrección; la prueba dirigida de Database DevOps pasó después del cambio. La ejecución completa posterior quedó limitada por permisos del entorno para el servidor local de IA y el portapapeles.
+La compilación dirigida de todas las fuentes con JDK 17 terminó correctamente y el JAR fue actualizado. En esta sesión `build.ps1` no devolvió control durante la limpieza de `build/classes` bajo OneDrive, por lo que el paquete se regeneró con las clases verificadas. La ejecución H2/JDBC de la prueba dirigida no devolvió control y queda pendiente de repetir en una sesión interactiva; no se presenta como prueba pasada.
 
-Paquete Windows generado: [AdisDB-0.19.112-win64.zip](dist/AdisDB-0.19.112-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json) y debe publicarse junto con el ZIP para que el actualizador lo ofrezca.
+Paquete Windows generado: [AdisDB-0.19.113-win64.zip](dist/AdisDB-0.19.113-win64.zip). El manifiesto local está en [dist/update-manifest.json](dist/update-manifest.json) y debe publicarse junto con el ZIP para que el actualizador lo ofrezca.
 
 ### Lo que todavía falta
 

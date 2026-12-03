@@ -142,9 +142,11 @@ public final class MigrationService {
         for(History row:history(connection,type))applied.put(row.version().toLowerCase(Locale.ROOT),row);
         List<Plan> result=new ArrayList<>();
         for(Migration migration:migrations){History row=applied.remove(migration.version().toLowerCase(Locale.ROOT));Status status;String detail;
-            if(row==null){status=Status.PENDING;detail="Pendiente";}
+            String approvalError = MigrationApprovalService.validateForDeployment(migration.file().getParent(), type);
+            if(row==null){if(approvalError!=null){status=Status.FAILED;detail="Aprobación requerida: "+approvalError;}else{status=Status.PENDING;detail="Pendiente";}}
             else if(!row.success()){status=Status.FAILED;detail="La ejecución anterior falló";}
             else if(!row.checksum().equalsIgnoreCase(migration.checksum())){status=Status.CHANGED;detail="El archivo cambió después de aplicarse";}
+            else if(approvalError!=null){status=Status.FAILED;detail="Aprobación inválida: "+approvalError;}
             else{status=Status.APPLIED;detail="Aplicada";}
             result.add(new Plan(migration,status,row,detail));
         }

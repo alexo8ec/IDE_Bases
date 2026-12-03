@@ -2,7 +2,13 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.112, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.113, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+
+### Entregado en 0.19.113
+
+- El flujo de migraciones lee y valida `approval.json` antes de ejecutar artefactos marcados por Database DevOps.
+- El hash del artefacto, el hash de aprobación y el motor de destino se verifican; una modificación o ausencia de aprobación bloquea el plan con detalle visible.
+- El panel de migraciones distingue elementos bloqueados y evita el mensaje ambiguo de “no hay pendientes” cuando falta aprobar un sandbox.
 
 ### Entregado en 0.19.112
 

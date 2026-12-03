@@ -1,6 +1,6 @@
-# AdisDB 0.19.112 — Matriz real de capacidades por motor
+# AdisDB 0.19.113 — Matriz real de capacidades por motor
 
-**Corte:** 2 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.112-win64.zip`.
+**Corte:** 2 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.113-win64.zip`.
 
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 
@@ -45,7 +45,7 @@ Estados usados: `IMPLEMENTED`, `PARTIAL`, `MISSING`, `UNSUPPORTED` y `NOT_VERIFI
 | Diseñador visual de tablas y columnas | `PARTIAL` | `VisualDatabasePanel`, `TableDesignPanel`, `CreateTableDefinition` | Confirmar por motor la introspección de defaults, computed/generated, índices, claves y opciones de versión |
 | Temas, paneles redimensionables y áreas de trabajo | `IMPLEMENTED` | `ThemeManager`, `UiDesign`, `MainFrame` | Pruebas visuales automatizadas en todos los monitores |
 | Git/GitHub visual | `PARTIAL` | `SqlProjectPanel`, `SqlProjectService`, `QueryPanel`, `GitProjectAutomation`, `MigrationPanel`, `SchemaCompareDialog`, `DataCompareDialog` | Selección de filas individuales, resolución visual de conflictos, runner CI/CD por motor y pruebas remotas con permisos reales |
-| Database DevOps | `PARTIAL` | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `SchemaMetadataReader`, `MetadataCatalog`, `MetadataDependencyReader`, `ThreeWaySchemaDiff`, `MigrationSandboxService`, `SqlProjectService` | Confirmación final integrada al despliegue, DDL normalizado por dialecto y ejecución controlada por ambiente; el sandbox está verificado con H2 y dependencias nativas aún requieren pruebas reales por versión y permisos |
+| Database DevOps | `PARTIAL` | `DatabaseDevOpsPanel`, `ThreeWayReviewPanel`, `SchemaMetadataReader`, `MetadataCatalog`, `MetadataDependencyReader`, `ThreeWaySchemaDiff`, `MigrationSandboxService`, `MigrationApprovalService`, `MigrationDeploymentDialog`, `SqlProjectService` | La ejecución rechaza artefactos protegidos sin aprobación válida o con motor distinto y exige revisión de ambiente; faltan conexiones destino independientes y laboratorios reales por versión y permisos |
 | Importación/exportación y respaldos | `PARTIAL` | `DataExporter`, paneles de herramientas | Detección/versionado de herramientas nativas |
 | Diagramas, comparación, migración y generador visual | `PARTIAL` | `VisualDatabasePanel`, `DiagramLayout`, `ForeignKeyDefinition`, servicios de comparación | Relaciones completas, scripts destructivos y mapeo entre motores; la navegación base para diagramas grandes ya está disponible |
 | Actualizaciones, licencias y notificaciones | `PARTIAL` | `UpdateService`, `NotificationCenter`, `LicenseDialog`, `ThemeManager` | Firma verificable del manifiesto, actualización completa por sistema operativo y preferencias editoriales persistentes |

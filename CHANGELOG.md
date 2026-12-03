@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.113 — aprobación consumida antes del despliegue
+
+- Los artefactos generados por Database DevOps quedan marcados como protegidos y requieren `approval.json` antes de ejecutar una migración.
+- El servicio lee y verifica la aprobación, el hash exacto de `up.sql`, `down.sql`, `verify.sql` y `metadata.json`, además del motor de destino.
+- Si falta la aprobación, el artefacto fue modificado o el motor no coincide, el plan queda bloqueado con un mensaje explicativo; las migraciones heredadas siguen funcionando.
+- El panel de migraciones muestra cuántos elementos están bloqueados y explica cómo corregir una aprobación faltante o inválida.
+- Antes de aplicar, se abre una revisión final con destino, motor, migraciones y aprobaciones verificadas; el despliegue requiere una acción explícita.
+- Los intentos de despliegue se registran en la auditoría local sin almacenar SQL, datos o credenciales.
+- La revisión final incorpora la selección explícita de ambiente (`laboratorio`, `staging` o `produccion`) y registra la decisión.
+
 ## 0.19.112 — aprobación verificable de migraciones
 
 - El sandbox muestra **Aprobar resultado** solamente después de una ejecución exitosa.

@@ -1,7 +1,7 @@
 {
-  "version": "0.19.112",
+  "version": "0.19.113",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.112-win64.zip",
-  "sha256": "fa18ae988ce08b7d006c0a8eb919be0edbc2a7c7ed491a8c42852993a4d3fe94",
-  "notes": "AdisDB 0.19.112: El sandbox muestra Aprobar resultado solamente después de una ejecución exitosa. Se genera approval.json con una huella criptográfica del artefacto y de la evidencia del entorno aislado. La aprobación deja de coincidir si cambia cualquier archivo de la migración o el contexto verificado."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.113-win64.zip",
+  "sha256": "b5edef7ffbfb414abd7d502dcb5ce0050f17afe762ec026afaa84bfcee608af2",
+  "notes": "AdisDB 0.19.113: validación obligatoria de aprobación antes de ejecutar migraciones DevOps."
 }
