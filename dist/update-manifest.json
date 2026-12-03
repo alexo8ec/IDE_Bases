@@ -1,7 +1,7 @@
 {
-  "version": "0.19.113",
+  "version": "0.19.116",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.113-win64.zip",
-  "sha256": "b5edef7ffbfb414abd7d502dcb5ce0050f17afe762ec026afaa84bfcee608af2",
-  "notes": "AdisDB 0.19.113: validación obligatoria de aprobación antes de ejecutar migraciones DevOps."
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.116-win64.zip",
+  "sha256": "ec4a25786c63a1edc905c5dfc4b65f2b5f97d4749f48c6542b4b105112a66732",
+  "notes": "AdisDB 0.19.116: políticas por ambiente, bloqueo de destinos solo lectura y confirmación reforzada en producción."
 }

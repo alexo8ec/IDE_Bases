@@ -1510,6 +1510,7 @@ public final class MainFrame extends JFrame {
     }
     private void openDataLineage(){if(!requireDatabase())return;if(session.profile().type()==DatabaseType.MONGODB||session.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El linaje requiere un motor relacional reconocido."));return;}JdbcSession origin=session;String database=queryPanel.activeDatabase();for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel panel&&panel.origin()==origin&&panel.database().equalsIgnoreCase(database)){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Linaje")+" · "+database,new DataLineagePanel(origin,database));}
     private void openMigrations(){
+        // MigrationPanel discovers currently open sessions when the review dialog is opened.
         if(!requireDatabase())return;if(!com.nexodb.db.MigrationService.supported(session.profile().type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Las migraciones versionadas requieren un motor SQL relacional reconocido."));return;}JdbcSession origin=session;for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel panel&&panel.origin()==origin){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Migraciones")+" · "+session.profile().name(),new MigrationPanel(origin,sql->{activateSession(origin);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery(sql);}));
     }
     private void openDatabaseDevOps(){

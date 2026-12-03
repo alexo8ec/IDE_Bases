@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.113 · 2 de diciembre de 2026
+**Corte:** 0.19.116 · 3 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -14,7 +14,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 2 — Database DevOps y migraciones
 
-**Estado: PARTIAL.** Existen comparación base/repositorio, tres vías, artefactos `up.sql`/`down.sql`/`verify.sql`, sandbox H2, progreso, aprobación criptográficamente ligada al artefacto, bloqueo en el servicio de migraciones, una revisión final con selección de ambiente y auditoría local del despliegue. Falta enlazar cada ambiente con una conexión destino independiente.
+**Estado: PARTIAL.** Existen comparación base/repositorio, tres vías, artefactos `up.sql`/`down.sql`/`verify.sql`, sandbox H2, progreso, aprobación criptográficamente ligada al artefacto, bloqueo en el servicio de migraciones, una revisión final con selección de ambiente, perfiles persistentes sin secretos, elección de una conexión destino independiente, auditoría local y políticas diferenciadas por ambiente. Faltan laboratorios reales y la verificación efectiva de privilegios en cada servidor.
 
 ### Fase 3 — Laboratorios multimotor
 
@@ -34,11 +34,10 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Enlazar laboratorio, staging y producción con conexiones destino independientes y políticas por ambiente.
-2. Ejecutar laboratorios reales por motor, versión, edición y permisos; registrar `VERIFIED`, `PARTIAL`, `BLOCKED` o `FAILED`.
-3. Completar seguridad de distribución: firma verificable de manifiestos, downgrade protection y pruebas de actualización restringida.
-4. Completar la paridad de transferencias y el despliegue controlado por ambiente.
-5. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.
+1. Ejecutar laboratorios reales por motor, versión, edición y permisos; registrar `VERIFIED`, `PARTIAL`, `BLOCKED` o `FAILED`.
+2. Completar seguridad de distribución: firma verificable de manifiestos, downgrade protection y pruebas de actualización restringida.
+3. Completar la paridad de transferencias y el despliegue controlado por ambiente.
+4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.
 
 ## Reglas de continuidad
 

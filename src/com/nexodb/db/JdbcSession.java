@@ -21,6 +21,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.HashSet;
 import java.util.Arrays;
 import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
@@ -28,6 +29,7 @@ import java.util.stream.Stream;
 
 public final class JdbcSession implements AutoCloseable {
     static {ManagedConnection.recoveryListener(new ManagedConnection.RecoveryListener(){public void recovering(Connection connection){BackgroundOperations.connectionRecovering(connection);}public void recovered(Connection connection){BackgroundOperations.connectionRecovered(connection);}public void failed(Connection connection){BackgroundOperations.connectionRecoveryFailed(connection);}});}
+    private static final Set<JdbcSession> OPEN_SESSIONS = Collections.synchronizedSet(new HashSet<>());
     public record DriverCheck(boolean available, File file, String detail) {}
     public interface ResultStream {
         void start(List<String> columns,List<Integer> jdbcTypes)throws Exception;
@@ -62,6 +64,15 @@ public final class JdbcSession implements AutoCloseable {
         this.sshTunnel=sshTunnel;
         this.readPool=ownsReaders?new ReadPool(this):null;
         BackgroundOperations.registerConnection(connection,profile.name());
+        if (ownsReaders) OPEN_SESSIONS.add(this);
+    }
+
+    /** Returns independently opened sessions that can be selected as DevOps destinations. */
+    public static List<JdbcSession> openSessions() {
+        synchronized (OPEN_SESSIONS) {
+            OPEN_SESSIONS.removeIf(item -> !item.isOpen());
+            return List.copyOf(OPEN_SESSIONS);
+        }
     }
 
     /** At most two reusable siblings isolate background reads from the user's main connection. */
@@ -700,6 +711,7 @@ public final class JdbcSession implements AutoCloseable {
 
     @Override
     public void close() throws Exception {
+        OPEN_SESSIONS.remove(this);
         if(readPool!=null)readPool.close();
         try {
             if (!connection.isClosed() && !connection.getAutoCommit()) connection.rollback();

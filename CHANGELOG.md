@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.19.116 — políticas por ambiente para Database DevOps
+
+- Añadidas reglas explícitas para laboratorio, staging y producción antes de promover migraciones.
+- Se bloquean destinos con perfil o sesión en solo lectura y se conserva el bloqueo cuando el destino no está abierto.
+- Producción exige aprobación de sandbox para cada migración pendiente y confirmación escrita `PRODUCCION`.
+- Un ambiente ya vinculado no puede cambiar de conexión accidentalmente; primero debe desvincularse de forma explícita.
+- Añadida prueba de contrato para las compuertas de seguridad y documentación del nuevo corte.
+
+## 0.19.115 — perfiles persistentes por ambiente
+
+- La promoción DevOps guarda únicamente el identificador del perfil elegido para `laboratorio`, `staging` o `produccion`; nunca guarda contraseñas ni secretos.
+- Si un ambiente ya tiene un perfil vinculado y ese perfil no está abierto, la aplicación bloquea el despliegue hasta que se conecte la sesión correcta.
+- La revisión final indica si el perfil del ambiente fue verificado, si falta abrirlo o si se vinculará por primera vez.
+
+## 0.19.114 — destinos independientes y verificación del paquete
+
+- La revisión final de migraciones muestra las conexiones abiertas como destinos independientes y permite seleccionar la conexión real donde se aplicará el plan.
+- Antes de ejecutar, el plan se vuelve a leer contra el destino elegido; si el destino está cerrado, cambió de motor, no tiene pendientes o queda bloqueado por aprobación, la ejecución se detiene sin modificar la base.
+- La auditoría registra la conexión destino efectiva y el ambiente seleccionado, sin guardar SQL, datos ni credenciales.
+- El verificador de entregas acepta el manifiesto STABLE versionado que genera el actualizador, comprueba el SHA-256 del ZIP y valida el marcador interno de versión; ya no rechaza paquetes válidos por esperar un manifiesto multiplataforma distinto.
+
 ## 0.19.113 — aprobación consumida antes del despliegue
 
 - Los artefactos generados por Database DevOps quedan marcados como protegidos y requieren `approval.json` antes de ejecutar una migración.

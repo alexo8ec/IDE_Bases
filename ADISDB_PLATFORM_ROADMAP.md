@@ -2,13 +2,25 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.113, compilado para Windows el 2 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.116, compilado para Windows el 3 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
 
-### Entregado en 0.19.113
+### Entregado en 0.19.116
+
+- `MigrationEnvironmentPolicy` aplica compuertas distintas para laboratorio, staging y producción.
+- Se rechaza la promoción si el perfil o la sesión destino están en solo lectura; la política no ejecuta escrituras de prueba y deja claro que el servidor aún puede negar privilegios.
+- Producción exige aprobación de sandbox para cada migración pendiente y la confirmación escrita `PRODUCCION`.
+- Un ambiente vinculado no puede sustituir su conexión destino desde la revisión; primero debe desvincularse explícitamente.
+- La prueba de contrato cubre normalización de nombres, destino cerrado y aprobación incompleta.
+
+### Entregado en 0.19.115
 
 - El flujo de migraciones lee y valida `approval.json` antes de ejecutar artefactos marcados por Database DevOps.
 - El hash del artefacto, el hash de aprobación y el motor de destino se verifican; una modificación o ausencia de aprobación bloquea el plan con detalle visible.
 - El panel de migraciones distingue elementos bloqueados y evita el mensaje ambiguo de “no hay pendientes” cuando falta aprobar un sandbox.
+- La revisión final enumera las sesiones JDBC abiertas como destinos reales, permite elegir una conexión independiente y vuelve a validar el plan contra ella antes de ejecutar.
+- La auditoría registra el destino efectivo y el ambiente seleccionado sin almacenar SQL, datos ni credenciales.
+- El verificador de entregas valida el manifiesto STABLE versionado, el SHA-256 del ZIP y el marcador interno de versión.
+- La promoción persiste el vínculo ambiente → perfil sin almacenar credenciales y bloquea la ejecución si el perfil vinculado no está abierto.
 
 ### Entregado en 0.19.112
 

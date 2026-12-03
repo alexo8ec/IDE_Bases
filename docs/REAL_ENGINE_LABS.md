@@ -6,7 +6,9 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto local distinto y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
-## Estado al corte 0.19.113
+## Estado al corte 0.19.116
+
+La comprobación de esta entrega no encontró el ejecutable `docker` en el entorno de compilación. Los estados `BLOCKED` de la tabla siguen vigentes; no se ejecutaron contenedores ni se usaron credenciales de producción.
 
 | Motor | Imagen fijada | Perfil Compose | Estado |
 |---|---|---|---|
