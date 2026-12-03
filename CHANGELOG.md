@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.119 — consultas entre bases y actualización multiplataforma
+
+- Ejecuta varias instrucciones USE en un mismo script para consultar bases del mismo servidor en MySQL, MariaDB y SQL Server.
+- Cada resultado conserva su base original al paginar, contar, filtrar, exportar o recargar. Un cambio de base fallido detiene el script antes de ejecutar más sentencias.
+- El canal de escritorio ofrece paquetes para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon, con verificación SHA-256 por plataforma.
+
 ## 0.19.118 — sandbox SQLite y consolidación profesional
 
 - Corregido el sandbox SQLite: crea el archivo temporal antes de abrir JDBC y valida su ciclo de vida.

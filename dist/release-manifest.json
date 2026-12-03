@@ -1,50 +1,48 @@
 {
   "product": "AdisDB",
-  "version": "0.19.59",
+  "suite": "AdisOne",
+  "version": "0.19.119",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
+  "notes": "AdisDB 0.19.119: Ejecuta varias instrucciones USE en un mismo script para consultar bases del mismo servidor en MySQL, MariaDB y SQL Server. Cada resultado conserva su base original al paginar, contar, filtrar, exportar o recargar. Un cambio de base fallido detiene el script antes de ejecutar más sentencias. El canal de escritorio ofrece paquetes para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon, con verificación SHA-256 por plataforma.",
   "installer": {
-    "file": "AdisDB-setup.exe",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "45a5421b58684e396eee0d4384bfed6cf7fe60a7a6c8c9a3852fe27e0ade4b6a"
+    "file": "AdisDB-0.19.119.exe",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-0.19.119.exe",
+    "sha256": "81217836999d2dc88fe350029955f879f34f7bc44359a83ea2533e119f093677"
   },
   "portable": {
-    "file": "AdisDB-win64.zip",
-    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "3977474e9b873458c4f0b6260ad1ee732f2dc8b7c48b4501519ed83f3c57ad4b"
+    "file": "AdisDB-0.19.119-win64.zip",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-win64.zip",
+    "sha256": "3bfd3010f64bb17495a29a3fb4c6cb4ce36ec662777c87da4c29074c76c90f36"
   },
-  "signing": {
-    "required": false,
-    "certificateConfigured": false,
-    "installer": {
-      "file": "AdisDB-setup.exe",
-      "sha256": "45a5421b58684e396eee0d4384bfed6cf7fe60a7a6c8c9a3852fe27e0ade4b6a",
-      "signed": false,
-      "status": "NotSigned",
-      "signer": "",
-      "thumbprint": "",
-      "timestamped": false,
-      "timestampAuthority": ""
+  "platforms": {
+    "windows-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-win64.zip",
+      "sha256": "3bfd3010f64bb17495a29a3fb4c6cb4ce36ec662777c87da4c29074c76c90f36"
     },
-    "launcher": {
-      "file": "AdisDB.exe",
-      "sha256": "837588d18e4fa2e5425c0d5ac7474a8ddf45e1ad569ab99ce22ece436a8c88fb",
-      "signed": false,
-      "status": "NotSigned",
-      "signer": "",
-      "thumbprint": "",
-      "timestamped": false,
-      "timestampAuthority": ""
+    "linux-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-linux-x64.deb",
+      "sha256": "89a2c6295dbb7eae51ba1ac3052a2b5981277fe7a5b080b9e1914870f0ffd9c4"
     },
-    "taskLauncher": {
-      "file": "AdisDB Tasks.exe",
-      "sha256": "ff06c43bed4d2e3a9d2a0530efb2c414870890935f5bc4386838c7259d7e1022",
-      "signed": false,
-      "status": "NotSigned",
-      "signer": "",
-      "thumbprint": "",
-      "timestamped": false,
-      "timestampAuthority": ""
+    "linux-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-linux-arm64.deb",
+      "sha256": "2814fcfa58c1a5e2447712637d804be47d559af656c41dab4ee0d9411d8bcc6a"
+    },
+    "macos-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-macos-x64.zip",
+      "sha256": "2481b9102208c72ef685f7121f37d7154b0d60a75b71dd33560c16769fba067e"
+    },
+    "macos-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.119-macos-arm64.zip",
+      "sha256": "8e625a3d0fb35039544dac03f6b9a837f293f27e4b86ea620d45943c4544a365"
     }
+  },
+  "android": {
+    "version": "0.18.33",
+    "versionCode": 1833,
+    "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-android.apk",
+    "sha256": "f0c3d9e5aba55b201aa2cc513c8afc4d681859ac41f18edf78847f10665a8113",
+    "size": 7110587,
+    "notes": "AdisDB Android 0.18.33: compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion."
   }
 }

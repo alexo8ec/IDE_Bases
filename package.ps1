@@ -128,7 +128,7 @@ $downloadUrl = if ($UpdateBaseUrl) { $UpdateBaseUrl.TrimEnd('/') + '/' + $zipPat
 $notes = "AdisDB ${version}: actualización disponible. Consulta el historial de cambios para ver las novedades verificadas."
 $changelogPath = Join-Path $projectRoot 'CHANGELOG.md'
 if (Test-Path -LiteralPath $changelogPath) {
-    $changelog = Get-Content -Raw -LiteralPath $changelogPath
+    $changelog = Get-Content -Raw -Encoding UTF8 -LiteralPath $changelogPath
     $versionPattern = [regex]::Escape($version)
     $ellipsis = [char]0x2026
     $entry = [regex]::Match($changelog, "(?ms)^##[ \t]+$versionPattern(?:[ \t]+[^\r\n]*)?\r?\n(?<body>.*?)(?=^##[ \t]|\z)")

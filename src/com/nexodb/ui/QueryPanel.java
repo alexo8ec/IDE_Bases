@@ -796,6 +796,7 @@ public final class QueryPanel extends JPanel {
         List<Integer> statementOffsets=new ArrayList<>();int offsetCursor=0;for(String statement:statements){int at=sql.indexOf(statement,offsetCursor);statementOffsets.add(scriptOffset+(at<0?offsetCursor:at));offsetCursor=(at<0?offsetCursor:at)+statement.length();}
         DatabaseType effectiveType = statements.stream().anyMatch(statement -> statement.indexOf('@') >= 0)
                 ? session.effectiveType() : session.profile().type();
+        boolean hasUse = statements.stream().anyMatch(JdbcDatabaseContext::isUseStatement);
         boolean readsOnly = statements.stream().allMatch(statement -> SqlExecutionPolicy.readOnly(statement, effectiveType));
         if(!readsOnly&&(readOnly.isSelected()||session.profile().readOnly())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("La consulta está en modo Solo lectura. Habilita cambios de forma explícita antes de ejecutar instrucciones de escritura."),tr("Solo lectura"),JOptionPane.INFORMATION_MESSAGE);return;}
         if(!readsOnly&&!confirm.test("Ejecutar cambios SQL",session.profile().name()+" · "+activeDatabase()+"\n"+tr("Se ejecutarán %s sentencias. Pueden modificar datos o estructura. ¿Continuar?",statements.size())+"\n\n"+sql.substring(0,Math.min(sql.length(),3000))))return;
@@ -811,26 +812,45 @@ public final class QueryPanel extends JPanel {
                 // The combo box is only a view. Re-assert the catalog on the
                 // same JDBC connection immediately before executing so a
                 // previous tab/operation cannot leak another database context.
-                JdbcDatabaseContext.ensure(executingSession.connection(), executingSession.profile().type(), executionDatabase);
+                var connection = executingSession.connection();
+                DatabaseType catalogType = effectiveType == DatabaseType.GENERIC && hasUse ? executingSession.effectiveType() : effectiveType;
+                JdbcDatabaseContext.ensure(connection, catalogType, executionDatabase);
                 executingSession.setReadOnly(executeReadOnly);
+                String startingCatalog = JdbcDatabaseContext.Namespace.capture(connection).catalog();
                 List<StatementOutcome> outcomes = new ArrayList<>();
-                for (int i = 0; i < statements.size() && !isCancelled(); i++) {
-                    operation.progress((int)((long)i*100/statements.size()),tr("Sentencia ")+(i+1)+tr(" de ")+statements.size());
-                    String statement = statements.get(i);
-                    long started=System.nanoTime();
-                    try {
-                        int statementLimit=limit==Integer.MAX_VALUE&&QueryPaging.supported(statement)?1000:limit;
-                        List<QueryResult> results=executingSession.executeAllEditable(statement,statementLimit);
-                        for (QueryResult result : results) outcomes.add(new StatementOutcome(i+1,statement,result,null));
-                        recordHistory(executingSession,executionDatabase,statement,(System.nanoTime()-started)/1_000_000,
-                                results.stream().mapToLong(result->result.hasRows()?result.rows().size():Math.max(0,result.updateCount())).sum(),"");
-                    } catch (Exception error) {
-                        if (error instanceof JdbcSession.ExecutionException partial) {
-                            for (QueryResult result : partial.results()) outcomes.add(new StatementOutcome(i+1,statement,result,null));
+                try {
+                    for (int i = 0; i < statements.size() && !isCancelled(); i++) {
+                        int index = i + 1;
+                        operation.progress((int)((long)i*100/statements.size()),tr("Sentencia ")+index+tr(" de ")+statements.size());
+                        String statement = statements.get(i);
+                        boolean use = JdbcDatabaseContext.isUseStatement(statement);
+                        var namespace = JdbcDatabaseContext.Namespace.capture(connection);
+                        long started = System.nanoTime();
+                        try {
+                            int statementLimit = limit == Integer.MAX_VALUE && QueryPaging.supported(statement) ? 1000 : limit;
+                            List<QueryResult> results;
+                            if (use && JdbcDatabaseContext.applyUse(connection, catalogType, statement)) {
+                                results = List.of(QueryResult.update(0, (System.nanoTime()-started)/1_000_000));
+                            } else {
+                                results = executingSession.executeAllEditable(statement, statementLimit);
+                            }
+                            if (use) namespace = JdbcDatabaseContext.Namespace.capture(connection);
+                            for (QueryResult result : results) outcomes.add(new StatementOutcome(index, statement, result, null, namespace, catalogType));
+                            long rows = results.stream().mapToLong(result -> result.hasRows() ? result.rows().size() : Math.max(0, result.updateCount())).sum();
+                            recordHistory(executingSession, historyDatabase(namespace, executionDatabase), statement, (System.nanoTime()-started)/1_000_000, rows, "");
+                        } catch (Exception error) {
+                            if (error instanceof JdbcSession.ExecutionException partial) {
+                                for (QueryResult result : partial.results()) outcomes.add(new StatementOutcome(index, statement, result, null, namespace, catalogType));
+                            }
+                            Throwable cause = rootCause(error);
+                            outcomes.add(new StatementOutcome(index, statement, null, cause, namespace, catalogType));
+                            recordHistory(executingSession, historyDatabase(namespace, executionDatabase), statement, (System.nanoTime()-started)/1_000_000, 0, cause.getMessage());
+                            if (use || !readsOnly || SqlExecutionPolicy.sessionVariableAssignment(statement, effectiveType)) break;
                         }
-                        outcomes.add(new StatementOutcome(i + 1, statement, null, rootCause(error)));
-                        recordHistory(executingSession,executionDatabase,statement,(System.nanoTime()-started)/1_000_000,0,rootCause(error).getMessage());
-                        if(!readsOnly || SqlExecutionPolicy.sessionVariableAssignment(statement, effectiveType))break;
+                    }
+                } finally {
+                    if (hasUse && JdbcDatabaseContext.supportsUse(catalogType) && !startingCatalog.isBlank()) {
+                        JdbcDatabaseContext.ensure(connection, catalogType, startingCatalog);
                     }
                 }
                 return outcomes;
@@ -856,12 +876,16 @@ public final class QueryPanel extends JPanel {
                         } else if (outcome.result().hasRows()) {
                             QueryResult result = outcome.result();
                             totalRows += result.rows().size();
-                            addResultTab(resultTabName(outcome.sql(), outcome.index()), result, executingSession, outcome.sql(), limit);
+                            String name = resultTabName(outcome.sql(), outcome.index());
+                            if (hasUse && !outcome.namespace().catalog().isBlank()) name = outcome.namespace().catalog() + " · " + name;
+                            addResultTab(name, result, executingSession, outcome.sql(), limit, outcome.namespace(), outcome.catalogType());
                             resultTabs++;
                             boolean virtual = limit == Integer.MAX_VALUE && QueryPaging.supported(outcome.sql());
                             String suffix = result.truncated() ? (virtual?tr(" (carga virtual; desplázate para continuar)"):tr(" (límite alcanzado)")) : "";
                             appendMessage(tr("Resultado ") + outcome.index(), result.rows().size() + tr(" filas") + suffix
                                     + tr(" en ") + result.elapsedMillis() + " ms");
+                        } else if (JdbcDatabaseContext.isUseStatement(outcome.sql()) && !outcome.namespace().catalog().isBlank()) {
+                            appendMessage(tr("Sentencia ") + outcome.index(), tr("Base activa: ") + outcome.namespace().catalog());
                         } else {
                             QueryResult result = outcome.result();
                             appendMessage(tr("Sentencia ") + outcome.index(), result.updateCount() + tr(" filas afectadas en ")
@@ -887,6 +911,10 @@ public final class QueryPanel extends JPanel {
         };
         setRunning(true);
         worker.execute();
+    }
+    private static String historyDatabase(JdbcDatabaseContext.Namespace namespace, String selected) {
+        if (!namespace.catalog().isBlank()) return namespace.catalog();
+        return selected.isBlank() ? namespace.schema() : selected;
     }
     private void locateError(SqlEditorPane target,String snapshot,com.nexodb.db.SqlDiagnostic diagnostic){if(!queryEditors.contains(target))return;if(!target.getText().equals(snapshot)){statusConsumer.accept(tr("El texto cambió desde la ejecución; la posición del error corresponde a la versión ejecutada."));return;}int index=queryEditors.indexOf(target);queryTabs.setSelectedIndex(index);target.goToError(diagnostic.line(),diagnostic.column());}
     private void addDiagnosticTab(String title,com.nexodb.db.SqlDiagnostic diagnostic,Runnable locate){int messagesIndex=outputTabs.indexOfComponent(messagesScroll);outputTabs.insertTab(uniqueTabName(title),IconFactory.of(IconFactory.Kind.INFO,16),new SqlErrorPanel(diagnostic,locate),null,Math.max(0,messagesIndex));}
@@ -980,13 +1008,14 @@ public final class QueryPanel extends JPanel {
         }.execute();
     }
 
-    private void addResultTab(String requestedName, QueryResult result, JdbcSession origin, String sql, int limit) {
+    private void addResultTab(String requestedName, QueryResult result, JdbcSession origin, String sql, int limit,
+                              JdbcDatabaseContext.Namespace namespace, DatabaseType catalogType) {
         long renderStarted=System.nanoTime();
         ResultTableModel model = new ResultTableModel();
         model.setResult(result);
         JTable resultTable = createResultTable(model);
         resizeColumns(resultTable);
-        QueryResultPanel panel = new QueryResultPanel(origin,result,model,resultTable,sql,limit, saving -> {
+        QueryResultPanel panel = new QueryResultPanel(origin,result,model,resultTable,sql,limit,namespace,catalogType, saving -> {
             savingResult=saving;progress.setVisible(saving);busyConsumer.accept(saving);updateActions();
         },statusConsumer,this::resizeColumns);
         panel.putClientProperty(RESULT_PROPERTY, result);
@@ -996,7 +1025,7 @@ public final class QueryPanel extends JPanel {
         panel.setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);
         int messagesIndex = outputTabs.indexOfComponent(messagesScroll);
         outputTabs.insertTab(uniqueTabName(requestedName), IconFactory.of(IconFactory.Kind.TABLE, 16),
-                panel, result.rows().size() + tr(" filas"), Math.max(0, messagesIndex));
+                panel, (namespace.catalog().isBlank() ? "" : namespace.catalog() + " · ") + result.rows().size() + tr(" filas"), Math.max(0, messagesIndex));
     }
 
     private void addUpdateTab(String requestedName, int count, long elapsed) {
@@ -1499,7 +1528,8 @@ public final class QueryPanel extends JPanel {
 
     private boolean isKeyword(String value) { return value != null && sqlKeywords.contains(value.toUpperCase(Locale.ROOT)); }
 
-    private record StatementOutcome(int index, String sql, QueryResult result, Throwable error) {}
+    private record StatementOutcome(int index, String sql, QueryResult result, Throwable error,
+                                    JdbcDatabaseContext.Namespace namespace, DatabaseType catalogType) {}
 
     private void appendMessage(String title, String text) {
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));

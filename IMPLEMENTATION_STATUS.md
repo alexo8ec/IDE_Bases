@@ -1,6 +1,6 @@
 # AdisDB — estado de implementación
 
-**Versión actual:** 0.19.118
+**Versión actual:** 0.19.119
 **Fecha:** 3 de diciembre de 2026
 **Estado del repositorio:** cambios locales preparados; no se hizo `push`.
 
@@ -65,6 +65,13 @@
 - `tools/verify-release-artifacts.ps1`: OK; el manifiesto, el hash, el marcador interno y la configuración del lanzador coinciden con 0.19.118.
 - Auditoría local del 3 de diciembre de 2026: `build.ps1`, `SandboxProvidersTest`, `MigrationSandboxServiceTest`, `MigrationApprovalServiceTest`, `MigrationEnvironmentPolicyTest`, `TableCopyStagingTest`, `DatabaseDevOpsPanelTest`, `ThreeWayReviewPanelTest` y las pruebas SQLite: OK. El runner integral se detuvo en `AiClientTest` por la restricción de loopback del entorno; la prueba pasó al repetirla con permiso local. Ver `docs/AUDIT-0.19.118-2026-12-03.md`.
 - Paquetes multiplataforma generados: `dist/AdisDB-0.19.118-linux-x64.deb`, `dist/AdisDB-0.19.118-linux-arm64.deb`, `dist/AdisDB-0.19.118-macos-x64.zip` y `dist/AdisDB-0.19.118-macos-arm64.zip`; sus hashes y runtimes quedan registrados en `dist/platform-packages.json`.
+
+## Entrega de escritorio 0.19.119
+
+- Compilados el instalador y el ZIP de actualización para Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon.
+- `dist/update-manifest.json` ofrece un paquete por plataforma y conserva los campos de compatibilidad para Windows. `dist/release-manifest.json` y `dist/SHA256SUMS.txt` inventarían y verifican los archivos de entrega.
+- El actualizador seleccionó y verificó localmente los cinco paquetes. Las pruebas de consulta entre bases, paginación, seguridad de consultas, historial y actualización pasaron. La verificación cruzada comprobó los archivos y lanzadores desde Windows. Falta probar instalación y arranque en Linux y macOS.
+- Entrega generada localmente. El canal HTTPS requiere publicar el manifiesto y los paquetes en las rutas indicadas para que AdisDB los ofrezca.
 
 ## Próxima tarea exacta
 

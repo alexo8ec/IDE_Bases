@@ -1,6 +1,7 @@
 package com.nexodb.ui;
 
 import com.nexodb.db.*;
+import com.nexodb.model.DatabaseType;
 import com.nexodb.util.BackgroundOperations;
 import com.nexodb.util.DataExporter;
 import javax.swing.*;
@@ -8,6 +9,7 @@ import javax.swing.table.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.font.TextAttribute;
+import java.sql.SQLException;
 import java.util.EventObject;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +63,8 @@ final class QueryResultPanel extends JPanel {
     private boolean pagingRequested;
     private final boolean pageable;
     private final boolean replayable;
-    private final String pageCatalog,pageSchema;
+    private final JdbcDatabaseContext.Namespace namespace;
+    private final DatabaseType catalogType;
     private final Consumer<Boolean> busy;
     private final Consumer<String> changed;
     private final Consumer<JTable> resize;
@@ -99,12 +102,20 @@ final class QueryResultPanel extends JPanel {
 
     QueryResultPanel(JdbcSession origin, QueryResult result, ResultTableModel model, JTable table, String sql, int limit,
                      Consumer<Boolean> busy, Consumer<String> changed, Consumer<JTable> resize) {
+        this(origin,result,model,table,sql,limit,JdbcDatabaseContext.Namespace.capture(origin.connection()),
+                origin.profile().type(),busy,changed,resize);
+    }
+
+    QueryResultPanel(JdbcSession origin, QueryResult result, ResultTableModel model, JTable table, String sql, int limit,
+                     JdbcDatabaseContext.Namespace namespace, DatabaseType catalogType,
+                     Consumer<Boolean> busy, Consumer<String> changed, Consumer<JTable> resize) {
         super(new BorderLayout());this.origin=origin;this.model=model;this.table=table;this.sql=sql;this.viewSql=sql;this.limit=limit;
+        this.namespace=namespace;
+        this.catalogType=catalogType;
         pageable=QueryPaging.supported(sql);
         replayable=SqlExecutionPolicy.readOnly(sql)&&!SqlExecutionPolicy.referencesSessionVariables(sql);
         viewColumns=List.copyOf(result.columns().subList(0,result.visibleColumnCount()));viewTypes=List.copyOf(result.jdbcTypes().subList(0,result.visibleColumnCount()));viewEditing=result.editing();viewOrigins=result.origins();
         serverView=(result.truncated()||limit==Integer.MAX_VALUE)&&result.hiddenColumns()==0&&ResultQuery.supported(sql,origin.profile().type(),viewColumns);
-        pageCatalog=namespace(origin,true);pageSchema=namespace(origin,false);
         pageSize=Math.min(10_000,Math.max(1,limit==Integer.MAX_VALUE?1000:limit));
         rowLimit=()->this.limit;
         this.busy=busy;this.changed=changed;this.resize=resize;
@@ -259,7 +270,9 @@ final class QueryResultPanel extends JPanel {
             protected Long doInBackground()throws Exception{
                 operation.awaitTurn();
                 try(JdbcSession.ReadLease lease=origin.borrowReadOnly(30_000)){
-                    exportLease=lease;return DataExporter.writeStreaming(request.path(),request.format(),name,writer->lease.session().streamResult(exportSql,parameters,Long.MAX_VALUE,new JdbcSession.ResultStream(){
+                    exportLease=lease;
+                    prepareReadContext(lease.session());
+                    return DataExporter.writeStreaming(request.path(),request.format(),name,writer->lease.session().streamResult(exportSql,parameters,Long.MAX_VALUE,new JdbcSession.ResultStream(){
                         public void start(List<String> columns,List<Integer> types)throws Exception{writer.start(columns);}
                         public void row(List<Object> values)throws Exception{writer.row(values);}
                     },rows->{if(!isCancelled())publish(rows);}));
@@ -289,7 +302,19 @@ final class QueryResultPanel extends JPanel {
         if(!hasChanges())return true;
         return JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay cambios sin guardar en este resultado. ¿Deseas descartarlos?"),tr("Cambios pendientes"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION;
     }
-    void setAvailable(JdbcSession current,boolean operationBusy){boolean wasAvailable=available;boolean sameContext=pageCatalog.equals(namespace(origin,true))&&pageSchema.equals(namespace(origin,false));available=!disposed&&current==origin&&origin!=null&&origin.isOpen()&&!operationBusy&&sameContext;if(!available)cancelPrefetch();else{if(!wasAvailable&&table.getRowCount()>0&&table.getSelectedRow()<0)table.changeSelection(0,Math.max(0,table.getColumnCount()-1),false,false);schedulePrefetch();}if(!sameContext&&!disposed)UiLanguage.text(status,UiLanguage.key("Resultado de otra base; ejecuta de nuevo la consulta para actualizarlo."));updateActions();}
+    void setAvailable(JdbcSession current,boolean operationBusy){
+        boolean wasAvailable=available;
+        boolean sameSession=!disposed&&current==origin&&origin.isOpen()&&!operationBusy;
+        available=sameSession&&canUseContext();
+        if(!available)cancelPrefetch();
+        else{
+            if(!wasAvailable&&table.getRowCount()>0&&table.getSelectedRow()<0)
+                table.changeSelection(0,Math.max(0,table.getColumnCount()-1),false,false);
+            schedulePrefetch();
+        }
+        if(sameSession&&!available)UiLanguage.text(status,UiLanguage.key("Resultado de otra base; ejecuta de nuevo la consulta para actualizarlo."));
+        updateActions();
+    }
     void disposePanel(){
         if(disposed)return;disposed=true;available=false;viewTimer.stop();countTimer.stop();cancelPrefetch();countGeneration++;pageGeneration++;reloadGeneration++;if(pageWorker!=null&&!pageWorker.isDone()){pageWorker.cancel(true);try{origin.cancel();}catch(Exception ignored){}}
         if(exportOperation!=null)exportOperation.requestCancel();else if(exportWorker!=null)exportWorker.cancel(true);if(countOperation!=null)countOperation.requestCancel();else if(countWorker!=null)countWorker.cancel(true);if(reloadOperation!=null)reloadOperation.requestCancel();else if(reloadWorker!=null)reloadWorker.cancel(true);
@@ -330,12 +355,12 @@ final class QueryResultPanel extends JPanel {
     private void showDiagnosis(){if(latestDiagnosis.isEmpty())return;StringBuilder html=new StringBuilder("<html><body style='width:560px;font-family:sans-serif'><h2>").append(tr("Diagnóstico del resultado")).append("</h2><p>").append(tr("Estas conclusiones se basan en tiempos medidos y volumen; no ejecutan ni modifican SQL.")).append("</p>");for(var finding:latestDiagnosis)html.append("<h3>").append(finding.severity()).append(" · ").append(finding.title()).append("</h3><p>").append(finding.detail()).append("</p>");html.append("<hr><b>").append(tr("Siguiente comprobación recomendada:")).append("</b> ").append(tr("abre Plan de ejecución si domina el servidor; abre Monitor de sesiones si sospechas bloqueos; reduce columnas o filas si domina la lectura o la interfaz.")).append("</body></html>");JEditorPane content=new JEditorPane("text/html",html.toString());content.setEditable(false);content.setCaretPosition(0);JScrollPane scroll=new JScrollPane(content);scroll.setPreferredSize(new Dimension(640,430));JOptionPane.showMessageDialog(DialogPosition.owner(this),scroll,tr("Diagnóstico de lentitud"),JOptionPane.INFORMATION_MESSAGE);}
 
     private void startCount(boolean requested){
-        if(!pageable||!available||saving||totalRows>=0)return;if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false))){UiLanguage.text(status,UiLanguage.key("Resultado de otra base; ejecuta de nuevo la consulta para actualizarlo."));updateCount();return;}if(countWorker!=null&&!countWorker.isDone()){if(requested)cancelCount(true);return;}
+        if(!pageable||!available||saving||totalRows>=0)return;if(countWorker!=null&&!countWorker.isDone()){if(requested)cancelCount(true);return;}
         boolean cheap=QueryPaging.cheapCount(viewSql);if(requested&&!cheap&&!confirm.test("Conteo exacto",tr("Esta consulta puede requerir un conteo costoso en el servidor y se cancelará automáticamente después de 20 segundos. ¿Continuar?"))){pendingLastPage=false;return;}
         if(requested)cancelPrefetch();int generation=++countGeneration;String source=viewSql;List<Object> parameters=List.copyOf(viewParameters);UiLanguage.text(status,UiLanguage.key("Calculando total…"));updateCount();
         BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.COUNT,tr("Contar filas"),origin.profile().name(),()->{SwingWorker<Long,Void> active=countWorker;if(active!=null)active.cancel(true);cancelLease(countLease);},()->SwingUtilities.invokeLater(()->startCount(true)),25);countOperation=operation;
         countWorker=new SwingWorker<>(){
-            protected Long doInBackground()throws Exception{operation.awaitTurn();if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false)))throw new java.util.concurrent.CancellationException(tr("La base activa cambió."));try(JdbcSession.ReadLease lease=origin.borrowReadOnly(requested?15_000:5_000)){countLease=lease;return lease.session().countRows(source,parameters,20);}finally{countLease=null;}}
+            protected Long doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(requested?15_000:5_000)){countLease=lease;prepareReadContext(lease.session());return lease.session().countRows(source,parameters,20);}finally{countLease=null;}}
             protected void done(){
                 if(generation!=countGeneration)return;boolean openLast=pendingLastPage;pendingLastPage=false;
                 try{totalRows=get();operation.complete(totalRows+tr(" filas"));estimatedRows=Math.max(estimatedRows,totalRows);UiLanguage.text(status,UiLanguage.key("Total calculado: "),totalRows,UiLanguage.key(" filas"));}
@@ -373,7 +398,7 @@ final class QueryResultPanel extends JPanel {
             protected List<PrefetchedPage> doInBackground()throws Exception{
                 operation.awaitTurn();
                 try(JdbcSession.ReadLease lease=origin.borrowReadOnly(750)){
-                    prefetchLease=lease;List<PrefetchedPage> pages=new java.util.ArrayList<>();for(PageKey key:requested){if(isCancelled())break;PageAnchor anchor=anchors.get(key);LoadedPage loaded=executePage(lease.session(),source,parameters,key.size(),key.offset(),order,anchor);pages.add(new PrefetchedPage(key,loaded.result(),loaded.keyset()));}return pages;
+                    prefetchLease=lease;prepareReadContext(lease.session());List<PrefetchedPage> pages=new java.util.ArrayList<>();for(PageKey key:requested){if(isCancelled())break;PageAnchor anchor=anchors.get(key);LoadedPage loaded=executePage(lease.session(),source,parameters,key.size(),key.offset(),order,anchor);pages.add(new PrefetchedPage(key,loaded.result(),loaded.keyset()));}return pages;
                 }finally{prefetchLease=null;}
             }
             protected void done(){
@@ -390,16 +415,17 @@ final class QueryResultPanel extends JPanel {
     private void openLastPage(){if(totalRows<0){pendingLastPage=true;startCount(true);return;}loadLastPage();}
     private void loadLastPage(){
         if(totalRows<0||!available||saving||!pageable)return;long offset=totalRows==0?0:((totalRows-1)/pageSize)*pageSize;if(offset==pageOffset)return;PageKey key=new PageKey(offset,pageSize);QueryResult cached=pageCache.get(key);if(cached!=null){showPage(cached,offset,pageSize,keysetPages.contains(key));return;}
-        if(!confirmDiscard())return;if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false))){showError(new IllegalStateException(tr("La base o el esquema activo cambió.")),"Última página");return;}cancelCount(false);cancelPrefetch();start();UiLanguage.text(status,UiLanguage.key("Cargando última página…"));
+        if(!confirmDiscard())return;cancelCount(false);cancelPrefetch();start();UiLanguage.text(status,UiLanguage.key("Cargando última página…"));
         new SwingWorker<LoadedPage,Void>(){
             protected LoadedPage doInBackground()throws Exception{
+                return inResultContext(() -> {
                 List<QueryPaging.Order> order=seekOrder();if(!order.isEmpty())try{int rows=(int)Math.max(1,totalRows-offset);QueryResult reverse=origin.executeSeekPage(viewSql,viewParameters,rows,viewColumns,QueryPaging.reverse(order),List.of());List<List<Object>> values=new java.util.ArrayList<>(reverse.rows());java.util.Collections.reverse(values);return new LoadedPage(reverse.withRows(values,false).withContext(viewEditing,viewOrigins),true);}catch(IllegalArgumentException error){}catch(java.sql.SQLException error){String state=java.util.Objects.toString(error.getSQLState(),"");if(state.startsWith("08")||state.equals("57014")||state.equalsIgnoreCase("HY008"))throw error;}
                 QueryResult fallback=origin.executePage(viewSql,viewParameters,pageSize,offset);return new LoadedPage(!viewSql.equals(sql)&&viewEditing!=null?fallback.withContext(viewEditing,viewOrigins):fallback,false);
+                });
             }
             protected void done(){try{LoadedPage loaded=get();pageCache.put(key,loaded.result());if(loaded.keyset())keysetPages.add(key);showPage(loaded.result(),offset,pageSize,loaded.keyset());}catch(Exception error){showError(root(error),"No se pudo cargar la última página");}finally{end();}}
         }.execute();
     }
-    private static String namespace(JdbcSession origin,boolean catalog){if(origin==null)return "";try{return java.util.Objects.toString(catalog?origin.connection().getCatalog():origin.connection().getSchema(),"");}catch(Exception error){return "";}}
     private void restorePageChoice(){changingPageSize=true;String value=""+pageSize;boolean present=false;for(int i=0;i<pageSizeChoice.getItemCount();i++)if(value.equals(pageSizeChoice.getItemAt(i)))present=true;if(!present)pageSizeChoice.insertItemAt(value,0);pageSizeChoice.setSelectedItem(value);changingPageSize=false;}
     private void scheduleServerView(ResultGridActions.ViewState state){if(!serverView)return;pendingView=state;viewTimer.restart();}
     private void applyServerView(){
@@ -453,12 +479,11 @@ final class QueryResultPanel extends JPanel {
     private void loadPage(long offset,int size,java.util.function.BiConsumer<QueryResult,Throwable> completion,boolean useCache){
         if(!available||saving||!pageable){restorePageChoice();completion.accept(null,new IllegalStateException(tr("El resultado no está disponible para actualizarse.")));return;}
         if(!confirmDiscard()){restorePageChoice();completion.accept(null,new java.util.concurrent.CancellationException(tr("Actualización cancelada.")));return;}
-        if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false))){restorePageChoice();completion.accept(null,new IllegalStateException(tr("La base o el esquema activo cambió. Vuelve al origen del resultado antes de paginar.")));return;}
         if(useCache){PageKey current=new PageKey(pageOffset,pageSize),requested=new PageKey(offset,size);pageCache.put(current,model.definition());QueryResult cached=pageCache.get(requested);if(cached!=null){showPage(cached,offset,size,keysetPages.contains(requested));completion.accept(cached,null);return;}}
         cancelCount(false);cancelPrefetch();
         start();UiLanguage.text(status,UiLanguage.key("Cargando página…"));int generation=++pageGeneration;
         pageWorker=new SwingWorker<LoadedPage,Void>() {
-            protected LoadedPage doInBackground()throws Exception{return executeViewPage(size,offset);}
+            protected LoadedPage doInBackground()throws Exception{return inResultContext(() -> executeViewPage(size,offset));}
             protected void done(){try{if(generation!=pageGeneration||disposed)return;LoadedPage loaded=get();PageKey key=new PageKey(offset,size);pageCache.put(key,loaded.result());if(loaded.keyset())keysetPages.add(key);else keysetPages.remove(key);showPage(loaded.result(),offset,size,loaded.keyset());completion.accept(loaded.result(),null);}catch(Exception error){if(generation==pageGeneration&&!disposed)completion.accept(null,root(error));}finally{if(generation==pageGeneration)pageWorker=null;restorePageChoice();end();}}
         };pageWorker.execute();
     }
@@ -503,7 +528,7 @@ final class QueryResultPanel extends JPanel {
         if(!finishEditing())return;
         start();UiLanguage.text(status,UiLanguage.key("Guardando la fila anterior…"));
         new SwingWorker<QueryEditSupport.BatchSaved,Void>(){
-            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{ensureTargetDatabase(origin);return QueryEditSupport.saveChanges(origin.connection(),target,changes);}
+            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{return saveInResultContext(changes);}
             protected void done(){
                 try{QueryEditSupport.BatchSaved saved=get();pendingCommit|=saved.pendingCommit();CellCursor cursor=currentCursor();model.accept(saved.rows());restoreCursor(cursor);UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));changed.accept(tr(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));}
                 catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se pudo guardar la fila; el cambio continúa pendiente."));handleWriteError(error);}
@@ -533,7 +558,7 @@ final class QueryResultPanel extends JPanel {
         int generation=++referenceGeneration;references=List.of();if(origin==null||!origin.isOpen())return;
         QueryResult definition=model.definition();
         new SwingWorker<List<ForeignKeyLookup.Reference>,Void>(){
-            protected List<ForeignKeyLookup.Reference> doInBackground()throws Exception{try(JdbcSession.ReadLease lease=origin.borrowReadOnly(5_000)){return ForeignKeyLookup.describe(lease.session().connection(),definition);}}
+            protected List<ForeignKeyLookup.Reference> doInBackground()throws Exception{try(JdbcSession.ReadLease lease=origin.borrowReadOnly(5_000)){prepareReadContext(lease.session());return ForeignKeyLookup.describe(lease.session().connection(),definition);}}
             protected void done(){if(generation!=referenceGeneration||model.definition()!=definition)return;try{references=get();}catch(Exception unavailable){UiLanguage.tooltip(referenceButton,UiLanguage.key("No se pudieron leer las claves foráneas. Comprueba los permisos de metadatos."));}table.getTableHeader().repaint();table.repaint();updateActions();}
         }.execute();
     }
@@ -633,7 +658,19 @@ final class QueryResultPanel extends JPanel {
         boolean keepEditing=edit.isSelected();
         start();UiLanguage.text(status,UiLanguage.key("Guardando cambios…"));
         new SwingWorker<SaveOutcome,Void>() {
-            protected SaveOutcome doInBackground()throws Exception{ensureTargetDatabase(origin);var saved=QueryEditSupport.saveChanges(origin.connection(),target,changes);if(refresh)try{String qualified=QueryEditSupport.qualifiedSelect(sql,target);return new SaveOutcome(saved,pagingRequested?executeViewPage(pageSize,pageOffset).result():origin.executeEditable(qualified,rowLimit.getAsInt()),null);}catch(Exception error){return new SaveOutcome(saved,null,error);}return new SaveOutcome(saved,null,null);}
+            protected SaveOutcome doInBackground()throws Exception{
+                var saved = saveInResultContext(changes);
+                if (refresh) {
+                    try {
+                        var fresh = inResultContext(() -> pagingRequested
+                                ? executeViewPage(pageSize,pageOffset).result() : origin.executeEditable(sql,rowLimit.getAsInt()));
+                        return new SaveOutcome(saved, fresh, null);
+                    } catch (Exception error) {
+                        return new SaveOutcome(saved, null, error);
+                    }
+                }
+                return new SaveOutcome(saved, null, null);
+            }
             protected void done(){
                 try {
                     SaveOutcome outcome=get();QueryEditSupport.BatchSaved saved=outcome.saved();pendingCommit|=saved.pendingCommit();
@@ -651,13 +688,12 @@ final class QueryResultPanel extends JPanel {
     void reloadForReport(java.util.function.BiConsumer<QueryResult,Throwable> completion){reloadResult(true,completion);}
     private void reloadResult(boolean report,java.util.function.BiConsumer<QueryResult,Throwable> completion){
         if(!available||saving||disposed||!replayable){completion.accept(null,new IllegalStateException(tr("El resultado no está disponible para actualizarse.")));return;}
-        if(!pageCatalog.equals(namespace(origin,true))||!pageSchema.equals(namespace(origin,false))){completion.accept(null,new IllegalStateException(tr("La base o el esquema activo cambió. Vuelve al origen del resultado antes de recargar.")));return;}
         if(!confirmDiscard()){completion.accept(null,new java.util.concurrent.CancellationException(tr("Actualización cancelada.")));return;}
         if(pageable){resetTotal();resetPagingState();}
         String replay=target==null?sql:QueryEditSupport.qualifiedSelect(sql,target);long offset=pageOffset;int size=pageSize,generation=++reloadGeneration;List<QueryPaging.Order> order=seekOrder();PageAnchor anchor=offset==0?new PageAnchor(order,List.of()):pageAnchors.get(new PageKey(offset,size));java.util.concurrent.atomic.AtomicBoolean loadedByKey=new java.util.concurrent.atomic.AtomicBoolean();startLocal();UiLanguage.text(status,UiLanguage.key("Recargando en una conexión auxiliar…"));
         BackgroundOperations.Operation operation=BackgroundOperations.create(report?BackgroundOperations.Kind.REPORT:BackgroundOperations.Kind.RELOAD,tr(report?"Actualizar reporte":"Recargar resultado"),origin.profile().name(),()->{SwingWorker<QueryResult,Void> active=reloadWorker;if(active!=null)active.cancel(true);cancelLease(reloadLease);},report?null:()->SwingUtilities.invokeLater(this::reload));reloadOperation=operation;
         reloadWorker=new SwingWorker<>() {
-            protected QueryResult doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(15_000)){reloadLease=lease;ensureTargetDatabase(lease.session());if(!pageable)return lease.session().executeEditable(replay,rowLimit.getAsInt());LoadedPage loaded=executePage(lease.session(),viewSql,List.copyOf(viewParameters),size,offset,order,anchor);loadedByKey.set(loaded.keyset());return loaded.result();}finally{reloadLease=null;}}
+            protected QueryResult doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(15_000)){reloadLease=lease;prepareReadContext(lease.session());if(!pageable)return lease.session().executeEditable(replay,rowLimit.getAsInt());LoadedPage loaded=executePage(lease.session(),viewSql,List.copyOf(viewParameters),size,offset,order,anchor);loadedByKey.set(loaded.keyset());return loaded.result();}finally{reloadLease=null;}}
             protected void done(){
                 if(generation!=reloadGeneration||disposed)return;
                 try{QueryResult fresh=get();operation.complete(fresh.rows().size()+tr(" filas"));if(pageable)showPage(fresh,offset,size,loadedByKey.get());else{long renderStarted=System.nanoTime();String selected=target==null?null:target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(fresh));configureTargets(fresh,selected);stale=false;edit.setSelected(false);resize.accept(table);setHint(fresh);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);loadReferences();}completion.accept(fresh,null);}
@@ -672,11 +708,63 @@ final class QueryResultPanel extends JPanel {
     private void end(){saving=false;busy.accept(false);updateActions();schedulePrefetch();}
     private void startLocal(){saving=true;updateActions();}
     private void endLocal(){saving=false;updateActions();schedulePrefetch();}
-    private void ensureTargetDatabase(JdbcSession connection)throws java.sql.SQLException{
-        if(connection==null||target==null||target.table()==null)return;
-        String catalog=target.table().catalog();
-        if(catalog==null||catalog.isBlank())return;
-        JdbcDatabaseContext.ensure(connection.connection(),target.type(),catalog);
+    private boolean canUseContext() {
+        var active = JdbcDatabaseContext.Namespace.capture(origin.connection());
+        return namespace.equals(active) || canSwitchFrom(active);
+    }
+
+    private boolean canSwitchFrom(JdbcDatabaseContext.Namespace active) {
+        return JdbcDatabaseContext.supportsUse(catalogType) && !namespace.catalog().isBlank()
+                && !active.catalog().isBlank() && !namespace.catalog().equals(active.catalog());
+    }
+
+    private void prepareReadContext(JdbcSession reader) throws SQLException {
+        var connection = reader.connection();
+        var active = JdbcDatabaseContext.Namespace.capture(connection);
+        if (JdbcDatabaseContext.supportsUse(catalogType)) {
+            JdbcDatabaseContext.ensure(connection, catalogType, namespace.catalog());
+        } else if (namespace.catalog().equals(active.catalog()) && !namespace.schema().isBlank()
+                && !namespace.schema().equals(active.schema())) {
+            connection.setSchema(namespace.schema());
+        }
+        requireResultContext(reader);
+    }
+
+    private void requireResultContext(JdbcSession session) throws SQLException {
+        if (!namespace.equals(JdbcDatabaseContext.Namespace.capture(session.connection()))) {
+            throw new SQLException(tr("No se pudo seleccionar la base o el esquema de este resultado."));
+        }
+    }
+
+    private QueryEditSupport.BatchSaved saveInResultContext(List<QueryEditSupport.RowChange> changes) throws SQLException {
+        var connection = origin.connection();
+        var selected = target;
+        synchronized (connection) {
+            var table = selected.table();
+            boolean qualified = JdbcDatabaseContext.supportsUse(selected.type()) && table.catalog() != null
+                    && !table.catalog().isBlank() && (selected.type() != DatabaseType.SQLSERVER
+                    || table.schema() != null && !table.schema().isBlank());
+            if (!qualified) requireResultContext(origin);
+            return QueryEditSupport.saveChanges(connection, selected, changes);
+        }
+    }
+
+    @FunctionalInterface
+    private interface ResultWork<T> { T run() throws SQLException; }
+
+    private <T> T inResultContext(ResultWork<T> work) throws SQLException {
+        var connection = origin.connection();
+        synchronized (connection) {
+            var previous = JdbcDatabaseContext.Namespace.capture(connection);
+            boolean switched = canSwitchFrom(previous);
+            try {
+                if (switched) JdbcDatabaseContext.ensure(connection, catalogType, namespace.catalog());
+                requireResultContext(origin);
+                return work.run();
+            } finally {
+                if (switched) JdbcDatabaseContext.ensure(connection, catalogType, previous.catalog());
+            }
+        }
     }
     private void handleWriteError(Throwable error){Throwable cause=root(error);String message=Objects.toString(cause.getMessage(),cause.toString());String normalized=message.toLowerCase(java.util.Locale.ROOT);boolean permission=normalized.contains("denied")||normalized.contains("permission")||normalized.contains("privilege")||normalized.contains("not authorized")||normalized.contains("solo lectura")||normalized.contains("read-only")||normalized.contains("read only");if(permission){cancelEditing();edit.setSelected(false);model.setEditable(false);updateActions();UiLanguage.text(status,UiLanguage.key("No tienes permisos para modificar esta tabla. El cambio queda pendiente; puedes descartarlo."));long now=System.currentTimeMillis();if(!message.equals(lastWriteFailure)||now-lastWriteFailureAt>10_000){lastWriteFailure=message;lastWriteFailureAt=now;JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El servidor rechazó el cambio por permisos insuficientes. Se desactivó la edición para evitar reintentos automáticos. Puedes descartar el cambio pendiente o solicitar permisos de escritura."),tr("Permisos insuficientes"),JOptionPane.WARNING_MESSAGE);}return;}showError(error,"No se pudo actualizar la fila");}
     private void showError(Throwable error,String title){while(error.getCause()!=null)error=error.getCause();JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr(title),JOptionPane.ERROR_MESSAGE);}

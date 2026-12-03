@@ -15,6 +15,10 @@ public final class UpdateServiceTest {
             System.out.println("Live update channel: " + info.version() + " / " + UpdateService.platformKey());
             return;
         }
+        if (args.length == 2 && args[0].equals("--verify-release")) {
+            verifyRelease(Path.of(args[1]).toAbsolutePath());
+            return;
+        }
         equal("windows-x64", UpdateService.platformKey("Windows 11", "amd64"));
         equal("macos-arm64", UpdateService.platformKey("Mac OS X", "aarch64"));
         equal("linux-x64", UpdateService.platformKey("Linux", "x86_64"));
@@ -65,6 +69,29 @@ public final class UpdateServiceTest {
         if(System.getProperty("os.name","").startsWith("Windows"))verifyRebrandUpdater();
         verifyMacUpdater();
         System.out.println("UpdateServiceTest: OK (multi-platform manifests, hashes and Windows/macOS in-place updaters)");
+    }
+
+    private static void verifyRelease(Path manifestPath) throws Exception {
+        String manifest = Files.readString(manifestPath);
+        String version = UpdateService.CURRENT_VERSION;
+        Map<String, String> suffixes = Map.of("windows-x64", "win64.zip", "linux-x64", "linux-x64.deb",
+                "linux-arm64", "linux-arm64.deb", "macos-x64", "macos-x64.zip", "macos-arm64", "macos-arm64.zip");
+        var updater = new UpdateService();
+        for (var platform : suffixes.entrySet()) {
+            var asset = UpdateService.parseManifest(manifest, platform.getKey());
+            equal(version, asset.version());
+            String filename = "AdisDB-" + version + "-" + platform.getValue();
+            equal(filename, Path.of(URI.create(asset.downloadUrl()).getPath()).getFileName().toString());
+            Path original = manifestPath.resolveSibling(filename);
+            var fixture = new UpdateService.UpdateInfo(version, original.toUri().toString(), asset.sha256(), asset.notes());
+            Path downloaded = updater.download(fixture, null);
+            try {
+                equal(-1L, Files.mismatch(original, downloaded));
+                System.out.println(platform.getKey() + ": manifest selection and updater SHA-256 OK");
+            } finally {
+                Files.delete(downloaded);
+            }
+        }
     }
     private static void verifyMacUpdater() throws Exception {
         var method=UpdateService.class.getDeclaredMethod("macUpdaterScript");method.setAccessible(true);String script=(String)method.invoke(null);

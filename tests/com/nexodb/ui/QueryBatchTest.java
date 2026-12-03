@@ -10,6 +10,7 @@ import java.lang.reflect.*;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.Driver;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -56,7 +57,116 @@ public final class QueryBatchTest {
         verifySessionVariableBatch(DatabaseType.MYSQL, "MySQL", false);
         verifySessionVariableBatch(DatabaseType.GENERIC, "MariaDB", false);
         verifySessionVariableBatch(DatabaseType.MARIADB, "MariaDB", true);
-        System.out.println("QueryBatchTest: OK (selection, separate SELECT results, DML and errors, one grid for a session-variable CTE)");
+        verifyMultipleDatabases();
+        System.out.println("QueryBatchTest: OK (selection, results, DML, session variables and multiple databases)");
+    }
+
+    private static void verifyMultipleDatabases() throws Exception {
+        var h2 = Path.of("build/h2-test.jar").toUri().toURL();
+        try (var loader = new java.net.URLClassLoader(new java.net.URL[]{h2}, QueryBatchTest.class.getClassLoader())) {
+            var driver = (Driver) loader.loadClass("org.h2.Driver").getConstructor().newInstance();
+            verifyMultipleDatabases(driver);
+        }
+    }
+
+    private static void verifyMultipleDatabases(Driver driver) throws Exception {
+        String url = "jdbc:h2:mem:cross_database;MODE=MySQL";
+        var credentials = new Properties();
+        credentials.setProperty("user", "sa");
+        ManagedConnection.Opener opener = () -> mysqlCatalogFixture(driver.connect(url, credentials));
+        var profile = new ConnectionProfile("multi-database", "Test", DatabaseType.MYSQL, "", 0,
+                "PUBLIC", "", "", "", "", true);
+        var constructor = JdbcSession.class.getDeclaredConstructor(ConnectionProfile.class, Connection.class, java.net.URLClassLoader.class);
+        constructor.setAccessible(true);
+        try (var session = constructor.newInstance(profile, ManagedConnection.wrap(opener.open(), opener, () -> {}), null)) {
+            session.execute("CREATE SCHEMA FIRST_DB", 1);
+            session.execute("CREATE SCHEMA \"SECOND DB\"", 1);
+            session.execute("CREATE TABLE FIRST_DB.sales(id INT)", 1);
+            session.execute("CREATE TABLE \"SECOND DB\".sales(id INT)", 1);
+            session.execute("INSERT INTO FIRST_DB.sales VALUES (11), (12), (13), (14)", 1);
+            session.execute("INSERT INTO \"SECOND DB\".sales VALUES (21), (22), (23)", 1);
+            var busy = new AtomicBoolean();
+            var panelRef = new AtomicReference<QueryPanel>();
+            SwingUtilities.invokeAndWait(() -> {
+                var panel = new QueryPanel(status -> {}, busy::set, null);
+                set(panel, "session", session);
+                field(panel, "maxRows", JSpinner.class).setValue(2);
+                panelRef.set(panel);
+            });
+            QueryPanel panel = panelRef.get();
+            String select = "SELECT id FROM sales ORDER BY id";
+            run(panel, busy, "USE FIRST_DB; " + select + "; /* branch */ USE `SECOND DB`; " + select, 0, -1);
+            equal(List.of(11, 21), values(panel));
+            equal("PUBLIC", session.connection().getCatalog());
+            var first = new AtomicReference<QueryResultPanel>();
+            var second = new AtomicReference<QueryResultPanel>();
+            SwingUtilities.invokeAndWait(() -> {
+                var tabs = field(panel, "outputTabs", JTabbedPane.class);
+                for (int i = 0; i < tabs.getTabCount(); i++) {
+                    if (!(tabs.getComponentAt(i) instanceof QueryResultPanel grid)) continue;
+                    (first.get() == null ? first : second).set(grid);
+                    field(grid, "countTimer", javax.swing.Timer.class).stop();
+                    field(grid, "prefetchTimer", javax.swing.Timer.class).stop();
+                    equal(true, field(grid, "next", JButton.class).isEnabled());
+                }
+                equal(true, tabs.getTitleAt(tabs.indexOfComponent(first.get())).startsWith("FIRST_DB · "));
+                equal(true, tabs.getTitleAt(tabs.indexOfComponent(second.get())).startsWith("SECOND DB · "));
+                field(first.get(), "next", JButton.class).doClick();
+            });
+            awaitBusy(busy);
+            equal(List.of(List.of(13), List.of(14)), first.get().result().rows());
+            equal("PUBLIC", session.connection().getCatalog());
+            equal(List.of(List.of(21), List.of(22)), reload(second.get()).rows());
+            equal(List.of(List.of(13), List.of(14)), reload(first.get()).rows());
+            equal(3L, count(second.get()));
+
+            run(panel, busy, "USE FIRST_DB; " + select + "; USE UNKNOWN_DB; " + select, 0, -1);
+            equal(List.of(11), values(panel));
+            equal(Set.of(1), field(panel, "editor", SqlEditorPane.class).errorLines().keySet());
+            equal("PUBLIC", session.connection().getCatalog());
+
+            run(panel, busy, "SELECT a.id + b.id FROM FIRST_DB.sales a CROSS JOIN `SECOND DB`.sales b WHERE a.id = 11 AND b.id = 21", 0, -1);
+            equal(List.of(32), values(panel));
+        }
+    }
+
+    /** H2 executes the queries while this adapter models drivers whose catalog selects the database. */
+    private static Connection mysqlCatalogFixture(Connection actual) {
+        return (Connection) Proxy.newProxyInstance(QueryBatchTest.class.getClassLoader(),
+                new Class<?>[]{Connection.class}, (proxy, method, arguments) -> {
+                    switch (method.getName()) {
+                        case "getCatalog": return actual.getSchema();
+                        case "setCatalog": actual.setSchema((String) arguments[0]); return null;
+                        case "getSchema": return null;
+                        default:
+                            try { return method.invoke(actual, arguments); }
+                            catch (InvocationTargetException error) { throw error.getCause(); }
+                    }
+                });
+    }
+
+    private static QueryResult reload(QueryResultPanel panel) throws Exception {
+        var completed = new java.util.concurrent.CompletableFuture<QueryResult>();
+        SwingUtilities.invokeAndWait(() -> panel.reloadForReport((result, error) -> {
+            if (error == null) completed.complete(result);
+            else completed.completeExceptionally(error);
+        }));
+        return completed.get(15, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private static long count(QueryResultPanel panel) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            field(panel, "countTimer", javax.swing.Timer.class).stop();
+            JButton count = field(panel, "countRows", JButton.class);
+            if (field(panel, "countWorker", SwingWorker.class) == null) count.doClick();
+        });
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+        var total = new AtomicLong(-1);
+        while (total.get() < 0 && System.nanoTime() < deadline) {
+            SwingUtilities.invokeAndWait(() -> total.set(field(panel, "totalRows", Long.class)));
+            if (total.get() < 0) Thread.sleep(20);
+        }
+        return total.get();
     }
 
     private static void verifySessionVariableBatch(DatabaseType profileType, String databaseProduct, boolean failAssignment) throws Exception {
@@ -159,6 +269,10 @@ public final class QueryBatchTest {
 
     private static void run(QueryPanel panel,AtomicBoolean busy,String sql,int start,int end) throws Exception {
         SwingUtilities.invokeAndWait(()->{var editor=field(panel,"editor",SqlEditorPane.class);editor.restoreText(sql);if(end<0)editor.setCaretPosition(Math.min(start,sql.length()));else editor.select(start,end);panel.executeCurrent();});
+        awaitBusy(busy);
+    }
+
+    private static void awaitBusy(AtomicBoolean busy) throws Exception {
         long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
         while (busy.get() && System.nanoTime()<deadline) Thread.sleep(20);
         SwingUtilities.invokeAndWait(()->{});
