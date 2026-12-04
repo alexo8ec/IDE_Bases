@@ -9,6 +9,10 @@ import java.util.Comparator;
 /** Verifies provider selection without starting containers. */
 public final class SandboxProvidersTest {
     public static void main(String[] args) throws Exception {
+        if (args.length == 4 && "--local-sqlserver".equals(args[0])) {
+            verifyLocalSqlServerRestore(args[1], args[2], Path.of(args[3]).toRealPath());
+            return;
+        }
         if (args.length == 2 && args[0].equals("--docker")) {
             verifyDockerLifecycle(DatabaseType.valueOf(args[1]));
             return;
@@ -84,10 +88,40 @@ public final class SandboxProvidersTest {
                     if (type == DatabaseType.SQLSERVER) verifySqlServerRestore(target.connection(), root);
                 }
             }
+            if (type == DatabaseType.ORACLE) verifyOracleRestore(factory, root);
             System.out.println("Native sandbox verified: " + type + " · " + evidence.productVersion());
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+            }
+        }
+    }
+
+    private static void verifyOracleRestore(MigrationSandboxService.SandboxFactory factory, Path root) throws Exception {
+        Path backup = root.resolve("oracle-backup.sql");
+        try (var origin = factory.open()) {
+            var connection = origin.connection();
+            try (var sql = connection.createStatement()) {
+                sql.execute("CREATE TABLE ADISDB_BACKUP_PROBE (ID NUMBER(10) PRIMARY KEY, LABEL VARCHAR2(80), PAYLOAD RAW(16))");
+                sql.execute("INSERT INTO ADISDB_BACKUP_PROBE VALUES(9,'Réplicá ñ',HEXTORAW('00FF'))");
+            }
+            var selected = PortableBackupService.objects(connection, "").stream()
+                    .filter(object -> "ADISDB_BACKUP_PROBE".equals(object.name())).toList();
+            var exported = PortableBackupService.write(connection, DatabaseType.ORACLE, "", selected,
+                    new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA, false, false, false, true, true),
+                    backup, new SqlTransferControl(), ignored -> {});
+            require(exported.rows() == 1, "Oracle backup should export exactly one row");
+        }
+        try (var destination = factory.open()) {
+            var connection = destination.connection();
+            var reviewed = SqlImportService.analyze(backup, DatabaseType.ORACLE, new SqlTransferControl());
+            PortableBackupService.restore(connection, DatabaseType.ORACLE, reviewed, new SqlTransferControl(), ignored -> {});
+            try (var sql = connection.createStatement()) {
+                try (var rows = sql.executeQuery("SELECT ID,LABEL,RAWTOHEX(PAYLOAD) FROM ADISDB_BACKUP_PROBE")) {
+                    require(rows.next() && rows.getInt(1) == 9 && "Réplicá ñ".equals(rows.getString(2))
+                            && "00FF".equals(rows.getString(3)) && !rows.next(), "Oracle restored data differs");
+                }
+                expectConstraintFailure(sql, "INSERT INTO ADISDB_BACKUP_PROBE(ID) VALUES(9)");
             }
         }
     }
@@ -140,11 +174,40 @@ public final class SandboxProvidersTest {
     }
 
     private static void verifySqlServerRestore(java.sql.Connection connection, Path root) throws Exception {
+        verifySqlServerRestore(connection, root, "adisdb_restore_probe", true);
+    }
+
+    private static void verifyLocalSqlServerRestore(String origin, String destination, Path root) throws Exception {
+        require(origin.matches("adisdb_qa_[a-f0-9]{12}_source")
+                && destination.equals(origin.replace("_source", "_target")), "SQL Server fixture names are invalid");
+        String settings = ";integratedSecurity=true;authenticationScheme=NativeAuthentication;"
+                + "encrypt=true;trustServerCertificate=true;loginTimeout=5";
+        try (var source = java.sql.DriverManager.getConnection("jdbc:sqlserver://127.0.0.1:1433;databaseName=" + origin + settings);
+             var target = java.sql.DriverManager.getConnection("jdbc:sqlserver://127.0.0.1:1433;databaseName=" + destination + settings)) {
+            requireSqlServerFixture(source, origin);
+            requireSqlServerFixture(target, destination);
+            System.out.println("SQL Server " + source.getMetaData().getDatabaseProductVersion());
+            verifyNativeTransfer(DatabaseType.SQLSERVER, source);
+            verifySqlServerRestore(source, root, destination, false);
+        }
+        System.out.println("SQL Server JDBC backup and restore: OK");
+    }
+
+    private static void requireSqlServerFixture(java.sql.Connection connection, String database) throws Exception {
+        require(database.equals(connection.getCatalog()), "Unexpected SQL Server database");
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT token FROM dbo.adisdb_disposable_fixture")) {
+            require(rows.next() && database.equals(rows.getString(1)) && !rows.next(),
+                    "SQL Server database is missing its disposable fixture marker");
+        }
+    }
+
+    private static void verifySqlServerRestore(java.sql.Connection connection, Path root, String destination,
+                                                boolean createDestination) throws Exception {
         String origin = connection.getCatalog();
-        String destination = "adisdb_restore_probe";
         Path backup = root.resolve("sqlserver-backup.sql");
         try (var statement = connection.createStatement()) {
-            statement.execute("CREATE DATABASE [" + destination + "]");
+            if (createDestination) statement.execute("CREATE DATABASE [" + destination + "]");
             statement.execute("CREATE TABLE [dbo].[restore_sample](id INT IDENTITY(1,1) PRIMARY KEY,"
                     + "label NVARCHAR(80), data VARBINARY(MAX), qty INT CHECK(qty>=0))");
             statement.execute("CREATE UNIQUE INDEX [restore_filter] ON [dbo].[restore_sample](label) INCLUDE(qty) WHERE qty>0");

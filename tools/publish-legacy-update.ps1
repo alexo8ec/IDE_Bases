@@ -10,7 +10,7 @@ $manifest = $manifestText | ConvertFrom-Json
 if ($manifest.channel -ne 'STABLE' -or $manifest.version -ne $version) {
     throw 'El enlace histórico debe servir la entrega estable actual.'
 }
-& (Join-Path $PSScriptRoot 'verify-release-artifacts.ps1') -DesktopOnly
+& (Join-Path $PSScriptRoot 'verify-release-artifacts.ps1') -DesktopOnly -CheckOnly
 
 function Read-PublicManifest([string]$Url) {
     $response = Invoke-WebRequest -Uri $Url -TimeoutSec 25
@@ -25,37 +25,34 @@ if ($current -cne $manifestText) {
     throw 'El manifiesto de main todavía no coincide con la entrega verificada.'
 }
 
-$tag = "v$version"
-$legacySpecific = "https://github.com/$Repository/releases/download/$tag/update-manifest.json"
-$existing = gh release view $tag --repo $Repository --json url,isDraft,isPrerelease 2>$null
+$tag = 'adisdb-stable'
+$title = "AdisDB $version"
+$files = @((Join-Path $dist 'release-manifest.json'), (Join-Path $dist 'SHA256SUMS.txt'),
+    (Join-Path $dist 'installer/AdisDB-setup.exe'))
+foreach ($platform in $manifest.platforms.PSObject.Properties) {
+    $files += Join-Path $dist ([IO.Path]::GetFileName(([uri]$platform.Value.downloadUrl).AbsolutePath))
+}
+$mobileManifest = Join-Path $dist 'android-update-manifest.json'
+if (Test-Path -LiteralPath $mobileManifest -PathType Leaf) {
+    $mobile = Get-Content -Raw -Encoding UTF8 -LiteralPath $mobileManifest | ConvertFrom-Json
+    $apk = Join-Path $dist 'AdisDB-android.apk'
+    if ((Test-Path -LiteralPath $apk -PathType Leaf) -and (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -eq $mobile.sha256) {
+        $files += @($mobileManifest, $apk)
+    }
+}
+$existing = gh release view $tag --repo $Repository --json isDraft,isPrerelease 2>$null
 if ($LASTEXITCODE -eq 0) {
     $release = $existing | ConvertFrom-Json
-    if ($release.isDraft -or $release.isPrerelease -or (Read-PublicManifest $legacySpecific) -cne $manifestText) {
-        throw "La entrega $tag ya existe y su manifiesto no coincide. Revísala antes de promoverla."
-    }
-    gh release edit $tag --repo $Repository --latest
+    if ($release.isDraft -or $release.isPrerelease) { throw 'La entrega estable existe con una configuración incompatible.' }
+    gh release upload $tag @files --repo $Repository --clobber
+    if ($LASTEXITCODE -ne 0) { throw 'GitHub no pudo reemplazar los paquetes estables.' }
+    gh release upload $tag $manifestFile --repo $Repository --clobber
+    if ($LASTEXITCODE -ne 0) { throw 'GitHub no pudo reemplazar el manifiesto de actualización.' }
+    gh release edit $tag --repo $Repository --title $title --notes $manifest.notes --latest
 } else {
-    $files = @($manifestFile, (Join-Path $dist 'release-manifest.json'), (Join-Path $dist 'SHA256SUMS.txt'))
-    foreach ($platform in $manifest.platforms.PSObject.Properties) {
-        $files += Join-Path $dist ([IO.Path]::GetFileName(([uri]$platform.Value.downloadUrl).AbsolutePath))
-    }
-    $inventory = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist 'release-manifest.json') | ConvertFrom-Json
-    $installer = Join-Path (Join-Path $dist 'installer') $inventory.installer.file
-    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $inventory.installer.sha256) {
-        throw 'El instalador no coincide con el manifiesto de la entrega.'
-    }
-    $files += $installer
-    $mobileManifest = Join-Path $dist 'android-update-manifest.json'
-    if (Test-Path -LiteralPath $mobileManifest -PathType Leaf) {
-        $mobile = Get-Content -Raw -Encoding UTF8 -LiteralPath $mobileManifest | ConvertFrom-Json
-        $apk = Join-Path $dist ([IO.Path]::GetFileName(([uri]$mobile.downloadUrl).AbsolutePath))
-        if ((Test-Path -LiteralPath $apk -PathType Leaf) -and (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -eq $mobile.sha256) {
-            $files += @($mobileManifest, $apk)
-        }
-    }
     $commit = git -C $root rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo resolver el commit de la entrega.' }
-    gh release create $tag @files --repo $Repository --target $commit --title "AdisDB $version" --notes $manifest.notes --latest
+    gh release create $tag @files $manifestFile --repo $Repository --target $commit --title $title --notes $manifest.notes --latest
 }
 if ($LASTEXITCODE -ne 0) { throw 'GitHub no pudo publicar la entrega estable.' }
 

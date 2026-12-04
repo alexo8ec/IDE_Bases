@@ -1,0 +1,122 @@
+"""Run the desktop regression suite and smoke-test the checked-in package on its native OS."""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "build"
+MAVEN = "https://repo.maven.apache.org/maven2/"
+DRIVERS = {
+    "h2-test.jar": (
+        "com/h2database/h2/2.4.240/h2-2.4.240.jar",
+        "29b70e427cc1c40cdc376283adbb0cc62853073797bb5fe5761f81fe73d57ce0",
+    ),
+    "sqlite-test.jar": (
+        "org/xerial/sqlite-jdbc/3.51.0.0/sqlite-jdbc-3.51.0.0.jar",
+        "b0ca8cf80d6eff80ee18aa6e8a6aa72f697af0bf9c822c4b2ad9e35c7a3146e1",
+    ),
+}
+FIXTURES = (
+    "db.JdbcSessionTest",
+    "db.ManagedConnectionTest",
+    "db.SshTunnelTest",
+    "db.PortableBackupServiceTest",
+    "db.ScheduledMigrationTest",
+    "db.DatabaseTableMaintenanceTest",
+    "ui.ConnectionFeedbackTest",
+    "ui.TableCopyStagingTest",
+    "update.UpdateServiceTest",
+)
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def ensure_drivers(build):
+    build.mkdir(parents=True, exist_ok=True)
+    for name, (remote, expected) in DRIVERS.items():
+        path = build / name
+        if path.is_file() and sha256(path) == expected:
+            continue
+        with urllib.request.urlopen(MAVEN + remote, timeout=30) as stream:
+            data = stream.read(30_000_001)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Driver checksum mismatch: {name}")
+        path.write_bytes(data)
+
+
+def regressions(build):
+    ensure_drivers(build)
+    with tempfile.TemporaryDirectory(prefix="adisdb-desktop-tests-") as directory:
+        classpath = os.pathsep.join(str(path) for path in (
+            Path(directory), build / "nexodb-studio.jar", build / "lib" / "*",
+            build / "h2-test.jar", build / "sqlite-test.jar",
+        ))
+        sources = [ROOT / "tests" / "com" / "nexodb" / (name.replace(".", "/") + ".java") for name in FIXTURES]
+        subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
+                        "-d", directory, *map(str, sources)], cwd=ROOT, check=True)
+        for test in FIXTURES:
+            subprocess.run(["java", "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+                            "-Dnexodb.disableDraftPersistence=true",
+                            "-Dadisdb.sqlite.driver=" + str(build / "sqlite-test.jar"),
+                            "-Dnexodb.test.h2Jar=" + str(build / "h2-test.jar"),
+                            "-cp", classpath, "com.nexodb." + test], cwd=ROOT, check=True)
+
+
+def package_smoke():
+    systems = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
+    cpus = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
+    system = systems[platform.system()]
+    key = f"{system}-{cpus[platform.machine().lower()]}"
+    dist = ROOT / "dist"
+    manifest = json.loads((dist / "update-manifest.json").read_text(encoding="utf-8-sig"))
+    asset = manifest["platforms"][key]
+    package = dist / Path(urlparse(asset["downloadUrl"]).path).name
+    if sha256(package) != asset["sha256"] or package.stat().st_size != asset["sizeBytes"]:
+        raise ValueError(f"Invalid package: {package.name}")
+    with tempfile.TemporaryDirectory(prefix="adisdb-native-package-") as directory:
+        folder = Path(directory)
+        if system == "linux":
+            subprocess.run(["dpkg-deb", "-x", package, folder], check=True)
+            install = folder / "opt" / "nexodb-studio"
+            command = [install / "runtime/bin/java", "-jar", install / "app/nexodb-studio.jar"]
+        elif system == "macos":
+            subprocess.run(["/usr/bin/ditto", "-x", "-k", package, folder], check=True)
+            command = [folder / "AdisDB.app/Contents/MacOS/AdisDB"]
+        else:
+            with zipfile.ZipFile(package) as archive:
+                archive.extractall(folder)
+            command = [folder / "AdisDB.exe"]
+        result = subprocess.run([*command, "--cli", "version"], cwd=folder, capture_output=True,
+                                text=True, encoding="utf-8", check=True, timeout=40)
+        if system == "windows" and not result.stdout.strip():
+            # The jpackage GUI launcher can close successfully without an attached console.
+            with zipfile.ZipFile(folder / "app/nexodb-studio.jar") as app:
+                version = app.read("com/nexodb/version.txt").decode("utf-8").strip()
+        else:
+            version = json.loads(result.stdout)["version"]
+        if version != manifest["version"]:
+            raise ValueError(f"{key}: package reports {version} instead of {manifest['version']}")
+        print(f"{key}: bundled runtime started AdisDB {version}", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-root", type=Path, default=BUILD)
+    parser.add_argument("--drivers-only", action="store_true")
+    args = parser.parse_args()
+    if args.drivers_only:
+        ensure_drivers(args.build_root.resolve())
+    else:
+        package_smoke()
+        regressions(args.build_root.resolve())

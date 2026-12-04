@@ -19,6 +19,10 @@ public final class UpdateServiceTest {
             verifyRelease(Path.of(args[1]).toAbsolutePath());
             return;
         }
+        if (args.length == 3 && args[0].equals("--verify-windows-transition")) {
+            verifyWindowsTransition(Path.of(args[1]).toRealPath(), Path.of(args[2]).toRealPath());
+            return;
+        }
         equal("windows-x64", UpdateService.platformKey("Windows 11", "amd64"));
         equal("macos-arm64", UpdateService.platformKey("Mac OS X", "aarch64"));
         equal("linux-x64", UpdateService.platformKey("Linux", "x86_64"));
@@ -130,8 +134,119 @@ public final class UpdateServiceTest {
         var method=UpdateService.class.getDeclaredMethod("macUpdaterScript");method.setAccessible(true);String script=(String)method.invoke(null);
         for(String required:List.of("ditto -x -k","$candidate/Contents/MacOS/AdisDB",".AdisDB-backup-","/usr/bin/open","/bin/kill -0"))if(!script.contains(required))throw new AssertionError("Missing safe macOS updater step: "+required);
         if(script.contains("sudo")||script.contains("eval "))throw new AssertionError("The macOS updater must not elevate privileges or evaluate paths");
+        if (System.getProperty("os.name", "").startsWith("Mac")) verifyMacReplacement(script);
         var windows=UpdateService.class.getDeclaredMethod("updaterScript",String.class);windows.setAccessible(true);String windowsScript=(String)windows.invoke(null,"0.19.00");
         for(String required:List.of("$ExpectedVersion","adisdb-version.txt","$requestedLauncher","AdisDB-update.log","$ElevatedRetry","$newProcess","Invoke-WithRetry","$installedMarker","-WorkingDirectory $temporaryRoot","Set-Location -LiteralPath $temporaryRoot"))if(!windowsScript.contains(required))throw new AssertionError("Missing Windows update verification step: "+required);
+    }
+
+    private static void verifyMacReplacement(String script) throws Exception {
+        Path root = Files.createTempDirectory("adisdb-mac-update-");
+        try {
+            var app = Files.createDirectories(root.resolve("Old Install/AdisDB.app/Contents/MacOS")).getParent().getParent();
+            Path oldLauncher = app.resolve("Contents/MacOS/AdisDB");
+            Files.writeString(oldLauncher, "old launcher");
+            var bundle = Files.createDirectories(root.resolve("Build/AdisDB.app/Contents/MacOS")).getParent().getParent();
+            var launcher = Files.writeString(bundle.resolve("Contents/MacOS/AdisDB"), "#!/bin/sh\nexit 0\n");
+            Files.setPosixFilePermissions(launcher, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+            Files.writeString(bundle.resolve("Contents/Info.plist"), """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <plist version="1.0"><dict>
+                    <key>CFBundleShortVersionString</key><string>1.2.3</string>
+                    </dict></plist>
+                    """);
+            for (boolean valid : List.of(false, true)) {
+                Path zip = root.resolve("update.zip");
+                equal(0, runMacFixture(root, "/usr/bin/ditto", "-c", "-k", "--keepParent", bundle.toString(), zip.toString()));
+                Path updater = Files.writeString(root.resolve("apply.sh"), script.replace("/usr/bin/open", "/bin/sh -c 'exit 0' adisdb-test"));
+                int status = runMacFixture(root, "/bin/sh", updater.toString(), "2147483647",
+                        zip.toString(), app.toString(), updater.toString(), valid ? "1.2.3" : "9.9.9");
+                equal(valid ? 0 : 3, status);
+                equal(valid ? "#!/bin/sh\nexit 0\n" : "old launcher", Files.readString(oldLauncher));
+                equal(false, Files.exists(zip));
+                equal(false, Files.exists(updater));
+            }
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    private static int runMacFixture(Path temporary, String... command) throws Exception {
+        var builder = new ProcessBuilder(command).inheritIO();
+        builder.environment().put("TMPDIR", temporary.toString());
+        var process = builder.start();
+        if (!process.waitFor(45, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("macOS updater fixture timed out");
+        }
+        return process.exitValue();
+    }
+
+    private static void verifyWindowsTransition(Path previous, Path next) throws Exception {
+        if (!System.getProperty("os.name", "").startsWith("Windows")) throw new IllegalStateException("Windows required");
+        Path root = Files.createTempDirectory("adisdb-real-update-");
+        try {
+            Path installation = Files.createDirectory(root.resolve("previous installation"));
+            Path stage = Files.createDirectory(root.resolve("working"));
+            Path expand = Files.writeString(root.resolve("extract.ps1"),
+                    "param($zip,$install)\n$ErrorActionPreference='Stop'\nExpand-Archive -LiteralPath $zip -DestinationPath $install -Force\n");
+            runWindowsFixture(stage, "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", expand.toString(),
+                    previous.toString(), installation.toString());
+            Path marker = installation.resolve("app/adisdb-version.txt");
+            if (Files.readString(marker).trim().equals(UpdateService.CURRENT_VERSION))
+                throw new AssertionError("The previous package must contain an earlier version");
+            Path zip = Files.copy(next, root.resolve("update.zip"));
+            Path updater = root.resolve("apply.ps1");
+            var method = UpdateService.class.getDeclaredMethod("updaterScript", String.class);
+            method.setAccessible(true);
+            String script = (String) method.invoke(null, UpdateService.CURRENT_VERSION);
+            String stub = """
+                    function Start-Process {
+                        param([string]$FilePath, [string]$WorkingDirectory, [switch]$PassThru)
+                        [IO.File]::WriteAllText((Join-Path $env:TEMP 'launch.txt'), $FilePath)
+                        if ($PassThru) { return [PSCustomObject]@{ HasExited = $false; ExitCode = 0 } }
+                    }
+                    """;
+            Files.writeString(updater, script.replace("$ErrorActionPreference = 'Stop'", stub + "$ErrorActionPreference = 'Stop'"));
+            Path launcher = installation.resolve("AdisDB.exe");
+            runWindowsFixture(stage, "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    updater.toString(), "2147483647", zip.toString(), installation.toString(), launcher.toString(),
+                    UpdateService.CURRENT_VERSION);
+            equal(UpdateService.CURRENT_VERSION, Files.readString(marker).trim());
+            equal(launcher.toString(), Files.readString(stage.resolve("launch.txt")));
+            equal(false, Files.exists(zip));
+            equal(false, Files.exists(updater));
+            try (var staging = Files.list(stage)) {
+                if (staging.anyMatch(path -> Files.isDirectory(path) && path.getFileName().toString().startsWith("AdisDB-")))
+                    throw new AssertionError("The updater left its staging directory");
+            }
+            try (var siblings = Files.list(root)) {
+                if (siblings.anyMatch(path -> path.getFileName().toString().startsWith(".AdisDB-backup-")))
+                    throw new AssertionError("The updater left its temporary backup");
+            }
+            System.out.println("Windows package transition to " + UpdateService.CURRENT_VERSION + ": OK");
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    private static void runWindowsFixture(Path stage, String... command) throws Exception {
+        var builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(stage.resolve("console.txt").toFile());
+        builder.environment().put("TEMP", stage.toString());
+        builder.environment().put("TMP", stage.toString());
+        var process = builder.start();
+        if (!process.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("Windows updater fixture timed out");
+        }
+        if (process.exitValue() != 0) {
+            var console = new String(Files.readAllBytes(stage.resolve("console.txt")), java.nio.charset.Charset.defaultCharset());
+            Path log = stage.resolve("AdisDB-update.log");
+            throw new AssertionError(console + (Files.exists(log) ? "\n" + Files.readString(log) : ""));
+        }
     }
     private static void verifyRebrandUpdater()throws Exception{
         Path root=Files.createTempDirectory("adisdb-updater-migration-").toAbsolutePath();Path install=Files.createDirectory(root.resolve("installed"));Path temporary=Files.createDirectory(root.resolve("temp"));Path old=install.resolve("NexoDB Studio.exe");Files.writeString(old,"legacy-launcher");
@@ -142,7 +257,7 @@ public final class UpdateServiceTest {
             Files.deleteIfExists(install.resolve("AdisDB.exe"));Path archive=root.resolve("update.zip"),log=root.resolve("launch.txt"),file=root.resolve("apply.ps1");
             try(var zip=new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))){zip.putNextEntry(new java.util.zip.ZipEntry(branded?"AdisDB.exe":"NexoDB Studio.exe"));zip.write("new-launcher".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();zip.putNextEntry(new java.util.zip.ZipEntry("app/nexodb-studio.jar"));zip.write("new-app".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();}
             Files.writeString(file,script);ProcessBuilder builder=new ProcessBuilder("powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",file.toString(),"2147483647",archive.toString(),install.toString(),old.toString()).redirectErrorStream(true);builder.environment().put("TEMP",temporary.toString());builder.environment().put("TMP",temporary.toString());builder.environment().put("ADISDB_TEST_LAUNCH_LOG",log.toString());Process process=builder.start();if(!process.waitFor(40,java.util.concurrent.TimeUnit.SECONDS)){process.destroyForcibly();throw new AssertionError("Updater migration timed out");}String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);if(process.exitValue()!=0)throw new AssertionError(output);
-            equal((branded?install.resolve("AdisDB.exe"):install.resolve("NexoDB Studio.exe")).toString(),Files.readString(log));equal("new-app",Files.readString(install.resolve("app/nexodb-studio.jar")));equal(false,Files.exists(archive));equal(false,Files.exists(file));try(var stages=Files.list(temporary)){if(stages.anyMatch(p->p.getFileName().toString().startsWith("AdisDB-update-")))throw new AssertionError("Updater stage left behind");}
+            equal((branded?install.resolve("AdisDB.exe"):install.resolve("NexoDB Studio.exe")).toString(),Files.readString(log));equal("new-app",Files.readString(install.resolve("app/nexodb-studio.jar")));equal(false,Files.exists(archive));equal(false,Files.exists(file));try(var stages=Files.list(temporary)){if(stages.filter(Files::isDirectory).anyMatch(p->p.getFileName().toString().startsWith("AdisDB-")))throw new AssertionError("Updater stage left behind");}
             try(var backups=Files.list(root)){if(backups.anyMatch(p->p.getFileName().toString().startsWith(".AdisDB-backup-")))throw new AssertionError("Updater backup left behind");}
         }
         // Only remove paths created under this verified, isolated temporary fixture.

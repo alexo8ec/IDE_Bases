@@ -7,6 +7,10 @@ on:
         description: Publicar en GitHub Releases los paquetes estables ya presentes en main
         type: boolean
         default: false
+      desktop_only:
+        description: Compilar solo escritorio y conservar el APK estable
+        type: boolean
+        default: true
       channel:
         description: Canal que se publicará
         required: true
@@ -17,11 +21,13 @@ on:
           - STABLE
         default: STABLE
   push:
+    branches: [main]
+    paths: [VERSION]
     tags:
       - 'v*'
 
 concurrency:
-  group: adisdb-release-${{ github.ref }}
+  group: adisdb-release-main
   cancel-in-progress: false
 
 permissions:
@@ -31,38 +37,62 @@ jobs:
   publish:
     if: github.event_name != 'workflow_dispatch' || !inputs.prebuilt
     runs-on: windows-latest
+    outputs:
+      revision: ${{ steps.repository.outputs.revision }}
     env:
       ADISDB_ANDROID_KEYSTORE_BASE64: ${{ secrets.ADISDB_ANDROID_KEYSTORE_BASE64 }}
       ADISDB_ANDROID_SIGNING_PROPERTIES: ${{ secrets.ADISDB_ANDROID_SIGNING_PROPERTIES }}
+      ADISDB_DESKTOP_ONLY: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.desktop_only) }}
       ADISDB_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'STABLE' }}
     steps:
       - name: Obtener código fuente
         uses: actions/checkout@v4
 
+      - name: Comprobar si se subieron paquetes verificados
+        id: prebuilt
+        shell: pwsh
+        run: |
+          $ready = $false
+          if ($env:ADISDB_DESKTOP_ONLY -eq 'true' -and $env:ADISDB_CHANNEL -eq 'STABLE') {
+            try {
+              ./tools/verify-release-artifacts.ps1 -DesktopOnly -CheckOnly
+              $ready = $true
+            } catch {
+              Write-Host 'Se generarán los paquetes de la versión.'
+            }
+          }
+          "ready=$($ready.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
       - name: Preparar Java 17
+        if: steps.prebuilt.outputs.ready != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Preparar Python
+        if: steps.prebuilt.outputs.ready != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Preparar Android SDK
+        if: env.ADISDB_DESKTOP_ONLY != 'true'
         uses: android-actions/setup-android@v3
 
       - name: Instalar plataformas Android
+        if: env.ADISDB_DESKTOP_ONLY != 'true'
         shell: pwsh
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: Preparar Gradle
+        if: env.ADISDB_DESKTOP_ONLY != 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
       - name: Restaurar clave de actualización Android
+        if: env.ADISDB_DESKTOP_ONLY != 'true'
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:ADISDB_ANDROID_KEYSTORE_BASE64) -or [string]::IsNullOrWhiteSpace($env:ADISDB_ANDROID_SIGNING_PROPERTIES)) {
@@ -73,17 +103,25 @@ jobs:
           [IO.File]::WriteAllText('.signing/android-signing.properties', $env:ADISDB_ANDROID_SIGNING_PROPERTIES, [Text.UTF8Encoding]::new($false))
 
       - name: Descargar runtimes reproducibles
+        if: steps.prebuilt.outputs.ready != 'true'
         shell: pwsh
         run: python tools/package-platforms.py --download-only
 
+      - name: Descargar controladores de pruebas
+        if: steps.prebuilt.outputs.ready != 'true'
+        run: python tools/verify-desktop.py --drivers-only
+
       - name: Ejecutar pruebas y publicar
+        if: steps.prebuilt.outputs.ready != 'true'
         shell: pwsh
-        run: ./publish.ps1 -Channel $env:ADISDB_CHANNEL
+        run: ./publish.ps1 -Channel $env:ADISDB_CHANNEL -DesktopOnly:($env:ADISDB_DESKTOP_ONLY -eq 'true')
 
       - name: Validar canal de actualización
+        id: manifest
         shell: pwsh
         run: |
           $manifestRoot = if ($env:ADISDB_CHANNEL -eq 'STABLE') { 'dist' } else { "dist/channels/$($env:ADISDB_CHANNEL.ToLowerInvariant())" }
+          "directory=$manifestRoot" >> $env:GITHUB_OUTPUT
           $manifest = Get-Content "$manifestRoot/update-manifest.json" -Raw | ConvertFrom-Json
           if ($manifest.version -ne (Get-Content VERSION -Raw).Trim()) { throw 'El manifiesto no coincide con VERSION.' }
           if ($manifest.channel -ne $env:ADISDB_CHANNEL) { throw 'El manifiesto no coincide con el canal solicitado.' }
@@ -92,31 +130,32 @@ jobs:
           }
           if ($manifest.downloadUrl -notmatch '/AdisDB-win64\.zip$') { throw 'El canal Windows no usa el paquete estable.' }
 
-      - name: Guardar paquetes de la ejecución
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdisDB-${{ github.run_number }}
-          path: |
-            dist/AdisDB-*.zip
-            dist/AdisDB-*.deb
-            dist/AdisDB-*.apk
-            dist/installer/AdisDB-setup.exe
-            dist/**/*manifest.json
-            dist/publication-report.json
-            dist/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Publicar paquetes del canal en main
+        id: repository
         shell: pwsh
         run: |
+          git fetch origin refs/heads/main
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD) -ne (git rev-parse HEAD)) {
+            throw 'main cambió durante la compilación. Ejecuta la publicación desde la revisión actual.'
+          }
           git config user.name 'adisdb-release-bot'
           git config user.email 'adisdb-release-bot@users.noreply.github.com'
-          git add -A dist .gitignore README.md VERSION android/VERSION publish.ps1 tools/promote-latest-release.ps1 tools/verify-release-artifacts.ps1 .github/workflows/publish.yml
-          if (-not (git diff --cached --quiet)) {
-            git commit -m "Publicar AdisDB $((Get-Content VERSION -Raw).Trim())"
-            git push origin HEAD:main
+          if ($env:ADISDB_CHANNEL -eq 'STABLE') {
+            git add -A -- dist README.md
+          } else {
+            git add -A -- "dist/channels/$($env:ADISDB_CHANNEL.ToLowerInvariant())"
           }
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudieron preparar los archivos del canal.' }
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 1) {
+            git commit -m "Publicar AdisDB $((Get-Content VERSION -Raw).Trim())"
+            if ($LASTEXITCODE -ne 0) { throw 'No se pudo guardar la entrega.' }
+            git push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) { throw 'No se pudo publicar la entrega en main.' }
+          } elseif ($LASTEXITCODE -ne 0) {
+            throw 'No se pudieron revisar los archivos preparados.'
+          }
+          "revision=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
 
       - name: Sincronizar el enlace histórico de GitHub Releases
         if: env.ADISDB_CHANNEL == 'STABLE'
@@ -124,6 +163,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/publish-legacy-update.ps1 -Repository ${{ github.repository }}
+
+  verify-native:
+    if: needs.publish.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.channel == 'STABLE')
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/labs.yml
+    with:
+      revision: ${{ needs.publish.outputs.revision }}
 
   publish-prebuilt:
     if: github.event_name == 'workflow_dispatch' && inputs.prebuilt

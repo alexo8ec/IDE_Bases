@@ -1,7 +1,8 @@
 param(
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$DesktopOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,12 +32,13 @@ $channelBaseUrl = if ($Channel -eq 'STABLE') { $DownloadBaseUrl } else {
         $normalizedBase + $channelSuffix
     }
 }
-& (Join-Path $root 'release.ps1') -DownloadBaseUrl $channelBaseUrl -Channel $Channel
+& (Join-Path $root 'release.ps1') -DownloadBaseUrl $channelBaseUrl -Channel $Channel -DesktopOnly:$DesktopOnly
 if ($LASTEXITCODE -ne 0) { throw 'La generación multiplataforma falló.' }
 
-& (Join-Path $root 'tools\promote-latest-release.ps1') -DesktopVersion $desktopVersion -AndroidVersion $androidVersion -DownloadBaseUrl $channelBaseUrl -Channel $Channel
+& (Join-Path $root 'tools\promote-latest-release.ps1') -DesktopVersion $desktopVersion -AndroidVersion $androidVersion -DownloadBaseUrl $channelBaseUrl -Channel $Channel -DesktopOnly:$DesktopOnly
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron promover los paquetes a nombres estables.' }
 
-& (Join-Path $root 'tools\verify-release-artifacts.ps1') -Version $desktopVersion -AndroidVersion $androidVersion -Channel $Channel
+& (Join-Path $root 'tools\verify-release-artifacts.ps1') -Version $desktopVersion -AndroidVersion $androidVersion -Channel $Channel -DesktopOnly:$DesktopOnly
 if ($LASTEXITCODE -ne 0) { throw 'La verificación final de artefactos falló.' }
+& (Join-Path $root 'tools\clean-old-desktop-builds.ps1') -DistRoot (Join-Path $root 'dist')
 Write-Host 'Publicación completada sin firma pública.'

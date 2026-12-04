@@ -1,10 +1,7 @@
-package com.nexodb.ui;
+package com.nexodb.db;
 
-import com.nexodb.db.JdbcSession;
-import com.nexodb.db.RelatedTablePlan;
 import com.nexodb.db.RelatedTablePlan.ForeignKey;
 import com.nexodb.db.RelatedTablePlan.Table;
-import com.nexodb.db.TransferCompatibilityPolicy;
 import com.nexodb.model.DatabaseType;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -19,28 +16,28 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
-import static com.nexodb.ui.TableCopyDialog.*;
+import static com.nexodb.db.TableCopyService.*;
 import static com.nexodb.util.I18n.tr;
 
 /** Creates tables, loads data, then validates the complete set of foreign keys. */
-final class RelatedTableMigration {
+public final class RelatedTableMigration {
     private static final TransferCompatibilityPolicy.Mode MODE = TransferCompatibilityPolicy.Mode.COMPATIBLE;
     private record Constraint(Table child, String name, String clause) {}
 
-    record Report(int tables, int keys, long rows, List<String> warnings) {
-        Report { warnings = List.copyOf(warnings); }
+    public record Report(int tables, int keys, long rows, List<String> warnings) {
+        public Report { warnings = List.copyOf(warnings); }
     }
 
     private RelatedTableMigration() {}
 
-    static boolean supports(DatabaseType type) {
+    public static boolean supports(DatabaseType type) {
         return switch (type) {
             case MYSQL, MARIADB, POSTGRESQL, SQLSERVER, ORACLE, H2, SQLITE -> true;
             default -> false;
         };
     }
 
-    static void startSourceSnapshot(JdbcSession source) throws SQLException {
+    public static void startSourceSnapshot(JdbcSession source) throws SQLException {
         DatabaseType type = source.profile().type();
         int isolation = switch (type) {
             case SQLITE, ORACLE, SQLSERVER -> Connection.TRANSACTION_SERIALIZABLE;
@@ -50,7 +47,7 @@ final class RelatedTableMigration {
         source.connection().setAutoCommit(false);
     }
 
-    static void verifyDestination(JdbcSession target, String namespace, RelatedTablePlan plan) throws SQLException {
+    public static void verifyDestination(JdbcSession target, String namespace, RelatedTablePlan plan) throws SQLException {
         DatabaseType type = target.profile().type();
         if (!supports(type)) throw new SQLException(tr("El motor de destino aún no admite la migración de relaciones."));
         if (target.profile().readOnly() || target.getReadOnly()) throw new SQLException(tr("La conexión de destino es de solo lectura."));
@@ -68,7 +65,7 @@ final class RelatedTableMigration {
         constraints(target, namespace, plan);
     }
 
-    static Report run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+    public static Report run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                       BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
         verifyDestination(target, namespace, plan);
         DatabaseType type = target.profile().type();

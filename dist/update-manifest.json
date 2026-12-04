@@ -1,35 +1,35 @@
 {
-  "version": "0.19.130",
+  "version": "0.19.132",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "3fe8698be4a887d2c7178862ea7347c6ea60dfdddf41c530062d4e4858d43415",
-  "sizeBytes": 40009458,
-  "notes": "AdisDB 0.19.130: El menú de tablas permite revisar una migración a otra conexión. Incluye la tabla elegida y sus tablas padre, con la opción de incorporar las tablas dependientes. El asistente copia la estructura y todas las filas de las tablas incluidas. Comprueba las claves foráneas compuestas y circulares al completar la carga, e informa las tablas, filas y relaciones migradas. La copia usa conexiones independientes, muestra el avance y permite cancelar. Si ya existe una tabla con el mismo nombre en el destino, el plan se detiene antes de copiar.",
+  "sha256": "6b482241ea49910b78c8547357c4247164d5311d79c098447498fdf7bc20c99c",
+  "notes": "AdisDB 0.19.132: El menú de base permite vaciar todas las filas o eliminar todas las tablas del alcance seleccionado. AdisDB muestra las tablas antes de confirmar y comprueba sus claves foráneas. Tareas programadas abre recetas de migración, valida ambas conexiones y muestra las tablas antes de activar la ejecución. El programador admite comparaciones y copias incrementales recurrentes y creación de tablas una sola vez. El ejecutor comprueba la huella de la receta y los cambios de tablas, claves o columnas antes de escribir. Cada ejecución puede guardar un informe con los conteos por tabla. La publicación reemplaza los paquetes en sus nombres fijos por plataforma y arquitectura.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "3fe8698be4a887d2c7178862ea7347c6ea60dfdddf41c530062d4e4858d43415",
-      "sizeBytes": 40009458
+      "sha256": "6b482241ea49910b78c8547357c4247164d5311d79c098447498fdf7bc20c99c",
+      "sizeBytes": 40068819
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "6d9b842381d07cc223cf7cb7aaa85e86bbf2d5e9fd55e0b6eaa92ae471e8f87b",
-      "sizeBytes": 61465522
+      "sha256": "a55a834d501d06354f6aafb2fe87a9b818a488e3acc93a25645dab3bd663acd4",
+      "sizeBytes": 61524884
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "e4a3821ac384eecf363fc08332159278eb90cd45fa88f4f7be8f64b7487752b7",
-      "sizeBytes": 60848870
+      "sha256": "7f12a90e688b99b54ccbbd688e8bb35c979e84e2595938c5f943127780aa8962",
+      "sizeBytes": 60907664
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "f8b96ed39246414964e40b0a511b601ffecdcb08917b24cdc0ad9934e82f85c1",
-      "sizeBytes": 52985632
+      "sha256": "6e75a13389a10da780f9142260280295f4b0077f3a6a153f0eccc28bf64fb7ff",
+      "sizeBytes": 53045444
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "3240f3ca80ddbc372d4f4d924aed1e66238cb76d9c425a22b57afba697232a04",
-      "sizeBytes": 58143943
+      "sha256": "a4876637efa7cb0a07ff50f456f89651e96725e76648077e79937fd1aace4938",
+      "sizeBytes": 58203755
     }
-  }
+  },
+  "sizeBytes": 40068819
 }

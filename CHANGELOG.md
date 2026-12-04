@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.132 — operaciones de base y migraciones programadas
+
+- El menú de base permite vaciar todas las filas o eliminar todas las tablas del alcance seleccionado. AdisDB muestra las tablas antes de confirmar y comprueba sus claves foráneas.
+- Tareas programadas abre recetas de migración, valida ambas conexiones y muestra las tablas antes de activar la ejecución. El programador admite comparaciones y copias incrementales recurrentes y creación de tablas una sola vez.
+- El ejecutor comprueba la huella de la receta y los cambios de tablas, claves o columnas antes de escribir. Cada ejecución puede guardar un informe con los conteos por tabla.
+- La publicación reemplaza los paquetes en sus nombres fijos por plataforma y arquitectura.
+
+## 0.19.131 — tareas de migración reutilizables
+
+- El asistente guarda y abre tareas de migración con las conexiones, las tablas relacionadas y el mapeo de columnas.
+- La comparación identifica filas iguales, faltantes, distintas y presentes solo en el destino. La copia incremental agrega las filas faltantes por clave primaria dentro de una transacción.
+- La restauración portátil conserva la longitud de las columnas RAW de Oracle. La matriz de laboratorio incorpora un caso de respaldo e importación en instancias Oracle aisladas.
+- El actualizador de Windows usa rutas temporales más cortas para extraer el ZIP y limpiar el respaldo de la instalación anterior.
+
 ## 0.19.130 — migración de tablas relacionadas
 
 - El menú de tablas permite revisar una migración a otra conexión. Incluye la tabla elegida y sus tablas padre, con la opción de incorporar las tablas dependientes.

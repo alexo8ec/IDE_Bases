@@ -9,6 +9,7 @@ public final class ScheduledTaskSecrets {
     private final SecretStore store;
     public ScheduledTaskSecrets(SecretStore store){this.store=Objects.requireNonNull(store);}
     public static String secretId(String taskId){String value=Objects.toString(taskId,"").trim();if(value.isBlank())throw new IllegalArgumentException("La tarea no tiene identificador.");return PREFIX+value;}
+    public static String destinationKey(String taskId){return taskId + ":destination";}
     public boolean supported(){return store.supported();}
     public boolean has(String taskId){return store.has(secretId(taskId)) || store.has(Objects.toString(taskId, "").trim());}
     /** Loads the task credential first, then the encrypted profile credential for older tasks. */

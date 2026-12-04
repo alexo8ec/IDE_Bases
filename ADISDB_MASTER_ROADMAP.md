@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.130 verificada localmente, con paquetes y manifiesto preparados para el canal estable · 4 de diciembre de 2026
+**Corte:** 0.19.132 en verificación local · 4 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -12,7 +12,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 1 — Estabilización del núcleo
 
-**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. El explorador permite recuperar el perfil interrumpido con Actualizar y mantiene abiertas las demás sesiones. Falta ejecutar la matriz por versión, edición y permisos reales.
+**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. Queda ejecutar la matriz fuera de Windows y ampliar los casos por motor y permisos.
 
 ### Fase 2 — Database DevOps y migraciones
 
@@ -24,7 +24,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
-**Estado: PARTIAL.** La copia de tablas ofrece políticas de compatibilidad, preparación temporal, traducción de valores predeterminados e índices. **Migrar tablas relacionadas** revisa el conjunto de tablas, carga sus filas y valida las claves foráneas compatibles, incluidas claves compuestas y ciclos. Incluye las tablas padre y permite añadir dependientes. La ruta se probó con H2, SQLite, PostgreSQL 16.9 y MariaDB 12.3.3. Quedan por verificar el circuito completo por JDBC en SQL Server, los tipos y objetos propietarios, y la transferencia incremental hacia tablas existentes.
+**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes en una transacción. SQL Server 17 superó el respaldo y la restauración por JDBC. Las recetas de comparación, creación inicial y reanudación se integran con el programador. Quedan por verificar Oracle, ampliar los tipos y objetos propietarios y certificar la ejecución programada en la matriz nativa.
 
 ### Fase 5 — Automatización
 

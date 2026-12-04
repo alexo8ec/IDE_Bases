@@ -1,0 +1,299 @@
+package com.nexodb.db;
+
+import com.nexodb.db.RelatedTablePlan.Table;
+import com.nexodb.model.DatabaseType;
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import static com.nexodb.db.TableCopyService.*;
+import static com.nexodb.util.I18n.tr;
+
+/** Compares full mapped rows and optionally inserts missing keys in one destination transaction. */
+public final class RelatedRowTransfer {
+    public record ColumnMapping(Table table, String source, String target) {}
+    public record RowDifference(String type, List<String> key) {}
+    public record Comparison(Table table, long matching, long missing, long different, long extra, long inserted,
+                      List<RowDifference> examples) {
+        public Comparison { examples = List.copyOf(examples); }
+    }
+    private record Pair(ColumnDef source, ColumnDef target) {}
+    private record Mapping(Table table, List<Pair> columns, List<Integer> keyColumns, List<ColumnDef> destinationColumns) {}
+
+    static List<Object> reviewedColumns(JdbcSession source, JdbcSession target, String namespace,
+                                        RelatedTablePlan plan, List<ColumnMapping> requested) throws SQLException {
+        var mappings = mappings(source, target, namespace, plan, requested);
+        var result = new ArrayList<Object>();
+        for (var mapping : mappings) {
+            var pairs = mapping.columns().stream()
+                    .map(pair -> List.of(columnFacts(pair.source()), columnFacts(pair.target()))).toList();
+            var destination = mapping.destinationColumns().stream().map(RelatedRowTransfer::columnFacts).toList();
+            result.add(List.of(mapping.table().label(), pairs, mapping.keyColumns(), destination));
+        }
+        return result;
+    }
+
+    static List<Object> columnFacts(ColumnDef column) {
+        return List.of(column.name(), column.jdbcType(), Objects.toString(column.typeName(), ""), column.size(),
+                column.scale(), column.nullable(), Objects.toString(column.defaultValue(), ""), column.autoIncrement());
+    }
+
+    private RelatedRowTransfer() {}
+
+    public static List<ColumnMapping> columnsToReview(JdbcSession source, JdbcSession target, String namespace,
+                                                RelatedTablePlan plan, List<ColumnMapping> saved) throws SQLException {
+        var result = new ArrayList<ColumnMapping>();
+        var remaining = new LinkedHashMap<Table, Map<String, String>>();
+        for (ColumnMapping mapping : saved) {
+            String old = remaining.computeIfAbsent(mapping.table(), table -> new LinkedHashMap<>())
+                    .putIfAbsent(mapping.source(), mapping.target());
+            if (old != null) throw error("Una columna de origen tiene más de una asignación", mapping.table());
+        }
+        for (Table table : plan.tables()) {
+            if (!tableExists(target, namespace, table.name())) throw error("Falta la tabla en el destino", table);
+            Map<String, String> previous = remaining.remove(table);
+            for (ColumnDef column : columns(source, table.item())) {
+                String targetName = previous == null ? null : previous.remove(column.name());
+                result.add(new ColumnMapping(table, column.name(), targetName == null ? column.name() : targetName));
+            }
+            if (previous != null && !previous.isEmpty()) throw error("Cambió el catálogo de columnas de origen", table);
+        }
+        if (!remaining.isEmpty()) throw new SQLException(tr("Las tablas de la tarea guardada cambiaron. Revisa el plan."));
+        return result;
+    }
+
+    public static List<Comparison> run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+                                List<ColumnMapping> requested, boolean insertMissing,
+                                BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
+        return run(source, target, namespace, plan, requested, insertMissing, cancelled, progress, null);
+    }
+
+    static List<Comparison> run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+                                List<ColumnMapping> requested, boolean insertMissing,
+                                BooleanSupplier cancelled, Consumer<String> progress, SqlTransferControl control) throws SQLException {
+        List<Mapping> mappings = mappings(source, target, namespace, plan, requested);
+        if (insertMissing && (target.profile().readOnly() || target.getReadOnly()))
+            throw new SQLException(tr("La conexión de destino es de solo lectura."));
+        var destination = target.connection();
+        if (!destination.getAutoCommit()) throw new SQLException(tr("Se necesita una conexión de destino independiente."));
+        DatabaseType engine = target.profile().type();
+        if (engine == DatabaseType.SQLSERVER) destination.setCatalog(namespace);
+        if (insertMissing && engine == DatabaseType.SQLITE) execute(destination, "PRAGMA foreign_keys = ON");
+        if (insertMissing && (engine == DatabaseType.MYSQL || engine == DatabaseType.MARIADB))
+            execute(destination, "SET SESSION foreign_key_checks = 1");
+        destination.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+        destination.setAutoCommit(false);
+        List<Comparison> results = new ArrayList<>();
+        try {
+            if (insertMissing && engine == DatabaseType.SQLITE) execute(destination, "PRAGMA defer_foreign_keys = ON");
+            for (Mapping mapping : mappings) {
+                check(cancelled);
+                progress.accept(tr("Comparando filas de ") + mapping.table().label());
+                results.add(transfer(source, target, namespace, mapping, insertMissing, cancelled, control));
+            }
+            check(cancelled);
+            if (insertMissing) destination.commit();
+            else destination.rollback();
+            return List.copyOf(results);
+        } catch (SQLException | RuntimeException failure) {
+            try { destination.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+            throw failure;
+        }
+    }
+
+    private static List<Mapping> mappings(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+                                           List<ColumnMapping> requested) throws SQLException {
+        List<ColumnMapping> reviewed = columnsToReview(source, target, namespace, plan, requested);
+        var result = new ArrayList<Mapping>();
+        for (Table table : plan.tables()) {
+            var spec = reviewed.stream().filter(column -> column.table().equals(table)).toList();
+            result.add(validate(source, target, namespace, table, spec));
+        }
+        return result;
+    }
+
+    private static Mapping validate(JdbcSession source, JdbcSession target, String namespace, Table table,
+                                    List<ColumnMapping> requested) throws SQLException {
+        SchemaItem targetTable = switch (target.profile().type()) {
+            case MYSQL, MARIADB -> new SchemaItem(SchemaItem.Kind.TABLE, namespace, null, table.name(), "");
+            case SQLSERVER -> new SchemaItem(SchemaItem.Kind.TABLE, namespace, "dbo", table.name(), "");
+            case SQLITE -> new SchemaItem(SchemaItem.Kind.TABLE, null, null, table.name(), "");
+            default -> new SchemaItem(SchemaItem.Kind.TABLE, target.connection().getCatalog(), namespace, table.name(), "");
+        };
+        Map<String, ColumnDef> left = byName(columns(source, table.item()));
+        Map<String, ColumnDef> right = byName(columns(target, targetTable));
+        List<String> sourceKeys = primaryKeys(source, table.item());
+        List<String> targetKeys = primaryKeys(target, targetTable);
+        if (sourceKeys.isEmpty() || targetKeys.isEmpty())
+            throw error("La comparación requiere clave primaria en origen y destino", table);
+        var used = new HashSet<String>();
+        var pairs = new ArrayList<Pair>();
+        for (ColumnMapping column : requested) {
+            ColumnDef targetColumn = right.get(column.target());
+            if (targetColumn == null || !used.add(column.target()))
+                throw error("Columna de destino inexistente o repetida: " + column.target(), table);
+            pairs.add(new Pair(left.get(column.source()), targetColumn));
+        }
+        var keyColumns = new ArrayList<Integer>();
+        var mappedKeys = new HashSet<String>();
+        for (String key : sourceKeys) {
+            for (int i = 0; i < pairs.size(); i++) {
+                if (pairs.get(i).source().name().equals(key)) {
+                    keyColumns.add(i);
+                    mappedKeys.add(pairs.get(i).target().name());
+                    break;
+                }
+            }
+        }
+        if (keyColumns.size() != sourceKeys.size() || !mappedKeys.equals(new HashSet<>(targetKeys)))
+            throw error("El mapeo debe conservar todas las columnas de la clave primaria", table);
+        return new Mapping(table, pairs, keyColumns, List.copyOf(right.values()));
+    }
+
+    private static Comparison transfer(JdbcSession source, JdbcSession target, String namespace, Mapping map,
+                                       boolean insertMissing, BooleanSupplier cancelled, SqlTransferControl control) throws SQLException {
+        String destination = qualified(target, namespace, map.table().name());
+        String sourceQuote = identifierQuote(source);
+        String targetQuote = identifierQuote(target);
+        String from = String.join(", ", map.columns().stream().map(pair -> quote(pair.source().name(), sourceQuote)).toList());
+        String to = String.join(", ", map.columns().stream().map(pair -> quote(pair.target().name(), targetQuote)).toList());
+        String predicate = String.join(" AND ", map.keyColumns().stream()
+                .map(index -> quote(map.columns().get(index).target().name(), targetQuote) + "=?").toList());
+        String parameters = String.join(",", java.util.Collections.nCopies(map.columns().size(), "?"));
+        long originalCount;
+        try (var statement = target.connection().createStatement()) {
+            active(control, statement);
+            try (var result = statement.executeQuery("SELECT COUNT(*) FROM " + destination)) {
+                result.next();
+                originalCount = result.getLong(1);
+            }
+        } finally {
+            active(control, null);
+        }
+        long matching = 0, missing = 0, different = 0;
+        int pending = 0;
+        List<RowDifference> examples = new ArrayList<>();
+        boolean hasMappedIdentity = map.columns().stream().anyMatch(pair -> pair.target().autoIncrement());
+        try (IdentityInsert identity = insertMissing && hasMappedIdentity
+                    ? identityInsert(target, namespace, map.table().name(), destination) : () -> {};
+             var lookup = target.connection().prepareStatement("SELECT " + to + " FROM " + destination + " WHERE " + predicate);
+             var write = insertMissing
+                    ? target.connection().prepareStatement("INSERT INTO " + destination + " (" + to + ") VALUES (" + parameters + ")")
+                    : null;
+             var scan = rowReader(source);
+             var rows = scan(control, scan, "SELECT " + from + " FROM " + sourceQualified(source, map.table().item()))) {
+            while (scanNext(control, scan, rows)) {
+                check(cancelled);
+                var values = new Object[map.columns().size()];
+                for (int i = 0; i < values.length; i++)
+                    values[i] = transferValue(rows, i + 1, map.columns().get(i).source().jdbcType());
+                for (int i = 0; i < map.keyColumns().size(); i++) {
+                    int key = map.keyColumns().get(i);
+                    bind(lookup, i + 1, values[key], map.columns().get(key), target);
+                }
+                boolean found;
+                boolean same = true;
+                active(control, lookup);
+                try (var present = lookup.executeQuery()) {
+                    found = present.next();
+                    if (found) {
+                        for (int i = 0; i < values.length; i++) {
+                            Pair pair = map.columns().get(i);
+                            if (sameValue(values[i], transferValue(present, i + 1, pair.target().jdbcType()))) continue;
+                            if (map.keyColumns().contains(i))
+                                throw error("El destino iguala dos valores de clave distintos. Revisa los tipos y la intercalación", map.table());
+                            same = false;
+                        }
+                    }
+                }
+                if (!found) {
+                    missing++;
+                    if (write != null) {
+                        for (int i = 0; i < values.length; i++) bind(write, i + 1, values[i], map.columns().get(i), target);
+                        write.addBatch();
+                        if (++pending == 250) {
+                            active(control, write);
+                            write.executeBatch();
+                            pending = 0;
+                        }
+                    }
+                } else if (same) matching++;
+                else different++;
+                if ((!found || !same) && examples.size() < 25) {
+                    List<String> key = map.keyColumns().stream().map(i -> display(values[i])).toList();
+                    examples.add(new RowDifference(found ? tr("Distinta") : tr("Faltante"), key));
+                }
+            }
+            if (pending > 0) {
+                active(control, write);
+                write.executeBatch();
+            }
+        } finally {
+            active(control, null);
+        }
+        long extra = originalCount - matching - different;
+        if (extra < 0) throw error("Las claves de origen colisionan con la comparación del destino", map.table());
+        return new Comparison(map.table(), matching, missing, different, extra, insertMissing ? missing : 0, examples);
+    }
+
+    private static java.sql.ResultSet scan(SqlTransferControl control, java.sql.Statement statement, String sql)
+            throws SQLException {
+        active(control, statement);
+        return statement.executeQuery(sql);
+    }
+
+    private static boolean scanNext(SqlTransferControl control, java.sql.Statement statement, java.sql.ResultSet rows)
+            throws SQLException {
+        active(control, statement);
+        return rows.next();
+    }
+
+    private static void active(SqlTransferControl control, java.sql.Statement statement) {
+        if (control != null) control.active(statement);
+    }
+
+    private static void bind(PreparedStatement statement, int index, Object value, Pair pair, JdbcSession target) throws SQLException {
+        bindValue(statement, index, value, pair.target().jdbcType(), target.profile().type());
+    }
+
+    private static boolean sameValue(Object left, Object right) {
+        if (left instanceof byte[] a && right instanceof byte[] b) return Arrays.equals(a, b);
+        if (left instanceof Number a && right instanceof Number b) {
+            try { return new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString())) == 0; }
+            catch (NumberFormatException ignored) { /* NaN and infinity are compared by their JDBC values. */ }
+        }
+        return Objects.equals(left, right);
+    }
+
+    private static String display(Object value) {
+        String text = value instanceof byte[] bytes ? java.util.HexFormat.of().formatHex(bytes) : Objects.toString(value, "");
+        return text.length() <= 120 ? text : text.substring(0, 120) + "…";
+    }
+
+    private static void check(BooleanSupplier cancelled) throws SQLException {
+        if (cancelled.getAsBoolean()) throw new SQLException(tr("Migración cancelada."));
+    }
+
+    private static Map<String, ColumnDef> byName(List<ColumnDef> columns) {
+        var map = new LinkedHashMap<String, ColumnDef>();
+        for (ColumnDef column : columns) map.put(column.name(), column);
+        return map;
+    }
+
+    private static SQLException error(String text, Table table) {
+        return new SQLException(tr(text) + " · " + table.label());
+    }
+
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) { statement.execute(sql); }
+    }
+}

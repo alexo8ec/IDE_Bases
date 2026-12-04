@@ -2,7 +2,8 @@ param(
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
     [string]$CertificateThumbprint = $env:NEXODB_SIGN_CERT_THUMBPRINT,
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
-    [switch]$RequireWindowsSigning
+    [switch]$RequireWindowsSigning,
+    [switch]$DesktopOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,11 +30,12 @@ if ($updateService -match $dynamicVersionPattern) {
 
 $readmePath = Join-Path $root 'README.md'
 $readme = [IO.File]::ReadAllText($readmePath)
-$readme = [regex]::Replace($readme, '(?m)^(.+?escritorio es )\*\*\d+\.\d+\.\d+\*\*', ('$1**' + $desktopVersion + '**'), 1)
-$readme = [regex]::Replace($readme, '(Android mantiene.+?)\*\*\d+\.\d+\.\d+\*\*', ('$1**' + $androidVersion + '**'), 1)
-if ($readme -notmatch ('escritorio es \*\*' + [regex]::Escape($desktopVersion) + '\*\*') -or
-    $readme -notmatch ('Android mantiene.+?\*\*' + [regex]::Escape($androidVersion) + '\*\*')) {
-    throw 'No se pudo sincronizar README.md con las versiones de escritorio y Android.'
+$readme = [regex]::new('(?m)^(.+?escritorio es )\*\*\d+\.\d+\.\d+\*\*').Replace($readme, ('$1**' + $desktopVersion + '**'), 1)
+if (-not $DesktopOnly) {
+    $readme = [regex]::new('(Android mantiene[^\r\n]*?)\*\*\d+\.\d+\.\d+\*\*').Replace($readme, ('$1**' + $androidVersion + '**'), 1)
+}
+if ($readme -notmatch ('escritorio es \*\*' + [regex]::Escape($desktopVersion) + '\*\*')) {
+    throw 'No se pudo sincronizar la versión de escritorio en README.md.'
 }
 [IO.File]::WriteAllText($readmePath, $readme, [Text.UTF8Encoding]::new($false))
 
@@ -45,8 +47,10 @@ $installerArguments = @{
 }
 & (Join-Path $root 'installer.ps1') @installerArguments
 if ($LASTEXITCODE -ne 0) { throw 'Falló la entrega de Windows.' }
-& (Join-Path $root 'android\build.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Falló la entrega de Android.' }
+if (-not $DesktopOnly) {
+    & (Join-Path $root 'android\build.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Falló la entrega de Android.' }
+}
 & (Join-Path $root 'tools\verify-windows.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Falló la verificación de Windows.' }
 
@@ -72,6 +76,7 @@ if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar el manifiesto multiplatafor
 & python (Join-Path $root 'tools\verify-platforms.py')
 if ($LASTEXITCODE -ne 0) { throw 'Falló la verificación cruzada de los paquetes Linux/macOS.' }
 
+if (-not $DesktopOnly) {
 $localProperties = Get-Content -LiteralPath (Join-Path $root 'android\local.properties') | Where-Object { $_ -like 'sdk.dir=*' } | Select-Object -First 1
 if (-not $localProperties) { throw 'android/local.properties no contiene sdk.dir.' }
 $sdk = $localProperties.Substring('sdk.dir='.Length).Replace('/', '\')
@@ -83,7 +88,8 @@ $verifyArgs = @((Join-Path $root 'tools\verify-android.py'), '--sdk', $sdk)
 if ($previous) { $verifyArgs += @('--previous', $previous.FullName) }
 & python @verifyArgs
 if ($LASTEXITCODE -ne 0) { throw 'Falló la verificación de Android.' }
-& (Join-Path $root 'tools\verify-release-security.ps1') -RequireWindowsSigning:$RequireWindowsSigning
+}
+& (Join-Path $root 'tools\verify-release-security.ps1') -RequireWindowsSigning:$RequireWindowsSigning -DesktopOnly:$DesktopOnly
 if ($LASTEXITCODE -ne 0) { throw 'Falló la verificación de firma de la entrega.' }
 
 $manifest = Get-Content -LiteralPath (Join-Path $root 'dist\update-manifest.json') -Raw | ConvertFrom-Json
@@ -97,18 +103,20 @@ foreach ($platform in @('windows-x64', 'linux-x64', 'linux-arm64', 'macos-x64', 
         throw "El manifiesto no contiene un paquete válido para $platform."
     }
 }
+if (-not $DesktopOnly) {
 $mobile = Get-Content -LiteralPath (Join-Path $root 'dist\android-update-manifest.json') -Raw | ConvertFrom-Json
 if ($mobile.version -ne $androidVersion -or -not $mobile.downloadUrl -or -not $mobile.sha256) {
     throw 'El manifiesto Android no contiene versión, URL pública y SHA-256 coherentes.'
 }
 $mobile.channel = $Channel
 [IO.File]::WriteAllText((Join-Path $root 'dist\android-update-manifest.json'), ($mobile | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+}
 
 $releaseFiles = @(
     (Join-Path $root "dist\installer\AdisDB-$desktopVersion.exe"),
-    $windowsPackage, $linuxIntelPackage, $linuxArmPackage, $macIntelPackage, $macArmPackage,
-    (Join-Path $root "dist\AdisDB-$androidVersion-android.apk")
+    $windowsPackage, $linuxIntelPackage, $linuxArmPackage, $macIntelPackage, $macArmPackage
 )
+if (-not $DesktopOnly) { $releaseFiles += Join-Path $root "dist\AdisDB-$androidVersion-android.apk" }
 $checksumLines = foreach ($file in $releaseFiles) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Falta el archivo de entrega: $file" }
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -117,4 +125,4 @@ $checksumLines = foreach ($file in $releaseFiles) {
 [IO.File]::WriteAllText((Join-Path $root 'dist\SHA256SUMS.txt'),
     (($checksumLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
-Write-Host "Entrega verificada: AdisDB $desktopVersion para Windows, Linux x64/ARM64 y macOS Intel/Apple Silicon; Android $androidVersion."
+Write-Host "Entrega verificada: AdisDB $desktopVersion para Windows, Linux x64/ARM64 y macOS Intel/Apple Silicon."

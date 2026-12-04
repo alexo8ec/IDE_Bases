@@ -1,5 +1,10 @@
 package com.nexodb.ui;
 
+import com.nexodb.db.TableCopyService;
+import com.nexodb.db.RelatedMigrationRecipe;
+import com.nexodb.db.RelatedRowTransfer;
+import com.nexodb.db.RelatedTableMigration;
+
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.RelatedTablePlan;
 import com.nexodb.db.SchemaItem;
@@ -36,7 +41,7 @@ public final class TableCopyStagingTest {
                 sql.execute("INSERT INTO items VALUES (9, 'anterior', 99)");
             }
             var table = new SchemaItem(SchemaItem.Kind.TABLE, null, "PUBLIC", "ITEMS", "");
-            var report = TableCopyDialog.copyTable(source, table, target, "PUBLIC", "ITEMS", true, true, true, false,
+            var report = TableCopyService.copyTable(source, table, target, "PUBLIC", "ITEMS", true, true, true, false,
                     TransferCompatibilityPolicy.Mode.STRICT);
             if (!report.warnings().stream().anyMatch(value -> value.contains("staging")))
                 throw new AssertionError("No se informó el reemplazo protegido por staging");
@@ -62,7 +67,7 @@ public final class TableCopyStagingTest {
             source.setAutoCommit(false);
             source.execute("INSERT INTO PUBLIC.ITEMS VALUES (3, 'pendiente', 30)", 1);
             try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = source.openAuxiliary(false)) {
-                var duplicate = TableCopyDialog.copyTable(reader, table, writer, "PUBLIC", "ITEMS_COPY",
+                var duplicate = TableCopyService.copyTable(reader, table, writer, "PUBLIC", "ITEMS_COPY",
                         true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT);
                 if (duplicate.inserted() != 2 || source.getAutoCommit()) {
                     throw new AssertionError("La copia debe leer solo filas confirmadas y preservar la transacción de la consulta");
@@ -74,7 +79,7 @@ public final class TableCopyStagingTest {
                     || source.execute("SELECT * FROM PUBLIC.ITEMS_COPY", 5).rows().size() != 2) {
                 throw new AssertionError("La copia debe sobrevivir al rollback de la consulta original");
             }
-            Path sqliteDriver = Path.of("build/sqlite-test.jar").toAbsolutePath();
+            Path sqliteDriver = sqliteDriver();
             if (java.nio.file.Files.isRegularFile(sqliteDriver)) {
                 verifyCrossEngine(source, table, sqliteDriver);
                 verifySqliteIndexDefinitions(sqliteDriver);
@@ -82,7 +87,70 @@ public final class TableCopyStagingTest {
             verifyReferences(source, target);
         }
         verifyRelatedMigration();
+        verifyReusableTask();
         System.out.println("TableCopyStagingTest: OK (reemplazo H2 y duplicado aislado)");
+    }
+
+    private static void verifyReusableTask() throws Exception {
+        try (JdbcSession source = JdbcSession.open(profile("reusable-source"), new char[0]);
+             JdbcSession target = JdbcSession.open(profile("reusable-target"), new char[0])) {
+            try (var sql = source.connection().createStatement()) {
+                sql.execute("CREATE TABLE customer(id INT PRIMARY KEY, label VARCHAR(80), payload VARBINARY(8))");
+                sql.execute("CREATE TABLE invoice(id INT PRIMARY KEY, customer INT REFERENCES customer(id))");
+                sql.execute("INSERT INTO customer VALUES(1,'Igual',X'01'),(2,'Cambio',X'02'),(3,'Nuevo',X'03')");
+                sql.execute("INSERT INTO invoice VALUES(11,1),(13,3)");
+            }
+            try (var sql = target.connection().createStatement()) {
+                sql.execute("CREATE TABLE customer(code INT PRIMARY KEY, name VARCHAR(80), payload VARBINARY(8))");
+                sql.execute("CREATE TABLE invoice(id INT PRIMARY KEY, customer INT REFERENCES customer(code))");
+                sql.execute("INSERT INTO customer VALUES(1,'Igual',X'01'),(2,'Cambio',X'ff'),(4,'Original',X'04')");
+                sql.execute("INSERT INTO invoice VALUES(11,1)");
+            }
+            var seed = new SchemaItem(SchemaItem.Kind.TABLE, null, "PUBLIC", "INVOICE", "");
+            try (JdbcSession reader = source.openAuxiliary(true); JdbcSession comparer = target.openAuxiliary(true)) {
+                RelatedTableMigration.startSourceSnapshot(reader);
+                var plan = RelatedTablePlan.read(reader, seed, false);
+                var mappings = RelatedRowTransfer.columnsToReview(reader, comparer, "PUBLIC", plan, java.util.List.of())
+                        .stream().map(column -> new RelatedRowTransfer.ColumnMapping(column.table(), column.source(),
+                                column.table().name().equals("CUSTOMER") ? switch (column.source()) {
+                                    case "ID" -> "CODE";
+                                    case "LABEL" -> "NAME";
+                                    default -> column.target();
+                                } : column.target())).toList();
+                var recipe = new RelatedMigrationRecipe(source.profile().id(), RelatedMigrationRecipe.asTable(seed),
+                        target.profile().id(), "PUBLIC", false, RelatedMigrationRecipe.Mode.RESUME, mappings);
+                Path file = java.nio.file.Files.createTempFile("adisdb-task-", ".json");
+                try {
+                    recipe.save(file);
+                    if (!recipe.equals(RelatedMigrationRecipe.load(file))) throw new AssertionError("El archivo cambió la tarea");
+                    java.nio.file.Files.writeString(file, "{\"format\":\"invalid\"}");
+                    try { RelatedMigrationRecipe.load(file); throw new AssertionError("Se aceptó una tarea inválida"); }
+                    catch (java.io.IOException expected) { /* The versioned file format is mandatory. */ }
+                } finally {
+                    java.nio.file.Files.deleteIfExists(file);
+                }
+                var compared = RelatedRowTransfer.run(reader, comparer, "PUBLIC", plan, mappings, false, () -> false, msg -> {});
+                var customer = compared.get(0);
+                if (customer.matching() != 1 || customer.missing() != 1 || customer.different() != 1
+                        || customer.extra() != 1 || customer.inserted() != 0) throw new AssertionError(customer);
+                try (JdbcSession writer = target.openAuxiliary(false)) {
+                    var cancel = new java.util.concurrent.atomic.AtomicBoolean();
+                    expectSqlError(() -> RelatedRowTransfer.run(reader, writer, "PUBLIC", plan, mappings, true,
+                            cancel::get, msg -> { if (msg.endsWith("INVOICE")) cancel.set(true); }), "cancelada");
+                }
+                try (JdbcSession writer = target.openAuxiliary(false)) {
+                    var applied = RelatedRowTransfer.run(reader, writer, "PUBLIC", plan, mappings, true, () -> false, msg -> {});
+                    if (applied.stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum() != 2)
+                        throw new AssertionError("La cancelación dejó escrituras parciales: " + applied);
+                }
+                try (JdbcSession writer = target.openAuxiliary(false)) {
+                    var repeated = RelatedRowTransfer.run(reader, writer, "PUBLIC", plan, mappings, true, () -> false, msg -> {});
+                    if (repeated.stream().anyMatch(item -> item.inserted() > 0) || repeated.get(0).different() != 1)
+                        throw new AssertionError("La repetición no es idempotente: " + repeated);
+                }
+            }
+        }
+        System.out.println("TableCopyStagingTest: OK (tarea guardada, mapeo, comparación por fila y reanudación)");
     }
 
     private static void verifyPostgresMigration(int port, Path root, Path driver) throws Exception {
@@ -122,18 +190,30 @@ public final class TableCopyStagingTest {
                 }
                 expectSqlError(() -> sql.execute("INSERT INTO public.\"CHILD\" (\"ID\",\"PARENT_ID\") VALUES(3,99)"), "foreign key");
             }
+            try (var sql = h2.connection().createStatement()) {
+                sql.execute("INSERT INTO child VALUES(4,8,DATE '2026-12-05','Fila nueva')");
+            }
+            try (JdbcSession reader = h2.openAuxiliary(true); JdbcSession writer = postgres.openAuxiliary(false)) {
+                RelatedTableMigration.startSourceSnapshot(reader);
+                var plan = RelatedTablePlan.read(reader, child, false);
+                var result = RelatedRowTransfer.run(reader, writer, "public", plan, java.util.List.of(),
+                        true, () -> false, message -> {});
+                if (result.stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum() != 1
+                        || result.stream().mapToLong(RelatedRowTransfer.Comparison::different).sum() != 0)
+                    throw new AssertionError("Reanudación H2 → PostgreSQL: " + result);
+            }
             try (JdbcSession reader = postgres.openAuxiliary(true);
                  JdbcSession roundTrip = JdbcSession.open(profile("migration-pg-h2"), new char[0])) {
                 RelatedTableMigration.startSourceSnapshot(reader);
                 var seed = new SchemaItem(SchemaItem.Kind.TABLE, "postgres", "public", "CHILD", "");
                 var plan = RelatedTablePlan.read(reader, seed, false);
                 var report = RelatedTableMigration.run(reader, roundTrip, "PUBLIC", plan, () -> false, message -> {});
-                if (report.tables() != 2 || report.rows() != 3 || report.keys() != 1) throw new AssertionError(report);
+                if (report.tables() != 2 || report.rows() != 4 || report.keys() != 1) throw new AssertionError(report);
             }
         } finally {
             java.util.Arrays.fill(password, '\0');
         }
-        System.out.println("TableCopyStagingTest: OK (H2 → PostgreSQL → H2, fecha, identidad y clave foránea)");
+        System.out.println("TableCopyStagingTest: OK (H2 → PostgreSQL → H2, fecha, identidad, clave foránea y reanudación)");
     }
 
     private static void verifyRelatedMigration() throws Exception {
@@ -181,7 +261,7 @@ public final class TableCopyStagingTest {
                     }
                 }
                 expectSqlError(() -> RelatedTableMigration.verifyDestination(target, "PUBLIC", plan), "Ya existe");
-                Path driver = Path.of("build/sqlite-test.jar").toAbsolutePath();
+                Path driver = sqliteDriver();
                 if (java.nio.file.Files.isRegularFile(driver)) verifyRelatedSqlite(reader, plan, driver);
             }
         }
@@ -232,13 +312,13 @@ public final class TableCopyStagingTest {
             sql.execute("INSERT INTO parent_pair VALUES(1,2)");
         }
         var item = new SchemaItem(SchemaItem.Kind.TABLE, null, "PUBLIC", "LINKED", "");
-        TableCopyDialog.copyTable(source, item, target, "PUBLIC", "LINKED_COPY", true, true, false, false,
+        TableCopyService.copyTable(source, item, target, "PUBLIC", "LINKED_COPY", true, true, false, false,
                 TransferCompatibilityPolicy.Mode.STRICT);
         try (var sql = target.connection().createStatement()) {
             expectSqlError(() -> sql.execute("INSERT INTO linked_copy VALUES(10,2,1)"), "referential");
             sql.execute("CREATE TABLE inbound(id INT PRIMARY KEY, link INT REFERENCES linked_copy(id))");
             sql.execute("INSERT INTO inbound VALUES(1,9)");
-            expectSqlError(() -> TableCopyDialog.copyTable(source, item, target, "PUBLIC", "LINKED_COPY",
+            expectSqlError(() -> TableCopyService.copyTable(source, item, target, "PUBLIC", "LINKED_COPY",
                     true, true, true, false, TransferCompatibilityPolicy.Mode.STRICT), "INBOUND");
             try (var rows = sql.executeQuery("SELECT link FROM inbound")) {
                 if (!rows.next() || rows.getInt(1) != 9) throw new AssertionError("Se perdió la relación entrante");
@@ -264,7 +344,7 @@ public final class TableCopyStagingTest {
                 sql.execute("INSERT INTO [old name] VALUES (1, 'X', 1), (2, 'x', 0)");
             }
             var item = new SchemaItem(SchemaItem.Kind.TABLE, null, "main", "old name", "");
-            TableCopyDialog.copyTable(source, item, target, "main", "new name", true, true, false, false,
+            TableCopyService.copyTable(source, item, target, "main", "new name", true, true, false, false,
                     TransferCompatibilityPolicy.Mode.STRICT);
             try (var sql = target.connection().createStatement()) {
                 expectSqlError(() -> sql.execute("INSERT INTO [new name] VALUES (3, 'x', 1)"), "UNIQUE");
@@ -305,18 +385,18 @@ public final class TableCopyStagingTest {
                      var copied = target.connection().createStatement()) {
                     original.execute("CREATE TABLE notes(id INT PRIMARY KEY,label VARCHAR(40) NOT NULL, UNIQUE KEY ux_label(label(3))) ENGINE=InnoDB");
                     original.execute("INSERT INTO notes VALUES (1,'abc-first')");
-                    TableCopyDialog.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "notes", ""),
+                    TableCopyService.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "notes", ""),
                             target, to, "notes", true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT);
                     expectSqlError(() -> copied.execute("INSERT INTO notes VALUES(2,'abc-second')"), "Duplicate");
                     copied.execute("INSERT INTO notes VALUES(2,'xyz')");
                     original.execute("CREATE TABLE limits(id INT PRIMARY KEY, qty INT CHECK(qty>=0))");
-                    TableCopyDialog.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "limits", ""),
+                    TableCopyService.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "limits", ""),
                             target, to, "limits", true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT);
                     expectSqlError(() -> copied.execute("INSERT INTO limits VALUES(1,-1)"), "CONSTRAINT");
                     original.execute("CREATE TABLE child(id INT PRIMARY KEY, note INT, "
                             + "CONSTRAINT fk_child_note FOREIGN KEY(note) REFERENCES notes(id) ON DELETE CASCADE) ENGINE=InnoDB");
                     original.execute("INSERT INTO child VALUES (1,1)");
-                    TableCopyDialog.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "child", ""),
+                    TableCopyService.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "child", ""),
                             target, to, "child", true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT);
                     expectSqlError(() -> copied.execute("INSERT INTO child VALUES(2,9)"), "foreign key");
 
@@ -403,7 +483,7 @@ public final class TableCopyStagingTest {
         var profile = new ConnectionProfile("stage-sqlite", "stage-sqlite", DatabaseType.SQLITE,
                 "", 0, file.toString(), "", "jdbc:sqlite:" + file, "org.sqlite.JDBC", driver.toString(), false);
         try (JdbcSession target = JdbcSession.open(profile, new char[0])) {
-            TableCopyDialog.copyTable(source, table, target, "main", "items", true, true, false, false,
+            TableCopyService.copyTable(source, table, target, "main", "items", true, true, false, false,
                     TransferCompatibilityPolicy.Mode.STRICT);
             try (Statement sql = target.connection().createStatement()) {
                 expectSqlError(() -> sql.execute("INSERT INTO items VALUES(88,'negativo',-1)"), "CHECK");
@@ -423,5 +503,9 @@ public final class TableCopyStagingTest {
     private static ConnectionProfile profile(String id) {
         return new ConnectionProfile(id, id, DatabaseType.H2, "", 0, "mem:" + id + ";DB_CLOSE_DELAY=-1", "sa",
                 "jdbc:h2:mem:" + id + ";DB_CLOSE_DELAY=-1", "org.h2.Driver", Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString(), false);
+    }
+
+    private static Path sqliteDriver() {
+        return Path.of(System.getProperty("adisdb.sqlite.driver", "build/sqlite-test.jar")).toAbsolutePath();
     }
 }

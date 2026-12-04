@@ -25,6 +25,10 @@ if [[ -f "$root/build/sqlite-test.jar" ]]; then
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.SQLiteConnectionTest
 fi
 if [[ -f "$root/build/h2-test.jar" ]]; then
+  java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.ScheduledMigrationTest
+  if [[ -f "$root/build/sqlite-test.jar" ]]; then
+    java -Djava.awt.headless=true -cp "$test_classes:$classpath:$root/build/h2-test.jar:$root/build/sqlite-test.jar" com.nexodb.db.DatabaseTableMaintenanceTest
+  fi
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath:$root/build/h2-test.jar" com.nexodb.db.MigrationSandboxServiceTest
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath:$root/build/h2-test.jar" com.nexodb.db.MigrationApprovalServiceTest
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.AiSchemaContextTest

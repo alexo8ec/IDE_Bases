@@ -1,6 +1,11 @@
 # AdisDB
 
-La versión preparada de escritorio es **0.19.130**. Android mantiene su ciclo independiente. La actualización desde el IDE queda disponible cuando los paquetes y el manifiesto estable se publican juntos.
+La versión preparada de escritorio es **0.19.132**. Android mantiene su ciclo independiente. La actualización desde el IDE queda disponible cuando los paquetes y el manifiesto estable se publican juntos.
+
+En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. La confirmación muestra el alcance y la lista de tablas. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
+
+Las descargas de escritorio usan nombres fijos. El repositorio conserva un archivo por formato y arquitectura junto al manifiesto y sus SHA-256. Cuando cambia `VERSION` en `main`, GitHub Actions genera y publica la entrega. La descarga de Windows incluye un instalador y el ZIP que usa el actualizador.
+
 
 En el Explorador de objetos, **Migrar tablas relacionadas…** permite elegir un destino y revisar las tablas vinculadas por claves foráneas antes de copiar su estructura y datos. El [estado de implementación](IMPLEMENTATION_STATUS.md) detalla los motores y escenarios verificados. La [comparativa comercial](docs/COMPARATIVA_IDES_0.19.125.md) conserva el corte anterior frente a cinco IDE.
 
@@ -390,6 +395,7 @@ Todas las nuevas lecturas usan conexiones auxiliares o procesos en segundo plano
 
 - El paquete de Windows incorpora `AdisDB Tasks.exe`, un ejecutor independiente y sin ventana que revisa las tareas vencidas sin abrir la interfaz principal.
 - Desde **Tareas programadas** se puede activar o retirar su integración con el Programador de tareas de Windows y solicitar una comprobación inmediata. Comprueba cada minuto si llegó la hora exacta de una tarea, con la misma cuenta del usuario y sin colocar contraseñas en argumentos ni archivos de tareas.
+- **Programar migración…** abre una receta guardada, comprueba las dos conexiones y muestra las tablas que se autorizarán. La comparación y la copia de filas faltantes admiten recurrencia. La creación de tablas se ejecuta una sola vez.
 - El agente y la aplicación comparten un bloqueo de proceso. Si coinciden en el mismo horario, solo uno ejecuta el trabajo; las modificaciones de tareas se rechazan de forma segura mientras otra instancia las procesa.
 - Cada respaldo programado crea un manifiesto lateral con versión, motor, base, filas, tamaño y SHA-256. **Verificar respaldo** detecta archivos incompletos o modificados antes de restaurarlos.
 - La tarea permite conservar de 1 a 1.000 versiones, o todas con 0. La limpieza utiliza un prefijo estable derivado del identificador de la tarea y nunca elimina archivos de otra tarea ni el respaldo recién creado.

@@ -1,5 +1,7 @@
 package com.nexodb.ui;
 
+import com.nexodb.db.RelatedTableMigration;
+
 import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.JdbcSession;
@@ -9,6 +11,7 @@ import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
 import com.nexodb.db.StoredObjectService;
 import com.nexodb.db.TableMaintenance;
+import com.nexodb.db.DatabaseTableMaintenance;
 import com.nexodb.db.ExplorerSql;
 import com.nexodb.db.SqlBackupService;
 import com.nexodb.model.ConnectionProfile;
@@ -3795,11 +3798,19 @@ public final class MainFrame extends JFrame {
             addMenu(create, tr("Trigger…"), IconFactory.Kind.TRIGGER, e -> createStoredObject(target, database, SchemaItem.Kind.TRIGGER, null)).setEnabled(writable);
             if (mysql) addMenu(create, tr("Evento…"), IconFactory.Kind.EVENT, e -> createStoredObject(target, database, SchemaItem.Kind.EVENT, null)).setEnabled(writable);
         }
-        if (mysql) {
+        if (DatabaseTableMaintenance.supported(type, database)) {
             JPopupMenu operations = addSubmenu(menu, "Operaciones de base de datos", IconFactory.Kind.TOOLS);
-            addMenu(operations, tr("Eliminar base de datos…"), IconFactory.Kind.DELETE, e -> dropDatabase(target, database)).setEnabled(writable && userDatabase);
-            addMenu(operations, tr("Truncar todas las tablas…"), IconFactory.Kind.DELETE, e -> prepareDatabaseCleanup(target, database, false)).setEnabled(writable && userDatabase);
-            addMenu(operations, tr("Vaciar base de datos…"), IconFactory.Kind.DELETE, e -> prepareDatabaseCleanup(target, database, true)).setEnabled(writable && userDatabase);
+            boolean maintenance = writable && !tableMaintenanceInProgress.contains(target);
+            addMenu(operations, tr("Vaciar datos de todas las tablas…"), IconFactory.Kind.DELETE,
+                    e -> changeDatabaseTables(target, database, TableMaintenance.EMPTY)).setEnabled(maintenance);
+            addMenu(operations, tr("Eliminar todas las tablas…"), IconFactory.Kind.DELETE,
+                    e -> changeDatabaseTables(target, database, TableMaintenance.DROP)).setEnabled(maintenance);
+            if (mysql) {
+                operations.addSeparator();
+                addMenu(operations, tr("Truncar todas las tablas…"), IconFactory.Kind.DELETE, e -> prepareDatabaseCleanup(target, database, false)).setEnabled(writable && userDatabase);
+                addMenu(operations, tr("Vaciar base de datos (todos los objetos)…"), IconFactory.Kind.DELETE, e -> prepareDatabaseCleanup(target, database, true)).setEnabled(writable && userDatabase);
+                addMenu(operations, tr("Eliminar base de datos…"), IconFactory.Kind.DELETE, e -> dropDatabase(target, database)).setEnabled(writable && userDatabase);
+            }
         }
         objectTransferMenus(menu, target, database);
         addMenu(menu, tr("Exportar esquema a HTML…"), IconFactory.Kind.EXPORT, e -> exportSchemaHtml(target, database));
@@ -3996,6 +4007,82 @@ public final class MainFrame extends JFrame {
             openObjectDraft(target, database, "-- " + tr("Elimina la base de datos y todos sus objetos.") + "\nDROP DATABASE "
                     + SqlBackupService.quote(name) + ";");
         }
+    }
+
+    private void changeDatabaseTables(JdbcSession target, SchemaItem database, TableMaintenance action) {
+        if (tableMaintenanceInProgress.contains(target) || !LicenseGate.ensure(this)) return;
+        if (target.profile().type() == DatabaseType.POSTGRESQL && !isCurrentPostgresDatabase(target, database.name())) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),
+                    tr("Usa «Usar esta base en una consulta» para abrir la base PostgreSQL antes de continuar."));
+            return;
+        }
+        tableMaintenanceInProgress.add(target);
+        boolean dropping = action == TableMaintenance.DROP;
+        String title = dropping ? "Eliminar todas las tablas…" : "Vaciar datos de todas las tablas…";
+        setBusy(true);
+        setStatus(tr("Revisando las tablas y sus claves foráneas…"));
+        new SwingWorker<DatabaseTableMaintenance.Plan, Void>() {
+            @Override protected DatabaseTableMaintenance.Plan doInBackground() throws SQLException {
+                return DatabaseTableMaintenance.prepare(target, database, action);
+            }
+            @Override protected void done() {
+                setBusy(false);
+                try {
+                    var plan = get();
+                    if (plan.tables().isEmpty()) {
+                        tableMaintenanceInProgress.remove(target);
+                        setStatus(tr("La selección no contiene tablas de usuario."));
+                        return;
+                    }
+                    String scope = database.schema() == null ? objectNamespace(target, database)
+                            : database.catalog() == null ? database.schema() : database.catalog() + "." + database.schema();
+                    String message = target.profile().name() + " · " + scope + "\n"
+                            + tr(dropping ? "Se eliminarán las tablas y sus datos." : "Se borrarán todas las filas y se conservará la estructura.")
+                            + "\n" + tr("Tablas afectadas") + " · " + plan.tables().size()
+                            + (plan.transactional() ? "" : "\n" + tr("Si falla una sentencia, los cambios previos pueden quedar aplicados."))
+                            + "\n\n" + String.join("\n", plan.tables());
+                    if (Confirmations.ask(MainFrame.this, title, message)) {
+                        executeDatabaseTableChange(target, plan, title);
+                    } else {
+                        tableMaintenanceInProgress.remove(target);
+                        setStatus(tr("Operación cancelada."));
+                    }
+                } catch (Exception error) {
+                    tableMaintenanceInProgress.remove(target);
+                    showError(tr(title), rootCause(error));
+                }
+            }
+        }.execute();
+    }
+
+    private void executeDatabaseTableChange(JdbcSession target, DatabaseTableMaintenance.Plan plan, String title) {
+        boolean dropping = plan.action() == TableMaintenance.DROP;
+        setBusy(true);
+        setStatus(tr(dropping ? "Eliminando tablas…" : "Vaciando tablas…"));
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws SQLException {
+                DatabaseTableMaintenance.execute(target, plan);
+                return null;
+            }
+            @Override protected void done() {
+                tableMaintenanceInProgress.remove(target);
+                setBusy(false);
+                try {
+                    get();
+                    if (!dropping) {
+                        for (Component tab : workspaceTabs.getComponents()) {
+                            if (tab instanceof TableWorkbenchPanel panel && panel.session() == target
+                                    && plan.tables().contains(panel.item().qualifiedName())) panel.refresh();
+                        }
+                    }
+                    setStatus(tr(dropping ? "Tablas eliminadas" : "Tablas vaciadas") + " · " + plan.tables().size());
+                } catch (Exception error) {
+                    showError(tr(title), rootCause(error));
+                } finally {
+                    if (dropping) storedObjectsChanged(target);
+                }
+            }
+        }.execute();
     }
 
     private void prepareDatabaseCleanup(JdbcSession target, SchemaItem database, boolean dropObjects) {

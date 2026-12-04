@@ -2,7 +2,8 @@ param(
     [string]$Version = '',
     [string]$AndroidVersion = '',
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
-    [switch]$DesktopOnly
+    [switch]$DesktopOnly,
+    [switch]$CheckOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,47 +28,48 @@ $desktopManifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist
 if ($desktopManifest.version -ne $Version) { throw 'La versión del manifiesto de escritorio no coincide con VERSION.' }
 if ($desktopManifest.channel -ne $Channel) { throw "El manifiesto no corresponde al canal $Channel." }
 $files = @()
-if ($desktopManifest.platforms) {
-    $packages = [ordered]@{
-        'windows-x64' = 'win64.zip'
-        'linux-x64' = 'linux-x64.deb'
-        'linux-arm64' = 'linux-arm64.deb'
-        'macos-x64' = 'macos-x64.zip'
-        'macos-arm64' = 'macos-arm64.zip'
-    }
-    foreach ($platform in $packages.Keys) {
-        $asset = $desktopManifest.platforms.$platform
-        $suffix = $packages[$platform]
-        $name = if ($asset.downloadUrl) { [IO.Path]::GetFileName(([uri]$asset.downloadUrl).AbsolutePath) } else { '' }
-        if ($name -notin @("AdisDB-$suffix", "AdisDB-$Version-$suffix")) {
-            throw "Falta una URL válida para $platform."
-        }
-        $file = Join-Path $dist $name
-        Assert-PackageHash $asset $file
-        $files += $file
-    }
-    $windows = $desktopManifest.platforms.'windows-x64'
-    if ($desktopManifest.downloadUrl -cne $windows.downloadUrl -or $desktopManifest.sha256 -cne $windows.sha256 -or
-        $desktopManifest.sizeBytes -ne $windows.sizeBytes) {
-        throw 'Los campos de compatibilidad para Windows deben coincidir con windows-x64.'
-    }
-    if (-not $DesktopOnly) {
-        $androidManifest = Get-Content -Raw -LiteralPath (Join-Path $dist 'android-update-manifest.json') | ConvertFrom-Json
-        if ($androidManifest.version -ne $AndroidVersion -or $androidManifest.channel -ne $Channel -or $androidManifest.downloadUrl -notmatch '/AdisDB-android\.apk$') {
-            throw 'La versión o la URL del manifiesto Android no son válidas.'
-        }
-        $apk = Join-Path $dist ([IO.Path]::GetFileName($androidManifest.downloadUrl))
-        Assert-PackageHash $androidManifest $apk
-        $files += $apk
-    }
-} else {
-    # The desktop updater intentionally publishes a versioned portable ZIP. Older
-    # verification logic expected the multi-platform publication manifest and
-    # incorrectly rejected this valid STABLE artifact.
-    if ($desktopManifest.sha256 -notmatch '^[0-9a-f]{64}$' -or $desktopManifest.downloadUrl -notmatch "/AdisDB-$([regex]::Escape($Version))-win64\.zip$") { throw 'El manifiesto actual no contiene una URL y SHA-256 válidos para el paquete de escritorio.' }
-    $files += Join-Path $dist "AdisDB-$Version-win64.zip"
-    Assert-PackageHash $desktopManifest $files[0]
+if (-not $desktopManifest.platforms) { throw 'El manifiesto debe incluir todos los paquetes de escritorio.' }
+
+$packages = [ordered]@{
+    'windows-x64' = 'win64.zip'
+    'linux-x64' = 'linux-x64.deb'
+    'linux-arm64' = 'linux-arm64.deb'
+    'macos-x64' = 'macos-x64.zip'
+    'macos-arm64' = 'macos-arm64.zip'
 }
+foreach ($platform in $packages.Keys) {
+    $asset = $desktopManifest.platforms.$platform
+    $suffix = $packages[$platform]
+    $name = if ($asset.downloadUrl) { [IO.Path]::GetFileName(([uri]$asset.downloadUrl).AbsolutePath) } else { '' }
+    if ($name -cne "AdisDB-$suffix") {
+        throw "Falta una URL válida para $platform."
+    }
+    $file = Join-Path $dist $name
+    Assert-PackageHash $asset $file
+    $files += $file
+}
+$windows = $desktopManifest.platforms.'windows-x64'
+if ($desktopManifest.downloadUrl -cne $windows.downloadUrl -or $desktopManifest.sha256 -cne $windows.sha256 -or
+    $desktopManifest.sizeBytes -ne $windows.sizeBytes) {
+    throw 'Los campos de compatibilidad para Windows deben coincidir con windows-x64.'
+}
+if (-not $DesktopOnly) {
+    $androidManifest = Get-Content -Raw -LiteralPath (Join-Path $dist 'android-update-manifest.json') | ConvertFrom-Json
+    if ($androidManifest.version -ne $AndroidVersion -or $androidManifest.channel -ne $Channel -or $androidManifest.downloadUrl -notmatch '/AdisDB-android\.apk$') {
+        throw 'La versión o la URL del manifiesto Android no son válidas.'
+    }
+    $apk = Join-Path $dist ([IO.Path]::GetFileName($androidManifest.downloadUrl))
+    Assert-PackageHash $androidManifest $apk
+    $files += $apk
+}
+$release = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist 'release-manifest.json') | ConvertFrom-Json
+$installer = Join-Path $dist 'installer/AdisDB-setup.exe'
+if ($release.version -ne $Version -or $release.installer.file -cne 'AdisDB-setup.exe' -or
+        $release.installer.url -notmatch '/installer/AdisDB-setup\.exe$') {
+    throw 'El manifiesto de publicación no identifica el instalador estable.'
+}
+Assert-PackageHash ([pscustomobject]@{ sha256 = $release.installer.sha256; downloadUrl = $release.installer.url }) $installer
+$files += $installer
 $zip = $files[0]
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -82,6 +84,11 @@ try {
 } finally { $archive.Dispose() }
 foreach ($file in $files) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Falta el artefacto publicado: $file" }
+}
+
+if ($CheckOnly) {
+    Write-Host "Artefactos verificados: AdisDB $Version ($Channel)."
+    return
 }
 
 $checks = foreach ($file in $files) {

@@ -1,8 +1,34 @@
 # AdisDB — estado de implementación
 
-**Versión de prueba:** 0.19.130
+**Versión de prueba:** 0.19.132
 **Fecha:** 4 de diciembre de 2026
-**Entrega preparada:** los paquetes y el manifiesto para el canal estable 0.19.130 están en las rutas de `dist` que sigue Git. La disponibilidad desde la aplicación depende de su publicación en GitHub.
+**Entrega preparada:** el canal estable 0.19.132 está generado y verificado localmente en las rutas de `dist` que sigue Git. El repositorio remoto debe recibir el manifiesto con sus paquetes para ofrecer la actualización desde el IDE.
+
+## Avance de 0.19.132
+
+- El menú **Operaciones de base de datos** ofrece vaciar filas conservando la estructura o eliminar tablas. AdisDB revisa el alcance y las claves foráneas antes de confirmar. En PostgreSQL 16.9 se comprobó el orden de eliminación de filas entre esquemas, el bloqueo por una vista dependiente, la reversión y la conservación de una vista independiente. También pasaron las pruebas en H2 y SQLite.
+- **Tareas programadas → Programar migración…** usa recetas con conexiones y mapeos guardados. La creación de tablas se agenda una vez. La comparación por clave y la copia incremental admiten recurrencia. El ensayo H2 comprobó almacenamiento, credenciales independientes, reanudación sin duplicados, rechazo de cambios en la receta o estructura y exclusión entre ejecutores.
+- Los paquetes de Windows, Linux x64/ARM64 y macOS Intel/Apple Silicon reemplazan los archivos de nombre fijo. El canal estable conserva el APK de Android. Las comprobaciones locales verificaron SHA-256, arquitectura, permisos y contenido. El paquete de Windows arrancó con su Java incluido.
+- Al cambiar `VERSION` en `main`, GitHub Actions valida o genera la entrega, actualiza el enlace histórico y programa la verificación nativa en Linux, macOS y los motores con Docker. La ejecución en Linux/macOS y la restauración de Oracle quedan pendientes. El intento local de Oracle se detuvo antes de abrir la base debido a la ausencia de Docker.
+
+## Avance de 0.19.131
+
+- **Migrar tablas relacionadas…** tiene tres operaciones. **Crear tablas y copiar** prepara una base o esquema nuevo. **Comparar filas** y **Copiar filas faltantes** usan tablas existentes y requieren claves primarias compatibles. La revisión permite editar el nombre de destino de cada columna.
+- **Guardar tarea** conserva las referencias a los perfiles, el alcance y el mapeo en un archivo JSON. **Abrir tarea** restaura esas opciones desde el asistente de la tabla de origen. El archivo contiene identificadores de perfiles, nombres de objetos y opciones de copia.
+- La comparación distingue filas iguales, faltantes, distintas y presentes solo en destino. La copia agrega únicamente claves faltantes y conserva las demás filas. Una cancelación o un error revierte la transacción completa. Las pruebas reprodujeron una cancelación entre tablas, una segunda ejecución sin duplicados y la carga incremental de H2 a PostgreSQL 16.9.
+
+| Comprobación | Resultado del corte |
+|---|---|
+| Windows x64 | Arrancaron los lanzadores de 0.19.130 y 0.19.131. La prueba de reemplazo con los ZIP reales pasó en una instalación temporal de 0.19.130, incluidas las rutas largas del directorio de pruebas. Pasaron la lectura de manifiestos, la reconexión JDBC y la configuración de túneles SSH. |
+| PostgreSQL 16.9 | Pasaron respaldo y restauración en bases desechables. Al cerrar la sesión de prueba desde el servidor, el cliente abrió otra y recuperó la base y el esquema. La segunda sesión conservó su conexión. También pasó la promoción en un laboratorio TLS. |
+| MariaDB 12.3.3, SQLite y H2 | Pasaron los circuitos de respaldo y restauración. MariaDB se probó con 1 205 filas y con un volcado de su herramienta nativa. |
+| SQL Server 17.00.1000 | Pasó la transferencia de índices y el respaldo y restauración por JDBC en dos bases temporales. Se verificaron Unicode, datos binarios, identidad, CHECK e índice filtrado. |
+| Oracle | Se conservó la longitud de las columnas RAW en la generación de SQL y se añadió un ensayo de restauración entre instancias aisladas. La ejecución se detuvo antes de abrir Oracle, porque el equipo carece de Docker en modo Linux. |
+| Linux y macOS | El flujo **Verificar laboratorios SQL** prepara pruebas en los tres sistemas, incluido el arranque del paquete, la regresión de reconexión y respaldo, y el reemplazo de una aplicación temporal en macOS. Falta la ejecución en los sistemas destino. |
+
+En ese corte seguían pendientes la ejecución programada de migraciones, las pruebas nativas de Oracle y la cobertura de versiones y permisos por motor.
+
+La beta 0.19.131 se verificó localmente. Sus copias locales se retiraron al preparar la 0.19.132.
 
 ## Avance de 0.19.130
 

@@ -455,6 +455,8 @@ public final class PortableBackupService {
     private static String renderType(DatabaseType type, Column column) {
         String name = column.typeName() == null ? "VARCHAR" : column.typeName().replaceFirst("(?i) identity$", "");
         String upper = name.toUpperCase(Locale.ROOT);
+        if (type == DatabaseType.ORACLE && upper.equals("RAW") && column.size() > 0)
+            return name + "(" + column.size() + ")";
         if (upper.contains("CHAR") || upper.contains("BINARY")) {
             if (type == DatabaseType.SQLSERVER && column.size() > 8000
                     && (upper.equals("VARCHAR") || upper.equals("NVARCHAR") || upper.equals("VARBINARY"))) return name + "(max)";

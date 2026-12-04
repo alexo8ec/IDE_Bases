@@ -18,7 +18,7 @@ import java.util.function.*;
  */
 public final class ScheduledTasks implements AutoCloseable {
     public enum Kind {
-        BACKUP, REPORT, SQL
+        BACKUP, REPORT, SQL, MIGRATION
     }
 
     public record Task(String id, String name, String profile, String database, Kind kind, String script, String hash,
@@ -30,6 +30,28 @@ public final class ScheduledTasks implements AutoCloseable {
     }
 
     public record State(boolean running, String status, String output, Instant lastRun) {
+    }
+
+    private record MigrationApproval(String destination, String destinationHash, String scope) {}
+
+    public static final class MigrationReview {
+        private final Task task;
+        private final String originHash;
+        private final MigrationApproval approval;
+        private final List<String> tables;
+        private final RelatedMigrationRecipe.Mode mode;
+
+        private MigrationReview(Task task, String originHash, MigrationApproval approval,
+                                List<String> tables, RelatedMigrationRecipe.Mode mode) {
+            this.task = task;
+            this.originHash = originHash;
+            this.approval = approval;
+            this.tables = List.copyOf(tables);
+            this.mode = mode;
+        }
+
+        public List<String> tables() { return tables; }
+        public RelatedMigrationRecipe.Mode mode() { return mode; }
     }
 
     @FunctionalInterface
@@ -47,6 +69,7 @@ public final class ScheduledTasks implements AutoCloseable {
     private final Passwords stored;
     private final Consumer<String> notify;
     private final Map<String, String> signatures = new HashMap<>();
+    private final Map<String, MigrationApproval> migrations = new HashMap<>();
     private volatile BooleanSupplier licenseCheck = () -> true;
 
     public void setLicenseCheck(BooleanSupplier check) {
@@ -79,14 +102,11 @@ public final class ScheduledTasks implements AutoCloseable {
             int count = Math.min(200, Integer.parseInt(p.getProperty("count", "0")));
             for (int i = 0; i < count; i++) {
                 String k = i + ".";
-                Task task = new Task(p.getProperty(k + "id"), p.getProperty(k + "name"), p.getProperty(k + "profile"),
-                        p.getProperty(k + "database"), Kind.valueOf(p.getProperty(k + "kind")),
-                        p.getProperty(k + "script", ""), p.getProperty(k + "hash", ""), p.getProperty(k + "output"),
-                        Integer.parseInt(p.getProperty(k + "minutes", "0")), Instant.parse(p.getProperty(k + "next")),
-                        Boolean.parseBoolean(p.getProperty(k + "enabled", "false")),
-                        Integer.parseInt(p.getProperty(k + "retention", "7")));
+                Task task = readTask(p, k);
                 tasks.put(task.id(), task);
                 signatures.put(task.id(), p.getProperty(k + "connectionHash", ""));
+                if (task.kind() == Kind.MIGRATION)
+                    migrations.put(task.id(), readMigration(p, k));
                 states.put(task.id(),
                         new State(false, p.getProperty(k + "status", ""), p.getProperty(k + "lastOutput", ""),
                                 p.containsKey(k + "lastRun") ? Instant.parse(p.getProperty(k + "lastRun")) : null));
@@ -94,6 +114,20 @@ public final class ScheduledTasks implements AutoCloseable {
         } catch (Exception error) {
             notify.accept("No se pudieron cargar las tareas: " + error.getMessage());
         }
+    }
+
+    private static Task readTask(Properties p, String key) {
+        return new Task(p.getProperty(key + "id"), p.getProperty(key + "name"), p.getProperty(key + "profile"),
+                p.getProperty(key + "database"), Kind.valueOf(p.getProperty(key + "kind")),
+                p.getProperty(key + "script", ""), p.getProperty(key + "hash", ""), p.getProperty(key + "output"),
+                Integer.parseInt(p.getProperty(key + "minutes", "0")), Instant.parse(p.getProperty(key + "next")),
+                Boolean.parseBoolean(p.getProperty(key + "enabled", "false")),
+                Integer.parseInt(p.getProperty(key + "retention", "7")));
+    }
+
+    private static MigrationApproval readMigration(Properties p, String key) {
+        return new MigrationApproval(p.getProperty(key + "destination", ""),
+                p.getProperty(key + "destinationHash", ""), p.getProperty(key + "migrationScope", ""));
     }
 
     private synchronized void save() throws IOException {
@@ -117,6 +151,12 @@ public final class ScheduledTasks implements AutoCloseable {
             p.setProperty(k + "enabled", "" + t.enabled());
             p.setProperty(k + "retention", "" + t.retention());
             p.setProperty(k + "connectionHash", signatures.getOrDefault(t.id(), ""));
+            MigrationApproval migration = migrations.get(t.id());
+            if (migration != null) {
+                p.setProperty(k + "destination", migration.destination());
+                p.setProperty(k + "destinationHash", migration.destinationHash());
+                p.setProperty(k + "migrationScope", migration.scope());
+            }
             State state = states.get(t.id());
             if (state != null) {
                 p.setProperty(k + "status", state.status());
@@ -134,6 +174,11 @@ public final class ScheduledTasks implements AutoCloseable {
 
     public synchronized State state(String id) {
         return states.getOrDefault(id, new State(false, "", "", null));
+    }
+
+    public synchronized String migrationDestination(String id) {
+        MigrationApproval approval = migrations.get(id);
+        return approval == null ? "" : approval.destination();
     }
 
     public synchronized List<Task> runningTasks() {
@@ -163,8 +208,36 @@ public final class ScheduledTasks implements AutoCloseable {
     }
 
     public synchronized void put(Task task) throws IOException {
+        put(task, null);
+    }
+
+    public MigrationReview reviewMigration(Task task, char[] sourcePassword, char[] destinationPassword) throws Exception {
+        if (task.kind() != Kind.MIGRATION) throw new IllegalArgumentException("La tarea no es una migración.");
+        var recipe = ScheduledMigration.recipe(task);
+        ConnectionProfile origin = requireProfile(recipe.origin());
+        ConnectionProfile destination = requireProfile(recipe.destination());
+        try (JdbcSession reader = open(ScheduledMigration.access(origin, true), sourcePassword.clone());
+             JdbcSession writer = open(ScheduledMigration.access(destination,
+                     recipe.mode() == RelatedMigrationRecipe.Mode.COMPARE), destinationPassword.clone())) {
+            RelatedTableMigration.startSourceSnapshot(reader);
+            var inspection = ScheduledMigration.inspect(recipe, reader, writer);
+            return new MigrationReview(task, signature(origin),
+                    new MigrationApproval(destination.id(), signature(destination), inspection.scope()),
+                    inspection.plan().tables().stream().map(RelatedTablePlan.Table::label).toList(), recipe.mode());
+        }
+    }
+
+    public synchronized void putMigration(Task task, MigrationReview review) throws IOException {
+        if (task.kind() != Kind.MIGRATION || review == null || !review.task.equals(task))
+            throw new IllegalArgumentException("Revisa la migración antes de guardarla.");
+        put(task, review);
+    }
+
+    private void put(Task task, MigrationReview review) throws IOException {
         if (closed)
             throw new IllegalStateException("Scheduler closed");
+        if (task.kind() == Kind.MIGRATION && review == null)
+            throw new IllegalArgumentException("Revisa la migración antes de guardarla.");
         if (queued.contains(task.id()) || running.containsKey(task.id()))
             throw new IllegalStateException("La tarea está en ejecución.");
         if (task.name().isBlank() || task.database().isBlank() || task.minutes() < 0 || task.minutes() > 525600
@@ -173,9 +246,19 @@ public final class ScheduledTasks implements AutoCloseable {
         if (tasks.size() >= 200 && !tasks.containsKey(task.id()))
             throw new IllegalArgumentException("Máximo de 200 tareas.");
         try (StoreLease lease = requireStoreLease()) {
-            ConnectionProfile profile = profiles.apply(task.profile());
-            if (profile == null)
-                throw new IllegalArgumentException("La conexión no existe.");
+            ConnectionProfile profile = requireProfile(task.profile());
+            if (review != null) {
+                ConnectionProfile destination = requireProfile(review.approval.destination());
+                Task existing = tasks.get(task.id());
+                if (existing != null && (existing.kind() != Kind.MIGRATION || !existing.profile().equals(task.profile())
+                        || !destination.id().equals(migrationDestination(task.id()))))
+                    throw new IOException("Crea una nueva tarea para cambiar las conexiones de origen o destino.");
+                if (!signature(profile).equals(review.originHash)
+                        || !signature(destination).equals(review.approval.destinationHash()))
+                    throw new IOException("Una conexión cambió. Vuelve a revisar la migración.");
+                ScheduledMigration.recipe(task);
+                migrations.put(task.id(), review.approval);
+            } else migrations.remove(task.id());
             signatures.put(task.id(), signature(profile));
             tasks.put(task.id(), task);
             State previous = states.get(task.id());
@@ -183,6 +266,12 @@ public final class ScheduledTasks implements AutoCloseable {
                     previous == null ? "" : previous.output(), previous == null ? null : previous.lastRun()));
             save();
         }
+    }
+
+    private ConnectionProfile requireProfile(String id) {
+        ConnectionProfile profile = profiles.apply(id);
+        if (profile == null) throw new IllegalArgumentException("La conexión de la tarea ya no existe.");
+        return profile;
     }
 
     public synchronized void enable(String id, boolean enabled) throws IOException {
@@ -206,6 +295,10 @@ public final class ScheduledTasks implements AutoCloseable {
         try (StoreLease lease = requireStoreLease()) {
             tasks.remove(id);
             states.remove(id);
+            signatures.remove(id);
+            migrations.remove(id);
+            clearSecret(id);
+            clearSecret(ScheduledTaskSecrets.destinationKey(id));
             save();
         }
     }
@@ -254,6 +347,7 @@ public final class ScheduledTasks implements AutoCloseable {
             tasks.clear();
             states.clear();
             signatures.clear();
+            migrations.clear();
             load();
             return true;
         } catch (IOException error) {
@@ -274,19 +368,45 @@ public final class ScheduledTasks implements AutoCloseable {
     }
 
     private char[] password(Task task) throws Exception {
+        return password(task.id(), task.profile());
+    }
+
+    private char[] password(String key, String profile) throws Exception {
         synchronized (this) {
-            if (taskPasswords.containsKey(task.id()))
-                return taskPasswords.get(task.id()).clone();
-            if (passwords.containsKey(task.profile()))
-                return passwords.get(task.profile()).clone();
+            if (taskPasswords.containsKey(key))
+                return taskPasswords.get(key).clone();
+            if (passwords.containsKey(profile))
+                return passwords.get(profile).clone();
         }
-        char[] value = stored.load(task.id());
+        char[] value = stored.load(key);
         if (value == null)
-            value = stored.load(task.profile());
+            value = stored.load(profile);
+        if (value == null && requireProfile(profile).type() == DatabaseType.SQLITE)
+            return new char[0];
         if (value == null)
             throw new IllegalStateException(
                     "Falta la contraseña cifrada de esta tarea. Edítala una vez para verificarla y guardarla de forma segura.");
         return value;
+    }
+
+    private void clearSecret(String key) {
+        char[] previous = taskPasswords.remove(key);
+        if (previous != null) Arrays.fill(previous, '\0');
+    }
+
+    private boolean stillScheduled(Task task) throws IOException {
+        if (file == null) return true;
+        var properties = AtomicProperties.read(file);
+        int count = Math.min(200, Integer.parseInt(properties.getProperty("count", "0")));
+        for (int i = 0; i < count; i++) {
+            String key = i + ".";
+            if (!task.id().equals(properties.getProperty(key + "id"))) continue;
+            return task.equals(readTask(properties, key))
+                    && Objects.equals(signatures.get(task.id()), properties.getProperty(key + "connectionHash", ""))
+                    && (task.kind() != Kind.MIGRATION
+                        || Objects.equals(migrations.get(task.id()), readMigration(properties, key)));
+        }
+        return false;
     }
 
     private void execute(Task task) {
@@ -315,6 +435,18 @@ public final class ScheduledTasks implements AutoCloseable {
                     queued.remove(task.id());
                     return;
                 }
+                try {
+                    if (!stillScheduled(task)) {
+                        queued.remove(task.id());
+                        states.put(task.id(), new State(false, "La planificación cambió. Actualiza la lista de tareas.",
+                                "", state(task.id()).lastRun()));
+                        return;
+                    }
+                } catch (IOException | IllegalArgumentException error) {
+                    queued.remove(task.id());
+                    states.put(task.id(), new State(false, "No se pudo comprobar la planificación.", "", state(task.id()).lastRun()));
+                    return;
+                }
                 running.put(task.id(), control);
                 states.put(task.id(), new State(true, "Ejecutando…", "", Instant.now()));
             }
@@ -333,7 +465,8 @@ public final class ScheduledTasks implements AutoCloseable {
                 }
                 if (task.kind() == Kind.SQL && original.readOnly())
                     throw new IllegalStateException("La conexión es de solo lectura. No se ejecutó el script.");
-                if (task.kind() != Kind.BACKUP && !SqlFiles.diskHash(Path.of(task.script())).equals(task.hash()))
+                if ((task.kind() == Kind.SQL || task.kind() == Kind.REPORT)
+                        && !SqlFiles.diskHash(Path.of(task.script())).equals(task.hash()))
                     throw new IllegalStateException(
                             "El archivo SQL cambió. Edita la tarea y vuelve a revisar el archivo antes de ejecutarlo.");
                 Path folder = Path.of(task.output()).toAbsolutePath();
@@ -349,8 +482,8 @@ public final class ScheduledTasks implements AutoCloseable {
                         task.kind() != Kind.SQL);
                 char[] secret = password(task);
                 try (JdbcSession session = open(isolated, secret)) {
-                    session.connection().setCatalog(task.database());
-                    if (original.type() == DatabaseType.POSTGRESQL
+                    if (task.kind() != Kind.MIGRATION) session.connection().setCatalog(task.database());
+                    if (task.kind() != Kind.MIGRATION && original.type() == DatabaseType.POSTGRESQL
                             && !task.database().equals(session.connection().getCatalog()))
                         throw new IllegalStateException(
                                 "La base PostgreSQL debe coincidir con la base del perfil de conexión.");
@@ -397,6 +530,17 @@ public final class ScheduledTasks implements AutoCloseable {
                             output = folder.toString();
                             status = "Reporte completo: " + rows + " filas";
                         }
+                        case MIGRATION -> {
+                            var result = executeMigration(task, session, control);
+                            Path path = folder.resolve(prefix + "-migracion.json");
+                            status = result.status();
+                            try {
+                                SqlFiles.write(path, Json.stringify(result.report()) + "\n");
+                                output = path.toString();
+                            } catch (IOException error) {
+                                status += " No se pudo guardar el informe de ejecución.";
+                            }
+                        }
                     }
                 }
                 success = true;
@@ -406,6 +550,8 @@ public final class ScheduledTasks implements AutoCloseable {
                     cause = cause.getCause();
                 if (closed)
                     status = "Interrumpida al cerrar AdisDB. Queda pendiente para que el ejecutor externo la reintente.";
+                else if (task.kind() == Kind.MIGRATION && control.cancelled())
+                    status = "Cancelada por el usuario. " + Objects.toString(error.getMessage(), "");
                 else
                     status = cause instanceof CancellationException
                             ? "Cancelada por el usuario. Los cambios DDL ya aplicados pueden permanecer."
@@ -428,6 +574,24 @@ public final class ScheduledTasks implements AutoCloseable {
             }
         } finally {
             lease.close();
+        }
+    }
+
+    private ScheduledMigration.Result executeMigration(Task task, JdbcSession reader, SqlTransferControl control)
+            throws Exception {
+        var recipe = ScheduledMigration.recipe(task);
+        MigrationApproval approval;
+        synchronized (this) { approval = migrations.get(task.id()); }
+        if (approval == null || approval.scope().isBlank() || !recipe.destination().equals(approval.destination()))
+            throw new IllegalStateException("La migración requiere una revisión guardada.");
+        ConnectionProfile destination = requireProfile(approval.destination());
+        if (!signature(destination).equals(approval.destinationHash()))
+            throw new IllegalStateException("La conexión de destino cambió. Revisa de nuevo la tarea.");
+        control.check();
+        char[] secret = password(ScheduledTaskSecrets.destinationKey(task.id()), destination.id());
+        try (JdbcSession writer = open(ScheduledMigration.access(destination,
+                recipe.mode() == RelatedMigrationRecipe.Mode.COMPARE), secret)) {
+            return ScheduledMigration.run(recipe, reader, writer, approval.scope(), control);
         }
     }
 

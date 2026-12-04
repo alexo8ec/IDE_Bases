@@ -37,18 +37,11 @@ if (-not (Test-Path (Join-Path $wixRoot 'candle.exe'))) {
 & (Join-Path $projectRoot 'package.ps1') -UpdateBaseUrl $DownloadBaseUrl -UpdateManifestUrl $embeddedManifestUrl -CertificateThumbprint $CertificateThumbprint -Channel $Channel -RequireSigning:$RequireSigning
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$staging = Join-Path $projectRoot 'build\installer-input'
 $installerRoot = Join-Path $projectRoot 'dist\installer'
-$installerBuildRoot = Join-Path ([IO.Path]::GetTempPath()) ('nexodb-installer-' + [Math]::Abs($projectRoot.GetHashCode()))
+$installerBuildRoot = Join-Path ([IO.Path]::GetTempPath()) ('adisdb-installer-' + [Guid]::NewGuid().ToString('N'))
 $iconPath = Join-Path $projectRoot 'build\adisdb.ico'
-if (Test-Path $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
-if (Test-Path $installerBuildRoot) { Remove-Item -LiteralPath $installerBuildRoot -Recurse -Force }
-New-Item -ItemType Directory -Path $staging -Force | Out-Null
 New-Item -ItemType Directory -Path $installerRoot -Force | Out-Null
-New-Item -ItemType Directory -Path $installerBuildRoot -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $projectRoot 'build\nexodb-studio.jar') -Destination $staging
-Copy-Item -LiteralPath (Join-Path $projectRoot 'build\lib') -Destination $staging -Recurse
-Copy-Item -LiteralPath (Join-Path $projectRoot 'build\drivers') -Destination $staging -Recurse
+New-Item -ItemType Directory -Path $installerBuildRoot | Out-Null
 $existingInstaller = Join-Path $installerRoot ("AdisDB-$version.exe")
 if (Test-Path -LiteralPath $existingInstaller) { Remove-Item -LiteralPath $existingInstaller -Force }
 
@@ -82,7 +75,10 @@ $generatedInstaller = Get-ChildItem -LiteralPath $installerBuildRoot -Filter '*.
 $portable = Join-Path $projectRoot "dist\AdisDB-$version-win64.zip"
 if (-not $generatedInstaller) { throw 'No se encontró el instalador generado.' }
 if ($signer) { Invoke-NexoSignFile $signer $generatedInstaller.FullName }
-Copy-Item -LiteralPath $generatedInstaller.FullName -Destination $existingInstaller -Force
+Move-Item -LiteralPath $generatedInstaller.FullName -Destination $existingInstaller -Force
+if (!(Get-ChildItem -LiteralPath $installerBuildRoot -Force | Select-Object -First 1)) {
+    Remove-Item -LiteralPath $installerBuildRoot
+}
 $installer = Get-Item -LiteralPath $existingInstaller
 $installerHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -466,16 +466,17 @@ public final class UpdateService {
                 # Nunca mantengas la carpeta instalada como directorio actual:
                 # Windows no permite moverla mientras este proceso la está usando.
                 Set-Location -LiteralPath $temporaryRoot
-                $stage = [IO.Path]::GetFullPath((Join-Path $temporaryRoot ('AdisDB-update-' + [guid]::NewGuid().ToString('N'))))
+                # Keep the staging segment short for Windows PowerShell installations with legacy path limits.
+                $stage = [IO.Path]::GetFullPath((Join-Path $temporaryRoot ('AdisDB-' + [IO.Path]::GetRandomFileName())))
                 if (-not $stage.StartsWith($temporaryRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe updater staging path' }
                 $install = [IO.Path]::GetFullPath($InstallDirectory)
                 $parent = [IO.Path]::GetFullPath((Split-Path -Parent $install))
                 if (-not (Test-Path -LiteralPath $install -PathType Container) -or -not (Test-Path -LiteralPath $parent -PathType Container)) { throw 'La instalación actual no es válida.' }
-                $backup = Join-Path $parent ('.AdisDB-backup-' + [guid]::NewGuid().ToString('N'))
+                $backup = Join-Path $parent ('.AdisDB-backup-' + [IO.Path]::GetRandomFileName())
                 if (-not $backup.StartsWith($parent.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe updater backup path' }
                 $movedToBackup = $false
                 $installed = $false
-                New-Item -ItemType Directory -Path $stage -Force | Out-Null
+                New-Item -ItemType Directory -Path $stage | Out-Null
                 try {
                     $probe = Join-Path $install ('.adisdb-write-' + [guid]::NewGuid().ToString('N'))
                     try {
@@ -490,7 +491,8 @@ public final class UpdateService {
                         }
                         throw
                     }
-                    Expand-Archive -LiteralPath $ZipPath -DestinationPath $stage -Force
+                    Add-Type -AssemblyName System.IO.Compression.FileSystem
+                    [IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $stage)
                     $candidate = Join-Path $stage 'AdisDB.exe'
                     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { $candidate = Join-Path $stage 'NexoDB Studio.exe' }
                     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'El paquete no contiene un lanzador válido de AdisDB.' }

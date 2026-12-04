@@ -1,5 +1,6 @@
 param(
-    [switch]$RequireWindowsSigning
+    [switch]$RequireWindowsSigning,
+    [switch]$DesktopOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,7 +50,7 @@ $report = [ordered]@{
         requirement = 'publish through a signed APT/RPM repository for publisher authentication'
     }
     android = [ordered]@{
-        status = 'verified-by-tools/verify-android.py'
+        status = if ($DesktopOnly) { 'retained-from-previous-release' } else { 'verified-by-tools/verify-android.py' }
     }
 }
 

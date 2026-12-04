@@ -15,6 +15,7 @@ public final class NativePostgresRestoreTest {
     private static final String DESTINATION = "adisdb_qa_restore";
     private static final String STAGING = "adisdb_qa_stage";
     private static final String APPROVAL = "adisdb_qa_approval";
+    private static final String MAINTENANCE = "adisdb_qa_maintenance";
     private static final String REJECT = "adisdb_qa_reject";
 
     public static void main(String[] args) throws Exception {
@@ -27,7 +28,7 @@ public final class NativePostgresRestoreTest {
             if (port <= 1024 || !root.resolve("data").toRealPath().equals(data))
                 throw new IllegalStateException("El servidor no pertenece al laboratorio PostgreSQL.");
             System.out.println(scalar(admin.connection(), "SHOW server_version"));
-            for (String db : List.of(SOURCE, DESTINATION, STAGING, APPROVAL, REJECT)) execute(admin.connection(), "CREATE DATABASE " + db);
+            for (String db : List.of(SOURCE, DESTINATION, STAGING, APPROVAL, REJECT, MAINTENANCE)) execute(admin.connection(), "CREATE DATABASE " + db);
         }
         for (String database : List.of(APPROVAL, STAGING, REJECT)) {
             try (var target = open(port, database, driver, password)) {
@@ -40,10 +41,62 @@ public final class NativePostgresRestoreTest {
             execute(source.connection(), "DROP TABLE transfer_copy, transfer_source");
             verifyBackup(source, target, root);
             verifyInspection(source);
+            verifyReconnect(source, target);
+        }
+        try (var scratch = open(port, MAINTENANCE, driver, password)) {
+            verifyMaintenance(scratch);
         }
         verifyPromotion(port, root, driver, password);
         java.util.Arrays.fill(password, '\0');
-        System.out.println("NativePostgresRestoreTest: round trip, constraints, editor and TLS staging OK");
+        System.out.println("NativePostgresRestoreTest: round trip, reconnect, constraints, editor and TLS staging OK");
+    }
+
+    private static void verifyMaintenance(JdbcSession session) throws Exception {
+        var connection = session.connection();
+        execute(connection, "CREATE SCHEMA app_inventory");
+        execute(connection, "CREATE TABLE public.parent(id int PRIMARY KEY)");
+        execute(connection, "CREATE TABLE app_inventory.child(id int REFERENCES public.parent(id))");
+        execute(connection, "CREATE VIEW public.keep_view AS SELECT 1 AS n");
+        execute(connection, "INSERT INTO public.parent VALUES(3)");
+        execute(connection, "INSERT INTO app_inventory.child VALUES(3)");
+        var scope = new SchemaItem(SchemaItem.Kind.SCHEMA, MAINTENANCE, null, MAINTENANCE, "");
+        var empty = DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.EMPTY);
+        if (!empty.tables().equals(List.of("app_inventory.child", "public.parent"))) throw new AssertionError(empty.tables());
+        DatabaseTableMaintenance.execute(session, empty);
+        equal("0", scalar(connection, "SELECT COUNT(*) FROM public.parent"));
+        equal("0", scalar(connection, "SELECT COUNT(*) FROM app_inventory.child"));
+
+        execute(connection, "CREATE VIEW public.depends_on_parent AS SELECT id FROM public.parent");
+        var drop = DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.DROP);
+        try {
+            DatabaseTableMaintenance.execute(session, drop);
+            throw new AssertionError("A dependent view must prevent the drop");
+        } catch (SQLException expected) {
+            equal("2BP01", expected.getSQLState());
+        }
+        equal("0", scalar(connection, "SELECT COUNT(*) FROM app_inventory.child"));
+        execute(connection, "DROP VIEW public.depends_on_parent");
+        DatabaseTableMaintenance.execute(session, drop);
+        if (!DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.EMPTY).tables().isEmpty())
+            throw new AssertionError("Tables remain after the confirmed drop");
+        equal("1", scalar(connection, "SELECT n FROM public.keep_view"));
+        System.out.println("PostgreSQL database maintenance: OK (scoped catalog, FK order, rollback and views)");
+    }
+
+    private static void verifyReconnect(JdbcSession source, JdbcSession target) throws SQLException {
+        var connection = source.connection();
+        connection.setSchema("inventory");
+        String old = scalar(connection, "SELECT pg_backend_pid()");
+        String independent = scalar(target.connection(), "SELECT pg_backend_pid()");
+        equal("1", scalar(target.connection(), "SELECT CASE WHEN pg_terminate_backend("
+                + Integer.parseInt(old) + ",5000) THEN 1 ELSE 0 END"));
+        ManagedConnection.maintain(connection);
+        if (old.equals(scalar(connection, "SELECT pg_backend_pid()")))
+            throw new AssertionError("La sesión no abrió una conexión nueva");
+        equal(SOURCE, scalar(connection, "SELECT current_database()"));
+        equal("inventory", scalar(connection, "SELECT current_schema()"));
+        equal("1", scalar(connection, "SELECT COUNT(*) FROM parent"));
+        equal(independent, scalar(target.connection(), "SELECT pg_backend_pid()"));
     }
 
     private static JdbcSession open(int port, String database, Path driver, char[] password) throws Exception {
