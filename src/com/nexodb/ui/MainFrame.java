@@ -3731,6 +3731,8 @@ public final class MainFrame extends JFrame {
         addMenu(sql, "UPDATE", IconFactory.Kind.EDIT, e -> insertTemplate(target, "UPDATE " + qualifiedName(target, table) + "\nSET columna = valor\nWHERE condicion;\n"));
         addMenu(sql, "DELETE", IconFactory.Kind.DELETE, e -> insertTemplate(target, "DELETE FROM " + qualifiedName(target, table) + "\nWHERE condicion;\n"));
         addMenu(menu, tr("Copiar tabla a otra base…"), IconFactory.Kind.COMPARE, e -> copyTable(target, table));
+        addMenu(menu, tr("Migrar tablas relacionadas…"), IconFactory.Kind.COPY, e -> migrateRelatedTables(target, table))
+                .setEnabled(RelatedTableMigration.supports(target.profile().type()));
         addMenu(menu, tr("Buscar datos…"), IconFactory.Kind.SEARCH, e -> openObjectSearch(target, table));
         menu.addSeparator();
         addMenu(menu, tr("Abrir tabla"), IconFactory.Kind.TABLE, e -> openTable(target, table, TableWorkbenchPanel.DATA))
@@ -4180,6 +4182,13 @@ public final class MainFrame extends JFrame {
         new TableCopyDialog(this, source, table, new ArrayList<>(sessions.values()), () -> {
             for (JdbcSession open : new ArrayList<>(sessions.values())) if (open.isOpen()) refreshConnectionObjects(open);
         }).showDialog();
+    }
+
+    private void migrateRelatedTables(JdbcSession source, SchemaItem table) {
+        if (source == null || !source.isOpen()) return;
+        new TableCopyDialog(this, source, table, new ArrayList<>(sessions.values()), () -> {
+            for (JdbcSession open : new ArrayList<>(sessions.values())) if (open.isOpen()) refreshConnectionObjects(open);
+        }, false, true).showDialog();
     }
 
     private void chooseTableToCopy(JdbcSession source, SchemaItem schema) {

@@ -1,40 +1,45 @@
 {
   "product": "AdisDB",
   "suite": "AdisOne",
-  "version": "0.19.123",
+  "version": "0.19.130",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
-  "notes": "AdisDB 0.19.123: El Explorador de objetos organiza las acciones de tablas y bases en menús de creación, mantenimiento, respaldo e importación. Las tablas tienen accesos para abrir en otra pestaña, buscar datos, administrar índices y relaciones, duplicar estructura o datos y preparar el cambio de nombre. MySQL y MariaDB incorporan copia a una base nueva, modificación de intercalación, importación CSV/TSV y XML, y revisión del SQL para truncar tablas o vaciar la base. Los eventos copiados quedan deshabilitados. El esquema se puede exportar a HTML con columnas, índices, relaciones y comentarios.",
+  "notes": "AdisDB 0.19.130: El menú de tablas permite revisar una migración a otra conexión. Incluye la tabla elegida y sus tablas padre, con la opción de incorporar las tablas dependientes. El asistente copia la estructura y todas las filas de las tablas incluidas. Comprueba las claves foráneas compuestas y circulares al completar la carga, e informa las tablas, filas y relaciones migradas. La copia usa conexiones independientes, muestra el avance y permite cancelar. Si ya existe una tabla con el mismo nombre en el destino, el plan se detiene antes de copiar.",
   "installer": {
     "file": "AdisDB-setup.exe",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "1b6311839037bcfdd8fb4744921258ec25c2e3670a7409637e2fdc9a67e7adce"
+    "sha256": "4c88b0d59fb7bb3af2ddcd6d31cdc196f46645e5ee11e4daaafc50d62c5d69a6"
   },
   "portable": {
     "file": "AdisDB-win64.zip",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "e32475a4d454a24ba812eb903e943a3c9c281a075bedfde86d6023eff7753e82"
+    "sha256": "3fe8698be4a887d2c7178862ea7347c6ea60dfdddf41c530062d4e4858d43415"
   },
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "e32475a4d454a24ba812eb903e943a3c9c281a075bedfde86d6023eff7753e82"
+      "sha256": "3fe8698be4a887d2c7178862ea7347c6ea60dfdddf41c530062d4e4858d43415",
+      "sizeBytes": 40009458
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "afa93b98d5768653f442bc6cde8d914a7b90c55e99cb7420872d0b2fdcb5a152"
+      "sha256": "6d9b842381d07cc223cf7cb7aaa85e86bbf2d5e9fd55e0b6eaa92ae471e8f87b",
+      "sizeBytes": 61465522
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "e05f366d964e53819c23b11c23350e40f7182d33b514622f9077818a9a79778a"
+      "sha256": "e4a3821ac384eecf363fc08332159278eb90cd45fa88f4f7be8f64b7487752b7",
+      "sizeBytes": 60848870
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "5d5bbbf936230140293f8ed2fadb5594ae5a41f1a75970d419e018a15107fd9c"
+      "sha256": "f8b96ed39246414964e40b0a511b601ffecdcb08917b24cdc0ad9934e82f85c1",
+      "sizeBytes": 52985632
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "7b05ebfa3c1e3931c953683d3b05aa55a616af6aaf978c32f82fecda3ba4e08d"
+      "sha256": "3240f3ca80ddbc372d4f4d924aed1e66238cb76d9c425a22b57afba697232a04",
+      "sizeBytes": 58143943
     }
   },
   "signing": {
@@ -42,7 +47,7 @@
     "certificateConfigured": false,
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "1b6311839037bcfdd8fb4744921258ec25c2e3670a7409637e2fdc9a67e7adce",
+      "sha256": "4c88b0d59fb7bb3af2ddcd6d31cdc196f46645e5ee11e4daaafc50d62c5d69a6",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -52,7 +57,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "d94ac9df347fef406626f4b863ff9bb1c16708ded608c315020d281ffaf48dbd",
+      "sha256": "2edd8948441ab302b3a41c0f4404814626786f6f63c922b5fb3497c7fcd749f2",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -62,7 +67,7 @@
     },
     "taskLauncher": {
       "file": "AdisDB Tasks.exe",
-      "sha256": "7b8122c7801c537bfce0621f25dadf0c708e1512ef32954e87b78d159b2710a4",
+      "sha256": "f93a9b0f5d2bb327dab9b1a744f4120dde3a60fab3047212cab2ee55ac8ddf19",
       "signed": false,
       "status": "NotSigned",
       "signer": "",

@@ -1,8 +1,16 @@
 # AdisDB — estado de implementación
 
-**Versión de desarrollo:** 0.19.129
+**Versión de prueba:** 0.19.130
 **Fecha:** 4 de diciembre de 2026
-**Entrega de referencia:** los paquetes y el manifiesto versionados en `dist` corresponden a 0.19.123. La 0.19.129 corresponde a trabajo local de desarrollo.
+**Entrega preparada:** los paquetes y el manifiesto para el canal estable 0.19.130 están en las rutas de `dist` que sigue Git. La disponibilidad desde la aplicación depende de su publicación en GitHub.
+
+## Avance de 0.19.130
+
+- En el Explorador de objetos, abre el menú de una tabla y elige **Migrar tablas relacionadas…**. Selecciona una conexión y una base o esquema de destino. El plan incluye las tablas padre transitivas de la tabla elegida. Activa la opción de dependientes para incluir también las hijas y las tablas que estas referencian.
+- La revisión muestra todas las tablas y sus claves foráneas antes de escribir en el destino. El asistente copia la estructura y las filas completas, aplica las relaciones y muestra los totales. El destino debe estar libre de tablas con los nombres seleccionados. Cuando dos esquemas contienen el mismo nombre, el plan requiere resolver esa colisión.
+- Se reutiliza la conversión de estructura y datos JDBC. La comprobación de claves comprende relaciones compuestas y ciclos. SQLite admite la base principal. Las reglas sin traducción segura se indican antes de escribir cuando el catálogo permite detectarlas.
+- Las pruebas H2 y SQLite cubren el orden de carga, tablas no relacionadas, ciclos, relaciones compuestas, cancelación, verificación de claves y el rechazo de destinos con tablas existentes. H2 → PostgreSQL 16.9 → H2 pasó la comprobación de filas, fecha, Unicode, clave foránea e identidad posterior a la carga. MariaDB 12.3.3 migró dos tablas relacionadas entre bases y rechazó una fila huérfana de clave compuesta. La cobertura por combinación de motores y tipos propietarios continúa en la matriz nativa.
+- Se verificaron el instalador y el ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon. Pasaron las comprobaciones de versión, SHA-256 y contenido de la aplicación. El manifiesto estable incluye los cinco paquetes de actualización y conserva los campos de compatibilidad para el ZIP Windows. La instalación y la actualización en Linux y macOS requieren pruebas en esos sistemas.
 
 ## Avance de 0.19.129
 
@@ -10,7 +18,7 @@
 - La recuperación usa el perfil original y las credenciales guardadas. Para PostgreSQL conserva la base seleccionada y vuelve a abrir el túnel SSH cuando corresponde. El resto de las sesiones permanece conectado y la recuperación no repite sentencias SQL.
 - Pasaron las pruebas de diagnóstico para una conexión perdida y una conexión auxiliar fallida, recuperación y aislamiento de sesiones administradas, y configuración de túneles SSH.
 
-**Paquetes de prueba.** `build/desktop-0.19.129` contiene Windows x64 en ZIP, Linux x64 y ARM64 en DEB y macOS Intel y Apple Silicon en ZIP. Se comprobó la integridad de los cinco paquetes, la arquitectura de los runtimes, la coincidencia del JAR y la salida de versión de la CLI. La ejecución nativa en Linux y macOS queda pendiente. El manifiesto BETA y SHA256SUMS acompañan los paquetes locales.
+**Paquetes de prueba.** `dist/0.19.129` contiene el instalador EXE y el ZIP portátil para Windows x64, los DEB para Linux x64 y ARM64 y los ZIP para macOS Intel y Apple Silicon. Se comprobaron los SHA-256 de los seis archivos, la versión del instalador, la arquitectura de los runtimes, la coincidencia del JAR y la salida de versión de la CLI. El manifiesto BETA acompaña la entrega local. La ejecución nativa en Linux y macOS queda pendiente.
 
 ## Avance de 0.19.128
 

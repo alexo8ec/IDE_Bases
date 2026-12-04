@@ -1,29 +1,35 @@
 {
-  "version": "0.19.123",
+  "version": "0.19.130",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "e32475a4d454a24ba812eb903e943a3c9c281a075bedfde86d6023eff7753e82",
-  "notes": "AdisDB 0.19.123: El Explorador de objetos organiza las acciones de tablas y bases en menús de creación, mantenimiento, respaldo e importación. Las tablas tienen accesos para abrir en otra pestaña, buscar datos, administrar índices y relaciones, duplicar estructura o datos y preparar el cambio de nombre. MySQL y MariaDB incorporan copia a una base nueva, modificación de intercalación, importación CSV/TSV y XML, y revisión del SQL para truncar tablas o vaciar la base. Los eventos copiados quedan deshabilitados. El esquema se puede exportar a HTML con columnas, índices, relaciones y comentarios.",
+  "sha256": "3fe8698be4a887d2c7178862ea7347c6ea60dfdddf41c530062d4e4858d43415",
+  "sizeBytes": 40009458,
+  "notes": "AdisDB 0.19.130: El menú de tablas permite revisar una migración a otra conexión. Incluye la tabla elegida y sus tablas padre, con la opción de incorporar las tablas dependientes. El asistente copia la estructura y todas las filas de las tablas incluidas. Comprueba las claves foráneas compuestas y circulares al completar la carga, e informa las tablas, filas y relaciones migradas. La copia usa conexiones independientes, muestra el avance y permite cancelar. Si ya existe una tabla con el mismo nombre en el destino, el plan se detiene antes de copiar.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "e32475a4d454a24ba812eb903e943a3c9c281a075bedfde86d6023eff7753e82"
+      "sha256": "3fe8698be4a887d2c7178862ea7347c6ea60dfdddf41c530062d4e4858d43415",
+      "sizeBytes": 40009458
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "afa93b98d5768653f442bc6cde8d914a7b90c55e99cb7420872d0b2fdcb5a152"
+      "sha256": "6d9b842381d07cc223cf7cb7aaa85e86bbf2d5e9fd55e0b6eaa92ae471e8f87b",
+      "sizeBytes": 61465522
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "e05f366d964e53819c23b11c23350e40f7182d33b514622f9077818a9a79778a"
+      "sha256": "e4a3821ac384eecf363fc08332159278eb90cd45fa88f4f7be8f64b7487752b7",
+      "sizeBytes": 60848870
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "5d5bbbf936230140293f8ed2fadb5594ae5a41f1a75970d419e018a15107fd9c"
+      "sha256": "f8b96ed39246414964e40b0a511b601ffecdcb08917b24cdc0ad9934e82f85c1",
+      "sizeBytes": 52985632
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "7b05ebfa3c1e3931c953683d3b05aa55a616af6aaf978c32f82fecda3ba4e08d"
+      "sha256": "3240f3ca80ddbc372d4f4d924aed1e66238cb76d9c425a22b57afba697232a04",
+      "sizeBytes": 58143943
     }
   }
 }

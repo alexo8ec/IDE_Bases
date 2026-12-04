@@ -1,8 +1,8 @@
 # AdisDB
 
-La versión actual de escritorio es **0.19.123**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
+La versión preparada de escritorio es **0.19.130**. Android mantiene su ciclo independiente. La actualización desde el IDE queda disponible cuando los paquetes y el manifiesto estable se publican juntos.
 
-La versión **0.19.126** está en pruebas locales. El [estado de implementación](IMPLEMENTATION_STATUS.md) recoge las mejoras de índices, relaciones y transferencia de rutinas. La [comparativa comercial](docs/COMPARATIVA_IDES_0.19.125.md) conserva el corte anterior frente a cinco IDE.
+En el Explorador de objetos, **Migrar tablas relacionadas…** permite elegir un destino y revisar las tablas vinculadas por claves foráneas antes de copiar su estructura y datos. El [estado de implementación](IMPLEMENTATION_STATUS.md) detalla los motores y escenarios verificados. La [comparativa comercial](docs/COMPARATIVA_IDES_0.19.125.md) conserva el corte anterior frente a cinco IDE.
 
 El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), el reporte publicado [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), el reporte anterior [docs/reporte-estado-0.19.118.md](docs/reporte-estado-0.19.118.md), la [auditoría reproducida](docs/AUDIT-0.19.118-2026-12-03.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
@@ -10,7 +10,7 @@ El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](do
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable actual — 0.19.123
+## Estado verificable — 0.19.130
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 
@@ -72,7 +72,7 @@ La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_R
 
 La compilación dirigida de todas las fuentes con JDK 17 terminó correctamente y el JAR fue actualizado. `SandboxProvidersTest`, `MigrationEnvironmentPolicyTest`, `MigrationSandboxServiceTest` y `MigrationApprovalServiceTest` pasaron; las dos últimas ejecutaron H2 real en memoria y verificaron aislamiento, `verify.sql`, limpieza compensatoria, cancelación, creación de aprobación y rechazo tras modificar el artefacto. En esta sesión `build.ps1` no devolvió control durante la limpieza de `build/classes` bajo OneDrive, por lo que el paquete se regeneró con las clases verificadas. Docker no está instalado aquí; por eso la ejecución real de los laboratorios queda pendiente y no se presenta como prueba pasada.
 
-La entrega 0.19.123 organiza los menús del Explorador de objetos para tablas y bases de datos. Incluye copia de bases MySQL/MariaDB, importación XML y exportación del esquema a HTML. Están disponibles el [instalador de Windows x64](dist/installer/AdisDB-setup.exe), el [ZIP portátil de Windows x64](dist/AdisDB-win64.zip), los paquetes de [Linux x64](dist/AdisDB-linux-x64.deb) y [Linux ARM64](dist/AdisDB-linux-arm64.deb) y los paquetes de [macOS Intel](dist/AdisDB-macos-x64.zip) y [macOS Apple Silicon](dist/AdisDB-macos-arm64.zip). El [manifiesto del canal](dist/update-manifest.json) identifica la versión y el SHA-256 de cada paquete.
+La entrega de escritorio incluye el [instalador de Windows x64](dist/installer/AdisDB-setup.exe), el [ZIP portátil de Windows x64](dist/AdisDB-win64.zip), los paquetes de [Linux x64](dist/AdisDB-linux-x64.deb) y [Linux ARM64](dist/AdisDB-linux-arm64.deb) y los paquetes de [macOS Intel](dist/AdisDB-macos-x64.zip) y [macOS Apple Silicon](dist/AdisDB-macos-arm64.zip). El [manifiesto del canal estable](dist/update-manifest.json) identifica la versión y el SHA-256 de cada paquete. El [flujo de publicación](.github/workflows/publish.yml) actualiza también el enlace histórico de GitHub Releases con los mismos archivos.
 
 ### Lo que todavía falta
 

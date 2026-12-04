@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.130 — migración de tablas relacionadas
+
+- El menú de tablas permite revisar una migración a otra conexión. Incluye la tabla elegida y sus tablas padre, con la opción de incorporar las tablas dependientes.
+- El asistente copia la estructura y todas las filas de las tablas incluidas. Comprueba las claves foráneas compuestas y circulares al completar la carga, e informa las tablas, filas y relaciones migradas.
+- La copia usa conexiones independientes, muestra el avance y permite cancelar. Si ya existe una tabla con el mismo nombre en el destino, el plan se detiene antes de copiar.
+
 ## 0.19.129 — reconexión desde el explorador
 
 - Cuando se interrumpe una sesión al leer el catálogo, el explorador identifica la conexión afectada y permite recuperarla con Actualizar o Reconectar. Las demás sesiones siguen abiertas.

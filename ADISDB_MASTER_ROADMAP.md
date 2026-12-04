@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.129 en pruebas locales, con paquetes de referencia 0.19.123 en `dist` · 4 de diciembre de 2026
+**Corte:** 0.19.130 verificada localmente, con paquetes y manifiesto preparados para el canal estable · 4 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -24,11 +24,11 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
-**Estado: PARTIAL.** La copia de tablas tiene políticas `STRICT`, `COMPATIBLE` y `BEST_EFFORT`, staging, traducción de defaults, claves foráneas compatibles e índices ordinarios. La misma familia conserva índices parciales y funcionales en SQLite y prefijos BTREE en MySQL/MariaDB. PostgreSQL y SQL Server disponen de rutas nativas para índices especializados. La copia incorpora CHECK compatibles y los borradores MySQL/MariaDB remapean referencias estáticas y SQL dinámico literal. Quedan por comprobar el circuito completo de SQL Server por JDBC y las variantes de índices físicos avanzados, triggers, particiones, permisos y transferencias incrementales.
+**Estado: PARTIAL.** La copia de tablas ofrece políticas de compatibilidad, preparación temporal, traducción de valores predeterminados e índices. **Migrar tablas relacionadas** revisa el conjunto de tablas, carga sus filas y valida las claves foráneas compatibles, incluidas claves compuestas y ciclos. Incluye las tablas padre y permite añadir dependientes. La ruta se probó con H2, SQLite, PostgreSQL 16.9 y MariaDB 12.3.3. Quedan por verificar el circuito completo por JDBC en SQL Server, los tipos y objetos propietarios, y la transferencia incremental hacia tablas existentes.
 
 ### Fase 5 — Automatización
 
-**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción por CLI y GitHub Actions vincula ambiente, destino, aprobaciones y credenciales externas. Quedan pendientes un ensayo de staging con TLS, los controles del repositorio para producción y MCP Server.
+**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción por CLI y GitHub Actions vincula ambiente, destino, aprobaciones y credenciales externas. El laboratorio local de staging con PostgreSQL y TLS comprobó la promoción y el rechazo de una verificación fallida. Quedan pendientes un ensayo de staging externo con los roles de ese ambiente, los controles del repositorio para producción y MCP Server.
 
 ### Fase 6 — Inteligencia y gobierno
 

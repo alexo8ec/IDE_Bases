@@ -3,6 +3,7 @@ package com.nexodb.ui;
 import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.RelatedTablePlan;
 import com.nexodb.db.SchemaItem;
 import com.nexodb.db.TransferCompatibilityPolicy;
 import com.nexodb.model.DatabaseType;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,6 +36,9 @@ public final class TableCopyDialog extends CenteredDialog {
     private final JCheckBox replace = UiLanguage.text(new JCheckBox(tr("Reemplazar la tabla si ya existe"), false), UiLanguage.key("Reemplazar la tabla si ya existe"));
     private final JComboBox<DataMode> dataMode = new JComboBox<>(DataMode.values());
     private final JComboBox<TransferCompatibilityPolicy.Mode> compatibility = new JComboBox<>(TransferCompatibilityPolicy.Mode.values());
+    private final JCheckBox includeDependents = new JCheckBox(tr("Incluir también las tablas que dependen de la seleccionada"));
+    private final JButton cancel = new JButton(tr("Cancelar migración"));
+    private final AtomicBoolean migrationCancelled = new AtomicBoolean();
     private final JButton copy = UiLanguage.text(new JButton(tr("Copiar tabla")), UiLanguage.key("Copiar tabla"));
     private final JButton verify = UiLanguage.text(new JButton(tr("Verificar copia")), UiLanguage.key("Verificar copia"));
     private final JButton close = UiLanguage.text(new JButton(tr("Cerrar")), UiLanguage.key("Cerrar"));
@@ -41,6 +46,8 @@ public final class TableCopyDialog extends CenteredDialog {
     private final JLabel state = UiLanguage.text(new JLabel(tr("Selecciona el destino.")), UiLanguage.key("Selecciona el destino."));
     private final Runnable completed;
     private final boolean duplicate;
+    private final boolean related;
+    private int destinationRequest;
 
     public TableCopyDialog(Window owner, JdbcSession source, SchemaItem sourceTable,
                            List<JdbcSession> sessions, Runnable completed) {
@@ -49,13 +56,24 @@ public final class TableCopyDialog extends CenteredDialog {
 
     public TableCopyDialog(Window owner, JdbcSession source, SchemaItem sourceTable,
                            List<JdbcSession> sessions, Runnable completed, boolean duplicate) {
-        super(owner, tr("Copiar tabla a otra base"), ModalityType.APPLICATION_MODAL);
-        UiLanguage.title(this, UiLanguage.key("Copiar tabla a otra base"));
+        this(owner, source, sourceTable, sessions, completed, duplicate, false);
+    }
+
+    TableCopyDialog(Window owner, JdbcSession source, SchemaItem sourceTable,
+                    List<JdbcSession> sessions, Runnable completed, boolean duplicate, boolean related) {
+        super(owner, tr(related ? "Migrar tablas relacionadas" : "Copiar tabla a otra base"),
+                related ? ModalityType.MODELESS : ModalityType.APPLICATION_MODAL);
+        UiLanguage.title(this, UiLanguage.key(related ? "Migrar tablas relacionadas" : "Copiar tabla a otra base"));
         this.source = source;
         this.sourceTable = sourceTable;
         this.completed = completed == null ? () -> {} : completed;
         this.duplicate = duplicate;
-        for (JdbcSession session : sessions) if (session != null && session.isOpen()) targetConnection.addItem(new SessionOption(session));
+        this.related = related;
+        for (JdbcSession session : sessions) {
+            if (session != null && session.isOpen() && (!related || RelatedTableMigration.supports(session.profile().type()))) {
+                targetConnection.addItem(new SessionOption(session));
+            }
+        }
         int duplicateLimit = Math.min(sourceTable.name().length(), 58);
         targetName.setText(duplicate ? sourceTable.name().substring(0, duplicateLimit) + "_copia" : sourceTable.name());
         if (duplicate) {
@@ -81,8 +99,11 @@ public final class TableCopyDialog extends CenteredDialog {
     private JComponent build() {
         JPanel root = new JPanel(new BorderLayout(12, 12));
         root.setBorder(new EmptyBorder(18, 20, 16, 20));
-        JLabel title = new JLabel(tr("<html><b style='font-size:14px'>Copiar ") + html(sourceTable.qualifiedName())
-                + tr("</b><br>El origen no se modifica. Selecciona otra base o conexión como destino.</html>"),
+        String heading = related ? tr("Migrar ") : tr("Copiar ");
+        String description = related ? tr("Se copiarán la estructura y todas las filas de las tablas incluidas.")
+                : tr("El origen no se modifica. Selecciona otra base o conexión como destino.");
+        JLabel title = new JLabel("<html><b style='font-size:14px'>" + heading + html(sourceTable.qualifiedName())
+                + "</b><br>" + description + "</html>",
                 IconFactory.of(IconFactory.Kind.TABLE, 32), JLabel.LEFT);
         title.setIconTextGap(12);
         root.add(title, BorderLayout.NORTH);
@@ -92,12 +113,19 @@ public final class TableCopyDialog extends CenteredDialog {
         gc.insets = new Insets(6, 6, 6, 6); gc.fill = GridBagConstraints.HORIZONTAL; gc.gridy = 0;
         row(form, gc, tr("Conexión de destino"), targetConnection);
         row(form, gc, tr("Base / esquema de destino"), targetDatabase);
-        row(form, gc, tr("Nombre de la tabla"), targetName);
-        JPanel options = new JPanel(new GridLayout(0, 1, 3, 3));
-        options.add(copyStructure); options.add(copyData); options.add(replace);
-        row(form, gc, tr("Opciones"), options);
-        row(form, gc, tr("Modo de datos"), dataMode);
-        row(form, gc, tr("Política de compatibilidad"), compatibility);
+        if (related) {
+            JPanel scope = new JPanel(new GridLayout(0, 1, 3, 3));
+            scope.add(new JLabel(tr("Tabla seleccionada y todas las tablas que referencia.")));
+            scope.add(includeDependents);
+            row(form, gc, tr("Alcance"), scope);
+        } else {
+            row(form, gc, tr("Nombre de la tabla"), targetName);
+            JPanel options = new JPanel(new GridLayout(0, 1, 3, 3));
+            options.add(copyStructure); options.add(copyData); options.add(replace);
+            row(form, gc, tr("Opciones"), options);
+            row(form, gc, tr("Modo de datos"), dataMode);
+            row(form, gc, tr("Política de compatibilidad"), compatibility);
+        }
         root.add(form, BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new BorderLayout(8, 8));
@@ -109,7 +137,12 @@ public final class TableCopyDialog extends CenteredDialog {
         verify.setIcon(IconFactory.of(IconFactory.Kind.TEST, 16));
         close.setIcon(IconFactory.of(IconFactory.Kind.CANCEL, 16));
         copy.setBackground(IconFactory.BLUE); copy.setForeground(Color.WHITE);
-        actions.add(verify); actions.add(copy); actions.add(close); footer.add(actions, BorderLayout.SOUTH);
+        if (related) {
+            UiLanguage.text(copy, UiLanguage.key("Revisar plan…"));
+            cancel.setVisible(false);
+            actions.add(cancel);
+        } else actions.add(verify);
+        actions.add(copy); actions.add(close); footer.add(actions, BorderLayout.SOUTH);
         root.add(footer, BorderLayout.SOUTH);
         return root;
     }
@@ -122,9 +155,14 @@ public final class TableCopyDialog extends CenteredDialog {
     private void bind() {
         targetConnection.addActionListener(e -> loadDatabases());
         copyStructure.addActionListener(e -> replace.setEnabled(!duplicate && copyStructure.isSelected()));
-        copy.addActionListener(e -> startCopy());
+        copy.addActionListener(e -> { if (related) reviewMigration(); else startCopy(); });
         verify.addActionListener(e -> verifyCopy());
         close.addActionListener(e -> dispose());
+        cancel.addActionListener(e -> {
+            migrationCancelled.set(true);
+            cancel.setEnabled(false);
+            state.setText(tr("Cancelando y limpiando los cambios…"));
+        });
         getRootPane().setDefaultButton(copy);
     }
 
@@ -141,8 +179,10 @@ public final class TableCopyDialog extends CenteredDialog {
 
     private void loadDatabases() {
         JdbcSession target = target();
+        int request = ++destinationRequest;
         targetDatabase.removeAllItems();
         copy.setEnabled(false);
+        verify.setEnabled(false);
         if (target == null) return;
         UiLanguage.text(state, UiLanguage.key("Cargando bases de "), target.profile().name(), "…");
         new SwingWorker<List<String>, Void>() {
@@ -165,6 +205,7 @@ public final class TableCopyDialog extends CenteredDialog {
                 return names.stream().distinct().toList();
             }
             @Override protected void done() {
+                if (request != destinationRequest) return;
                 try {
                     for (String name : get()) targetDatabase.addItem(name);
                     String sourceDb = copyNamespace(source.profile().type(), sourceTable);
@@ -175,12 +216,106 @@ public final class TableCopyDialog extends CenteredDialog {
                     }
                     state.setText(targetDatabase.getSelectedItem() == null ? tr("No se encontraron bases en el destino.") : tr("Destino listo."));
                     copy.setEnabled(targetDatabase.getSelectedItem() != null && !target.profile().readOnly());
+                    verify.setEnabled(targetDatabase.getSelectedItem() != null);
                     if (target.profile().readOnly()) UiLanguage.text(state, UiLanguage.key("La conexión de destino está configurada como solo lectura."));
                 } catch (Exception error) {
                     UiLanguage.text(state, UiLanguage.key("No se pudieron cargar las bases del destino."));
                 }
             }
         }.execute();
+    }
+
+    private void reviewMigration() {
+        JdbcSession target = target();
+        String namespace = (String) targetDatabase.getSelectedItem();
+        if (target == null || namespace == null || !LicenseGate.ensure(this)) return;
+        boolean dependents = includeDependents.isSelected();
+        setRunning(true, tr("Leyendo tablas y claves foráneas…"));
+        new SwingWorker<RelatedTablePlan, Void>() {
+            @Override protected RelatedTablePlan doInBackground() throws Exception {
+                try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = target.openAuxiliary(false)) {
+                    RelatedTablePlan plan = RelatedTablePlan.read(reader, sourceTable, dependents);
+                    RelatedTableMigration.verifyDestination(writer, namespace, plan);
+                    return plan;
+                }
+            }
+
+            @Override protected void done() {
+                setRunning(false, "");
+                try {
+                    RelatedTablePlan plan = get();
+                    state.setText(tr("Plan listo para revisar."));
+                    String details = tr("Destino") + " · " + target.profile().name() + " · " + namespace + "\n\n"
+                            + tr("Tablas") + " (" + plan.tables().size() + ")\n"
+                            + String.join("\n", plan.tables().stream().map(RelatedTablePlan.Table::label).toList())
+                            + "\n\n" + tr("Claves foráneas") + " (" + plan.keys().size() + ")\n"
+                            + String.join("\n", plan.keys().stream()
+                                    .map(key -> key.child().label() + " → " + key.parent().label()).toList());
+                    JTextArea preview = new JTextArea(details, 17, 54);
+                    preview.setEditable(false);
+                    preview.setCaretPosition(0);
+                    Object[] buttons = { tr("Migrar tablas"), tr("Volver") };
+                    if (JOptionPane.showOptionDialog(TableCopyDialog.this, new JScrollPane(preview), tr("Revisar migración"),
+                            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[1]) == 0) {
+                        runMigration(target, namespace, dependents, plan);
+                    }
+                } catch (Exception error) {
+                    migrationError(error);
+                }
+            }
+        }.execute();
+    }
+
+    private void runMigration(JdbcSession target, String namespace, boolean dependents, RelatedTablePlan reviewed) {
+        migrationCancelled.set(false);
+        cancel.setVisible(true);
+        cancel.setEnabled(true);
+        setRunning(true, tr("Comprobando el plan de migración…"));
+        new SwingWorker<RelatedTableMigration.Report, String>() {
+            @Override protected RelatedTableMigration.Report doInBackground() throws Exception {
+                try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = target.openAuxiliary(false)) {
+                    RelatedTableMigration.startSourceSnapshot(reader);
+                    RelatedTablePlan plan = RelatedTablePlan.read(reader, sourceTable, dependents);
+                    if (!reviewed.equals(plan)) throw new SQLException(tr("Las relaciones de origen cambiaron. Vuelve a revisar el plan."));
+                    return RelatedTableMigration.run(reader, writer, namespace, plan,
+                            migrationCancelled::get, message -> publish(message));
+                }
+            }
+
+            @Override protected void process(List<String> messages) {
+                if (!migrationCancelled.get()) state.setText(messages.get(messages.size() - 1));
+            }
+
+            @Override protected void done() {
+                cancel.setVisible(false);
+                setRunning(false, "");
+                try {
+                    RelatedTableMigration.Report report = get();
+                    String totals = tr("Tablas") + " · " + report.tables() + "    " + tr("Filas") + " · " + report.rows()
+                            + "    " + tr("Claves foráneas") + " · " + report.keys();
+                    state.setText(totals);
+                    completed.run();
+                    JTextArea details = new JTextArea(totals
+                            + (report.warnings().isEmpty() ? "" : "\n\n" + tr("Advertencias") + "\n"
+                            + String.join("\n", report.warnings())));
+                    details.setEditable(false);
+                    details.setLineWrap(true);
+                    details.setWrapStyleWord(true);
+                    JScrollPane scroll = new JScrollPane(details);
+                    scroll.setPreferredSize(new Dimension(510, report.warnings().isEmpty() ? 55 : 230));
+                    JOptionPane.showMessageDialog(TableCopyDialog.this, scroll,
+                            tr("Migración completada"), JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception error) {
+                    migrationError(error);
+                }
+            }
+        }.execute();
+    }
+
+    private void migrationError(Exception error) {
+        Throwable cause = error.getCause() == null ? error : error.getCause();
+        state.setText(tr("Migración detenida."));
+        warn(cause.getMessage());
     }
 
     private void startCopy() {
@@ -235,6 +370,8 @@ public final class TableCopyDialog extends CenteredDialog {
 
     private void setRunning(boolean running, String text) {
         progress.setVisible(running); copy.setEnabled(!running); verify.setEnabled(!running); close.setEnabled(!running);
+        includeDependents.setEnabled(!running);
+        setDefaultCloseOperation(running ? DO_NOTHING_ON_CLOSE : DISPOSE_ON_CLOSE);
         targetConnection.setEnabled(!running && !duplicate); targetDatabase.setEnabled(!running && !duplicate); targetName.setEnabled(!running);
         copyStructure.setEnabled(!running && !duplicate); copyData.setEnabled(!running); dataMode.setEnabled(!running && !duplicate);
         compatibility.setEnabled(!running);
@@ -349,7 +486,7 @@ public final class TableCopyDialog extends CenteredDialog {
         }
     }
 
-    private static List<String> copyIndexes(JdbcSession source, SchemaItem table, JdbcSession target,
+    static List<String> copyIndexes(JdbcSession source, SchemaItem table, JdbcSession target,
                                             String database, String name, List<ColumnDef> columns,
                                             TransferCompatibilityPolicy.Mode mode) throws SQLException {
         return com.nexodb.db.IndexTransfer.create(source, table, target, database, name, primaryKeys(source, table),
@@ -393,6 +530,18 @@ public final class TableCopyDialog extends CenteredDialog {
                 }
             }
         }
+    }
+
+    static List<String> createMigrationTable(JdbcSession source, SchemaItem table, JdbcSession target,
+                                              String database, List<ColumnDef> columns, List<String> references) throws SQLException {
+        CreatePlan plan = createSql(source, table, target, database, table.name(), columns, Set.of(),
+                TransferCompatibilityPolicy.Mode.COMPATIBLE, references);
+        DatabaseType type = target.profile().type();
+        String engine = type == DatabaseType.MYSQL || type == DatabaseType.MARIADB ? " ENGINE=InnoDB" : "";
+        try (Statement statement = target.connection().createStatement()) {
+            statement.executeUpdate(plan.sql() + engine);
+        }
+        return plan.warnings();
     }
 
     private static String stagingName(JdbcSession target, String database, String targetName) throws SQLException {
@@ -452,6 +601,12 @@ public final class TableCopyDialog extends CenteredDialog {
 
     private static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
                                      String catalog, String targetName, List<ColumnDef> columns, boolean missingOnly) throws SQLException {
+        return copyRows(source, table, target, destination, catalog, targetName, columns, missingOnly, () -> false);
+    }
+
+    static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
+                             String catalog, String targetName, List<ColumnDef> columns, boolean missingOnly,
+                             java.util.function.BooleanSupplier cancelled) throws SQLException {
         StringBuilder insert = new StringBuilder("INSERT INTO ").append(destination).append(" (");
         String quote = identifierQuote(target);
         for (int i = 0; i < columns.size(); i++) {
@@ -459,7 +614,7 @@ public final class TableCopyDialog extends CenteredDialog {
         }
         insert.append(") VALUES (").append("?,".repeat(columns.size()));
         insert.setLength(insert.length() - 1); insert.append(')');
-        List<String> primaryKeys = primaryKeys(source, table);
+        List<String> primaryKeys = missingOnly ? primaryKeys(source, table) : List.of();
         if (missingOnly && primaryKeys.isEmpty()) throw new SQLException(
                 tr("La tabla no tiene clave primaria. No es posible identificar de forma segura cuáles filas faltan; usa “Insertar todas” o crea una clave primaria."));
         Set<RowKey> existing = missingOnly ? readKeys(target, destination, primaryKeys) : Set.of();
@@ -469,15 +624,23 @@ public final class TableCopyDialog extends CenteredDialog {
         try {
             if (originalAutoCommit) target.connection().setAutoCommit(false);
             else savepoint = target.connection().setSavepoint("nexodb_copy_table");
+            String sourceQuote = identifierQuote(source);
+            String projections = String.join(", ", columns.stream().map(column -> quote(column.name(), sourceQuote)).toList());
             try (IdentityInsert identity = identityInsert(target, catalog, targetName, destination);
-                 Statement select = source.connection().createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
-                 ResultSet rows = select.executeQuery("SELECT * FROM " + sourceQualified(source, table));
+                 Statement select = rowReader(source);
+                 ResultSet rows = select.executeQuery("SELECT " + projections + " FROM " + sourceQualified(source, table));
                  PreparedStatement write = target.connection().prepareStatement(insert.toString())) {
                 while (rows.next()) {
+                    if (cancelled.getAsBoolean()) throw new SQLException(tr("Migración cancelada."));
                     if (missingOnly && existing.contains(sourceKey(rows, columns, primaryKeys))) { skipped++; continue; }
                     for (int col = 1; col <= columns.size(); col++) {
-                        Object value = transferValue(rows, col, columns.get(col - 1).jdbcType());
-                        if (value == null) write.setNull(col, columns.get(col - 1).jdbcType()); else write.setObject(col, value);
+                        int jdbcType = columns.get(col - 1).jdbcType();
+                        Object value = transferValue(rows, col, jdbcType);
+                        if (value == null) write.setNull(col, target.profile().type() == DatabaseType.POSTGRESQL ? Types.NULL : jdbcType);
+                        else if (target.profile().type() == DatabaseType.POSTGRESQL && temporal(jdbcType))
+                            write.setObject(col, value, jdbcType == Types.TIME_WITH_TIMEZONE ? Types.TIME
+                                    : jdbcType == Types.TIMESTAMP_WITH_TIMEZONE ? Types.TIMESTAMP : jdbcType);
+                        else write.setObject(col, value);
                     }
                     write.addBatch(); inserted++; pending++;
                     if (pending == 250) { write.executeBatch(); pending = 0; }
@@ -493,6 +656,21 @@ public final class TableCopyDialog extends CenteredDialog {
         } finally {
             if (originalAutoCommit) target.connection().setAutoCommit(true);
             else if (savepoint != null) try { target.connection().releaseSavepoint(savepoint); } catch (SQLException ignored) {}
+        }
+    }
+
+    private static Statement rowReader(JdbcSession source) throws SQLException {
+        Statement statement = source.connection().createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+        try {
+            switch (source.profile().type()) {
+                case MYSQL -> statement.setFetchSize(Integer.MIN_VALUE);
+                case POSTGRESQL, MARIADB, ORACLE, SQLSERVER -> statement.setFetchSize(250);
+                default -> { }
+            }
+            return statement;
+        } catch (SQLException error) {
+            try { statement.close(); } catch (SQLException close) { error.addSuppressed(close); }
+            throw error;
         }
     }
 
@@ -523,13 +701,25 @@ public final class TableCopyDialog extends CenteredDialog {
     private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
                                          String name, List<ColumnDef> columns, Set<String> omittedDefaults,
                                          TransferCompatibilityPolicy.Mode compatibilityMode) throws SQLException {
+        return createSql(source, table, target, database, name, columns, omittedDefaults, compatibilityMode, List.of());
+    }
+
+    private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
+                                         String name, List<ColumnDef> columns, Set<String> omittedDefaults,
+                                         TransferCompatibilityPolicy.Mode compatibilityMode, List<String> references) throws SQLException {
         String quote = identifierQuote(target);
+        List<String> primary = primaryKeys(source, table);
         List<String> warnings = new ArrayList<>();
         StringBuilder sql = new StringBuilder("CREATE TABLE ").append(qualified(target, database, name)).append(" (\n");
         for (int i = 0; i < columns.size(); i++) {
             ColumnDef col = columns.get(i);
             if (i > 0) sql.append(",\n");
-            sql.append("  ").append(quote(col.name(), quote)).append(' ').append(typeFor(col, target.profile().type()));
+            boolean sqliteIdentity = target.profile().type() == DatabaseType.SQLITE && col.autoIncrement();
+            if (sqliteIdentity && !primary.equals(List.of(col.name()))) {
+                throw new SQLException(tr("SQLite requiere una clave primaria entera de una columna para conservar la identidad de ") + col.name());
+            }
+            sql.append("  ").append(quote(col.name(), quote)).append(' ')
+                    .append(sqliteIdentity ? "INTEGER" : typeFor(col, target.profile().type()));
             if (!col.nullable()) sql.append(" NOT NULL");
             boolean forcedOmit = omittedDefaults.stream().anyMatch(omittedName -> omittedName.equalsIgnoreCase(col.name()));
             String translated = forcedOmit ? null : portableDefault(col, target.profile().type());
@@ -542,13 +732,14 @@ public final class TableCopyDialog extends CenteredDialog {
                 warnings.add(col.name() + ": valor predeterminado omitido (" + decision.original() + ") — " + decision.detail());
             }
             if (col.autoIncrement()) {
-                if (target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB) sql.append(" AUTO_INCREMENT");
+                if (sqliteIdentity) sql.append(" PRIMARY KEY AUTOINCREMENT");
+                else if (target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB) sql.append(" AUTO_INCREMENT");
                 else if (target.profile().type() == DatabaseType.SQLSERVER) sql.append(" IDENTITY(1,1)");
                 else sql.append(" GENERATED BY DEFAULT AS IDENTITY");
             }
         }
-        List<String> primary = primaryKeys(source, table);
-        if (!primary.isEmpty()) {
+        if (!primary.isEmpty() && !(target.profile().type() == DatabaseType.SQLITE
+                && columns.stream().anyMatch(ColumnDef::autoIncrement))) {
             sql.append(",\n  PRIMARY KEY");
             if (source.profile().type() == DatabaseType.SQLSERVER && target.profile().type() == DatabaseType.SQLSERVER) {
                 sql.append(" NONCLUSTERED");
@@ -566,6 +757,7 @@ public final class TableCopyDialog extends CenteredDialog {
         }
         var checks = com.nexodb.db.CheckTransfer.read(source, table, target, quote, numeric, compatibilityMode);
         for (String check : checks.clauses()) sql.append(",\n  ").append(check);
+        for (String reference : references) sql.append(",\n  ").append(reference);
         warnings.addAll(checks.warnings());
         return new CreatePlan(sql.append("\n)").toString(), warnings);
     }
@@ -648,8 +840,16 @@ public final class TableCopyDialog extends CenteredDialog {
     private static Object transferValue(ResultSet rows, int column, int type) throws SQLException {
         return switch (type) {
             case Types.DATE, Types.TIME, Types.TIME_WITH_TIMEZONE, Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> rows.getString(column);
-            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> rows.getBytes(column);
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> rows.getBytes(column);
+            case Types.CLOB, Types.NCLOB -> rows.getString(column);
             default -> rows.getObject(column);
+        };
+    }
+
+    private static boolean temporal(int type) {
+        return switch (type) {
+            case Types.DATE, Types.TIME, Types.TIME_WITH_TIMEZONE, Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> true;
+            default -> false;
         };
     }
 
@@ -674,7 +874,7 @@ public final class TableCopyDialog extends CenteredDialog {
             case Types.CHAR, Types.NCHAR -> target == DatabaseType.SQLSERVER ? "NCHAR(" + size + ")" : "CHAR(" + size + ")";
             case Types.VARCHAR, Types.NVARCHAR -> target == DatabaseType.SQLSERVER ? (size > 4000 ? "NVARCHAR(MAX)" : "NVARCHAR(" + size + ")") : (size > 0 ? "VARCHAR(" + size + ")" : "TEXT");
             case Types.LONGVARCHAR, Types.CLOB, Types.NCLOB, Types.LONGNVARCHAR -> target == DatabaseType.SQLSERVER ? "NVARCHAR(MAX)" : target == DatabaseType.ORACLE ? "CLOB" : "TEXT";
-            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> target == DatabaseType.POSTGRESQL ? "BYTEA" : target == DatabaseType.SQLSERVER ? "VARBINARY(MAX)" : target == DatabaseType.ORACLE ? "BLOB" : "BLOB";
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> target == DatabaseType.POSTGRESQL ? "BYTEA" : target == DatabaseType.SQLSERVER ? "VARBINARY(MAX)" : "BLOB";
             case Types.DATE -> "DATE";
             case Types.TIME, Types.TIME_WITH_TIMEZONE -> target == DatabaseType.SQLSERVER ? "TIME" : "TIME";
             case Types.TIMESTAMP, Types.TIMESTAMP_WITH_TIMEZONE -> target == DatabaseType.SQLSERVER ? "DATETIME2" : target == DatabaseType.ORACLE ? "TIMESTAMP" : "TIMESTAMP";
@@ -708,12 +908,15 @@ public final class TableCopyDialog extends CenteredDialog {
         return upper;
     }
 
-    private static List<ColumnDef> columns(JdbcSession session, SchemaItem table) throws SQLException {
+    static List<ColumnDef> columns(JdbcSession session, SchemaItem table) throws SQLException {
         List<ColumnDef> values = new ArrayList<>();
         try (ResultSet rs = session.connection().getMetaData().getColumns(table.catalog(), table.schema(), table.name(), "%")) {
-            while (rs.next()) values.add(new ColumnDef(rs.getString("COLUMN_NAME"), rs.getInt("DATA_TYPE"), rs.getString("TYPE_NAME"),
+            while (rs.next()) {
+                if (!table.name().equals(rs.getString("TABLE_NAME"))) continue;
+                values.add(new ColumnDef(rs.getString("COLUMN_NAME"), rs.getInt("DATA_TYPE"), rs.getString("TYPE_NAME"),
                     rs.getInt("COLUMN_SIZE"), rs.getInt("DECIMAL_DIGITS"), rs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
                     rs.getString("COLUMN_DEF"), "YES".equalsIgnoreCase(safe(rs, "IS_AUTOINCREMENT"))));
+            }
         }
         return values;
     }
@@ -728,7 +931,7 @@ public final class TableCopyDialog extends CenteredDialog {
         return keys.stream().map(Key::name).toList();
     }
 
-    private static boolean tableExists(JdbcSession target, String database, String name) throws SQLException {
+    static boolean tableExists(JdbcSession target, String database, String name) throws SQLException {
         if (target.profile().type() == DatabaseType.SQLITE) {
             String scope = database == null || database.isBlank() ? "main" : database;
             try (var statement = target.connection().prepareStatement(
@@ -753,7 +956,7 @@ public final class TableCopyDialog extends CenteredDialog {
         }
     }
 
-    private static String qualified(JdbcSession session, String database, String name) throws SQLException {
+    static String qualified(JdbcSession session, String database, String name) throws SQLException {
         String quote = identifierQuote(session);
         String prefix = database == null || database.isBlank() ? "" : quote(database, quote) + ".";
         if (session.profile().type() == DatabaseType.SQLSERVER) prefix += "[dbo].";
@@ -771,11 +974,11 @@ public final class TableCopyDialog extends CenteredDialog {
         };
     }
 
-    private static String identifierQuote(JdbcSession session) throws SQLException {
+    static String identifierQuote(JdbcSession session) throws SQLException {
         String quote = session.connection().getMetaData().getIdentifierQuoteString();
         return session.profile().type() == DatabaseType.SQLSERVER ? "[" : quote == null ? "" : quote.trim();
     }
-    private static String quote(String value, String quote) {
+    static String quote(String value, String quote) {
         if (quote.isBlank()) return value;
         String closing = "[".equals(quote) ? "]" : quote;
         return quote + value.replace(closing, closing + closing) + closing;
@@ -798,7 +1001,7 @@ public final class TableCopyDialog extends CenteredDialog {
     private record CreatePlan(String sql, List<String> warnings) {}
     private record CreatedTable(String destination, List<String> warnings) {}
     private record RowKey(List<String> values) {}
-    private record CopyData(int inserted, int skipped) {}
+    record CopyData(int inserted, int skipped) {}
     private record Verification(long sourceRows, long targetRows, long missing, long extra, boolean hasKeys) {}
     public record CopyReport(String destination, int inserted, int skipped, List<String> warnings) {
         public CopyReport {
