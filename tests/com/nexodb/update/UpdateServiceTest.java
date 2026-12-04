@@ -100,8 +100,11 @@ public final class UpdateServiceTest {
         for (var platform : suffixes.entrySet()) {
             var asset = UpdateService.parseManifest(manifest, platform.getKey());
             equal(version, asset.version());
-            String filename = "AdisDB-" + version + "-" + platform.getValue();
-            equal(filename, Path.of(URI.create(asset.downloadUrl()).getPath()).getFileName().toString());
+            String filename = Path.of(URI.create(asset.downloadUrl()).getPath()).getFileName().toString();
+            if (!filename.equals("AdisDB-" + platform.getValue())
+                    && !filename.equals("AdisDB-" + version + "-" + platform.getValue())) {
+                throw new AssertionError("Unexpected release filename for " + platform.getKey() + ": " + filename);
+            }
             Path original = manifestPath.resolveSibling(filename);
             var fixture = new UpdateService.UpdateInfo(version, original.toUri().toString(), asset.sha256(), asset.notes());
             Path downloaded = updater.download(fixture, null);

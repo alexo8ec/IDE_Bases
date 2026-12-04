@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.122 — vaciado y eliminación de tablas y colecciones
+
+- El Explorador de objetos permite vaciar tablas conservando su estructura o eliminarlas con sus datos. La confirmación identifica la conexión y la tabla exactas.
+- Las acciones están disponibles para MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, H2, Snowflake y controladores JDBC compatibles. Respetan el modo de solo lectura y las transacciones activas.
+- En MongoDB nativo puedes vaciar una colección conservando sus índices o eliminar la colección y sus índices, con confirmación de servidor, base y colección.
+
 ## 0.19.121 — recuperación de conexiones y validación de migraciones
 
 - La recuperación de contraseñas guardadas se ejecuta en segundo plano. Si falta una credencial de base o SSH, puedes ingresarla de nuevo desde el mismo perfil.

@@ -69,6 +69,11 @@ public final class QueryPlan {
         if(product.contains("microsoft")&&product.contains("sql server"))return DatabaseType.SQLSERVER;
         if(product.contains("sqlite"))return DatabaseType.SQLITE;
         if(product.equals("h2")||product.startsWith("h2 "))return DatabaseType.H2;
+        if (declared == DatabaseType.GENERIC) {
+            if (product.startsWith("oracle")) return DatabaseType.ORACLE;
+            if (product.startsWith("snowflake")) return DatabaseType.SNOWFLAKE;
+            if (product.startsWith("mongodb")) return DatabaseType.MONGODB;
+        }
         return declared;
     }
     static String explainSql(DatabaseType type,String sql,boolean actual) {

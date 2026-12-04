@@ -190,7 +190,7 @@ public final class TableWorkbenchPanel extends JPanel {
         ddl.setTabSize(4);
     }
 
-    private void refresh() {
+    void refresh() {
         if(!LicenseGate.ensure(this))return;
         if (worker != null && !worker.isDone()) return;
         UiLanguage.text(state, UiLanguage.key("Cargando…"));

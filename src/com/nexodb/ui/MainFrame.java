@@ -8,6 +8,7 @@ import com.nexodb.db.PostgresSupport;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
 import com.nexodb.db.StoredObjectService;
+import com.nexodb.db.TableMaintenance;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.AuthenticationMode;
 import com.nexodb.model.DatabaseType;
@@ -120,6 +121,7 @@ public final class MainFrame extends JFrame {
     private final NotificationBadgeButton notificationButton = new NotificationBadgeButton();
     private final JProgressBar busyBar = new SmoothProgressBar();
     private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy);
+    private final Set<JdbcSession> tableMaintenanceInProgress = new HashSet<>();
     private final JTabbedPane navigator = new JTabbedPane();
     private final JPanel navigatorBody = new JPanel(new CardLayout());
     private final JPanel navigatorEmpty = new JPanel(new BorderLayout());
@@ -3092,6 +3094,18 @@ public final class MainFrame extends JFrame {
                 addMenu(menu, tr("Preparar UPDATE"), IconFactory.Kind.EDIT, e -> insertTemplate(target, "UPDATE " + qualifiedName(target, item) + "\nSET columna = valor\nWHERE condicion;\n"));
                 addMenu(menu, tr("Preparar DELETE"), IconFactory.Kind.DELETE, e -> insertTemplate(target, "DELETE FROM " + qualifiedName(target, item) + "\nWHERE condicion;\n"));
             }
+            if (item.kind() == SchemaItem.Kind.TABLE && target != null && TableMaintenance.supported(target.profile().type())) {
+                menu.addSeparator();
+                boolean writable = !target.profile().readOnly() && !tableMaintenanceInProgress.contains(target);
+                addMenu(menu, tr("Vaciar tabla…"), IconFactory.Kind.DELETE,
+                        e -> changeTable(node, TableMaintenance.EMPTY)).setEnabled(writable);
+                addMenu(menu, tr("Eliminar tabla…"), IconFactory.Kind.DELETE,
+                        e -> changeTable(node, TableMaintenance.DROP)).setEnabled(writable);
+            } else if (item.kind() == SchemaItem.Kind.TABLE && target != null) {
+                menu.addSeparator();
+                addMenu(menu, tr("Administrar colección en MongoDB nativo…"), IconFactory.Kind.DATABASE,
+                        e -> openNativeDataExplorer(target, item));
+            }
             menu.addSeparator();
             addMenu(menu, tr("Copiar nombre completo"), IconFactory.Kind.SQL, e -> copyText(qualifiedName(target, item)));
         } else if (isProgrammableObject(item.kind())) {
@@ -3196,9 +3210,18 @@ public final class MainFrame extends JFrame {
     }
 
     private void openNativeDataExplorer(JdbcSession target) {
+        openNativeDataExplorer(target, null);
+    }
+
+    private void openNativeDataExplorer(JdbcSession target, SchemaItem collection) {
         if (target == null || !target.isOpen() || target.profile().type() != DatabaseType.MONGODB) return;
+        NativeDataExplorerPanel panel = new NativeDataExplorerPanel(target.profile());
+        if (collection != null) {
+            panel.selectMongoCollection(collection.catalog() == null || collection.catalog().isBlank()
+                    ? collection.schema() : collection.catalog(), collection.name());
+        }
         addToolTab(tr("MongoDB nativo") + " · " + target.profile().name(),
-                new NativeDataExplorerPanel(target.profile()));
+                panel);
     }
 
     /** SSMS-like filter entry point; the existing asynchronous search is reused safely. */
@@ -3407,10 +3430,86 @@ public final class MainFrame extends JFrame {
         try{if(secretStore.has(target.profile().id()))password=secretStore.load(target.profile().id());else if(target.profile().authenticationMode()==com.nexodb.model.AuthenticationMode.WINDOWS)password=new char[0];else{JPasswordField field=new JPasswordField(24);if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),new Object[]{tr("Contraseña para dos conexiones independientes de depuración:"),target.profile().name(),field},tr("Depurar procedimiento"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;password=field.getPassword();}addToolTab(tr("Depurar procedimiento")+" · "+item.name(),new StoredProcedureDebugPanel(target.profile(),password,item,definition,this::setStatus));}catch(Exception error){showError(tr("No se pudo iniciar el depurador"),error);}finally{if(password!=null)Arrays.fill(password,'\0');}
     });}
 
-    private void addMenu(JPopupMenu menu, String text, IconFactory.Kind icon, ActionListener action) {
+    private JMenuItem addMenu(JPopupMenu menu, String text, IconFactory.Kind icon, ActionListener action) {
         JMenuItem entry = new JMenuItem(text, IconFactory.of(icon, 16));
         entry.addActionListener(action);
         menu.add(entry);
+        return entry;
+    }
+
+    private void changeTable(LazyNode node, TableMaintenance action) {
+        JdbcSession target = node.nodeSession();
+        if (target == null || tableMaintenanceInProgress.contains(target) || !LicenseGate.ensure(this)) return;
+        SchemaItem table = node.item();
+        String title = action == TableMaintenance.DROP ? "Eliminar tabla…" : "Vaciar tabla…";
+        tableMaintenanceInProgress.add(target);
+        setBusy(true);
+        new SwingWorker<TableMaintenance.Command, Void>() {
+            @Override protected TableMaintenance.Command doInBackground() throws SQLException {
+                return action.prepare(target, table);
+            }
+
+            @Override protected void done() {
+                setBusy(false);
+                try {
+                    confirmTableChange(node, action, title, get());
+                } catch (Exception error) {
+                    tableMaintenanceInProgress.remove(target);
+                    showError(tr(title), rootCause(error));
+                }
+            }
+        }.execute();
+    }
+
+    private void confirmTableChange(LazyNode node, TableMaintenance action, String title, TableMaintenance.Command command) {
+        JdbcSession target = node.nodeSession();
+        SchemaItem table = node.item();
+        boolean dropping = action == TableMaintenance.DROP;
+        String effect = dropping ? tr("Se eliminarán la estructura de la tabla y todos sus datos.")
+                : tr("Se borrarán todas las filas. Se conservará la estructura de la tabla.");
+        String context = target.profile().name();
+        if (command.database() != null && !command.database().isBlank()) context += " · " + command.database();
+        if (command.scope() != null && !command.scope().schema().isBlank()) context += " · " + command.scope().schema();
+        String detail = context + "\n\n" + command.sql() + ";\n\n" + effect
+                + "\n" + tr("Se aplican las reglas de la base de datos para claves foráneas y disparadores.")
+                + "\n" + tr("La operación se confirma de inmediato. ¿Continuar?");
+        if (!Confirmations.ask(this, title, detail)) {
+            tableMaintenanceInProgress.remove(target);
+            return;
+        }
+
+        setStatus(dropping ? tr("Eliminando tabla…") : tr("Vaciando tabla…"));
+        setBusy(true);
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws SQLException {
+                action.execute(target, table, command);
+                return null;
+            }
+
+            @Override protected void done() {
+                tableMaintenanceInProgress.remove(target);
+                setBusy(false);
+                try {
+                    get();
+                } catch (Exception error) {
+                    setStatus(dropping ? tr("No se pudo eliminar la tabla.") : tr("No se pudo vaciar la tabla."));
+                    showError(tr(title), rootCause(error));
+                    return;
+                }
+                if (dropping) {
+                    if (node.getRoot() == objectRoot && node.getParent() != null) objectModel.removeNodeFromParent(node);
+                    else if (sessions.get(target.profile().id()) == target) refreshConnectionObjects(target);
+                    if (queryPanel.currentSession() == target) queryPanel.refreshCompletions();
+                } else {
+                    for (Component tab : workspaceTabs.getComponents()) {
+                        if (tab instanceof TableWorkbenchPanel panel && panel.session() == target && panel.item().equals(table)) {
+                            panel.refresh();
+                        }
+                    }
+                }
+                setStatus(new Object[]{UiLanguage.key(dropping ? "Tabla eliminada" : "Tabla vaciada"), " · ", table.qualifiedName()});
+            }
+        }.execute();
     }
 
     private void copyTable(JdbcSession source, SchemaItem table) {

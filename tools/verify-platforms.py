@@ -1,6 +1,7 @@
 """Validate the native release archives without executing target OS binaries."""
 from pathlib import Path, PurePosixPath
-import hashlib, io, plistlib, posixpath, shutil, stat, struct, subprocess, tarfile, zipfile
+import hashlib, io, json, plistlib, posixpath, shutil, stat, struct, subprocess, tarfile, zipfile
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = (ROOT/'VERSION').read_text().strip()
@@ -106,8 +107,21 @@ def mac(path, platform):
         check_connection_files(archive.read, base+'Resources/app/')
         check(any('/Home/legal/' in name for name in archive.namelist()),'Missing runtime licenses')
 
+def package_path(manifest, platform, suffix):
+    asset = manifest['platforms'][platform]
+    name = PurePosixPath(urlparse(asset['downloadUrl']).path).name
+    check(name in (f'AdisDB-{suffix}', f'AdisDB-{VERSION}-{suffix}'), f'Unexpected package for {platform}: {name}')
+    path = ROOT/'dist'/name
+    check(hashlib.sha256(path.read_bytes()).hexdigest() == asset['sha256'], 'Package SHA-256 mismatch: '+name)
+    sidecar = path.with_suffix(path.suffix+'.sha256')
+    if platform != 'windows-x64' or sidecar.is_file():
+        check(sidecar.read_text().split()[0] == asset['sha256'], 'Package sidecar does not match manifest: '+name)
+    return path
+
 def main():
-    with zipfile.ZipFile(ROOT/'dist'/f'AdisDB-{VERSION}-win64.zip') as archive:
+    manifest = json.loads((ROOT/'dist/update-manifest.json').read_text(encoding='utf-8-sig'))
+    check(manifest['version'] == VERSION, 'Incorrect update manifest version')
+    with zipfile.ZipFile(package_path(manifest, 'windows-x64', 'win64.zip')) as archive:
         check(archive.testzip() is None,'Windows ZIP CRC failure')
         entries = {name.replace('\\','/'): name for name in archive.namelist()}
         check(archive.read(entries['app/nexodb-studio.jar'])==EXPECTED_JAR,'Windows app JAR differs')
@@ -117,9 +131,8 @@ def main():
         check('jdk.crypto.ec' in archive.read('runtime/release').decode(),'Windows TLS module missing')
     print('Windows update ZIP: OK (CRC, application, JDBC/SSH dependencies and TLS module)',flush=True)
     for platform in ('linux-x64','linux-arm64','macos-x64','macos-arm64'):
-        path=ROOT/'dist'/f'AdisDB-{VERSION}-{platform}.{ "deb" if platform.startswith("linux") else "zip"}'
-        expected=path.with_suffix(path.suffix+'.sha256').read_text().split()[0]
-        check(hashlib.sha256(path.read_bytes()).hexdigest()==expected,'Package SHA-256 mismatch')
+        extension = 'deb' if platform.startswith('linux') else 'zip'
+        path = package_path(manifest, platform, f'{platform}.{extension}')
         (deb if platform.startswith('linux') else mac)(path,platform)
         print(path.name+': OK (SHA-256, native CPU, permissions, runtime, application, JDBC/SSH dependencies and licenses)',flush=True)
 

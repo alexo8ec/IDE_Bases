@@ -4,5 +4,6 @@
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-android.apk",
   "sha256": "f0c3d9e5aba55b201aa2cc513c8afc4d681859ac41f18edf78847f10665a8113",
   "size": 7110587,
-  "notes": "AdisDB Android 0.18.33: compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion."
+  "notes": "AdisDB Android 0.18.33: compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion.",
+  "channel": "STABLE"
 }

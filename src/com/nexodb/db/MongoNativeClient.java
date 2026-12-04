@@ -51,6 +51,34 @@ public final class MongoNativeClient implements AutoCloseable {
         return strings(invoke(db, "listCollectionNames"), maximum, cancelled);
     }
 
+    /** Deletes every document while retaining the collection and its indexes. */
+    public long emptyCollection(String database, String collection) throws Exception {
+        Object writable = writableCollection(database, collection);
+        Class<?> collectionType = Class.forName("com.mongodb.client.MongoCollection", true, loader);
+        Class<?> bson = Class.forName("org.bson.conversions.Bson", true, loader);
+        Object result = collectionType.getMethod("deleteMany", bson).invoke(writable, parseDocument("{}", "filtro"));
+        Class<?> resultType = Class.forName("com.mongodb.client.result.DeleteResult", true, loader);
+        return (Long) resultType.getMethod("getDeletedCount").invoke(result);
+    }
+
+    public void dropCollection(String database, String collection) throws Exception {
+        Object writable = writableCollection(database, collection);
+        Class.forName("com.mongodb.client.MongoCollection", true, loader).getMethod("drop").invoke(writable);
+    }
+
+    private Object writableCollection(String database, String collection) throws Exception {
+        if (database == null || database.isBlank() || collection == null || collection.isBlank()) {
+            throw new IllegalArgumentException("Indica la base y la colección de MongoDB.");
+        }
+        Class<?> clientType = Class.forName("com.mongodb.client.MongoClient", true, loader);
+        Class<?> databaseType = Class.forName("com.mongodb.client.MongoDatabase", true, loader);
+        Object db = clientType.getMethod("getDatabase", String.class).invoke(client, database);
+        Object selected = databaseType.getMethod("getCollection", String.class).invoke(db, collection);
+        Class<?> concern = Class.forName("com.mongodb.WriteConcern", true, loader);
+        Class<?> collectionType = Class.forName("com.mongodb.client.MongoCollection", true, loader);
+        return collectionType.getMethod("withWriteConcern", concern).invoke(selected, concern.getField("ACKNOWLEDGED").get(null));
+    }
+
     public List<String> find(String database, String collection, int limit) throws Exception {
         return find(database, collection, "{}", "{}", "{}", 0, limit, () -> false);
     }

@@ -1,34 +1,40 @@
 {
   "product": "AdisDB",
-  "desktopVersion": "0.19.121",
-  "generatedAtUtc": "2026-12-03T18:33:01.3096203+00:00",
+  "desktopVersion": "0.19.122",
+  "generatedAtUtc": "2026-12-04T02:55:30.0438300+00:00",
   "reproducibleBuild": true,
   "signaturesRequired": false,
   "artifacts": [
     {
-      "file": "AdisDB-0.19.121-win64.zip",
-      "bytes": 39843159,
-      "sha256": "57562fb85423b4d662f45799f0eb6d6bd7477ac6c6515f027bc1b1307ee4ac04"
+      "file": "AdisDB-win64.zip",
+      "bytes": 39856587,
+      "sha256": "302a48dc887b0acba05a015c3a13e9c7e20ab1b6380b54e38ade56e3e557f58c"
     },
     {
-      "file": "AdisDB-0.19.121-linux-x64.deb",
-      "bytes": 61299156,
-      "sha256": "5fc7567d5df0f23495ba56bcf6220bcfad3b3ef9f3707b124164074a66b7144d"
+      "file": "AdisDB-linux-x64.deb",
+      "bytes": 61313454,
+      "sha256": "daf6781caffae991825be70f512068b488c46955a54083fe10cd11f86cfc3b69"
     },
     {
-      "file": "AdisDB-0.19.121-linux-arm64.deb",
-      "bytes": 60682344,
-      "sha256": "4f1e0449acd0320e91bca574f94909252cdc064955a2eef9b51c638d3bc90a47"
+      "file": "AdisDB-linux-arm64.deb",
+      "bytes": 60694848,
+      "sha256": "4a6b922431bf2e9b1db32fe3962abca7f5b4642caed568a3acd00825276d9b67"
     },
     {
-      "file": "AdisDB-0.19.121-macos-x64.zip",
-      "bytes": 52819233,
-      "sha256": "65cd4241775a89c3cfd1a0148a08e7f3f42d4fef3a9d9eab7c167a7b7125665e"
+      "file": "AdisDB-macos-x64.zip",
+      "bytes": 52833222,
+      "sha256": "cbd583fffb2cb73f58a1ec0b9bdb5493addc8c620c176cd040c6d8c8aca095df"
     },
     {
-      "file": "AdisDB-0.19.121-macos-arm64.zip",
-      "bytes": 57977543,
-      "sha256": "54a4add12b961edde6ec1918ff8db100bff18f7e18196f686e148483ef8538da"
+      "file": "AdisDB-macos-arm64.zip",
+      "bytes": 57991533,
+      "sha256": "dfee13f62e7c5748cb890d8ee1193c170c3569052dc209b3671a663e3f8cbf44"
+    },
+    {
+      "file": "AdisDB-android.apk",
+      "bytes": 7110587,
+      "sha256": "f0c3d9e5aba55b201aa2cc513c8afc4d681859ac41f18edf78847f10665a8113"
     }
-  ]
+  ],
+  "androidVersion": "0.18.33"
 }

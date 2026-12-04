@@ -20,6 +20,16 @@ $publishInstallerDir = if ($Channel -eq 'STABLE') { $installerDir } else {
     $channelInstallerDir
 }
 
+$distPath = (Resolve-Path -LiteralPath $dist).Path.TrimEnd([IO.Path]::DirectorySeparatorChar)
+$oldImages = @(Get-ChildItem -LiteralPath $distPath -Directory |
+    Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' })
+foreach ($image in $oldImages) {
+    $expected = Join-Path $distPath $image.Name
+    if ((Resolve-Path -LiteralPath $image.FullName).Path -ne $expected -or $image.LinkTarget) {
+        throw "Ruta inesperada al limpiar la imagen de AdisDB: $($image.FullName)"
+    }
+}
+
 $artifacts = @(
     @{ Source = Join-Path $installerDir "AdisDB-$DesktopVersion.exe"; Stable = Join-Path $publishInstallerDir 'AdisDB-setup.exe' },
     @{ Source = Join-Path $dist "AdisDB-$DesktopVersion-win64.zip"; Stable = Join-Path $publishDist 'AdisDB-win64.zip' },
@@ -55,8 +65,7 @@ Get-ChildItem -LiteralPath $dist -File -ErrorAction SilentlyContinue |
     Remove-Item -Force
 Get-ChildItem -LiteralPath $installerDir -File -Filter 'AdisDB-*.exe' -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -ne 'AdisDB-setup.exe' } | Remove-Item -Force
-Get-ChildItem -LiteralPath $dist -Directory -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } | Remove-Item -Recurse -Force
+foreach ($image in $oldImages) { Remove-Item -LiteralPath $image.FullName -Recurse -Force }
 
 $base = $DownloadBaseUrl.TrimEnd('/')
 $desktopManifestPath = Join-Path $dist 'update-manifest.json'
@@ -80,7 +89,7 @@ $desktopManifestPath = Join-Path $publishDist 'update-manifest.json'
 
 $androidManifestPath = Join-Path $dist 'android-update-manifest.json'
 $androidManifest = Get-Content -Raw -LiteralPath $androidManifestPath | ConvertFrom-Json
-$androidManifest.channel = $Channel
+$androidManifest | Add-Member -NotePropertyName channel -NotePropertyValue $Channel -Force
 $androidManifest.downloadUrl = "$base/AdisDB-android.apk"
 $androidManifest.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-android.apk') -Algorithm SHA256).Hash.ToLowerInvariant()
 $androidManifestPath = Join-Path $publishDist 'android-update-manifest.json'
@@ -91,10 +100,14 @@ $releaseManifest = Get-Content -Raw -LiteralPath $releaseManifestPath | ConvertF
 $releaseManifest.installer.file = 'AdisDB-setup.exe'
 $releaseManifest.installer.url = "$base/installer/AdisDB-setup.exe"
 $releaseManifest.installer.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishInstallerDir 'AdisDB-setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-$releaseManifest.signing.installer.file = 'AdisDB-setup.exe'
+if ($releaseManifest.signing -and $releaseManifest.signing.installer) {
+    $releaseManifest.signing.installer.file = 'AdisDB-setup.exe'
+}
 $releaseManifest.portable.file = 'AdisDB-win64.zip'
 $releaseManifest.portable.url = "$base/AdisDB-win64.zip"
 $releaseManifest.portable.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-win64.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+$releaseManifest.platforms = $desktopManifest.platforms
+if ($releaseManifest.android) { $releaseManifest.android = $androidManifest }
 $releaseManifestPath = Join-Path $publishDist 'release-manifest.json'
 [IO.File]::WriteAllText($releaseManifestPath, ($releaseManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 
@@ -109,7 +122,7 @@ if (Test-Path -LiteralPath $platformPackagesPath) {
     foreach ($package in $platformPackages) {
         if ($stableByPlatform.ContainsKey([string]$package.platform)) {
             $stableName = $stableByPlatform[[string]$package.platform]
-            $package.file = Join-Path $publishDist $stableName
+            $package.file = $stableName
             $package.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist $stableName) -Algorithm SHA256).Hash.ToLowerInvariant()
         }
     }
@@ -128,6 +141,9 @@ $sumFiles = @((Join-Path $publishInstallerDir 'AdisDB-setup.exe')) + @(
     (Join-Path $publishDist 'AdisDB-linux-arm64.deb'), (Join-Path $publishDist 'AdisDB-macos-x64.zip'),
     (Join-Path $publishDist 'AdisDB-macos-arm64.zip'), (Join-Path $publishDist 'AdisDB-android.apk')
 )
-$lines = foreach ($file in $sumFiles) { "$( (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() )  $([IO.Path]::GetFileName($file))" }
+$lines = foreach ($file in $sumFiles) {
+    $relative = [IO.Path]::GetRelativePath($publishDist, $file).Replace('\', '/')
+    "$( (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() )  $relative"
+}
 [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 Write-Host 'Paquetes promovidos a nombres estables; se conservará solamente una copia por plataforma.'
