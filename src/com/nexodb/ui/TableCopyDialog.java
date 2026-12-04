@@ -38,16 +38,33 @@ public final class TableCopyDialog extends CenteredDialog {
     private final JProgressBar progress = new JProgressBar();
     private final JLabel state = UiLanguage.text(new JLabel(tr("Selecciona el destino.")), UiLanguage.key("Selecciona el destino."));
     private final Runnable completed;
+    private final boolean duplicate;
 
     public TableCopyDialog(Window owner, JdbcSession source, SchemaItem sourceTable,
                            List<JdbcSession> sessions, Runnable completed) {
+        this(owner, source, sourceTable, sessions, completed, false);
+    }
+
+    public TableCopyDialog(Window owner, JdbcSession source, SchemaItem sourceTable,
+                           List<JdbcSession> sessions, Runnable completed, boolean duplicate) {
         super(owner, tr("Copiar tabla a otra base"), ModalityType.APPLICATION_MODAL);
         UiLanguage.title(this, UiLanguage.key("Copiar tabla a otra base"));
         this.source = source;
         this.sourceTable = sourceTable;
         this.completed = completed == null ? () -> {} : completed;
+        this.duplicate = duplicate;
         for (JdbcSession session : sessions) if (session != null && session.isOpen()) targetConnection.addItem(new SessionOption(session));
-        targetName.setText(sourceTable.name());
+        int duplicateLimit = Math.min(sourceTable.name().length(), 58);
+        targetName.setText(duplicate ? sourceTable.name().substring(0, duplicateLimit) + "_copia" : sourceTable.name());
+        if (duplicate) {
+            UiLanguage.title(this, UiLanguage.key("Duplicar estructura o datos…"));
+            targetConnection.setEnabled(false);
+            targetDatabase.setEnabled(false);
+            copyStructure.setEnabled(false);
+            replace.setEnabled(false);
+            dataMode.setSelectedItem(DataMode.ALL);
+            dataMode.setEnabled(false);
+        }
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setContentPane(build());
         bind();
@@ -102,7 +119,7 @@ public final class TableCopyDialog extends CenteredDialog {
 
     private void bind() {
         targetConnection.addActionListener(e -> loadDatabases());
-        copyStructure.addActionListener(e -> replace.setEnabled(copyStructure.isSelected()));
+        copyStructure.addActionListener(e -> replace.setEnabled(!duplicate && copyStructure.isSelected()));
         copy.addActionListener(e -> startCopy());
         verify.addActionListener(e -> verifyCopy());
         close.addActionListener(e -> dispose());
@@ -143,11 +160,13 @@ public final class TableCopyDialog extends CenteredDialog {
                 try {
                     for (String name : get()) targetDatabase.addItem(name);
                     String sourceDb = namespace(sourceTable);
+                    if (duplicate) targetDatabase.setSelectedIndex(-1);
                     for (int i = 0; i < targetDatabase.getItemCount(); i++) {
-                        if (sourceDb.equalsIgnoreCase(targetDatabase.getItemAt(i))) { targetDatabase.setSelectedIndex(i); break; }
+                        String candidate = targetDatabase.getItemAt(i);
+                        if (duplicate ? sourceDb.equals(candidate) : sourceDb.equalsIgnoreCase(candidate)) { targetDatabase.setSelectedIndex(i); break; }
                     }
-                    state.setText(targetDatabase.getItemCount() == 0 ? tr("No se encontraron bases en el destino.") : tr("Destino listo."));
-                    copy.setEnabled(targetDatabase.getItemCount() > 0 && !target.profile().readOnly());
+                    state.setText(targetDatabase.getSelectedItem() == null ? tr("No se encontraron bases en el destino.") : tr("Destino listo."));
+                    copy.setEnabled(targetDatabase.getSelectedItem() != null && !target.profile().readOnly());
                     if (target.profile().readOnly()) UiLanguage.text(state, UiLanguage.key("La conexión de destino está configurada como solo lectura."));
                 } catch (Exception error) {
                     UiLanguage.text(state, UiLanguage.key("No se pudieron cargar las bases del destino."));
@@ -171,6 +190,12 @@ public final class TableCopyDialog extends CenteredDialog {
         setRunning(true, tr("Copiando tabla…"));
         new SwingWorker<CopyReport, Integer>() {
             @Override protected CopyReport doInBackground() throws Exception {
+                if (duplicate) {
+                    try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = target.openAuxiliary(false)) {
+                        return copyTable(reader, sourceTable, writer, database, name, true, copyData.isSelected(),
+                                false, false, (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
+                    }
+                }
                 return copyTable(source, sourceTable, target, database, name, copyStructure.isSelected(), copyData.isSelected(),
                         replace.isSelected(), dataMode.getSelectedItem() == DataMode.MISSING_ONLY,
                         (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
@@ -202,10 +227,10 @@ public final class TableCopyDialog extends CenteredDialog {
 
     private void setRunning(boolean running, String text) {
         progress.setVisible(running); copy.setEnabled(!running); verify.setEnabled(!running); close.setEnabled(!running);
-        targetConnection.setEnabled(!running); targetDatabase.setEnabled(!running); targetName.setEnabled(!running);
-        copyStructure.setEnabled(!running); copyData.setEnabled(!running); dataMode.setEnabled(!running);
+        targetConnection.setEnabled(!running && !duplicate); targetDatabase.setEnabled(!running && !duplicate); targetName.setEnabled(!running);
+        copyStructure.setEnabled(!running && !duplicate); copyData.setEnabled(!running); dataMode.setEnabled(!running && !duplicate);
         compatibility.setEnabled(!running);
-        replace.setEnabled(!running && copyStructure.isSelected());
+        replace.setEnabled(!running && !duplicate && copyStructure.isSelected());
         if (!text.isBlank()) state.setText(text);
     }
 

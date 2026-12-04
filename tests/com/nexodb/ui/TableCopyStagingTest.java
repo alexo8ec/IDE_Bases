@@ -37,8 +37,23 @@ public final class TableCopyStagingTest {
                     throw new AssertionError("La segunda fila no llegó al destino");
                 if (rows.next()) throw new AssertionError("El destino conserva filas antiguas");
             }
+            source.setAutoCommit(false);
+            source.execute("INSERT INTO PUBLIC.ITEMS VALUES (3, 'pendiente', 30)", 1);
+            try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = source.openAuxiliary(false)) {
+                var duplicate = TableCopyDialog.copyTable(reader, table, writer, "PUBLIC", "ITEMS_COPY",
+                        true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT);
+                if (duplicate.inserted() != 2 || source.getAutoCommit()) {
+                    throw new AssertionError("La copia debe leer solo filas confirmadas y preservar la transacción de la consulta");
+                }
+            }
+            source.rollback();
+            source.setAutoCommit(true);
+            if (source.execute("SELECT * FROM PUBLIC.ITEMS", 5).rows().size() != 2
+                    || source.execute("SELECT * FROM PUBLIC.ITEMS_COPY", 5).rows().size() != 2) {
+                throw new AssertionError("La copia debe sobrevivir al rollback de la consulta original");
+            }
         }
-        System.out.println("TableCopyStagingTest: OK (reemplazo H2 mediante staging y preservación ante validación)");
+        System.out.println("TableCopyStagingTest: OK (reemplazo H2 y duplicado aislado)");
     }
 
     private static ConnectionProfile profile(String id) {

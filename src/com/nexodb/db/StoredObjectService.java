@@ -63,6 +63,14 @@ public final class StoredObjectService {
             case EVENT->"CREATE EVENT "+name+"\nON SCHEDULE EVERY 1 DAY\nDISABLE\nDO\nBEGIN\n    -- El evento se crea deshabilitado. Completa la acción antes de habilitarlo.\n    DO 1;\nEND";
             default->throw new IllegalArgumentException("Tipo de objeto no soportado.");};
     }
+    public static String triggerTemplate(SchemaItem trigger, SchemaItem table) {
+        if (sqlServer(trigger)) {
+            return "CREATE TRIGGER " + qualified(trigger) + "\nON " + quoteSqlServer(sqlServerSchema(table))
+                    + "." + quoteSqlServer(table.name()) + "\nAFTER INSERT, UPDATE\nAS\nBEGIN\n    SET NOCOUNT ON;\nEND\n";
+        }
+        return "CREATE TRIGGER " + qualified(trigger) + "\nBEFORE INSERT ON " + quote(namespace(table))
+                + "." + quote(table.name()) + "\nFOR EACH ROW\nBEGIN\n    -- Escribe la acción del trigger.\n    DO 1;\nEND";
+    }
     public static String exportSql(Definition definition){String delimiter="__NEXO_"+UUID.randomUUID().toString().replace("-","")+"__";return "-- SQL_MODE original: "+definition.sqlMode().replace('\n',' ')+'\n'+"DELIMITER "+delimiter+"\n"+definition.sql().stripTrailing()+"\n"+delimiter+"\nDELIMITER ;\n";}
     public static String exportSql(Definition definition,DatabaseType type){return type==DatabaseType.SQLSERVER?definition.sql().stripTrailing()+"\nGO\n":exportSql(definition);}
 

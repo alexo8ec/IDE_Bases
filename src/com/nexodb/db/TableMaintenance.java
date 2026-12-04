@@ -10,7 +10,14 @@ import java.util.Objects;
 
 /** Executes one confirmed table operation against its explicit catalog and schema. */
 public enum TableMaintenance {
-    EMPTY, DROP;
+    EMPTY, DROP, TRUNCATE;
+
+    public static boolean supportsTruncate(DatabaseType type) {
+        return switch (type) {
+            case MYSQL, MARIADB, POSTGRESQL, SQLSERVER, ORACLE, H2, SNOWFLAKE -> true;
+            default -> false;
+        };
+    }
 
     public record Command(String sql, String database, JdbcDatabaseContext.Namespace scope) {}
 
@@ -31,6 +38,10 @@ public enum TableMaintenance {
         };
         String qualified = namespace + "." + name;
         if (this == EMPTY) return "DELETE FROM " + qualified;
+        if (this == TRUNCATE) {
+            if (!supportsTruncate(type)) throw new IllegalArgumentException(tr("Este motor no admite TRUNCATE TABLE."));
+            return "TRUNCATE TABLE " + qualified + (type == DatabaseType.POSTGRESQL ? " RESTRICT" : "");
+        }
         return "DROP TABLE " + qualified + switch (type) {
             case POSTGRESQL, H2, SNOWFLAKE -> " RESTRICT";
             default -> "";
@@ -57,6 +68,7 @@ public enum TableMaintenance {
     }
 
     private Command genericCommand(Connection connection, DatabaseMetaData metadata, SchemaItem table) throws SQLException {
+        if (this == TRUNCATE) throw new SQLException(tr("Este motor no admite TRUNCATE TABLE."));
         var scope = JdbcDatabaseContext.Namespace.capture(connection);
         boolean catalogInSql = this == DROP ? metadata.supportsCatalogsInTableDefinitions() : metadata.supportsCatalogsInDataManipulation();
         boolean schemaInSql = this == DROP ? metadata.supportsSchemasInTableDefinitions() : metadata.supportsSchemasInDataManipulation();

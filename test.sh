@@ -15,7 +15,7 @@ classpath="$root/build/classes:$root/build/lib/*"
 javac --release 17 -encoding UTF-8 -cp "$classpath" -d "$test_classes" "${sources[@]}"
 for test in db.PlanDiagnosticsTest util.SqlTextTest CoreTest db.JdbcSessionTest debug.MysqlProcedureTest db.JdbcMultipleResultsTest ai.AiClientTest reporting.ReportingTest reporting.ReportDesignerTest db.ManagedConnectionTest db.UserAdministrationTest db.ForeignKeyLookupTest ui.AccountConnectionUiTest db.PostgresSupportTest \
   ui.CompletionInteractionTest db.ZeroDateTest util.SecretStoreTest util.DataExporterTest \
-  db.DriverDownloadServiceTest update.UpdateServiceTest ui.AppearanceTest util.SecureDownloadTest ui.LanguageSwitchTest \
+  db.DriverDownloadServiceTest db.ExplorerOperationsTest update.UpdateServiceTest ui.AppearanceTest util.SecureDownloadTest ui.LanguageSwitchTest \
   db.SchemaMetadataReaderTest ui.ComparisonSelectionTest ui.ConnectionFeedbackTest db.QueryEditSqlTest db.SqlColumnCompletionTest ui.SqlDraftPersistenceTest ui.QueryTabsTest db.SqlScriptReaderTest ui.SqlDocumentTest licensing.LicenseTest; do
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" "com.nexodb.$test"
 done

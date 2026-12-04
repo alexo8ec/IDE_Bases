@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.123 — menús de tablas y bases de datos
+
+- El Explorador de objetos organiza las acciones de tablas y bases en menús de creación, mantenimiento, respaldo e importación.
+- Las tablas tienen accesos para abrir en otra pestaña, buscar datos, administrar índices y relaciones, duplicar estructura o datos y preparar el cambio de nombre.
+- MySQL y MariaDB incorporan copia a una base nueva, modificación de intercalación, importación CSV/TSV y XML, y revisión del SQL para truncar tablas o vaciar la base. Los eventos copiados quedan deshabilitados.
+- El esquema se puede exportar a HTML con columnas, índices, relaciones y comentarios.
+
 ## 0.19.122 — vaciado y eliminación de tablas y colecciones
 
 - El Explorador de objetos permite vaciar tablas conservando su estructura o eliminarlas con sus datos. La confirmación identifica la conexión y la tabla exactas.

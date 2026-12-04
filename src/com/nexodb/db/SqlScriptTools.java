@@ -53,6 +53,16 @@ final class SqlScriptTools {
         }
         return ddl;
     }
+    static String disableEvent(String ddl) {
+        int nameEnd = StoredObjectService.header(ddl, SchemaItem.Kind.EVENT).end();
+        for (Token token : tokens(ddl)) {
+            if (token.start() < nameEnd || !Character.isLetter(ddl.charAt(token.start()))) continue;
+            if (token.is("DISABLE")) return ddl;
+            if (token.is("ENABLE")) return ddl.substring(0, token.start()) + "DISABLE" + ddl.substring(token.end());
+            if (token.is("COMMENT") || token.is("DO")) return ddl.substring(0, token.start()) + "DISABLE " + ddl.substring(token.start());
+        }
+        throw new IllegalArgumentException("No se pudo comprobar el estado del evento en el respaldo.");
+    }
     static boolean destructive(String sql){List<Token> t=tokens(sql);return !t.isEmpty()&&Set.of("DROP","TRUNCATE","DELETE","UPDATE","REPLACE","ALTER").contains(t.get(0).text().toUpperCase(Locale.ROOT));}
     static Set<String> referencedDatabases(String sql){
         Set<String> databases=new LinkedHashSet<>();List<Token> tokens=tokens(sql);

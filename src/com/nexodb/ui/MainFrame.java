@@ -9,6 +9,8 @@ import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
 import com.nexodb.db.StoredObjectService;
 import com.nexodb.db.TableMaintenance;
+import com.nexodb.db.ExplorerSql;
+import com.nexodb.db.SqlBackupService;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.AuthenticationMode;
 import com.nexodb.model.DatabaseType;
@@ -1867,10 +1869,15 @@ public final class MainFrame extends JFrame {
         objectTree.putClientProperty("Tree.wideSelection", true);
         objectTree.putClientProperty("Tree.selectionArc", 8);
         objectTree.setCellRenderer(new ObjectTreeRenderer());
-        bindObjectKey(KeyEvent.VK_F4,"object-create",()->selectedStoredAction("create"));
-        bindObjectKey(KeyEvent.VK_F6,"object-edit",()->selectedStoredAction("edit"));
-        bindObjectKey(KeyEvent.VK_DELETE,"object-drop",()->selectedStoredAction("drop"));
-        bindObjectKey(KeyEvent.VK_F2,"object-rename",()->selectedStoredAction("rename"));
+        bindObjectKey(KeyEvent.VK_F4,"object-create",()->selectedExplorerAction("create"));
+        bindObjectKey(KeyEvent.VK_F6,"object-edit",()->selectedExplorerAction("edit"));
+        bindObjectKey(KeyEvent.VK_DELETE,"object-drop",()->selectedExplorerAction("drop"));
+        bindObjectKey(KeyEvent.VK_F2,"object-rename",()->selectedExplorerAction("rename"));
+        bindObjectKey(KeyEvent.VK_F7,"object-indexes",()->selectedExplorerAction("indexes"));
+        bindObjectKey(KeyEvent.VK_F10,"object-relations",()->selectedExplorerAction("relations"));
+        bindObjectKey(KeyEvent.VK_F11,"object-open",()->selectedExplorerAction("open"));
+        bindObjectKey(KeyEvent.VK_F11, KeyEvent.CTRL_DOWN_MASK, "object-open-new",()->selectedExplorerAction("open-new"));
+        bindObjectKey(KeyEvent.VK_DELETE, KeyEvent.SHIFT_DOWN_MASK, "object-truncate",()->selectedExplorerAction("truncate"));
         objectTree.addTreeWillExpandListener(new TreeWillExpandListener() {
             @Override public void treeWillExpand(TreeExpansionEvent event) throws ExpandVetoException {
                 Object node = event.getPath().getLastPathComponent();
@@ -3068,6 +3075,10 @@ public final class MainFrame extends JFrame {
         JPopupMenu menu = new JPopupMenu();
         if(target!=null&&StoredObjectService.supported(target.profile().type())&&StoredObjectService.objectKind(item.kind())!=null
                 &&!(target.profile().type()==DatabaseType.SQLSERVER&&(item.kind()==SchemaItem.Kind.EVENT||item.kind()==SchemaItem.Kind.EVENTS))){storedObjectMenu(menu,node);return menu;}
+        if (target != null && target.profile().type() != DatabaseType.MONGODB && item.kind() == SchemaItem.Kind.TABLE) {
+            tableMenu(menu, node, target, item);
+            return menu;
+        }
         if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) {
             if (target == null || target.profile().type() != DatabaseType.MONGODB) {
                 addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
@@ -3170,6 +3181,10 @@ public final class MainFrame extends JFrame {
         } else if (item.kind() == SchemaItem.Kind.SERVER_ACTION) {
             serverActionMenu(menu, node, target, item);
         } else if (item.kind() == SchemaItem.Kind.SCHEMA) {
+            if (target != null && target.profile().type() != DatabaseType.MONGODB) {
+                databaseMenu(menu, target, item);
+                return menu;
+            }
             boolean relational = target == null || target.profile().type() != DatabaseType.MONGODB;
             if (relational) {
                 addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM,
@@ -3293,16 +3308,21 @@ public final class MainFrame extends JFrame {
     }
 
     private void openTableDesigner(JdbcSession target, SchemaItem item) {
-        if (target == null || !target.isOpen()) return;
+        if (target == null || !target.isOpen() || !LicenseGate.ensure(this)) return;
         if (target.profile().readOnly()) {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("La conexión es de solo lectura; no se puede crear una tabla."), tr("Nueva tabla"), JOptionPane.WARNING_MESSAGE);
             return;
         }
-        String database = item.catalog() != null && !item.catalog().isBlank() ? item.catalog() : item.schema();
-        if (database == null || database.isBlank()) database = item.name();
-        activateSession(target);
-        queryPanel.selectDatabase(database);
-        openQueryTool("designer");
+        String database = objectNamespace(target, item);
+        if (target.profile().type() == DatabaseType.POSTGRESQL && !isCurrentPostgresDatabase(target, database)) {
+            activateDatabase(target, item);
+            return;
+        }
+        selectObjectDatabase(target, item);
+        var designer = new VisualDatabasePanel(target, database, true, sql -> insertTemplate(target, sql),
+                table -> openTable(target, table, TableWorkbenchPanel.COLUMNS), () -> storedObjectsChanged(target));
+        addToolTab(tr("Diseñador de esquemas") + " · " + database, designer);
+        designer.createTable();
         setStatus(new Object[]{UiLanguage.key("Diseñador de tablas abierto para "), database});
     }
 
@@ -3386,7 +3406,48 @@ public final class MainFrame extends JFrame {
 
     private static String quoteMysqlIdentifier(String name) { return "`" + name.replace("`", "``") + "`"; }
 
-    private void bindObjectKey(int key,String name,Runnable action){objectTree.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key,0),name);objectTree.getActionMap().put(name,new AbstractAction(){public void actionPerformed(ActionEvent e){action.run();}});}
+    private void bindObjectKey(int key,String name,Runnable action){bindObjectKey(key,0,name,action);}
+    private void bindObjectKey(int key,int modifiers,String name,Runnable action){objectTree.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key,modifiers),name);objectTree.getActionMap().put(name,new AbstractAction(){public void actionPerformed(ActionEvent e){action.run();}});}
+
+    private void selectedExplorerAction(String action) {
+        Object selected = objectTree.getLastSelectedPathComponent();
+        if (!(selected instanceof LazyNode node) || node.nodeSession() == null) return;
+        JdbcSession target = node.nodeSession();
+        SchemaItem item = node.item();
+        DatabaseType type = target.profile().type();
+        boolean writable = !target.profile().readOnly();
+        if (item.kind() == SchemaItem.Kind.TABLE && type != DatabaseType.MONGODB) {
+            switch (action) {
+                case "open" -> openTable(target, item, TableWorkbenchPanel.DATA);
+                case "open-new" -> openTable(target, item, TableWorkbenchPanel.DATA, true);
+                case "indexes" -> openTable(target, item, TableWorkbenchPanel.INDEXES);
+                case "relations" -> openTable(target, item, TableWorkbenchPanel.FOREIGN_KEYS);
+                case "edit" -> openTable(target, item, TableWorkbenchPanel.COLUMNS);
+                case "create" -> { if (writable) openTableDesigner(target, item); }
+                case "rename" -> { if (writable) renameTable(target, item); }
+                case "drop" -> { if (writable) changeTable(node, TableMaintenance.DROP); }
+                case "truncate" -> {
+                    if (writable) changeTable(node, TableMaintenance.supportsTruncate(type)
+                            ? TableMaintenance.TRUNCATE : TableMaintenance.EMPTY);
+                }
+                default -> { }
+            }
+            return;
+        }
+        if (item.kind() == SchemaItem.Kind.SCHEMA && type != DatabaseType.MONGODB) {
+            if (!writable) return;
+            if ("create".equals(action)) openTableDesigner(target, item);
+            if (!SqlBackupService.supported(type) || !ExplorerSql.userDatabase(objectNamespace(target, item))) return;
+            switch (action) {
+                case "edit" -> alterDatabase(target, item);
+                case "drop" -> dropDatabase(target, item);
+                case "truncate" -> prepareDatabaseCleanup(target, item, false);
+                default -> { }
+            }
+            return;
+        }
+        selectedStoredAction(action);
+    }
     private void selectedStoredAction(String action){Object selected=objectTree.getLastSelectedPathComponent();if(!(selected instanceof LazyNode node)||node.nodeSession()==null)return;JdbcSession target=node.nodeSession();SchemaItem item=node.item();var kind=StoredObjectService.objectKind(item.kind());if(kind==null||!StoredObjectService.supported(target.profile().type())||target.profile().readOnly())return;
         switch(action){case "create"->createStoredObject(target,item);case "edit"->{if(item.kind()==kind)editStoredObject(target,item);}case "drop"->{if(item.kind()==kind)dropStoredObject(target,item);}case "rename"->{if(item.kind()==kind&&(kind==SchemaItem.Kind.VIEW||kind==SchemaItem.Kind.EVENT))renameStoredObject(target,item);}}
     }
@@ -3414,7 +3475,30 @@ public final class MainFrame extends JFrame {
     private JMenuItem objectMenuEntry(JPopupMenu menu,String caption,String name,IconFactory.Kind icon,int key,boolean enabled,Runnable action){JMenuItem entry=UiLanguage.text(new JMenuItem(tr(caption),IconFactory.of(icon,16)),UiLanguage.key(caption));entry.setName(name);entry.setEnabled(enabled);if(key!=0)entry.setAccelerator(KeyStroke.getKeyStroke(key,0));entry.addActionListener(e->action.run());menu.add(entry);return entry;}
     private String procedureInvocation(JdbcSession target,SchemaItem item){return target.profile().type()==DatabaseType.SQLSERVER?"EXEC "+StoredObjectService.qualified(item)+" @p_id = NULL;\n":"CALL "+StoredObjectService.qualified(item)+"();\n";}
     private String functionInvocation(JdbcSession target,SchemaItem item){return target.profile().type()==DatabaseType.SQLSERVER?"SELECT "+StoredObjectService.qualified(item)+"(NULL) AS resultado;\n":"SELECT "+StoredObjectService.qualified(item)+"();\n";}
-    private void createStoredObject(JdbcSession target,SchemaItem parent){if(!LicenseGate.ensure(this))return;String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del nuevo objeto:"));if(name==null)return;try{if(target.profile().type()==DatabaseType.SQLSERVER)StoredObjectService.quoteSqlServer(name);else StoredObjectService.quote(name);SchemaItem.Kind kind=StoredObjectService.objectKind(parent.kind());String catalog=parent.catalog();String schema=null;if(target.profile().type()==DatabaseType.SQLSERVER){schema=target.connection().getSchema();if(schema==null||schema.isBlank())schema="dbo";}else if(catalog==null||catalog.isBlank())catalog=StoredObjectService.namespace(parent);SchemaItem item=new SchemaItem(kind,catalog,schema,name,"");addToolTab(tr("Crear objeto")+" · "+name,new StoredObjectEditorPanel(target,item,null,this::storedObjectsChanged));}catch(Exception error){showError(tr("Crear objeto"),error);}}
+    private void createStoredObject(JdbcSession target, SchemaItem parent) {
+        createStoredObject(target, parent, StoredObjectService.objectKind(parent.kind()), null);
+    }
+
+    private void createStoredObject(JdbcSession target, SchemaItem parent, SchemaItem.Kind kind, SchemaItem table) {
+        if (target.profile().readOnly() || !LicenseGate.ensure(this)) return;
+        String name = JOptionPane.showInputDialog(DialogPosition.owner(this), tr("Nombre del nuevo objeto:"));
+        if (name == null) return;
+        try {
+            boolean sqlServer = target.profile().type() == DatabaseType.SQLSERVER;
+            if (sqlServer) StoredObjectService.quoteSqlServer(name);
+            else StoredObjectService.quote(name);
+            String catalog = objectNamespace(target, parent);
+            String schema = sqlServer ? Objects.requireNonNullElse(parent.schema(), "dbo") : null;
+            if (sqlServer && schema.isBlank()) schema = "dbo";
+            selectObjectDatabase(target, parent);
+            SchemaItem item = new SchemaItem(kind, catalog, schema, name, "");
+            var panel = new StoredObjectEditorPanel(target, item, null, this::storedObjectsChanged);
+            if (table != null) panel.setDraft(StoredObjectService.triggerTemplate(item, table));
+            addToolTab(tr("Crear objeto") + " · " + name, panel);
+        } catch (Exception error) {
+            showError(tr("Crear objeto"), error);
+        }
+    }
     private void storedObjectsChanged(JdbcSession target){if(target.isOpen()){refreshConnectionObjects(target);if(target==session)queryPanel.refreshCompletions();}}
     private void storedObjectDefinitionChanged(JdbcSession target){if(target.isOpen()&&target==session)queryPanel.refreshCompletions();}
     private void readStoredObject(JdbcSession target,SchemaItem item,java.util.function.Consumer<StoredObjectService.Definition> action){if(!LicenseGate.ensure(this)||!target.isOpen())return;setBusy(true);new SwingWorker<StoredObjectService.Definition,Void>(){protected StoredObjectService.Definition doInBackground()throws Exception{return StoredObjectService.read(target,item);}protected void done(){setBusy(false);try{action.accept(get());}catch(Exception error){showError(tr("No se pudo abrir la definición"),rootCause(error));}}}.execute();}
@@ -3437,11 +3521,394 @@ public final class MainFrame extends JFrame {
         return entry;
     }
 
+    private JPopupMenu addSubmenu(JPopupMenu menu, String title, IconFactory.Kind icon) {
+        JMenu group = UiLanguage.text(new JMenu(tr(title)), UiLanguage.key(title));
+        group.setIcon(IconFactory.of(icon, 16));
+        menu.add(group);
+        return group.getPopupMenu();
+    }
+
+    private void tableMenu(JPopupMenu menu, LazyNode node, JdbcSession target, SchemaItem table) {
+        DatabaseType type = target.profile().type();
+        boolean writable = !target.profile().readOnly();
+        boolean mysql = SqlBackupService.supported(type);
+        JPopupMenu sql = addSubmenu(menu, "Insertar sentencia SQL", IconFactory.Kind.SQL);
+        addMenu(sql, "SELECT", IconFactory.Kind.PLAY, e -> insertSelect(target, table));
+        addMenu(sql, "INSERT", IconFactory.Kind.ADD, e -> insertTemplate(target, "INSERT INTO " + qualifiedName(target, table) + " (...)\nVALUES (...);\n"));
+        addMenu(sql, "UPDATE", IconFactory.Kind.EDIT, e -> insertTemplate(target, "UPDATE " + qualifiedName(target, table) + "\nSET columna = valor\nWHERE condicion;\n"));
+        addMenu(sql, "DELETE", IconFactory.Kind.DELETE, e -> insertTemplate(target, "DELETE FROM " + qualifiedName(target, table) + "\nWHERE condicion;\n"));
+        addMenu(menu, tr("Copiar tabla a otra base…"), IconFactory.Kind.COMPARE, e -> copyTable(target, table));
+        addMenu(menu, tr("Buscar datos…"), IconFactory.Kind.SEARCH, e -> openObjectSearch(target, table));
+        menu.addSeparator();
+        addMenu(menu, tr("Abrir tabla"), IconFactory.Kind.TABLE, e -> openTable(target, table, TableWorkbenchPanel.DATA))
+                .setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F11, 0));
+        addMenu(menu, tr("Abrir tabla en una pestaña nueva"), IconFactory.Kind.NEW_TAB, e -> openTable(target, table, TableWorkbenchPanel.DATA, true))
+                .setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F11, KeyEvent.CTRL_DOWN_MASK));
+        addMenu(menu, tr("Crear tabla…"), IconFactory.Kind.ADD, e -> openTableDesigner(target, table)).setEnabled(writable);
+        addMenu(menu, tr("Modificar tabla"), IconFactory.Kind.EDIT, e -> openTable(target, table, TableWorkbenchPanel.COLUMNS))
+                .setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F6, 0));
+        addMenu(menu, tr("Administrar índices"), IconFactory.Kind.KEY, e -> openTable(target, table, TableWorkbenchPanel.INDEXES))
+                .setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F7, 0));
+        addMenu(menu, tr("Relaciones / claves foráneas"), IconFactory.Kind.COMPARE, e -> openTable(target, table, TableWorkbenchPanel.FOREIGN_KEYS))
+                .setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F10, 0));
+        addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM, e -> openEntityRelationshipDiagram(target, table));
+        JPopupMenu actions = addSubmenu(menu, "Operaciones de tabla", IconFactory.Kind.TOOLS);
+        addMenu(actions, tr("Renombrar tabla…"), IconFactory.Kind.EDIT, e -> renameTable(target, table))
+                .setEnabled(writable && ExplorerSql.supportsRename(type));
+        if (TableMaintenance.supportsTruncate(type)) {
+            addMenu(actions, tr("Truncar tabla…"), IconFactory.Kind.DELETE, e -> changeTable(node, TableMaintenance.TRUNCATE))
+                    .setEnabled(writable && !tableMaintenanceInProgress.contains(target));
+        }
+        addMenu(actions, tr("Vaciar tabla…"), IconFactory.Kind.DELETE, e -> changeTable(node, TableMaintenance.EMPTY))
+                .setEnabled(writable && !tableMaintenanceInProgress.contains(target));
+        addMenu(actions, tr("Eliminar tabla…"), IconFactory.Kind.DELETE, e -> changeTable(node, TableMaintenance.DROP))
+                .setEnabled(writable && !tableMaintenanceInProgress.contains(target));
+        if (mysql) addMenu(actions, tr("Reordenar columnas"), IconFactory.Kind.COLUMN, e -> openTable(target, table, TableWorkbenchPanel.COLUMNS)).setEnabled(writable);
+        addMenu(actions, tr("Duplicar estructura o datos…"), IconFactory.Kind.COPY, e -> duplicateTable(target, table)).setEnabled(writable);
+        addMenu(actions, tr("Ver propiedades de la tabla"), IconFactory.Kind.INFO, e -> showTableProperties(target, table));
+        addMenu(actions, tr("Ver SQL / DDL"), IconFactory.Kind.SQL, e -> openTable(target, table, TableWorkbenchPanel.DDL));
+        if (mysql) addMenu(actions, tr("Cambiar motor de almacenamiento…"), IconFactory.Kind.SETTINGS, e -> changeTableEngine(target, table)).setEnabled(writable);
+        objectTransferMenus(menu, target, table);
+        if (StoredObjectService.supported(type)) {
+            addMenu(menu, tr("Crear trigger…"), IconFactory.Kind.TRIGGER,
+                    e -> createStoredObject(target, table, SchemaItem.Kind.TRIGGER, table)).setEnabled(writable);
+        }
+        menu.addSeparator();
+        addMenu(menu, tr("Copiar nombre completo"), IconFactory.Kind.COPY, e -> copyText(qualifiedName(target, table)));
+    }
+
+    private void databaseMenu(JPopupMenu menu, JdbcSession target, SchemaItem database) {
+        DatabaseType type = target.profile().type();
+        boolean mysql = SqlBackupService.supported(type);
+        boolean writable = !target.profile().readOnly();
+        boolean userDatabase = ExplorerSql.userDatabase(objectNamespace(target, database));
+        if (mysql) addMenu(menu, tr("Copiar base a otro servidor o base…"), IconFactory.Kind.COPY, e -> copyDatabase(target, database)).setEnabled(userDatabase);
+        addMenu(menu, tr("Copiar una tabla a otra base…"), IconFactory.Kind.COMPARE, e -> chooseTableToCopy(target, database));
+        if (mysql || type == DatabaseType.SQLSERVER || type == DatabaseType.POSTGRESQL || type == DatabaseType.SNOWFLAKE) {
+            addMenu(menu, tr("Crear base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target)).setEnabled(writable);
+        }
+        if (mysql) addMenu(menu, tr("Modificar base de datos…"), IconFactory.Kind.EDIT, e -> alterDatabase(target, database)).setEnabled(writable && userDatabase);
+        addMenu(menu, tr("Buscar datos…"), IconFactory.Kind.SEARCH, e -> openObjectSearch(target, database));
+        addMenu(menu, tr("Usar esta base en una consulta"), IconFactory.Kind.DATABASE, e -> activateDatabase(target, database));
+        addMenu(menu, tr("Diagrama entidad-relación"), IconFactory.Kind.DIAGRAM, e -> openEntityRelationshipDiagram(target, database));
+        JPopupMenu create = addSubmenu(menu, "Crear objeto", IconFactory.Kind.ADD);
+        addMenu(create, tr("Tabla…"), IconFactory.Kind.TABLE, e -> openTableDesigner(target, database)).setEnabled(writable);
+        if (StoredObjectService.supported(type)) {
+            addMenu(create, tr("Vista…"), IconFactory.Kind.VIEW, e -> createStoredObject(target, database, SchemaItem.Kind.VIEW, null)).setEnabled(writable);
+            addMenu(create, tr("Procedimiento…"), IconFactory.Kind.PROCEDURE, e -> createStoredObject(target, database, SchemaItem.Kind.PROCEDURE, null)).setEnabled(writable);
+            addMenu(create, tr("Función…"), IconFactory.Kind.FUNCTION, e -> createStoredObject(target, database, SchemaItem.Kind.FUNCTION, null)).setEnabled(writable);
+            addMenu(create, tr("Trigger…"), IconFactory.Kind.TRIGGER, e -> createStoredObject(target, database, SchemaItem.Kind.TRIGGER, null)).setEnabled(writable);
+            if (mysql) addMenu(create, tr("Evento…"), IconFactory.Kind.EVENT, e -> createStoredObject(target, database, SchemaItem.Kind.EVENT, null)).setEnabled(writable);
+        }
+        if (mysql) {
+            JPopupMenu operations = addSubmenu(menu, "Operaciones de base de datos", IconFactory.Kind.TOOLS);
+            addMenu(operations, tr("Eliminar base de datos…"), IconFactory.Kind.DELETE, e -> dropDatabase(target, database)).setEnabled(writable && userDatabase);
+            addMenu(operations, tr("Truncar todas las tablas…"), IconFactory.Kind.DELETE, e -> prepareDatabaseCleanup(target, database, false)).setEnabled(writable && userDatabase);
+            addMenu(operations, tr("Vaciar base de datos…"), IconFactory.Kind.DELETE, e -> prepareDatabaseCleanup(target, database, true)).setEnabled(writable && userDatabase);
+        }
+        objectTransferMenus(menu, target, database);
+        addMenu(menu, tr("Exportar esquema a HTML…"), IconFactory.Kind.EXPORT, e -> exportSchemaHtml(target, database));
+        addMenu(menu, tr("Actualizar objetos"), IconFactory.Kind.REFRESH, e -> refreshConnectionObjects(target));
+    }
+
+    private void objectTransferMenus(JPopupMenu menu, JdbcSession target, SchemaItem item) {
+        DatabaseType type = target.profile().type();
+        boolean table = item.kind() == SchemaItem.Kind.TABLE;
+        boolean mysql = SqlBackupService.supported(type);
+        boolean sqlTransfer = mysql || com.nexodb.db.PortableBackupService.supported(type);
+        JPopupMenu backup = addSubmenu(menu, "Respaldo y exportación", IconFactory.Kind.BACKUP);
+        if (mysql) addMenu(backup, tr("Respaldos programados…"), IconFactory.Kind.EVENT, e -> openObjectBackupTask(target, item));
+        addMenu(backup, tr(table ? "Respaldar tabla como SQL…" : "Respaldar base como SQL…"), IconFactory.Kind.BACKUP, e -> transferSql(false, target, item)).setEnabled(sqlTransfer);
+        if (table) addMenu(backup, tr("Exportar datos de la tabla…"), IconFactory.Kind.EXPORT, e -> exportTable(target, item));
+        JPopupMenu imports = addSubmenu(menu, "Importar", IconFactory.Kind.IMPORT);
+        boolean writable = !target.profile().readOnly();
+        addMenu(imports, tr("Importar datos externos…"), IconFactory.Kind.IMPORT, e -> importExternal(target, item)).setEnabled(writable && sqlTransfer);
+        if (mysql) {
+            addMenu(imports, tr("Importar CSV / TSV…"), IconFactory.Kind.TABLE, e -> importTabular(target, item, false)).setEnabled(writable);
+            addMenu(imports, tr("Importar XML…"), IconFactory.Kind.SQL, e -> importTabular(target, item, true)).setEnabled(writable);
+        }
+        addMenu(imports, tr("Ejecutar script SQL…"), IconFactory.Kind.SQL, e -> transferSql(true, target, item)).setEnabled(writable && sqlTransfer);
+    }
+
+    private String objectNamespace(JdbcSession target, SchemaItem item) {
+        if (item.catalog() != null && !item.catalog().isBlank()) return item.catalog();
+        if (item.schema() != null && !item.schema().isBlank()) return item.schema();
+        if (item.kind() == SchemaItem.Kind.SCHEMA) return item.name();
+        return target.profile().type() == DatabaseType.SQLITE ? "main" : target.profile().database();
+    }
+
+    private <T> void runObjectTask(String title, java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> completed) {
+        setBusy(true);
+        setStatus(tr(title));
+        new SwingWorker<T, Void>() {
+            @Override protected T doInBackground() throws Exception { return work.call(); }
+            @Override protected void done() {
+                setBusy(false);
+                try { completed.accept(get()); }
+                catch (Exception error) { showError(tr(title), rootCause(error)); }
+            }
+        }.execute();
+    }
+
+    private void openObjectDraft(JdbcSession target, SchemaItem item, String sql) {
+        if (!target.isOpen()) return;
+        selectObjectDatabase(target, item);
+        setWorkspaceVisible(true);
+        String context = (target.profile().name() + " · " + objectNamespace(target, item)).replaceAll("[\\r\\n]", " ");
+        if (queryPanel.openScopedQuery("-- " + context + "\n" + sql, target)) workspaceTabs.setSelectedIndex(0);
+    }
+
+    private void openObjectSearch(JdbcSession target, SchemaItem item) {
+        if (!LicenseGate.ensure(this) || !target.isOpen()) return;
+        String namespace = objectNamespace(target, item);
+        if (target.profile().type() == DatabaseType.POSTGRESQL && !isCurrentPostgresDatabase(target, namespace)) {
+            activateDatabase(target, item);
+            return;
+        }
+        String table = item.kind() == SchemaItem.Kind.TABLE ? item.name() : "";
+        addToolTab(tr("Buscar datos") + " · " + (table.isBlank() ? namespace : table),
+                new DataSearchPanel(target, namespace, table, query -> {
+                    selectObjectDatabase(target, item);
+                    queryPanel.runSql(query);
+                    workspaceTabs.setSelectedIndex(0);
+                }));
+    }
+
+    private void openObjectBackupTask(JdbcSession target, SchemaItem item) {
+        var panel = new ScheduledTasksPanel(scheduledTasks, profileStore::load, target.profile().id(),
+                objectNamespace(target, item), sessions::get);
+        addToolTab(tr("Tareas programadas"), panel);
+        panel.create(com.nexodb.db.ScheduledTasks.Kind.BACKUP);
+    }
+
+    private void renameTable(JdbcSession target, SchemaItem table) {
+        if (!LicenseGate.ensure(this) || target.profile().readOnly()
+                || !ExplorerSql.supportsRename(target.profile().type())) return;
+        String name = JOptionPane.showInputDialog(DialogPosition.owner(this), tr("Nuevo nombre de la tabla:"), table.name());
+        if (name == null || name.isBlank() || name.equals(table.name())) return;
+        try {
+            openObjectDraft(target, table, ExplorerSql.renameTable(target.profile().type(), table, name));
+        } catch (IllegalArgumentException error) {
+            showError(tr("Renombrar tabla…"), error);
+        }
+    }
+
+    private void duplicateTable(JdbcSession source, SchemaItem table) {
+        if (!source.isOpen() || source.profile().readOnly()) return;
+        new TableCopyDialog(this, source, table, List.of(source), () -> refreshConnectionObjects(source), true).showDialog();
+    }
+
+    private void showTableProperties(JdbcSession target, SchemaItem table) {
+        runObjectTask("Leyendo propiedades de la tabla…", () -> {
+            var text = new StringBuilder(target.profile().name()).append(" · ").append(table.qualifiedName());
+            try (JdbcSession.ReadLease lease = target.borrowReadOnly()) {
+                var metadata = lease.session().connection().getMetaData();
+                String pattern = table.name();
+                String escape = metadata.getSearchStringEscape();
+                if (escape != null && !escape.isBlank()) pattern = pattern.replace(escape, escape + escape).replace("%", escape + "%").replace("_", escape + "_");
+                try (var rows = metadata.getTables(table.catalog(), table.schema(), pattern, null)) {
+                    while (rows.next()) {
+                        if (!table.name().equals(rows.getString("TABLE_NAME"))) continue;
+                        text.append("\n").append(tr("Tipo")).append(" · ").append(rows.getString("TABLE_TYPE"));
+                        String comment = rows.getString("REMARKS");
+                        if (comment != null && !comment.isBlank()) text.append("\n").append(tr("Comentario")).append(" · ").append(comment);
+                        break;
+                    }
+                }
+                if (SqlBackupService.supported(target.profile().type())) {
+                    try (var query = lease.session().connection().prepareStatement(
+                            "SELECT ENGINE,TABLE_COLLATION,ROW_FORMAT FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?")) {
+                        query.setString(1, objectNamespace(target, table));
+                        query.setString(2, table.name());
+                        try (var rows = query.executeQuery()) {
+                            if (rows.next()) {
+                                text.append("\n").append(tr("Motor")).append(" · ").append(rows.getString(1));
+                                text.append("\n").append(tr("Intercalación")).append(" · ").append(rows.getString(2));
+                                text.append("\n").append(tr("Formato de fila")).append(" · ").append(rows.getString(3));
+                            }
+                        }
+                    }
+                }
+            }
+            return text.toString();
+        }, text -> {
+            JTextArea details = new JTextArea(text, 7, 54);
+            details.setEditable(false);
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), new JScrollPane(details),
+                    tr("Propiedades de la tabla"), JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    private void changeTableEngine(JdbcSession target, SchemaItem table) {
+        runObjectTask("Leyendo motores de almacenamiento…", () -> {
+            List<String> engines = new ArrayList<>();
+            try (JdbcSession.ReadLease lease = target.borrowReadOnly();
+                 Statement statement = lease.session().connection().createStatement();
+                 ResultSet rows = statement.executeQuery("SHOW ENGINES")) {
+                while (rows.next()) {
+                    String support = rows.getString("Support");
+                    String engine = rows.getString("Engine");
+                    if (engine != null && engine.matches("[A-Za-z0-9_]+") && ("YES".equalsIgnoreCase(support)
+                            || "DEFAULT".equalsIgnoreCase(support))) engines.add(engine);
+                }
+            }
+            return engines;
+        }, engines -> {
+            if (engines.isEmpty()) {
+                setStatus(tr("El servidor no informó motores habilitados."));
+                return;
+            }
+            Object engine = JOptionPane.showInputDialog(DialogPosition.owner(this), tr("Motor de almacenamiento de destino"),
+                    tr("Cambiar motor de almacenamiento…"), JOptionPane.PLAIN_MESSAGE, null, engines.toArray(), engines.get(0));
+            if (engine != null) openObjectDraft(target, table,
+                    "ALTER TABLE " + SqlBackupService.quote(objectNamespace(target, table)) + "." + SqlBackupService.quote(table.name())
+                            + " ENGINE = " + engine + ";");
+        });
+    }
+
+    private void alterDatabase(JdbcSession target, SchemaItem database) {
+        String name = objectNamespace(target, database);
+        if (!ExplorerSql.userDatabase(name)) return;
+        runObjectTask("Leyendo intercalaciones disponibles…", () -> {
+            Map<String, String> collations = new LinkedHashMap<>();
+            try (JdbcSession.ReadLease lease = target.borrowReadOnly();
+                 Statement statement = lease.session().connection().createStatement();
+                 ResultSet rows = statement.executeQuery("SHOW COLLATION")) {
+                while (rows.next()) {
+                    String collation = rows.getString("Collation"), charset = rows.getString("Charset");
+                    if (collation != null && charset != null && collation.matches("[A-Za-z0-9_]+")
+                            && charset.matches("[A-Za-z0-9_]+")) collations.put(collation, charset);
+                }
+            }
+            return collations;
+        }, collations -> {
+            if (collations.isEmpty()) {
+                setStatus(tr("El servidor no informó intercalaciones disponibles."));
+                return;
+            }
+            JComboBox<String> choice = new JComboBox<>(collations.keySet().stream().sorted().toArray(String[]::new));
+            if (JOptionPane.showConfirmDialog(DialogPosition.owner(this), new Object[]{name, tr("Intercalación de destino"), choice},
+                    tr("Modificar base de datos…"), JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+            String collation = (String) choice.getSelectedItem();
+            openObjectDraft(target, database, "ALTER DATABASE " + SqlBackupService.quote(name)
+                    + " CHARACTER SET " + collations.get(collation) + " COLLATE " + collation + ";");
+        });
+    }
+
+    private void dropDatabase(JdbcSession target, SchemaItem database) {
+        String name = objectNamespace(target, database);
+        if (!target.profile().readOnly() && ExplorerSql.userDatabase(name)) {
+            openObjectDraft(target, database, "-- " + tr("Elimina la base de datos y todos sus objetos.") + "\nDROP DATABASE "
+                    + SqlBackupService.quote(name) + ";");
+        }
+    }
+
+    private void prepareDatabaseCleanup(JdbcSession target, SchemaItem database, boolean dropObjects) {
+        String name = objectNamespace(target, database);
+        if (target.profile().readOnly() || !ExplorerSql.userDatabase(name)) return;
+        runObjectTask("Leyendo objetos de la base…", () -> {
+            try (JdbcSession.ReadLease lease = target.borrowReadOnly()) {
+                return ExplorerSql.databaseOperations(name, SqlBackupService.objects(lease.session().connection(), name), dropObjects);
+            }
+        }, script -> {
+            if (script.isBlank()) {
+                setStatus(tr("La base no contiene objetos para esta operación."));
+                return;
+            }
+            openObjectDraft(target, database, "-- "
+                    + tr("Revisa el orden de las dependencias. Si una sentencia falla, los cambios anteriores pueden permanecer.")
+                    + "\n" + script + "\n");
+        });
+    }
+
+    private void exportSchemaHtml(JdbcSession target, SchemaItem database) {
+        if (!LicenseGate.ensure(this)) return;
+        String name = objectNamespace(target, database);
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new java.io.File(safeProjectName(name) + "-esquema.html"));
+        if (chooser.showSaveDialog(DialogPosition.owner(this)) != JFileChooser.APPROVE_OPTION) return;
+        Path file = chooser.getSelectedFile().toPath();
+        if (Files.exists(file) && !Confirmations.ask(this, "Reemplazar archivo", file.toString())) return;
+        runObjectTask("Exportando el esquema…", () -> {
+            try (JdbcSession.ReadLease lease = target.borrowReadOnly()) {
+                var dictionary = com.nexodb.db.DataDictionaryService.complete(lease.session(), name, null);
+                Files.writeString(file, com.nexodb.db.DataDictionaryService.html(dictionary));
+            }
+            return file;
+        }, saved -> setStatus(tr("Esquema HTML guardado") + " · " + saved));
+    }
+
+    private void copyDatabase(JdbcSession source, SchemaItem database) {
+        String name = objectNamespace(source, database);
+        if (!LicenseGate.ensure(this) || !ExplorerSql.userDatabase(name)) return;
+        record Destination(JdbcSession session) {
+            @Override public String toString() {
+                var profile = session.profile();
+                return profile.name() + " · " + profile.host() + ":" + profile.port();
+            }
+        }
+        var destinations = sessions.values().stream()
+                .filter(open -> SqlBackupService.supported(open.profile().type()) && !open.profile().readOnly())
+                .map(Destination::new).toArray(Destination[]::new);
+        if (destinations.length == 0) {
+            setStatus(tr("Abre una conexión MySQL o MariaDB con permiso de escritura."));
+            return;
+        }
+        JComboBox<Destination> connection = new JComboBox<>(destinations);
+        JTextField destinationName = new JTextField(name.substring(0, Math.min(60, name.length())) + "_copia", 24);
+        String title = "Copiar base a otro servidor o base…";
+        while (JOptionPane.showConfirmDialog(DialogPosition.owner(this), new Object[]{
+                source.profile().name() + " · " + name, tr("Conexión de destino"), connection,
+                tr("Nombre de la nueva base"), destinationName
+        }, tr(title), JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+            Destination destination = (Destination) connection.getSelectedItem();
+            String selected = destinationName.getText().strip();
+            if (destination == null || !ExplorerSql.userDatabase(selected) || selected.length() > 64) {
+                JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Escribe un nombre válido para una nueva base."), tr(title), JOptionPane.WARNING_MESSAGE);
+                continue;
+            }
+            String details = source.profile().name() + " · " + name + " → " + destination + " · " + selected
+                    + "\n\n" + tr("La copia requiere una base nueva. Los eventos copiados quedarán deshabilitados.")
+                    + "\n" + tr("Si la restauración falla, pueden quedar objetos en la base de destino.");
+            if (!Confirmations.ask(this, title, details)) return;
+            runObjectTask("Copiando base de datos…",
+                    () -> com.nexodb.db.DatabaseCopyService.copy(source, name, destination.session(), selected,
+                            status -> SwingUtilities.invokeLater(() -> setStatus(status))),
+                    report -> {
+                        refreshConnectionObjects(destination.session());
+                        setStatus(tr("Base copiada") + " · " + selected + " · " + report.objects() + " " + tr("objetos"));
+                    });
+            return;
+        }
+    }
+
+    private void importExternal(JdbcSession target, SchemaItem item) {
+        if (!SqlBackupService.supported(target.profile().type())) {
+            transferSql(true, target, item);
+            return;
+        }
+        Object[] options = {tr("Archivo CSV / TSV"), tr("Archivo XML"), tr("Archivo SQL")};
+        int selected = JOptionPane.showOptionDialog(DialogPosition.owner(this), tr("Origen de los datos:"),
+                tr("Importar datos externos"), JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
+        if (selected == 2) transferSql(true, target, item);
+        else if (selected >= 0) importTabular(target, item, selected == 1);
+    }
+
+    private void importTabular(JdbcSession target, SchemaItem item, boolean xml) {
+        if (!target.isOpen() || target.profile().readOnly() || !LicenseGate.ensure(this)) return;
+        String table = item.kind() == SchemaItem.Kind.TABLE ? item.name() : "";
+        new CsvImportDialog(this, target, objectNamespace(target, item), table, xml).setVisible(true);
+    }
+
     private void changeTable(LazyNode node, TableMaintenance action) {
         JdbcSession target = node.nodeSession();
         if (target == null || tableMaintenanceInProgress.contains(target) || !LicenseGate.ensure(this)) return;
         SchemaItem table = node.item();
-        String title = action == TableMaintenance.DROP ? "Eliminar tabla…" : "Vaciar tabla…";
+        String title = switch (action) {
+            case DROP -> "Eliminar tabla…";
+            case TRUNCATE -> "Truncar tabla…";
+            case EMPTY -> "Vaciar tabla…";
+        };
         tableMaintenanceInProgress.add(target);
         setBusy(true);
         new SwingWorker<TableMaintenance.Command, Void>() {
@@ -3465,8 +3932,11 @@ public final class MainFrame extends JFrame {
         JdbcSession target = node.nodeSession();
         SchemaItem table = node.item();
         boolean dropping = action == TableMaintenance.DROP;
-        String effect = dropping ? tr("Se eliminarán la estructura de la tabla y todos sus datos.")
-                : tr("Se borrarán todas las filas. Se conservará la estructura de la tabla.");
+        String effect = switch (action) {
+            case DROP -> tr("Se eliminarán la estructura de la tabla y todos sus datos.");
+            case TRUNCATE -> tr("Se borrarán todas las filas con TRUNCATE. El motor puede reiniciar los contadores de identidad.");
+            case EMPTY -> tr("Se borrarán todas las filas. Se conservará la estructura de la tabla.");
+        };
         String context = target.profile().name();
         if (command.database() != null && !command.database().isBlank()) context += " · " + command.database();
         if (command.scope() != null && !command.scope().schema().isBlank()) context += " · " + command.scope().schema();
@@ -3581,11 +4051,15 @@ public final class MainFrame extends JFrame {
     }
 
     private TableWorkbenchPanel openTable(JdbcSession target, SchemaItem item, int section) {
+        return openTable(target, item, section, false);
+    }
+
+    private TableWorkbenchPanel openTable(JdbcSession target, SchemaItem item, int section, boolean newTab) {
         if (target == null || !target.isOpen()) return null;
         selectObjectDatabase(target,item);
         for (int i = 1; i < workspaceTabs.getTabCount(); i++) {
             Component component = workspaceTabs.getComponentAt(i);
-            if (component instanceof TableWorkbenchPanel panel && panel.session() == target && panel.item().equals(item)) {
+            if (!newTab && component instanceof TableWorkbenchPanel panel && panel.session() == target && panel.item().equals(item)) {
                 panel.selectSection(section);
                 workspaceTabs.setSelectedIndex(i);
                 return panel;

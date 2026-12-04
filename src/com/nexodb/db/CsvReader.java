@@ -4,7 +4,7 @@ import java.io.*;
 import java.util.*;
 
 /** RFC 4180 records including quoted delimiters, doubled quotes, CRLF and multiline cells. */
-public final class CsvReader implements AutoCloseable {
+public final class CsvReader implements CsvImportService.RowReader {
     private final PushbackReader input;private final char delimiter;private boolean first=true;private long record;
     public CsvReader(Reader input,char delimiter){this.input=new PushbackReader(new BufferedReader(input),2);this.delimiter=delimiter;}
     public long record(){return record;}

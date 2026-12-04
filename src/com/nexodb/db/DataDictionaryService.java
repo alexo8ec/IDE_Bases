@@ -51,6 +51,47 @@ public final class DataDictionaryService {
     }
     public static String markdown(Dictionary dictionary){StringBuilder out=new StringBuilder("# Diccionario de datos · ").append(dictionary.database()).append("\n\nGenerado: ").append(dictionary.generatedAt()).append("\n\n");for(Table table:dictionary.tables()){out.append("## ").append(table.qualified()).append(" · ").append(table.type()).append("\n\n");if(!table.remarks().isBlank())out.append(escape(table.remarks())).append("\n\n");out.append("| Columna | Tipo | NULL | Predeterminado | PK | Auto | Comentario |\n|---|---|---:|---|---:|---:|---|\n");for(Column column:table.columns())out.append('|').append(escape(column.name())).append('|').append(escape(type(column))).append('|').append(column.nullable()?"Sí":"No").append('|').append(escape(column.defaultValue())).append('|').append(column.primaryKey()?"Sí":"").append('|').append("YES".equalsIgnoreCase(column.autoIncrement())?"Sí":"").append('|').append(escape(column.remarks())).append("|\n");if(!table.indexes().isEmpty()){out.append("\n**Índices**\n\n");for(Index index:table.indexes())out.append("- ").append(escape(index.name())).append(index.unique()?" · UNIQUE":"").append(": ").append(escape(String.join(", ",index.columns()))).append('\n');}if(!table.relations().isEmpty()){out.append("\n**Relaciones**\n\n");for(Relation relation:table.relations())out.append("- ").append(escape(relation.name())).append(": ").append(escape(String.join(", ",relation.columns()))).append(" → ").append(escape(relation.parent())).append(" (").append(escape(String.join(", ",relation.parentColumns()))).append(") · UPDATE ").append(relation.onUpdate()).append(" · DELETE ").append(relation.onDelete()).append('\n');}out.append('\n');}return out.toString();}
     public static String csv(Dictionary dictionary){StringBuilder out=new StringBuilder("tabla,tipo_tabla,columna,tipo_dato,permite_null,predeterminado,clave_primaria,autoincremento,comentario_tabla,comentario_columna\r\n");for(Table table:dictionary.tables())for(Column column:table.columns())out.append(csv(table.qualified())).append(',').append(csv(table.type())).append(',').append(csv(column.name())).append(',').append(csv(type(column))).append(',').append(column.nullable()).append(',').append(csv(column.defaultValue())).append(',').append(column.primaryKey()).append(',').append("YES".equalsIgnoreCase(column.autoIncrement())).append(',').append(csv(table.remarks())).append(',').append(csv(column.remarks())).append("\r\n");return out.toString();}
+    public static String html(Dictionary dictionary) {
+        String name = htmlEscape(dictionary.database());
+        StringBuilder out = new StringBuilder("<!doctype html><html lang=\"es\"><meta charset=\"UTF-8\"><title>Esquema · ")
+                .append(name).append("</title><style>body{font:16px system-ui;margin:2rem;background:#f8fafc;color:#172a3a}"
+                        + "table{border-collapse:collapse;width:100%}th,td{padding:.5rem;text-align:left;border-bottom:1px solid #d9e3ea}"
+                        + "th{background:#e4eef4}section{margin:2rem 0}</style><main><h1>Esquema · ")
+                .append(name).append("</h1><p>").append(dictionary.generatedAt()).append("</p>");
+        for (String warning : dictionary.warnings()) out.append("<p>").append(htmlEscape(warning)).append("</p>");
+        for (Table table : dictionary.tables()) {
+            out.append("<section><h2>").append(htmlEscape(table.qualified())).append(" · ").append(htmlEscape(table.type()))
+                    .append("</h2><p>").append(htmlEscape(table.remarks())).append("</p>")
+                    .append("<table><thead><tr><th>Columna</th><th>Tipo</th><th>NULL</th><th>Predeterminado</th><th>Clave</th><th>Comentario</th></tr></thead><tbody>");
+            for (Column column : table.columns()) {
+                out.append("<tr><td>").append(htmlEscape(column.name())).append("</td><td>").append(htmlEscape(type(column)))
+                        .append("</td><td>").append(column.nullable() ? "Sí" : "No").append("</td><td>")
+                        .append(htmlEscape(column.defaultValue())).append("</td><td>").append(column.primaryKey() ? "PK" : "")
+                        .append("</td><td>").append(htmlEscape(column.remarks())).append("</td></tr>");
+            }
+            out.append("</tbody></table>");
+            if (!table.indexes().isEmpty()) {
+                out.append("<h3>Índices</h3><ul>");
+                for (Index index : table.indexes()) out.append("<li>").append(htmlEscape(index.name())).append(" · ")
+                        .append(htmlEscape(String.join(", ", index.columns()))).append(index.unique() ? " · UNIQUE" : "").append("</li>");
+                out.append("</ul>");
+            }
+            if (!table.relations().isEmpty()) {
+                out.append("<h3>Relaciones</h3><ul>");
+                for (Relation relation : table.relations()) out.append("<li>").append(htmlEscape(relation.name())).append(" · ")
+                        .append(htmlEscape(String.join(", ", relation.columns()))).append(" → ").append(htmlEscape(relation.parent()))
+                        .append(" (").append(htmlEscape(String.join(", ", relation.parentColumns()))).append(")</li>");
+                out.append("</ul>");
+            }
+            out.append("</section>");
+        }
+        return out.append("</main></html>\n").toString();
+    }
+
+    private static String htmlEscape(String value) {
+        return Objects.toString(value, "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
+    }
     private static String type(Column column){String size=column.size()>0&&(column.type().toUpperCase(Locale.ROOT).contains("CHAR")||column.type().toUpperCase(Locale.ROOT).contains("BINARY")||Set.of("DECIMAL","NUMERIC").contains(column.type().toUpperCase(Locale.ROOT)))?"("+column.size()+(column.scale()>0?","+column.scale():"")+")":"";return column.type()+size;}
     private static String rule(short value){return switch(value){case DatabaseMetaData.importedKeyCascade->"CASCADE";case DatabaseMetaData.importedKeySetNull->"SET NULL";case DatabaseMetaData.importedKeySetDefault->"SET DEFAULT";case DatabaseMetaData.importedKeyRestrict->"RESTRICT";case DatabaseMetaData.importedKeyNoAction->"NO ACTION";default->"UNKNOWN";};}
     private static String key(String catalog,String schema,String table){return (Objects.toString(catalog,"")+"\u0000"+Objects.toString(schema,"")+"\u0000"+Objects.toString(table,"")).toLowerCase(Locale.ROOT);}

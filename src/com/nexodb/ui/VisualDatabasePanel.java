@@ -221,7 +221,7 @@ public final class VisualDatabasePanel extends JPanel {
     private void joinColumns(Card left,String local,Card right,String referenced){if(left==right)return;pendingAlias=left.alias;pendingColumn=local;link.setSelected(true);chooseColumn(right,referenced);}
     private static final int[] PALETTE={0x2563EB,0x16856B,0xD38A24,0x8055C5,0xC14F85,0x138FA8};
     private void openStructure(){String name=tables.getSelectedValue();if(name==null&&!cards.isEmpty())name=cards.keySet().iterator().next();if(name!=null)structureConsumer.accept(item(name));}
-    private void createTable(){new NewTableDialog(SwingUtilities.getWindowAncestor(this)).setVisible(true);}
+    void createTable(){new NewTableDialog(SwingUtilities.getWindowAncestor(this)).setVisible(true);}
     private final class NewTableDialog extends CenteredDialog {
         private static final int NAME=0,TYPE=1,PRIMARY=2,NULLABLE=3,AUTO=4,UNSIGNED=5,DEFAULT=6,COLLATION=7,ZEROFILL=8,BINARY=9,UPDATE=10,CHARSET=11,COMMENT=12,GENERATED=13,EXPRESSION=14,INVISIBLE=15,VALUES=16;
         private final CreateTableDefinition.Features features=CreateTableDefinition.features(session.profile().type());

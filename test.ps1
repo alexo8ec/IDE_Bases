@@ -26,6 +26,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del formateador SQL fallaron.' }
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del nucleo fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.JdbcSessionTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de credenciales JDBC fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.ExplorerOperationsTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de operaciones del explorador fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.tools.GitProjectAutomationTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de automatización Git fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.QueryTimingTest

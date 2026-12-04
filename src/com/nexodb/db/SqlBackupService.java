@@ -13,7 +13,12 @@ public final class SqlBackupService {
     public enum Kind { TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, EVENT }
     public enum Mode { STRUCTURE_AND_DATA, STRUCTURE, DATA }
     public record ObjectInfo(Kind kind,String name,String parent,String engine) {}
-    public record Options(Mode mode,boolean createDatabase,boolean drop,boolean disableForeignKeys,boolean consistent,boolean omitDefiner) {}
+    public record Options(Mode mode,boolean createDatabase,boolean drop,boolean disableForeignKeys,boolean consistent,
+                          boolean omitDefiner,boolean disableEvents) {
+        public Options(Mode mode,boolean createDatabase,boolean drop,boolean disableForeignKeys,boolean consistent,boolean omitDefiner) {
+            this(mode,createDatabase,drop,disableForeignKeys,consistent,omitDefiner,false);
+        }
+    }
     public record Progress(String object,long rows,int completed,int total) {}
     public record Report(int objects,long rows,Path file) {}
     private record Definition(ObjectInfo object,String sql,String mode) {}
@@ -49,7 +54,15 @@ public final class SqlBackupService {
         quote(database);connection.setCatalog(database);
         String sourceMode="";try(Statement s=connection.createStatement();ResultSet r=s.executeQuery("SELECT @@SESSION.sql_mode")){if(r.next())sourceMode=r.getString(1);}
         List<Definition> definitions=new ArrayList<>();boolean structure=options.mode()!=Mode.DATA,data=options.mode()!=Mode.STRUCTURE;
-        for(ObjectInfo object:objects){control.check();if(structure)definitions.add(definition(connection,database,object,options.omitDefiner(),control));}
+        for (ObjectInfo object : objects) {
+            control.check();
+            if (!structure) continue;
+            Definition definition = definition(connection,database,object,options.omitDefiner(),control);
+            if (options.disableEvents() && object.kind() == Kind.EVENT) {
+                definition = new Definition(object, SqlScriptTools.disableEvent(definition.sql()), definition.mode());
+            }
+            definitions.add(definition);
+        }
         String createDatabase="";
         if(options.createDatabase()&&structure)try(Statement s=connection.createStatement();ResultSet r=s.executeQuery("SHOW CREATE DATABASE "+quote(database))){if(r.next())createDatabase=r.getString(2);}
         Path target=file.toAbsolutePath();Files.createDirectories(target.getParent());Path temporary=Files.createTempFile(target.getParent(),"nexodb-backup-",".part");

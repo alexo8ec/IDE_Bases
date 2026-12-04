@@ -63,6 +63,7 @@ public final class QueryPanel extends JPanel {
     private final JTabbedPane queryTabs = new SafeTabbedPane();
     private final List<SqlEditorPane> queryEditors = new ArrayList<>();
     private static final class DocumentState {
+        JdbcSession requiredSession;
         Path path;
         String savedHash="",diskHash="",title="";
         int number;
@@ -330,6 +331,12 @@ public final class QueryPanel extends JPanel {
         try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;queryTabs.setSelectedIndex(activeQuery);editor.setCaretPosition(0);syncSplitPreview();}
         finally{changingQuery=false;}
         completionGeneration++;completionPopup.setVisible(false);showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
+    }
+
+    boolean openScopedQuery(String sql, JdbcSession origin) {
+        if (!openNewQuery(sql)) return false;
+        documents.get(editor).requiredSession = origin;
+        return true;
     }
 
     public void runSql(String sql) {
@@ -780,6 +787,13 @@ public final class QueryPanel extends JPanel {
                 || !resultPanels(outputTabs).allMatch(QueryResultPanel::mayDiscardChanges)) return;
         if (session == null || !session.isOpen()) {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Conecta primero una base de datos."), tr("Sin conexión"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        JdbcSession required = documents.get(editor).requiredSession;
+        if (required != null && required != session) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),
+                    tr("Vuelve a la conexión donde se preparó esta operación.") + "\n" + required.profile().name(),
+                    tr("Consulta SQL"), JOptionPane.WARNING_MESSAGE);
             return;
         }
         SqlEditorPane executedEditor = editor;
