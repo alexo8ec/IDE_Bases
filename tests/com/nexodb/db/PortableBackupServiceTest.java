@@ -20,7 +20,58 @@ public final class PortableBackupServiceTest {
             PortableBackupService.restore(target,DatabaseType.H2,analysis,new SqlTransferControl(),progress->{});
             try(var rows=target.createStatement().executeQuery("SELECT NOMBRE,PRECIO,ACTIVO FROM PRODUCTOS")){equal(true,rows.next());equal("Café niño",rows.getString(1));equal("12.50",rows.getBigDecimal(2).toPlainString());equal(true,rows.getBoolean(3));equal(false,rows.next());}
         }finally{Files.deleteIfExists(file);}
+        if (!System.getProperty("adisdb.sqlite.driver", "").isBlank()) verifySqlite();
         System.out.println("PortableBackupServiceTest: OK (streamed structure, data, binary and restore)");
+    }
+    private static void verifySqlite() throws Exception {
+        var root = Files.createTempDirectory("adisdb-sqlite-restore-");
+        try {
+            var origin = Files.createFile(root.resolve("source.sqlite"));
+            var destination = Files.createFile(root.resolve("destination.sqlite"));
+            var file = root.resolve("restore.sql");
+            try (var source = sqlite(origin); var target = sqlite(destination)) {
+                try (var sql = source.connection().createStatement()) {
+                    sql.execute("CREATE TABLE items(id INTEGER PRIMARY KEY,label TEXT,raw BLOB,qty INT CHECK(qty>=0),"
+                            + "calc INT GENERATED ALWAYS AS (qty*2) STORED)");
+                    sql.execute("CREATE UNIQUE INDEX items_label ON items(lower(label)) WHERE qty>0");
+                    sql.execute("INSERT INTO items(id,label,raw,qty) VALUES(1,'Café',X'00FF',3)");
+                }
+                var objects = PortableBackupService.objects(source.connection(), "main");
+                PortableBackupService.write(source.connection(), DatabaseType.SQLITE, "main", objects,
+                        new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA, false, false, false, true, true),
+                        file, new SqlTransferControl(), ignored -> {});
+                var analysis = SqlImportService.analyze(file, DatabaseType.SQLITE, new SqlTransferControl());
+                PortableBackupService.restore(target.connection(), DatabaseType.SQLITE, analysis, new SqlTransferControl(), ignored -> {});
+                try (var sql = target.connection().createStatement(); var rows = sql.executeQuery("SELECT label,hex(raw),calc FROM items")) {
+                    equal(true, rows.next());
+                    equal("Café", rows.getString(1));
+                    equal("00FF", rows.getString(2));
+                    equal(6, rows.getInt(3));
+                }
+                try (var sql = target.connection().createStatement()) {
+                    expectConstraint(sql, "INSERT INTO items(id,label,qty) VALUES(2,'café',3)");
+                    expectConstraint(sql, "INSERT INTO items(id,label,qty) VALUES(2,'Other',-1)");
+                }
+            }
+        } finally {
+            try (var files = Files.walk(root)) {
+                for (var path : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+            }
+        }
+    }
+    private static JdbcSession sqlite(java.nio.file.Path file) throws Exception {
+        var type = DatabaseType.SQLITE;
+        var profile = new com.nexodb.model.ConnectionProfile("", "SQLite", type, "", 0, file.toString(), "",
+                type.buildUrl("", 0, file.toString()), type.driverClass(), System.getProperty("adisdb.sqlite.driver"), false);
+        return JdbcSession.open(profile, new char[0]);
+    }
+    private static void expectConstraint(java.sql.Statement statement, String sql) throws Exception {
+        try { statement.execute(sql); }
+        catch (java.sql.SQLException expected) {
+            if (expected.getErrorCode() == 19) return;
+            throw expected;
+        }
+        throw new AssertionError("Se aceptó un valor que viola una restricción");
     }
     private static void contains(String value,String expected){if(!value.contains(expected))throw new AssertionError("Missing "+expected+" in\n"+value);}
     private static void equal(Object expected,Object actual){if(!java.util.Objects.equals(expected,actual))throw new AssertionError("Expected "+expected+" got "+actual);}

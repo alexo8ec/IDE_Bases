@@ -6,6 +6,7 @@ import java.util.*;
 final class SqlScriptTools {
     private static final Set<String> TABLE_CONTEXT=Set.of("FROM","JOIN","INTO","UPDATE","TABLE","VIEW","REFERENCES","PROCEDURE","FUNCTION","TRIGGER","EVENT","TRUNCATE");
     record Token(String text,int start,int end,boolean name) {boolean is(String word){return text.equalsIgnoreCase(word);}}
+    record RoutineDependencies(String sql, int remapped, List<String> external, int unresolvedDynamic) {}
     private SqlScriptTools() {}
     static List<Token> tokens(String sql){
         List<Token> result=new ArrayList<>();boolean executable=false;
@@ -71,5 +72,58 @@ final class SqlScriptTools {
             if(next+2<tokens.size()&&tokens.get(next).name()&&tokens.get(next+1).is(".")&&tokens.get(next+2).name())databases.add(tokens.get(next).text());
         }
         return databases;
+    }
+
+    static RoutineDependencies mysqlRoutineDependencies(String sql, String source, String target) {
+        return mysqlRoutineDependencies(sql, source, target, true);
+    }
+
+    private static RoutineDependencies mysqlRoutineDependencies(String sql, String source, String target, boolean allowDynamic) {
+        var tokens = tokens(sql);
+        var rewritten = new StringBuilder(sql);
+        var external = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        var contexts = Set.of("FROM", "JOIN", "INTO", "UPDATE", "CALL");
+        int remapped = 0;
+        int unresolvedDynamic = 0;
+        for (int i = tokens.size() - 1; i >= 0; i--) {
+            Token keyword = tokens.get(i);
+            if (!Character.isLetter(sql.charAt(keyword.start()))) continue;
+            int literalIndex = -1;
+            if (allowDynamic && keyword.is("PREPARE") && (i == 0 || !tokens.get(i - 1).is("DEALLOCATE"))
+                    && i + 3 < tokens.size() && tokens.get(i + 1).name() && tokens.get(i + 2).is("FROM")) {
+                literalIndex = i + 3;
+            }
+            if (allowDynamic && keyword.is("EXECUTE") && i + 2 < tokens.size() && tokens.get(i + 1).is("IMMEDIATE")) {
+                literalIndex = i + 2;
+            }
+            if (literalIndex >= 0) {
+                Token argument = tokens.get(literalIndex);
+                String raw = sql.substring(argument.start(), argument.end());
+                boolean complete = literalIndex + 1 == tokens.size() || tokens.get(literalIndex + 1).is(";")
+                        || keyword.is("EXECUTE") && tokens.get(literalIndex + 1).is("USING");
+                if (complete && argument.is("<string>") && raw.endsWith("'") && raw.length() >= 2 && raw.indexOf('\\') < 0) {
+                    String literal = raw.substring(1, raw.length() - 1).replace("''", "'");
+                    var nested = mysqlRoutineDependencies(literal, source, target, false);
+                    remapped += nested.remapped();
+                    external.addAll(nested.external());
+                    if (nested.remapped() > 0) {
+                        rewritten.replace(argument.start(), argument.end(), "'" + nested.sql().replace("'", "''") + "'");
+                    }
+                } else {
+                    unresolvedDynamic++;
+                }
+            }
+            if (i + 3 >= tokens.size() || !contexts.contains(keyword.text().toUpperCase(Locale.ROOT))) continue;
+            if (keyword.is("UPDATE") && i > 0 && tokens.get(i - 1).is("KEY")) continue;
+            Token schema = tokens.get(i + 1);
+            if (!schema.name() || !tokens.get(i + 2).is(".") || !tokens.get(i + 3).name()) continue;
+            if (schema.text().equals(source) && !source.equals(target)) {
+                rewritten.replace(schema.start(), schema.end(), SqlBackupService.quote(target));
+                remapped++;
+            } else if (!schema.text().equals(target)) {
+                external.add(schema.text());
+            }
+        }
+        return new RoutineDependencies(rewritten.toString(), remapped, List.copyOf(external), unresolvedDynamic);
     }
 }

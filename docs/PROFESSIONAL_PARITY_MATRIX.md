@@ -1,8 +1,22 @@
 # Matriz de paridad profesional
 
+Para el corte 0.19.125 consulta la [comparativa por producto, pruebas y calificación](COMPARATIVA_IDES_0.19.125.md).
+
 La comparación describe alcance funcional observable, no una medición de rendimiento. No se atribuyen capacidades a otros productos sin una prueba reproducible con el mismo servidor, dataset y hardware.
 
 **Corte actual:** AdisDB 0.19.118 · 3 de diciembre de 2026. La referencia a AdisDB 0.19.99 queda conservada como historial y no debe usarse para decidir si una capacidad ya está implementada.
+
+### Avance local de 0.19.124 y criterios abiertos
+
+| Área | Evidencia propia | Criterio pendiente |
+|---|---|---|
+| Database DevOps | Artefactos revisables, aprobaciones ligadas a los archivos, perfiles de destino, sandbox H2/SQLite probado | Ejecutar las pruebas de los cinco proveedores Docker y cubrir permisos de lectura, DML y DDL por versión |
+| Distribución | Cinco paquetes de prueba con arquitectura, tamaño, SHA-256 y selección del actualizador verificados | Autenticidad del manifiesto con autoridad independiente y pruebas nativas de instalación y actualización |
+| Productividad SQL | Explorador por motor, edición de resultados y menús de tablas y bases | Autocompletado semántico por dialecto y catálogos grandes con tiempos medidos |
+| Transferencia y recuperación | Copia de tablas con staging, importación y comparación de estructura | Paridad de índices, triggers, rutinas y permisos, reanudación verificable y restauración ensayada |
+| Automatización e inteligencia | Tareas de aplicación y extensión inicial de diagnósticos | CLI estable, MCP con permisos, CI/CD por ambientes y análisis de impacto reproducible |
+
+El [estado de implementación](../IMPLEMENTATION_STATUS.md) registra las pruebas de esta entrega. La tabla histórica siguiente conserva el corte 0.19.118.
 
 | Capacidad | AdisDB 0.19.118 | DBeaver | DataGrip | Navicat/dbForge | Estado de AdisDB |
 |---|---|---|---|---|---|

@@ -3,7 +3,7 @@
 ## Objetivo
 
 Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. Cada
-servicio usa una versión fijada, un puerto local distinto y credenciales exclusivas de
+servicio usa una versión fijada, un puerto asignado en `127.0.0.1` y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
 ## Estado al corte 0.19.118
@@ -44,6 +44,14 @@ completó `up.sql`, `verify.sql` y `down.sql` y recuperó la huella inicial.
 Esta evidencia corresponde al servicio de migración con MariaDB local. El proveedor Docker
 y la matriz de roles de MariaDB 11.4.3 siguen pendientes.
 
+## Verificación nativa de 0.19.126
+
+En MariaDB 12.3.3 con Connector/J 4.0.0 y un directorio de datos desechable se
+verificó el rechazo de duplicados por prefijo, una clave foránea de la tabla copiada
+y el resultado de un procedimiento remapeado a la base de destino. También se repitieron
+las pruebas de cancelación, compensación y privilegios limitados del servicio de migraciones.
+`tools/test-sql-transfer.ps1` incluye la nueva prueba nativa de transferencia.
+
 Para repetir el caso nativo, compila las pruebas y ejecuta
 `com.nexodb.db.MigrationSandboxServiceTest --mariadb-fixture <puerto>` con el controlador
 MariaDB en el classpath. Usa una instancia desechable que escuche solo en loopback, con
@@ -60,7 +68,7 @@ un catálogo y tres cuentas con nombres aleatorios.
 
    ```text
    docker compose --env-file labs/.env -f labs/docker-compose.yml --profile postgres up -d
-   docker compose --env-file labs/.env -f labs/docker-compose.yml --profile postgres ps
+   docker compose --env-file labs/.env -f labs/docker-compose.yml --profile postgres port postgres 5432
    ```
 
 4. Crea en AdisDB un perfil local con el puerto publicado y el usuario de laboratorio.
@@ -73,10 +81,31 @@ un catálogo y tres cuentas con nombres aleatorios.
 
 ## Criterio de sandbox
 
+Desde 0.19.124, AdisDB usa la plantilla dentro del JAR para la ejecución integrada.
+`ADISDB_LABS_DIR` define dónde se guardan las credenciales y los archivos del laboratorio.
+El flujo manual **Verificar laboratorios SQL** ejecuta un caso con verificación válida y
+otro que debe fallar y recuperar la estructura inicial. También se puede repetir con
+`com.nexodb.db.SandboxProvidersTest --docker POSTGRESQL` y el JAR de AdisDB en el
+classpath. Este flujo requiere Docker local con contenedores Linux y acceso a las imágenes.
+
 Un proveedor de laboratorio debe devolver `IsolationEvidence` con proveedor, `runId`,
 `targetId` coincidente, aislamiento de red y credenciales separadas. `isolated=true` por sí
 solo ya no es suficiente. La conexión de trabajo de AdisDB nunca debe entregarse a
 `MigrationSandboxService` como destino de prueba.
+
+## Casos nativos de 0.19.127
+
+El flujo manual **Verificar laboratorios SQL** añade casos para PostgreSQL y SQL Server a la revisión de migración y compensación. Los casos crean un límite CHECK y un índice único filtrado con una columna incluida, verifican que las filas válidas se conservan y que el destino rechaza duplicados y valores fuera del límite. PostgreSQL prueba además una clave funcional con lower.
+
+Se intentó el comando de laboratorio para MySQL, MariaDB, PostgreSQL, SQL Server y Oracle. Los cinco motores se detuvieron en la comprobación de Docker. El equipo de compilación Windows carece de Docker y WSL.
+
+Las pruebas fuera de Docker pasaron con SQLite y H2. MariaDB 12.3.3, ejecutado con un directorio de datos desechable, rechazó valores fuera de CHECK y ejecutó dos rutinas transferidas que dirigían el SQL literal a la base de destino mediante PREPARE y EXECUTE IMMEDIATE.
+
+## Restauración y promoción en 0.19.128
+
+Se probó PostgreSQL 16.9 portátil en un puerto local asignado para el ensayo. La [prueba de integración](../tests/com/nexodb/db/NativePostgresRestoreTest.java) comprueba el directorio de datos temporal antes de crear las bases de origen, restauración y staging. El respaldo de AdisDB pasó la ida y vuelta con identidades, CHECK, clave foránea, un índice único de expresión con filtro y una columna incluida, datos Unicode y binarios y vistas dependientes. El ensayo de promoción autenticó el servidor con TLS, comprobó verify.sql y confirmó la reversión ante una aserción sin filas.
+
+SQL Server LocalDB 17.0.4025.3 validó el SQL de índices filtrados, las opciones SET necesarias, identidad, Unicode, binarios y CHECK. El flujo Docker conserva un ensayo de respaldo y restauración a otra base por JDBC. MariaDB 12.3.3 pasó también el circuito de respaldo lógico y la importación de un volcado de su herramienta nativa. La versión y el alcance de cada prueba figuran en el [estado de implementación](../IMPLEMENTATION_STATUS.md).
 
 ## Próximo trabajo
 

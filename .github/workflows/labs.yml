@@ -1,0 +1,36 @@
+name: Verificar laboratorios SQL
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    name: Sandbox ${{ matrix.engine }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        engine: [MYSQL, MARIADB, POSTGRESQL, SQLSERVER, ORACLE]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar AdisDB y la prueba de laboratorio
+        run: |
+          bash ./build.sh
+          mkdir -p build/lab-tests
+          javac --release 17 -encoding UTF-8 -cp 'build/nexodb-studio.jar:build/lib/*' \
+            -d build/lab-tests tests/com/nexodb/db/SandboxProvidersTest.java
+      - name: Validar migración y compensación en el motor nativo
+        env:
+          ADISDB_TEST_ENGINE: ${{ matrix.engine }}
+        run: |
+          java -Djava.awt.headless=true -cp 'build/lab-tests:build/nexodb-studio.jar:build/lib/*' \
+            com.nexodb.db.SandboxProvidersTest --docker "$ADISDB_TEST_ENGINE"

@@ -42,6 +42,11 @@ public final class UpdateServiceTest {
         rejects(() -> UpdateService.parseManifest(manifest, "macos-x64"));
         String legacy = "{\"version\":\"1.0.0\",\"downloadUrl\":\"https://example.com/win.zip\",\"sha256\":\"" + checksum + "\"}";
         equal(checksum, UpdateService.parseManifest(legacy, "windows-x64").sha256());
+        equal(-1L, UpdateService.parseManifest(legacy, "windows-x64").sizeBytes());
+        equal(30L, UpdateService.parseManifest(legacy.replace("{", "{\"sizeBytes\":30,"), "windows-x64").sizeBytes());
+        for (String invalidSize : List.of("0", "-1", "1.5", "\"30\"", "2147483649", "null")) {
+            rejects(() -> UpdateService.parseManifest(legacy.replace("{", "{\"sizeBytes\":" + invalidSize + ","), "windows-x64"));
+        }
         rejects(() -> UpdateService.parseManifest(legacy, "linux-x64"));
         rejects(() -> UpdateService.parseManifest(legacy.replace(checksum, "bad"), "windows-x64"));
         rejects(() -> UpdateService.parseManifest(legacy.replace("1.0.0", "../bad"), "windows-x64"));
@@ -59,12 +64,17 @@ public final class UpdateServiceTest {
         try {
             Files.writeString(source, "verified update payload");
             String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(source)));
+            long size = Files.size(source);
             UpdateService service = new UpdateService();
-            Path downloaded = service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), hash, ""), null);
+            Path downloaded = service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), hash, "", size), null);
             try { equal(Files.readString(source), Files.readString(downloaded)); }
             finally { Files.delete(downloaded); }
             Set<Path> before = tempUpdates();
             rejects(() -> service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), "0".repeat(64), ""), null));
+            rejects(() -> service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), hash, "", size + 1), null));
+            rejects(() -> service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), hash, "", size - 1), null));
+            rejects(() -> service.download(new UpdateService.UpdateInfo("0.1.0", source.toUri().toString(), hash, "", size), null));
+            rejects(() -> service.launchInstaller(source, UpdateService.CURRENT_VERSION));
             equal(before, tempUpdates());
         } finally { Files.deleteIfExists(source); }
         if(System.getProperty("os.name","").startsWith("Windows"))verifyRebrandUpdater();
@@ -106,7 +116,7 @@ public final class UpdateServiceTest {
                 throw new AssertionError("Unexpected release filename for " + platform.getKey() + ": " + filename);
             }
             Path original = manifestPath.resolveSibling(filename);
-            var fixture = new UpdateService.UpdateInfo(version, original.toUri().toString(), asset.sha256(), asset.notes());
+            var fixture = new UpdateService.UpdateInfo(version, original.toUri().toString(), asset.sha256(), asset.notes(), asset.sizeBytes());
             Path downloaded = updater.download(fixture, null);
             try {
                 equal(-1L, Files.mismatch(original, downloaded));

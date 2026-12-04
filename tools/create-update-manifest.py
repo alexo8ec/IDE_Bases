@@ -29,8 +29,12 @@ for key in ('windows-x64','windows-arm64','linux-x64','linux-arm64','macos-x64',
     file = getattr(args, key.replace('-', '_'))
     if file is None: continue
     if not file.is_file(): parser.error(f'File does not exist: {file}')
+    digest = hashlib.sha256()
+    with file.open('rb') as payload:
+        for block in iter(lambda: payload.read(1024 * 1024), b''):
+            digest.update(block)
     platforms[key] = {'downloadUrl': args.base_url.rstrip('/') + '/' + quote(file.name),
-                      'sha256': hashlib.sha256(file.read_bytes()).hexdigest()}
+                      'sha256': digest.hexdigest(), 'sizeBytes': file.stat().st_size}
 if not platforms: parser.error('Supply at least one real platform package')
 version = (root/'VERSION').read_text().strip()
 

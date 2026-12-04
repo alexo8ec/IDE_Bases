@@ -2,6 +2,7 @@ package com.nexodb.update;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,8 +24,20 @@ public final class UpdateService {
     private static final URI OFFICIAL_MANIFEST = URI.create("https://raw.githubusercontent.com"
             + OFFICIAL_REPOSITORY + "/main" + MANIFEST_PATH);
     private static volatile String sessionManifestUrl = "";
+    private static final long MAX_MANIFEST_BYTES = 1024 * 1024;
+    private static final long MAX_PACKAGE_BYTES = 2L * 1024 * 1024 * 1024;
 
-    public record UpdateInfo(String version, String downloadUrl, String sha256, String notes) {}
+    public record UpdateInfo(String version, String downloadUrl, String sha256, String notes, long sizeBytes) {
+        public UpdateInfo(String version, String downloadUrl, String sha256, String notes) {
+            this(version, downloadUrl, sha256, notes, -1);
+        }
+
+        public UpdateInfo {
+            if (sizeBytes != -1 && (sizeBytes <= 0 || sizeBytes > MAX_PACKAGE_BYTES)) {
+                throw new IllegalArgumentException("El tamaño del paquete de actualización no es válido.");
+            }
+        }
+    }
 
     public String getManifestUrl() {
         String configured = sessionManifestUrl;
@@ -58,14 +71,22 @@ public final class UpdateService {
         }
         URI uri = canonicalManifestUri(URI.create(manifestUrl));
         try {
-            return parseManifest(readManifest(uri));
+            return checkManifest(uri);
         } catch (MissingPlatformException missing) {
             if (!uri.equals(OFFICIAL_MANIFEST)) throw missing;
             // The two branch URLs can have different cached responses during publication.
             URI fresh = URI.create(OFFICIAL_MANIFEST.toString().replace("/main/", "/refs/heads/main/")
                     + "?installed=" + CURRENT_VERSION);
-            return parseManifest(readManifest(fresh));
+            return checkManifest(fresh);
         }
+    }
+
+    private UpdateInfo checkManifest(URI uri) throws Exception {
+        UpdateInfo update = parseManifest(readManifest(uri));
+        if (!"file".equalsIgnoreCase(uri.getScheme())) {
+            validateRemoteUri(URI.create(update.downloadUrl()), "La descarga");
+        }
+        return update;
     }
 
     static URI canonicalManifestUri(URI uri) {
@@ -87,12 +108,16 @@ public final class UpdateService {
 
     private String readManifest(URI uri) throws Exception {
         if ("file".equalsIgnoreCase(uri.getScheme())) {
-            return Files.readString(Path.of(uri), StandardCharsets.UTF_8);
+            try (InputStream input = Files.newInputStream(Path.of(uri))) {
+                byte[] contents = input.readNBytes((int) MAX_MANIFEST_BYTES + 1);
+                if (contents.length > MAX_MANIFEST_BYTES) throw new IOException("El manifiesto supera el tamaño permitido.");
+                return new String(contents, StandardCharsets.UTF_8);
+            }
         }
         validateRemoteUri(uri, "El canal de actualizaciones");
         Path manifest = Files.createTempFile("nexodb-manifest-", ".json");
         try {
-            com.nexodb.util.SecureDownload.fetch(uri, manifest, 1024 * 1024, Duration.ofSeconds(25), null);
+            com.nexodb.util.SecureDownload.fetch(uri, manifest, MAX_MANIFEST_BYTES, Duration.ofSeconds(25), null);
             return Files.readString(manifest, StandardCharsets.UTF_8);
         } finally { Files.deleteIfExists(manifest); }
     }
@@ -103,23 +128,34 @@ public final class UpdateService {
 
     public Path download(UpdateInfo update, IntConsumer progress) throws Exception {
         Objects.requireNonNull(update, "update");
+        if (isNewer(CURRENT_VERSION, update.version())) {
+            throw new SecurityException("Se rechazó un paquete anterior a la versión instalada de AdisDB.");
+        }
         if (update.downloadUrl().isBlank()) throw new IllegalArgumentException("La actualización no contiene una URL de descarga.");
-        if (update.sha256().isBlank()) throw new IllegalArgumentException("La actualización no contiene una firma SHA-256.");
+        if (!update.sha256().matches("(?i)[0-9a-f]{64}")) throw new IllegalArgumentException("El SHA-256 del paquete no es válido.");
         URI uri = URI.create(update.downloadUrl());
+        long limit = update.sizeBytes() > 0 ? update.sizeBytes() : MAX_PACKAGE_BYTES;
         Path destination = Files.createTempFile("nexodb-update-", packageSuffix(uri));
         try {
             if ("file".equalsIgnoreCase(uri.getScheme())) {
-                Files.copy(Path.of(uri), destination, StandardCopyOption.REPLACE_EXISTING);
-                if (progress != null) progress.accept(100);
+                Path source = Path.of(uri);
+                if (Files.size(source) > limit) throw new IOException("La descarga supera el tamaño permitido.");
+                Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
             } else {
                 validateRemoteUri(uri, "La descarga");
-                com.nexodb.util.SecureDownload.fetch(uri, destination, 2L * 1024 * 1024 * 1024,
-                        Duration.ofMinutes(5), progress);
+                com.nexodb.util.SecureDownload.fetch(uri, destination, limit, Duration.ofMinutes(5),
+                        progress == null ? null : value -> progress.accept(Math.min(value, 99)));
+            }
+            long actualSize = Files.size(destination);
+            if (actualSize <= 0 || actualSize > limit
+                    || (update.sizeBytes() > 0 && actualSize != update.sizeBytes())) {
+                throw new SecurityException("El tamaño del paquete no coincide con la actualización esperada.");
             }
             String actual = sha256(destination);
             if (!actual.equalsIgnoreCase(update.sha256())) {
-                throw new SecurityException("La firma SHA-256 de la actualización no coincide. El archivo fue descartado.");
+                throw new SecurityException("El SHA-256 de la actualización no coincide. El archivo fue descartado.");
             }
+            if (progress != null) progress.accept(100);
             return destination;
         } catch (Exception error) {
             Files.deleteIfExists(destination);
@@ -131,6 +167,10 @@ public final class UpdateService {
 
     public void launchInstaller(Path zip, String expectedVersion) throws IOException {
         if (!Files.isRegularFile(zip)) throw new IOException("No se encontró el paquete descargado.");
+        String targetVersion = expectedVersion == null ? "" : expectedVersion.trim();
+        if (!targetVersion.isEmpty() && !isNewer(targetVersion, CURRENT_VERSION)) {
+            throw new SecurityException("La actualización debe ser posterior a la versión instalada de AdisDB.");
+        }
         if (!canInstallInPlace()) {
             if (!java.awt.Desktop.isDesktopSupported() || !java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.OPEN)) {
                 throw new IOException("Abre el paquete descargado con el instalador de tu sistema: " + zip);
@@ -143,7 +183,7 @@ public final class UpdateService {
             return;
         }
         if (platformKey().startsWith("macos-")) {
-            launchMacInstaller(zip);
+            launchMacInstaller(zip, targetVersion);
             return;
         }
         Path executable = currentWindowsExecutable().orElseThrow(() ->
@@ -154,7 +194,7 @@ public final class UpdateService {
         }
 
         Path script = Files.createTempFile("nexodb-updater-", ".ps1");
-        Files.writeString(script, updaterScript(expectedVersion == null ? "" : expectedVersion.trim()), StandardCharsets.UTF_8);
+        Files.writeString(script, updaterScript(), StandardCharsets.UTF_8);
         new ProcessBuilder(
                 "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                 "-File", script.toString(),
@@ -162,12 +202,12 @@ public final class UpdateService {
                 zip.toAbsolutePath().toString(),
                 installDirectory.toString(),
                 executable.toString(),
-                expectedVersion == null ? "" : expectedVersion.trim()
+                targetVersion
         ).directory(Path.of(System.getProperty("java.io.tmpdir")).toFile())
                 .redirectErrorStream(true).start();
     }
 
-    private void launchMacInstaller(Path zip) throws IOException {
+    private void launchMacInstaller(Path zip, String expectedVersion) throws IOException {
         Path application = currentMacApplication().orElseThrow(() ->
                 new IllegalStateException("No se pudo localizar AdisDB.app. Abre el paquete descargado para instalarlo manualmente."));
         Path parent = application.getParent();
@@ -187,7 +227,8 @@ public final class UpdateService {
                 Long.toString(ProcessHandle.current().pid()),
                 zip.toAbsolutePath().normalize().toString(),
                 application.toString(),
-                script.toString()
+                script.toString(),
+                expectedVersion
         ).start();
     }
 
@@ -222,12 +263,21 @@ public final class UpdateService {
         }
         String downloadUrl = string(asset, "downloadUrl");
         String sha256 = string(asset, "sha256").toLowerCase(Locale.ROOT);
-        if (!sha256.isBlank() && !sha256.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("El SHA-256 del manifiesto no es válido.");
-        if (!downloadUrl.isBlank()) {
-            URI uri = URI.create(downloadUrl);
-            if (!"file".equalsIgnoreCase(uri.getScheme())) com.nexodb.util.SecureDownload.validate(uri);
+        if (!sha256.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("El SHA-256 del manifiesto no es válido.");
+        URI uri = URI.create(downloadUrl);
+        if (!"file".equalsIgnoreCase(uri.getScheme())) com.nexodb.util.SecureDownload.validate(uri);
+        return new UpdateInfo(version, downloadUrl, sha256, string(root, "notes"), manifestSize(asset));
+    }
+
+    private static long manifestSize(java.util.Map<?, ?> asset) {
+        if (!asset.containsKey("sizeBytes")) return -1;
+        if (asset.get("sizeBytes") instanceof BigDecimal size) {
+            try {
+                long bytes = size.longValueExact();
+                if (bytes > 0 && bytes <= MAX_PACKAGE_BYTES) return bytes;
+            } catch (ArithmeticException ignored) { }
         }
-        return new UpdateInfo(version, downloadUrl, sha256, string(root, "notes"));
+        throw new IllegalArgumentException("El tamaño del paquete de actualización no es válido.");
     }
 
     private static String string(java.util.Map<?, ?> object, String key) {
@@ -498,6 +548,7 @@ public final class UpdateService {
                 package="$2"
                 application="$3"
                 updater="$4"
+                expected_version="$5"
                 case "$application" in
                   /*/AdisDB.app|/*/NexoDB\\ Studio.app) ;;
                   *) printf '%s\n' 'Unsafe AdisDB application path' >&2; exit 2 ;;
@@ -519,11 +570,21 @@ public final class UpdateService {
                 /usr/bin/ditto -x -k "$package" "$stage"
                 candidate="$stage/AdisDB.app"
                 [ -x "$candidate/Contents/MacOS/AdisDB" ] || { printf '%s\n' 'Invalid AdisDB macOS package' >&2; exit 3; }
+                if [ -n "$expected_version" ]; then
+                  bundle_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$candidate/Contents/Info.plist") || exit 3
+                  [ "$bundle_version" = "$expected_version" ] || exit 3
+                fi
                 [ ! -e "$backup" ] || { printf '%s\n' 'Unsafe existing updater backup' >&2; exit 4; }
                 /bin/mv "$application" "$backup"
                 if /bin/mv "$candidate" "$application"; then
-                  installed=true
-                  /usr/bin/open "$application"
+                  if /usr/bin/open "$application"; then
+                    installed=true
+                  else
+                    /bin/mv "$application" "$candidate" &&
+                      /bin/mv "$backup" "$application" &&
+                      /usr/bin/open "$application"
+                    exit 6
+                  fi
                 else
                   /bin/mv "$backup" "$application" 2>/dev/null || true
                   exit 5

@@ -31,6 +31,8 @@ try {
     $classpath = "$root/build/classes;$root/build/test-classes;$root/build/lib/*"
     & java '-Dnexodb.disableDraftPersistence=true' '-Dnexodb.test.transfer=true' "-Dnexodb.test.mariaDbBin=$MariaDbBin" -cp $classpath com.nexodb.db.SqlTransferIntegrationTest
     if ($LASTEXITCODE -ne 0) { throw 'SQL backup/import round trip failed' }
+    & java '-Djava.awt.headless=true' -cp $classpath com.nexodb.ui.TableCopyStagingTest --mariadb 43179 $data
+    if ($LASTEXITCODE -ne 0) { throw 'La prueba nativa de índices, relaciones y rutinas falló.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Dnexodb.test.transfer=true' -cp $classpath com.nexodb.ui.SqlTransferWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'SQL transfer UI test failed' }
 } finally {

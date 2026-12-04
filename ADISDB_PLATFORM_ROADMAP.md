@@ -2,7 +2,7 @@
 
 Este documento separa el estado comprobable del producto de las maquetas y propuestas de diseño. Una fase solo se marca como completada cuando existe código, prueba automatizada y documentación de sus limitaciones.
 
-**Corte actual:** 0.19.118, compilado para Windows el 3 de diciembre de 2026. Las fases siguientes siguen abiertas: “iniciada” no significa “terminada”.
+**Corte actual:** 0.19.126 en pruebas locales el 4 de diciembre de 2026. Consulta el [estado de implementación](IMPLEMENTATION_STATUS.md) para las verificaciones de transferencia y la [comparativa de IDE](docs/COMPARATIVA_IDES_0.19.125.md) para el corte comercial anterior.
 
 **Nota de auditoría:** el proveedor SQLite crea el archivo temporal antes de abrirlo y el panel de tres vías es redimensionable; el build admite una salida aislada para evitar bloqueos de OneDrive. Estas correcciones tienen pruebas locales, pero no sustituyen la matriz de motores reales.
 

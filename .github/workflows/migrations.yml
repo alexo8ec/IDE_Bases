@@ -1,0 +1,51 @@
+name: Validar migraciones de AdisDB
+
+on:
+  pull_request:
+    paths:
+      - 'migrations/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'build.sh'
+      - '.github/workflows/migrations.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar y comprobar la CLI
+        run: |
+          bash build.sh
+          java -jar build/nexodb-studio.jar --cli version
+          fixture="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          printf 'CREATE TABLE ci_probe(id INTEGER PRIMARY KEY);\n' > "$fixture/up.sql"
+          printf 'SELECT COUNT(*) FROM ci_probe;\n' > "$fixture/verify.sql"
+          printf 'DROP TABLE ci_probe;\n' > "$fixture/down.sql"
+          java -jar build/nexodb-studio.jar --cli migration validate H2 "$fixture"
+          java -jar build/nexodb-studio.jar --cli migration sandbox H2 "$fixture"
+      - name: Prevalidar artefactos del repositorio
+        run: |
+          if [[ ! -d migrations ]]; then exit 0; fi
+          plan_engine=''
+          mixed=false
+          while IFS= read -r -d '' folder; do
+            [[ -e "$folder/up.sql" || -e "$folder/verify.sql" || -e "$folder/metadata.json" ]] || continue
+            engine="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig"))["engine"])' "$folder/metadata.json")"
+            java -jar build/nexodb-studio.jar --cli migration validate "$engine" "$folder"
+            if [[ -z "$plan_engine" ]]; then plan_engine="$engine"; fi
+            if [[ "$plan_engine" != "$engine" ]]; then mixed=true; fi
+          done < <(find migrations -mindepth 1 -maxdepth 1 -type d -print0)
+          if [[ -n "$plan_engine" && "$mixed" == false ]]; then
+            java -jar build/nexodb-studio.jar --cli migration plan "$plan_engine" migrations
+          fi

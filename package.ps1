@@ -3,7 +3,9 @@ param(
     [string]$UpdateManifestUrl = '',
     [string]$CertificateThumbprint = $env:NEXODB_SIGN_CERT_THUMBPRINT,
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
-    [switch]$RequireSigning
+    [switch]$RequireSigning,
+    [string]$BuildRoot = '',
+    [string]$DistRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,21 +21,26 @@ if (-not (Test-Path -LiteralPath $javaExe) -or -not (Test-Path -LiteralPath $jpa
 if ($RequireSigning -and -not $CertificateThumbprint) { throw 'La distribucion publica requiere un certificado de firma. Configura NEXODB_SIGN_CERT_THUMBPRINT.' }
 $signer = if ($CertificateThumbprint) { Get-NexoSigner $CertificateThumbprint } else { $null }
 $version = (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'VERSION')).Trim()
-& (Join-Path $projectRoot 'build.ps1')
+if (-not $BuildRoot) { $BuildRoot = Join-Path $projectRoot 'build' }
+elseif (-not [IO.Path]::IsPathRooted($BuildRoot)) { $BuildRoot = Join-Path $projectRoot $BuildRoot }
+$BuildRoot = [IO.Path]::GetFullPath($BuildRoot)
+& (Join-Path $projectRoot 'build.ps1') -BuildRoot $BuildRoot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$distRoot = Join-Path $projectRoot 'dist'
+if (-not $DistRoot) { $DistRoot = Join-Path $projectRoot 'dist' }
+elseif (-not [IO.Path]::IsPathRooted($DistRoot)) { $DistRoot = Join-Path $projectRoot $DistRoot }
+$distRoot = [IO.Path]::GetFullPath($DistRoot)
 $releaseRoot = Join-Path $distRoot $version
 $appRoot = Join-Path $releaseRoot 'AdisDB'
-$packageRoot = Join-Path ([IO.Path]::GetTempPath()) ("nexodb-package-" + $version)
-$iconPath = Join-Path $projectRoot 'build\adisdb.ico'
-$productionInput = Join-Path $projectRoot 'build\package-input'
-$taskLauncherProperties = Join-Path $projectRoot 'build\task-runner.properties'
+$packageRoot = Join-Path ([IO.Path]::GetTempPath()) ("nexodb-package-" + [guid]::NewGuid().ToString('N'))
+$iconPath = Join-Path $BuildRoot 'adisdb.ico'
+$productionInput = Join-Path $BuildRoot 'package-input'
+$taskLauncherProperties = Join-Path $BuildRoot 'task-runner.properties'
 if (Test-Path -LiteralPath $productionInput) { Remove-Item -LiteralPath $productionInput -Recurse -Force }
 New-Item -ItemType Directory -Path $productionInput -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $projectRoot 'build\nexodb-studio.jar') -Destination $productionInput
-Copy-Item -LiteralPath (Join-Path $projectRoot 'build\lib') -Destination $productionInput -Recurse
-Copy-Item -LiteralPath (Join-Path $projectRoot 'build\drivers') -Destination $productionInput -Recurse
+Copy-Item -LiteralPath (Join-Path $BuildRoot 'nexodb-studio.jar') -Destination $productionInput
+Copy-Item -LiteralPath (Join-Path $BuildRoot 'lib') -Destination $productionInput -Recurse
+Copy-Item -LiteralPath (Join-Path $BuildRoot 'drivers') -Destination $productionInput -Recurse
 @(
     'main-jar=nexodb-studio.jar'
     'main-class=com.nexodb.tools.TaskRunnerMain'
@@ -45,15 +52,12 @@ $embeddedManifestUrl = if ($UpdateManifestUrl) {
 } elseif ($UpdateBaseUrl) {
     $UpdateBaseUrl.TrimEnd('/') + '/update-manifest.json'
 } else { '' }
-& $javaExe -cp (Join-Path $projectRoot 'build\classes') com.nexodb.tools.IconBuilder `
+& $javaExe -cp (Join-Path $BuildRoot 'classes') com.nexodb.tools.IconBuilder `
     (Join-Path $projectRoot 'resources\com\nexodb\assets\adisdb-icon.png') `
     $iconPath
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar el icono de Windows.' }
 if (Test-Path $appRoot) {
     Remove-Item -LiteralPath $appRoot -Recurse -Force
-}
-if (Test-Path $packageRoot) {
-    Remove-Item -LiteralPath $packageRoot -Recurse -Force
 }
 New-Item -ItemType Directory -Path $releaseRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
@@ -149,6 +153,7 @@ $manifest = [ordered]@{
     channel = $Channel
     downloadUrl = $downloadUrl
     sha256 = $zipHash
+    sizeBytes = (Get-Item -LiteralPath $zipPath).Length
     notes = $notes
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

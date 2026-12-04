@@ -80,10 +80,12 @@ foreach ($platform in $stableNames.Keys) {
     $stablePath = Join-Path $publishDist $stableNames[$platform]
     $asset.downloadUrl = "$base/$($stableNames[$platform])"
     $asset.sha256 = (Get-FileHash -LiteralPath $stablePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $asset | Add-Member -NotePropertyName sizeBytes -NotePropertyValue (Get-Item -LiteralPath $stablePath).Length -Force
 }
 $desktopManifest.channel = $Channel
 $desktopManifest.downloadUrl = "$base/$($stableNames['windows-x64'])"
 $desktopManifest.sha256 = $desktopManifest.platforms.'windows-x64'.sha256
+$desktopManifest | Add-Member -NotePropertyName sizeBytes -NotePropertyValue $desktopManifest.platforms.'windows-x64'.sizeBytes -Force
 $desktopManifestPath = Join-Path $publishDist 'update-manifest.json'
 [IO.File]::WriteAllText($desktopManifestPath, ($desktopManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
 

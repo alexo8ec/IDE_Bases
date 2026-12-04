@@ -11,18 +11,21 @@ import java.util.concurrent.CancellationException;
 public final class SqlTransferIntegrationTest {
     public static void main(String[] args)throws Exception{
         if(!Boolean.getBoolean("nexodb.test.transfer"))throw new IllegalStateException("Enable nexodb.test.transfer for the isolated local server only");
+        int port = Integer.getInteger("adisdb.test.mariadb.port", 43179);
+        Path dataRoot = Path.of(System.getProperty("adisdb.test.mariadb.data", "build/sql-transfer-test-data")).toRealPath();
+        Path artifacts = Path.of(System.getProperty("adisdb.test.mariadb.artifacts", "build")).toRealPath();
         Path jar=Path.of("build/drivers/mariadb-java-client-4.0.0.jar").toAbsolutePath();
         try(URLClassLoader loader=new URLClassLoader(new URL[]{jar.toUri().toURL()},SqlTransferIntegrationTest.class.getClassLoader())){
             Driver driver=(Driver)Class.forName("org.mariadb.jdbc.Driver",true,loader).getDeclaredConstructor().newInstance();
             Properties properties=new Properties();properties.setProperty("user","root");
-            try(Connection connection=driver.connect("jdbc:mariadb://127.0.0.1:43179/?sslMode=disable",properties)){
-                try(Statement s=connection.createStatement();ResultSet r=s.executeQuery("SELECT @@datadir")){r.next();equal(Path.of("build/sql-transfer-test-data").toRealPath(),Path.of(r.getString(1)).toRealPath());}
+            try(Connection connection=driver.connect("jdbc:mariadb://127.0.0.1:"+port+"/?sslMode=disable",properties)){
+                try(Statement s=connection.createStatement();ResultSet r=s.executeQuery("SELECT @@datadir")){r.next();equal(dataRoot,Path.of(r.getString(1)).toRealPath());}
                 Set<String> vocabulary=com.nexodb.util.SqlVocabulary.forDatabase(connection.getMetaData());
                 equal(true,vocabulary.containsAll(List.of("YEAR","DECLARE","JSON_EXTRACT")));
                 try(Statement s=connection.createStatement();ResultSet r=s.executeQuery("SELECT WORD FROM INFORMATION_SCHEMA.KEYWORDS")){while(r.next()){String word=r.getString(1);if(word.matches("[A-Za-z_][A-Za-z_0-9]*"))equal(true,vocabulary.contains(word.toUpperCase(Locale.ROOT)));}}
                 for(String database:List.of("nexodb_transfer_source","nexodb_transfer_target","nexodb_transfer_native","nexodb_transfer_structure","nexodb_transfer_data")){
                     // OneDrive marks test directories read-only; MariaDB cannot remove such a directory.
-                    Path directory=Path.of("build/sql-transfer-test-data").toRealPath().resolve(database);
+                    Path directory=dataRoot.resolve(database);
                     if(Files.isDirectory(directory)&&Files.getFileStore(directory).supportsFileAttributeView("dos"))Files.setAttribute(directory,"dos:readonly",false);
                     exec(connection,"DROP DATABASE IF EXISTS "+database);
                 }
@@ -42,7 +45,7 @@ public final class SqlTransferIntegrationTest {
                 exec(connection,"CREATE EVENT scheduled ON SCHEDULE EVERY 1 DAY DISABLE DO UPDATE audit SET value=value+1");
                 exec(connection,"CREATE TABLE zero_id(id INT AUTO_INCREMENT PRIMARY KEY,value VARCHAR(20))");exec(connection,"SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO'");exec(connection,"INSERT INTO zero_id VALUES(0,'zero')");exec(connection,"SET SQL_MODE='STRICT_TRANS_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE'");
                 List<SqlBackupService.ObjectInfo> objects=SqlBackupService.objects(connection,"nexodb_transfer_source");equal(10,objects.size());
-                Path file=Path.of("build/sql-transfer-full.sql");
+                Path file=artifacts.resolve("sql-transfer-full.sql");
                 var report=SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects,new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA,true,false,true,true,true),file,new SqlTransferControl(),p->{});
                 equal(1208L,report.rows());connection.setAutoCommit(true);
                 var analysis=SqlImportService.analyze(file,new SqlTransferControl());equal(Set.of("nexodb_transfer_source"),analysis.databases());
@@ -51,34 +54,34 @@ public final class SqlTransferIntegrationTest {
                 equal(1205L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_source.item"));
                 // Structure and data modes can be restored in sequence to a new database.
                 connection.setCatalog("nexodb_transfer_source");
-                SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects,new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE,false,false,true,false,true),Path.of("build/sql-transfer-structure.sql"),new SqlTransferControl(),p->{});
-                SqlImportService.restore(connection,SqlImportService.analyze(Path.of("build/sql-transfer-structure.sql"),new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_structure",true,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
+                SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects,new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE,false,false,true,false,true),artifacts.resolve("sql-transfer-structure.sql"),new SqlTransferControl(),p->{});
+                SqlImportService.restore(connection,SqlImportService.analyze(artifacts.resolve("sql-transfer-structure.sql"),new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_structure",true,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
                 equal(0L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_structure.item"));
                 connection.setCatalog("nexodb_transfer_source");
-                SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects.stream().filter(o->o.kind()==SqlBackupService.Kind.TABLE).toList(),new SqlBackupService.Options(SqlBackupService.Mode.DATA,false,false,true,false,true),Path.of("build/sql-transfer-data.sql"),new SqlTransferControl(),p->{});
+                SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects.stream().filter(o->o.kind()==SqlBackupService.Kind.TABLE).toList(),new SqlBackupService.Options(SqlBackupService.Mode.DATA,false,false,true,false,true),artifacts.resolve("sql-transfer-data.sql"),new SqlTransferControl(),p->{});
                 // Disable fixture trigger while importing data only: a real target may intentionally have triggers.
                 exec(connection,"DROP TRIGGER nexodb_transfer_structure.on_item");
-                SqlImportService.restore(connection,SqlImportService.analyze(Path.of("build/sql-transfer-data.sql"),new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_structure",false,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
+                SqlImportService.restore(connection,SqlImportService.analyze(artifacts.resolve("sql-transfer-data.sql"),new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_structure",false,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
                 equal(1205L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_structure.item"));
                 // Cancellation preserves an existing backup instead of publishing a partial file.
-                Path canceled=Path.of("build/sql-transfer-canceled.sql");Files.writeString(canceled,"original");SqlTransferControl cancel=new SqlTransferControl();
+                Path canceled=artifacts.resolve("sql-transfer-canceled.sql");Files.writeString(canceled,"original");SqlTransferControl cancel=new SqlTransferControl();
                 try{SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects,new SqlBackupService.Options(SqlBackupService.Mode.DATA,false,false,true,true,true),canceled,cancel,p->cancel.cancel());throw new AssertionError("Canceled backup succeeded");}catch(CancellationException expected){}
                 connection.setAutoCommit(true);equal("original",Files.readString(canceled));
-                Path changed=Path.of("build/sql-transfer-changed.sql");Files.writeString(changed,"SELECT 1;");var review=SqlImportService.analyze(changed,new SqlTransferControl());Files.writeString(changed,"DELETE FROM item;");
+                Path changed=artifacts.resolve("sql-transfer-changed.sql");Files.writeString(changed,"SELECT 1;");var review=SqlImportService.analyze(changed,new SqlTransferControl());Files.writeString(changed,"DELETE FROM item;");
                 try{SqlImportService.restore(connection,review,new SqlImportService.Options("nexodb_transfer_target",false,false,true),new SqlTransferControl(),p->{});throw new AssertionError("Changed file accepted");}catch(java.io.IOException expected){}
-                Path error=Path.of("build/sql-transfer-error.sql");Files.writeString(error,"INSERT INTO audit VALUES(500);\nINVALID SQL;\nDELETE FROM item;");
+                Path error=artifacts.resolve("sql-transfer-error.sql");Files.writeString(error,"INSERT INTO audit VALUES(500);\nINVALID SQL;\nDELETE FROM item;");
                 try{SqlImportService.restore(connection,SqlImportService.analyze(error,new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_target",false,false,true),new SqlTransferControl(),p->{});throw new AssertionError("Invalid SQL accepted");}catch(SqlImportService.ImportFailure expected){equal(1L,expected.completed());equal(2,expected.line());}
                 connection.setAutoCommit(true);equal(1206L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_target.item"));equal(1L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_target.audit"));
                 // Interoperability with an independent native SQL dump, including DELIMITER and version comments.
-                Path nativeDump=Path.of("build/sql-transfer-native.sql").toAbsolutePath();
+                Path nativeDump=artifacts.resolve("sql-transfer-native.sql").toAbsolutePath();
                 String dumpProgram=Path.of(System.getProperty("nexodb.test.mariaDbBin","C:/Program Files/MariaDB 12.3/bin"),"mariadb-dump.exe").toString();
-                Process dump=new ProcessBuilder(dumpProgram,"--no-defaults","--skip-ssl","--host=127.0.0.1","--port=43179","--user=root","--databases","nexodb_transfer_source","--routines","--events","--triggers","--hex-blob","--result-file="+nativeDump).redirectErrorStream(true).start();
+                Process dump=new ProcessBuilder(dumpProgram,"--no-defaults","--skip-ssl","--host=127.0.0.1","--port="+port,"--user=root","--databases","nexodb_transfer_source","--routines","--events","--triggers","--hex-blob","--result-file="+nativeDump).redirectErrorStream(true).start();
                 String log=new String(dump.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);if(dump.waitFor()!=0)throw new AssertionError(log);
                 var nativeAnalysis=SqlImportService.analyze(nativeDump,new SqlTransferControl());equal(Set.of("nexodb_transfer_source"),nativeAnalysis.databases());
                 SqlImportService.restore(connection,nativeAnalysis,new SqlImportService.Options("nexodb_transfer_native",true,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
                 verify(connection,"nexodb_transfer_native",text,bytes);
                 // Dedicated scheduled backup/report connections exercise the real native server.
-                var jobProfile=new com.nexodb.model.ConnectionProfile("native-jobs","Isolated MariaDB",DatabaseType.MARIADB,"127.0.0.1",43179,"nexodb_transfer_source","root","jdbc:mariadb://127.0.0.1:43179/nexodb_transfer_source?sslMode=disable","org.mariadb.jdbc.Driver",jar.toString(),false);
+                var jobProfile=new com.nexodb.model.ConnectionProfile("native-jobs","Isolated MariaDB",DatabaseType.MARIADB,"127.0.0.1",port,"nexodb_transfer_source","root","jdbc:mariadb://127.0.0.1:"+port+"/nexodb_transfer_source?sslMode=disable","org.mariadb.jdbc.Driver",jar.toString(),false);
                 Path jobRoot=Files.createTempDirectory(Path.of("build"),"native-jobs-");
                 try(ScheduledTasks tasks=new ScheduledTasks(jobRoot.resolve("jobs.properties"),id->jobProfile,id->new char[0],message->{},false)){
                     var task=new ScheduledTasks.Task("backup","native-backup",jobProfile.id(),"nexodb_transfer_source",ScheduledTasks.Kind.BACKUP,"","",jobRoot.toAbsolutePath().toString(),0,java.time.Instant.now(),false);tasks.put(task);tasks.runNow(task.id());long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);while(tasks.state(task.id()).running()&&System.nanoTime()<deadline)Thread.sleep(25);if(!tasks.state(task.id()).status().contains("Respaldo completo"))throw new AssertionError(tasks.state(task.id()).status());Path backup=Path.of(tasks.state(task.id()).output());equal(true,Files.size(backup)>0);equal(Set.of("nexodb_transfer_source"),SqlImportService.analyze(backup,new SqlTransferControl()).databases());

@@ -1,17 +1,15 @@
 """Validate the native release archives without executing target OS binaries."""
 from pathlib import Path, PurePosixPath
-import hashlib, io, json, plistlib, posixpath, shutil, stat, struct, subprocess, tarfile, zipfile
+import argparse, hashlib, io, json, plistlib, posixpath, shutil, stat, struct, subprocess, tarfile, zipfile
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = (ROOT/'VERSION').read_text().strip()
-EXPECTED_JAR = (ROOT/'build/nexodb-studio.jar').read_bytes()
 
 def check(condition, message):
     if not condition: raise AssertionError(message)
 
-def expected_connection_files():
-    build = ROOT/'build'
+def expected_connection_files(build):
     result = {}
     for pattern in ('drivers/mysql-connector-j-*.jar', 'drivers/mariadb-java-client-*.jar', 'lib/jsch-*.jar'):
         files = sorted(build.glob(pattern))
@@ -19,8 +17,6 @@ def expected_connection_files():
         for file in files:
             result[file.relative_to(build).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
     return result
-
-CONNECTION_FILES = expected_connection_files()
 
 def check_connection_files(read, prefix):
     for name, expected in CONNECTION_FILES.items():
@@ -111,7 +107,9 @@ def package_path(manifest, platform, suffix):
     asset = manifest['platforms'][platform]
     name = PurePosixPath(urlparse(asset['downloadUrl']).path).name
     check(name in (f'AdisDB-{suffix}', f'AdisDB-{VERSION}-{suffix}'), f'Unexpected package for {platform}: {name}')
-    path = ROOT/'dist'/name
+    path = DIST/name
+    if 'sizeBytes' in asset:
+        check(path.stat().st_size == asset['sizeBytes'], 'Package size mismatch: '+name)
     check(hashlib.sha256(path.read_bytes()).hexdigest() == asset['sha256'], 'Package SHA-256 mismatch: '+name)
     sidecar = path.with_suffix(path.suffix+'.sha256')
     if platform != 'windows-x64' or sidecar.is_file():
@@ -119,7 +117,15 @@ def package_path(manifest, platform, suffix):
     return path
 
 def main():
-    manifest = json.loads((ROOT/'dist/update-manifest.json').read_text(encoding='utf-8-sig'))
+    global EXPECTED_JAR, CONNECTION_FILES, DIST
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-root', type=Path, default=ROOT/'build')
+    parser.add_argument('--dist-root', type=Path, default=ROOT/'dist')
+    args = parser.parse_args()
+    DIST = args.dist_root.resolve()
+    EXPECTED_JAR = (args.build_root/'nexodb-studio.jar').read_bytes()
+    CONNECTION_FILES = expected_connection_files(args.build_root)
+    manifest = json.loads((DIST/'update-manifest.json').read_text(encoding='utf-8-sig'))
     check(manifest['version'] == VERSION, 'Incorrect update manifest version')
     with zipfile.ZipFile(package_path(manifest, 'windows-x64', 'win64.zip')) as archive:
         check(archive.testzip() is None,'Windows ZIP CRC failure')

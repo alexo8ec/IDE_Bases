@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import urllib.request, urllib.parse, zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT/'build'
+DIST = ROOT/'dist'
 CACHE = ROOT/'build/runtimes'
 PLATFORMS = {'linux-x64':('linux','x64'), 'linux-arm64':('linux','aarch64'),
              'macos-x64':('mac','x64'), 'macos-arm64':('mac','aarch64')}
@@ -65,9 +67,9 @@ def runtime(platform):
     return result
 
 def application_files():
-    yield 'app/nexodb-studio.jar', ROOT/'build/nexodb-studio.jar'
+    yield 'app/nexodb-studio.jar', BUILD/'nexodb-studio.jar'
     for folder in ('lib','drivers'):
-        for file in sorted((ROOT/'build'/folder).glob('*.jar')): yield f'app/{folder}/{file.name}', file
+        for file in sorted((BUILD/folder).glob('*.jar')): yield f'app/{folder}/{file.name}', file
 
 def notices():
     parts=['AdisDB third-party notices\nRuntime: Eclipse Temurin / OpenJDK 17. See runtime/legal and runtime NOTICE/LICENSE.\n']
@@ -138,7 +140,7 @@ Depends: libc6 (>= 2.17), libx11-6, libxext6, libxi6, libxrender1, libxtst6, lib
 Description: AdisDB universal database client
  Includes a native OpenJDK 17 runtime. No separate Java installation required.
 '''.encode()
-    output=ROOT/'dist'/f'AdisDB-{version}-{platform}.deb'
+    output=DIST/f'AdisDB-{version}-{platform}.deb'
     with output.open('wb') as stream:
         stream.write(b'!<arch>\n'); ar_member(stream,'debian-binary',b'2.0\n')
         ar_member(stream,'control.tar.gz',tar_bytes([('control',control,0o644)]))
@@ -165,7 +167,7 @@ def zip_add(archive,name,source,mode=0o644):
     info.external_attr=(stat.S_IFREG|mode)<<16; archive.writestr(info,payload)
 
 def macos(platform,files,version):
-    output=ROOT/'dist'/f'AdisDB-{version}-{platform}.zip'
+    output=DIST/f'AdisDB-{version}-{platform}.zip'
     app='AdisDB.app/Contents/'
     launcher=b'''#!/bin/sh
 set -eu
@@ -230,9 +232,11 @@ def build(asset,version):
     return {'platform':platform,'file':str(output),'sha256':sha(output),'runtime':asset}
 
 def main():
-    global RELEASE
+    global RELEASE, BUILD, DIST
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download-only',action='store_true'); parser.add_argument('--offline',action='store_true')
+    parser.add_argument('--build-root', type=Path, default=BUILD)
+    parser.add_argument('--dist-root', type=Path, default=DIST)
     parser.add_argument('--platform', action='append', choices=sorted(PLATFORMS),
                         help='Build only this platform; repeat to build more than one')
     args=parser.parse_args(); CACHE.mkdir(parents=True,exist_ok=True)
@@ -248,8 +252,10 @@ def main():
         if missing: raise ValueError('Runtime catalog is missing: '+', '.join(sorted(missing)))
     if args.download_only: return
     version=(ROOT/'VERSION').read_text().strip()
-    if not (ROOT/'build/nexodb-studio.jar').is_file(): raise ValueError('Compile the application first')
+    BUILD, DIST = args.build_root.resolve(), args.dist_root.resolve()
+    if not (BUILD/'nexodb-studio.jar').is_file(): raise ValueError('Compile the application first')
+    DIST.mkdir(parents=True, exist_ok=True)
     results=[build(asset,version) for asset in assets]
-    (ROOT/'dist/platform-packages.json').write_text(json.dumps(results,indent=2)+'\n',encoding='utf-8')
+    (DIST/'platform-packages.json').write_text(json.dumps(results,indent=2)+'\n',encoding='utf-8')
 
 if __name__=='__main__': main()

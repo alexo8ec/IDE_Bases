@@ -13,6 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /** Reviewable sandbox runner. It never invents a target: a real isolated provider must be injected. */
@@ -83,11 +86,34 @@ final class MigrationSandboxDialog {
             run.setEnabled(factory != null && valid);
         };
         folder.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent event) { updateArtifactState.run(); }
-            public void removeUpdate(DocumentEvent event) { updateArtifactState.run(); }
-            public void changedUpdate(DocumentEvent event) { updateArtifactState.run(); }
+            public void insertUpdate(DocumentEvent event) { changedUpdate(event); }
+            public void removeUpdate(DocumentEvent event) { changedUpdate(event); }
+            public void changedUpdate(DocumentEvent event) {
+                completed[0] = null;
+                approve.setEnabled(false);
+                updateArtifactState.run();
+            }
         });
-        close.addActionListener(e -> dialog.dispose());
+        AtomicBoolean cancelRequested = new AtomicBoolean();
+        AtomicReference<Thread> provisioning = new AtomicReference<>();
+        Runnable requestCancel = () -> {
+            if (folder.isEnabled()) {
+                dialog.dispose();
+                return;
+            }
+            cancelRequested.set(true);
+            synchronized (provisioning) {
+                Thread thread = provisioning.get();
+                if (thread != null) thread.interrupt();
+            }
+            close.setEnabled(false);
+            progress.setString("Cancelando y limpiando el laboratorio…");
+        };
+        dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { requestCancel.run(); }
+        });
+        close.addActionListener(e -> requestCancel.run());
         approve.setEnabled(false);
         approve.addActionListener(e -> {
             MigrationSandboxService.Evidence result = completed[0];
@@ -114,27 +140,60 @@ final class MigrationSandboxDialog {
             if (!Files.isRegularFile(artifact.resolve("up.sql")) || !Files.isRegularFile(artifact.resolve("verify.sql"))) {
                 evidence.setText("El artefacto debe contener up.sql y verify.sql. down.sql es opcional."); return;
             }
-            run.setEnabled(false); browse.setEnabled(false); progress.setVisible(true); progress.setValue(0);
+            cancelRequested.set(false);
+            run.setEnabled(false); browse.setEnabled(false); folder.setEnabled(false);
+            progress.setVisible(true); progress.setValue(0); progress.setIndeterminate(true);
+            progress.setString("Preparando el laboratorio…");
+            close.setText("Cancelar");
             completed[0] = null; approve.setEnabled(false);
             SwingWorker<MigrationSandboxService.Evidence, MigrationSandboxService.Progress> worker = new SwingWorker<>() {
                 protected MigrationSandboxService.Evidence doInBackground() throws Exception {
-                    return MigrationSandboxService.run(type, factory, artifact, this::isCancelled, value -> publish(value));
+                    return MigrationSandboxService.run(type, () -> {
+                        synchronized (provisioning) {
+                            provisioning.set(Thread.currentThread());
+                        }
+                        try {
+                            if (cancelRequested.get()) throw new CancellationException();
+                            return factory.open();
+                        } finally {
+                            synchronized (provisioning) {
+                                provisioning.set(null);
+                                if (cancelRequested.get()) Thread.interrupted();
+                            }
+                        }
+                    }, artifact, cancelRequested::get, value -> publish(value));
                 }
                 protected void process(java.util.List<MigrationSandboxService.Progress> values) {
-                    if (values.isEmpty()) return;
+                    if (values.isEmpty() || cancelRequested.get()) return;
                     MigrationSandboxService.Progress last = values.get(values.size() - 1);
-                    progress.setValue(last.completed()); progress.setString(last.stage());
+                    progress.setIndeterminate(false); progress.setValue(last.completed()); progress.setString(last.stage());
                 }
                 protected void done() {
                     try {
                         MigrationSandboxService.Evidence result = get();
                         completed[0] = result;
                         evidence.setText(format(result));
-                        approve.setEnabled(result.success());
+                        approve.setEnabled(result.success() && !cancelRequested.get());
                         if (resultConsumer != null) resultConsumer.accept(result);
-                    } catch (CancellationException error) { evidence.setText("Ejecución cancelada."); }
-                    catch (Exception error) { evidence.setText("No se pudo ejecutar el sandbox: " + Objects.toString(error.getMessage(), error.toString())); }
-                    finally { updateArtifactState.run(); browse.setEnabled(true); progress.setVisible(false); }
+                    } catch (ExecutionException error) {
+                        Throwable cause = error.getCause();
+                        if ((cause instanceof InterruptedException || cause instanceof CancellationException)
+                                && cause.getSuppressed().length == 0) {
+                            evidence.setText("Ejecución cancelada.");
+                        } else {
+                            evidence.setText("No se pudo ejecutar el sandbox: " + Objects.toString(cause.getMessage(), cause.toString()));
+                            for (Throwable failure : cause.getSuppressed()) evidence.append("\n" + failure.getMessage());
+                        }
+                    } catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        folder.setEnabled(true);
+                        updateArtifactState.run();
+                        browse.setEnabled(true);
+                        close.setEnabled(true);
+                        close.setText("Cerrar");
+                        progress.setVisible(false);
+                    }
                 }
             };
             worker.execute();

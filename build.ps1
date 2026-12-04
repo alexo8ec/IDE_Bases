@@ -92,6 +92,8 @@ if ($LASTEXITCODE -ne 0) { throw 'La compilacion fallo.' }
 if (Test-Path -LiteralPath $resourceRoot) {
     Copy-Item -Path (Join-Path $resourceRoot '*') -Destination $classesRoot -Recurse -Force
 }
+New-Item -ItemType Directory -Path (Join-Path $classesRoot 'labs') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $projectRoot 'labs/docker-compose.yml') -Destination (Join-Path $classesRoot 'labs/docker-compose.yml')
 $changelogResource = Join-Path $classesRoot 'com\nexodb\update\changelog.md'
 New-Item -ItemType Directory -Path (Split-Path -Parent $changelogResource) -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'CHANGELOG.md') -Destination $changelogResource -Force

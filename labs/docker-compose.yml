@@ -9,7 +9,9 @@ services:
       MYSQL_DATABASE: adisdb_lab
       MYSQL_USER: adisdb_lab
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
-    ports: ["13306:3306"]
+    ports:
+      - target: 3306
+        host_ip: 127.0.0.1
     volumes: [mysql_data:/var/lib/mysql]
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
@@ -25,7 +27,9 @@ services:
       MARIADB_DATABASE: adisdb_lab
       MARIADB_USER: adisdb_lab
       MARIADB_PASSWORD: ${MARIADB_PASSWORD:?set MARIADB_PASSWORD}
-    ports: ["13307:3306"]
+    ports:
+      - target: 3306
+        host_ip: 127.0.0.1
     volumes: [mariadb_data:/var/lib/mysql]
     healthcheck:
       test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -u root -p$$MARIADB_ROOT_PASSWORD --silent"]
@@ -40,7 +44,9 @@ services:
       POSTGRES_DB: adisdb_lab
       POSTGRES_USER: adisdb_lab
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-    ports: ["15432:5432"]
+    ports:
+      - target: 5432
+        host_ip: 127.0.0.1
     volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U adisdb_lab -d adisdb_lab"]
@@ -55,7 +61,9 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Developer
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD}
-    ports: ["11433:1433"]
+    ports:
+      - target: 1433
+        host_ip: 127.0.0.1
     volumes: [sqlserver_data:/var/opt/mssql]
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
@@ -70,7 +78,9 @@ services:
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:?set ORACLE_PASSWORD}
       APP_USER: adisdb_lab
       APP_USER_PASSWORD: ${ORACLE_APP_PASSWORD:?set ORACLE_APP_PASSWORD}
-    ports: ["11521:1521"]
+    ports:
+      - target: 1521
+        host_ip: 127.0.0.1
     volumes: [oracle_data:/opt/oracle/oradata]
     healthcheck:
       test: ["CMD-SHELL", "healthcheck.sh"]
@@ -84,7 +94,9 @@ services:
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?set MONGO_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD}
-    ports: ["17017:27017"]
+    ports:
+      - target: 27017
+        host_ip: 127.0.0.1
     volumes: [mongo_data:/data/db]
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' localhost:27017/test | grep 1"]

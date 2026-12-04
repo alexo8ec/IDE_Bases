@@ -4,7 +4,7 @@ import com.nexodb.model.DatabaseType;
 import java.util.Objects;
 
 public final class StoredObjectServiceTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         String mysql = "CREATE OR REPLACE ALGORITHM = UNDEFINED DEFINER = `user`@`host` SQL SECURITY DEFINER VIEW `db`.`ventas` AS SELECT 1 AS id";
         equal("ALTER ALGORITHM = UNDEFINED DEFINER = `user`@`host` SQL SECURITY DEFINER VIEW `db`.`ventas` AS SELECT 1 AS id",
                 StoredObjectService.replacementDdl(DatabaseType.MYSQL, SchemaItem.Kind.VIEW, mysql));
@@ -27,6 +27,43 @@ public final class StoredObjectServiceTest {
 
         rejected(DatabaseType.SQLITE, portable, "SQLite");
         rejected(DatabaseType.GENERIC, portable, "no ofrece");
+        String routine = "CREATE DEFINER=`user`@`host` FUNCTION `scale`(value INT, rate INT) RETURNS INT "
+                + "DETERMINISTIC NO SQL BEGIN RETURN value * rate + 1; END";
+        String pg = RoutineTransfer.draft(DatabaseType.MYSQL, DatabaseType.POSTGRESQL, SchemaItem.Kind.FUNCTION,
+                routine, "public", "scale");
+        if (!pg.contains("CREATE FUNCTION \"public\".\"scale\"(adisdb_p1 INTEGER, adisdb_p2 INTEGER)")
+                || !pg.contains("SELECT adisdb_p1 * adisdb_p2 + 1") || pg.contains("`user`")) throw new AssertionError(pg);
+        String tsql = RoutineTransfer.draft(DatabaseType.MARIADB, DatabaseType.SQLSERVER, SchemaItem.Kind.FUNCTION,
+                routine, "dbo", "scale");
+        if (!tsql.contains("[dbo].[scale]") || !tsql.contains("RETURN @adisdb_p1 * @adisdb_p2 + 1;")) throw new AssertionError(tsql);
+        var tsqlBatches = com.nexodb.util.SqlText.executionStatements(tsql + "\nSELECT 1; SELECT 2;", DatabaseType.SQLSERVER);
+        equal(3, tsqlBatches.size());
+        if (!tsqlBatches.get(0).endsWith("END")) throw new AssertionError(tsqlBatches);
+        String procedure = "CREATE PROCEDURE old.exportar() BEGIN SELECT 'old.items' FROM old.items "
+                + "JOIN compras.precios p ON p.id=1; CALL old.actualizar(); END";
+        String draft = RoutineTransfer.draft(DatabaseType.MARIADB, DatabaseType.MYSQL, SchemaItem.Kind.PROCEDURE,
+                procedure, "old", "new", "exportar");
+        if (!draft.contains("FROM `new`.items") || !draft.contains("CALL `new`.actualizar()")
+                || !draft.contains("'old.items'") || !draft.contains("JOIN compras.precios")
+                || !draft.contains("Dependencias externas que debes comprobar: compras.")) throw new AssertionError(draft);
+        equal(1, com.nexodb.util.SqlText.executionStatements(draft, DatabaseType.MARIADB).size());
+        String dynamicSql = "PREPARE prep FROM 'SELECT ''old.items'' FROM old.items JOIN other.logs l ON 1=1'; "
+                + "EXECUTE IMMEDIATE 'SELECT * FROM old.items WHERE id=?' USING 7; "
+                + "PREPARE unknown FROM @sql; DEALLOCATE PREPARE prep;";
+        var dynamic = SqlScriptTools.mysqlRoutineDependencies(dynamicSql, "old", "new");
+        equal(2, dynamic.remapped());
+        equal(1, dynamic.unresolvedDynamic());
+        equal(java.util.List.of("other"), dynamic.external());
+        if (!dynamic.sql().contains("SELECT ''old.items'' FROM "+StoredObjectService.quote("new")+".items")
+                || !dynamic.sql().contains("FROM "+StoredObjectService.quote("new")+".items WHERE id=?")
+                || !dynamic.sql().contains("FROM @sql")) throw new AssertionError(dynamic.sql());
+        String pgDdl = "CREATE UNIQUE INDEX origin ON public.items USING btree (lower(label)) INCLUDE (qty) WHERE (qty > 0)";
+        equal("USING btree (lower(label)) INCLUDE (qty) WHERE (qty > 0)", IndexTransfer.indexBody(pgDdl, "items", true));
+        try {
+            RoutineTransfer.draft(DatabaseType.MYSQL, DatabaseType.POSTGRESQL, SchemaItem.Kind.FUNCTION,
+                    routine.replace("value * rate + 1", "value / rate"), "public", "scale");
+            throw new AssertionError("Se aceptó una división con semántica distinta entre motores");
+        } catch (IllegalArgumentException expected) { }
         System.out.println("StoredObjectServiceTest: OK (DDL de reemplazo específico por motor)");
     }
 

@@ -13,6 +13,7 @@ import java.nio.file.*;
 public final class ConnectionFeedbackTest {
     public static void main(String[] args)throws Exception {
         verifySavedCredentials();
+        verifyInterruptedCatalog();
         I18n.initialize("en");
         SwingUtilities.invokeAndWait(()->{
             try {
@@ -38,6 +39,39 @@ public final class ConnectionFeedbackTest {
             throw new AssertionError("El diagnóstico SSH perdió el mensaje útil: " + sshMessage);
         }
         I18n.initialize("es");System.out.println("ConnectionFeedbackTest: OK (credential recovery, both themes, no password/URL)");
+    }
+
+    private static void verifyInterruptedCatalog() throws Exception {
+        var refusal = new java.net.ConnectException("Connection refused: getsockopt");
+        var wrapped = new java.sql.SQLException("No se pudo abrir una conexión auxiliar.", "08001", refusal);
+        var alive = testConnection(true);
+        var gone = testConnection(false);
+        try {
+            CatalogConnectionFailure.read(gone, () -> { throw wrapped; });
+            throw new AssertionError("La pérdida debe marcar la sesión afectada");
+        } catch (CatalogConnectionFailure expected) {
+            if (expected.getCause() != wrapped) throw new AssertionError(expected);
+        }
+        try {
+            CatalogConnectionFailure.read(alive, () -> { throw wrapped; });
+            throw new AssertionError("La lectura auxiliar debe conservar su propio diagnóstico");
+        } catch (java.sql.SQLException expected) {
+            if (expected != wrapped) throw new AssertionError(expected);
+        }
+        if (!"activo".equals(CatalogConnectionFailure.read(alive, () -> "activo")))
+            throw new AssertionError("La otra sesión debe continuar");
+        if (CatalogConnectionFailure.isTransportFailure(new java.sql.SQLException("permission denied", "42501"))
+                || !CatalogConnectionFailure.isTransportFailure(new java.sql.SQLException("session closed", "57P05")))
+            throw new AssertionError("Se confundió un permiso con una sesión cerrada");
+    }
+
+    private static java.sql.Connection testConnection(boolean valid) {
+        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(ConnectionFeedbackTest.class.getClassLoader(),
+                new Class<?>[]{java.sql.Connection.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "isClosed" -> false;
+                    case "isValid" -> valid;
+                    default -> throw new AssertionError(method.getName());
+                });
     }
 
     private static void verifySavedCredentials() throws Exception {

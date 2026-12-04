@@ -298,7 +298,15 @@ public final class QueryPanel extends JPanel {
     }
 
     public void setSession(JdbcSession session) {
-        if (this.session != session) for (int i=0;i<outputTabs.getTabCount();i++)
+        setSession(session, true);
+    }
+
+    void detachInterruptedSession() {
+        setSession(null, false);
+    }
+
+    private void setSession(JdbcSession session, boolean finishEditing) {
+        if (finishEditing && this.session != session) for (int i=0;i<outputTabs.getTabCount();i++)
             if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel && panel.isShowing()) panel.finishEditing();
         this.session = session;
         requestedDatabase="";
@@ -457,8 +465,65 @@ public final class QueryPanel extends JPanel {
         menu.addSeparator();menuItem(menu,"Guardar consulta SQL…",IconFactory.Kind.SAVE,"control S",()->saveSql(pane,false,()->{}));
         menuItem(menu,"Insertar fragmento SQL…",IconFactory.Kind.ADD,"control J",this::showSnippetLibrary);
         menuItem(menu,"Renombrar identificador…",IconFactory.Kind.EDIT,"control alt R",this::renameIdentifier);
-        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener(){public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e){undo.setEnabled(!fileBusy&&pane.canUndoEdit());redo.setEnabled(!fileBusy&&pane.canRedoEdit());}public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e){}public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e){}});return menu;
+        JMenuItem inspect = menuItem(menu, "Inspeccionar SQL…", IconFactory.Kind.SEARCH, null, () -> inspectSql(pane));
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener(){public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e){inspect.setEnabled(!pane.getText().isBlank());undo.setEnabled(!fileBusy&&pane.canUndoEdit());redo.setEnabled(!fileBusy&&pane.canRedoEdit());}public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e){}public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e){}});return menu;
     }
+    private void inspectSql(SqlEditorPane pane) {
+        String selection = pane.getSelectedText();
+        boolean selected = selection != null && !selection.isBlank();
+        String script = selected ? selection : pane.getText();
+        int line = selected ? pane.getDocument().getDefaultRootElement().getElementIndex(pane.getSelectionStart()) + 1 : 1;
+        JdbcSession active = session;
+        var dialect = active == null ? com.nexodb.model.DatabaseType.GENERIC : active.profile().type();
+        String inspectionDatabase = activeDatabase();
+        new SwingWorker<List<com.nexodb.db.SqlSemanticInspection.Issue>, Void>() {
+            @Override protected List<com.nexodb.db.SqlSemanticInspection.Issue> doInBackground() throws Exception {
+                if (active != null) {
+                    try (var reader = active.borrowReadOnly(4_000)) {
+                        var metadataSession = reader.session();
+                        String catalog = metadataSession.connection().getCatalog();
+                        return com.nexodb.db.SqlSemanticInspection.inspect(script, dialect, line,
+                                metadataSession, inspectionDatabase.isBlank() ? java.util.Objects.toString(catalog, "") : inspectionDatabase);
+                    } catch (java.sql.SQLException unavailable) {
+                        // Keep the local checks when the catalog cannot be accessed.
+                    }
+                }
+                return com.nexodb.db.SqlSemanticInspection.inspect(script, dialect, line);
+            }
+
+            @Override protected void done() {
+                try {
+                    var issues = get();
+                    if (issues.isEmpty()) {
+                        JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this),
+                                tr("No se encontraron incidencias en los bloques SQL analizados."),
+                                tr("Inspección SQL"), JOptionPane.INFORMATION_MESSAGE);
+                        return;
+                    }
+                    StringBuilder report = new StringBuilder();
+                    for (var issue : issues) {
+                        report.append(tr("Línea ")).append(issue.line()).append(" · ")
+                                .append(tr(switch (issue.kind()) {
+                                    case "CTE" -> "CTE duplicada";
+                                    case "COLUMN" -> "Columna ausente en el catálogo";
+                                    case "TYPE" -> "Comparación de tipo numérico con texto";
+                                    default -> "Alias duplicado";
+                                }))
+                                .append(" · ").append(issue.identifier()).append('\n');
+                    }
+                    JTextArea output = new JTextArea(report.toString(), Math.min(14, issues.size() + 1), 58);
+                    output.setEditable(false);
+                    output.setCaretPosition(0);
+                    JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this), new JScrollPane(output),
+                            tr("Inspección SQL"), JOptionPane.WARNING_MESSAGE);
+                } catch (Exception error) {
+                    JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this),
+                            tr("No se pudo analizar el script SQL."), tr("Inspección SQL"), JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
     public void renameCurrentQuery(){DocumentState d=documents.get(editor);String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre de la consulta:"),d.title);if(name!=null&&!name.isBlank()){d.title=name.trim();refreshTitle(editor);scheduleDraft();}}
     private JFileChooser sqlChooser(){JFileChooser chooser=new JFileChooser();chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(tr("Archivo SQL"),"sql"));DocumentState d=documents.get(editor);if(d!=null&&d.path!=null)chooser.setSelectedFile(d.path.toFile());return chooser;}
     public void openSqlFile(){if(!canChangeQuery())return;JFileChooser chooser=sqlChooser();if(chooser.showOpenDialog(DialogPosition.owner(this))==JFileChooser.APPROVE_OPTION)openSqlPath(chooser.getSelectedFile().toPath());}
@@ -1368,7 +1433,15 @@ public final class QueryPanel extends JPanel {
         boolean tablePosition=Pattern.compile("(?is)\\b(?:FROM|JOIN|UPDATE|INTO)\\s+[^\\s,()]*$").matcher(text.substring(0,caret)).find();
         boolean qualified=token.contains(".")&&!tablePosition;
         columnWords.clear();columnInsertions.clear();joinInsertions.clear();renderCompletions(filterPrefix,List.of(),qualified,tablePosition);
-        if(tablePosition){for(int i=completionModel.size()-1;i>=0;i--)if(!tableWords.contains(completionModel.get(i)))completionModel.remove(i);if(completionModel.isEmpty())completionPopup.setVisible(false);else showCompletionList();}
+        var slice = SqlText.statementSlice(text, caret, session == null ? DatabaseType.GENERIC : session.profile().type());
+        if (tablePosition) {
+            for (String cte : SqlColumnCompletion.cteNames(slice.text(), slice.caret())) {
+                if (cte.toLowerCase(Locale.ROOT).startsWith(filterPrefix) && !completionModel.contains(cte)) {
+                    completionModel.add(0, cte);
+                }
+            }
+            if (completionModel.isEmpty()) completionPopup.setVisible(false); else showCompletionList();
+        }
         if(joinPosition&&joinCompletion!=null){
             long request=++completionGeneration;JdbcSession target=session;SqlJoinCompletion provider=joinCompletion;String db=activeDatabase();
             new SwingWorker<List<SqlJoinCompletion.Suggestion>,Void>(){protected List<SqlJoinCompletion.Suggestion> doInBackground()throws Exception{return provider.suggestions(text,caret,db);}protected void done(){if(request!=completionGeneration||session!=target||caret!=editor.getCaretPosition()||!text.equals(completionText())||!editor.isFocusOwner())return;try{List<String> fallback=new ArrayList<>();for(int i=0;i<completionModel.size();i++)fallback.add(completionModel.get(i));var suggestions=get();if(suggestions.isEmpty())return;completionModel.clear();joinInsertions.clear();for(var suggestion:suggestions){joinInsertions.put(suggestion.label(),suggestion.insertion());completionModel.addElement(suggestion.label());}for(String value:fallback)if(completionModel.size()<60)completionModel.addElement(value);showCompletionList();}catch(Exception ignored){}}}.execute();return;
@@ -1377,11 +1450,11 @@ public final class QueryPanel extends JPanel {
         long request=++completionGeneration;
         if(columnWorker!=null)columnWorker.cancel(true);
         JdbcSession target=session;SqlColumnCompletion provider=columnCompletion;
-        String statement=SqlText.currentStatement(text,caret),db=activeDatabase();
+        String db=activeDatabase();
         String qualifier=qualified?token.substring(0,token.lastIndexOf('.')):"";
         List<String> known=List.copyOf(completionWords);
         columnWorker=new SwingWorker<>(){
-            protected List<SqlColumnCompletion.Suggestion> doInBackground()throws Exception{return provider.suggestions(statement,qualifier,db,known);}
+            protected List<SqlColumnCompletion.Suggestion> doInBackground()throws Exception{return provider.suggestions(slice.text(),slice.caret(),qualifier,db,known);}
             protected void done(){
                 if(isCancelled()||request!=completionGeneration||session!=target||caret!=editor.getCaretPosition()||!text.equals(completionText())||!editor.isFocusOwner())return;
                 try{List<SqlColumnCompletion.Suggestion> suggestions=get();List<String> labels=suggestions.stream().map(SqlColumnCompletion.Suggestion::label).toList();columnWords.clear();columnWords.addAll(labels);columnInsertions.clear();for(var suggestion:suggestions)columnInsertions.put(suggestion.label(),suggestion.insertion());renderCompletions(filterPrefix,labels,qualified,false);}catch(Exception ignored){}

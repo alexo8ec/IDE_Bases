@@ -2,6 +2,8 @@
 
 La versión actual de escritorio es **0.19.123**. Android mantiene su ciclo independiente. El estado que aparece a continuación distingue capacidades verificadas de propuestas de diseño.
 
+La versión **0.19.126** está en pruebas locales. El [estado de implementación](IMPLEMENTATION_STATUS.md) recoge las mejoras de índices, relaciones y transferencia de rutinas. La [comparativa comercial](docs/COMPARATIVA_IDES_0.19.125.md) conserva el corte anterior frente a cinco IDE.
+
 El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), el reporte publicado [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), el reporte anterior [docs/reporte-estado-0.19.118.md](docs/reporte-estado-0.19.118.md), la [auditoría reproducida](docs/AUDIT-0.19.118-2026-12-03.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
 El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](docs/REAL_ENGINE_LABS.md) y se aprovisiona con el Compose incluido en [labs/docker-compose.yml](labs/docker-compose.yml). Al ejecutar por primera vez, AdisDB copia el Compose a una carpeta privada y genera credenciales aleatorias; no es necesario crear manualmente `labs/.env`. Sus perfiles y credenciales son independientes de las conexiones de usuario; si Docker no está disponible, el estado se conserva como **BLOCKED**.
@@ -74,7 +76,26 @@ La entrega 0.19.123 organiza los menús del Explorador de objetos para tablas y 
 
 ### Lo que todavía falta
 
-Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, ejecutar los laboratorios del sandbox en una máquina con Docker, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), CRUD/Explain y comparación documental avanzada de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, CI/CD con despliegues controlados y la superficie CLI/MCP. Estas tareas permanecen abiertas en la hoja de ruta y no se presentan como terminadas.
+Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, ejecutar los laboratorios del sandbox en una máquina con Docker, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), CRUD/Explain y comparación documental avanzada de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, la validación de despliegues controlados en servidores de staging y la superficie MCP. El informe de implementación describe la CLI de promoción y el flujo manual de la versión de desarrollo 0.19.127.
+
+## Restaurar un respaldo SQL de AdisDB
+
+En el explorador, elige **Respaldo SQL**, selecciona **Estructura y datos** y guarda el archivo. Para recuperarlo, abre **Importar / restaurar SQL** en una base vacía del mismo motor, elige el destino, revisa el archivo y confirma la importación. Si lo editas después de la revisión, vuelve a abrirlo para importar la nueva copia.
+
+El formato lógico permite comprobar la restauración en una base separada. Los formatos físicos de SQL Server y los archivos de PostgreSQL que requieren comandos de cliente se restauran con sus herramientas nativas. Revisa la cobertura por motor en el [informe de implementación](IMPLEMENTATION_STATUS.md).
+
+## Promover migraciones aprobadas — 0.19.127
+
+La CLI admite PostgreSQL, MySQL, MariaDB y SQL Server. SQLite se puede usar con un archivo desechable en el ambiente laboratorio. Cada carpeta versionada incluye `up.sql`, `down.sql`, `verify.sql`, `metadata.json` y `approval.json`. Revisa este conjunto con el sandbox antes de promoverlo.
+
+El ambiente y el destino se obtienen de `ADISDB_PROMOTION_ENVIRONMENT`, `ADISDB_PROMOTION_HOST`, `ADISDB_PROMOTION_PORT` y `ADISDB_PROMOTION_DATABASE`. Las credenciales se leen de `ADISDB_PROMOTION_USER` y `ADISDB_PROMOTION_PASSWORD`. Usa una cuenta limitada a la base elegida y configura certificados verificables para el servidor. En GitHub configura por separado los ambientes `staging` y `produccion`, sus secretos, la rama permitida y sus revisores.
+
+```bash
+java -jar build/nexodb-studio.jar --cli migration plan POSTGRESQL migrations --require-approval
+java -jar build/nexodb-studio.jar --cli migration promote POSTGRESQL migrations staging db.example.com:5432/app APLICAR
+```
+
+La promoción a producción exige la confirmación `PRODUCCION`. El flujo manual **Promover migraciones de AdisDB** registra el JSON con versiones aplicadas y huellas. La aprobación comprueba la integridad de los archivos revisados en sandbox. La ejecución aplica `up.sql`, comprueba `verify.sql` en el destino y usa el historial para omitir versiones ya instaladas. En PostgreSQL puedes indicar un certificado de confianza con `ADISDB_PROMOTION_TLS_CA`. En GitHub Actions puedes definir el PEM como secreto `ADISDB_PROMOTION_TLS_CA_PEM` del ambiente. En motores cuyo DDL se confirma de inmediato, un fallo puede dejar cambios parciales que requieren revisar el historial y el script de reversión.
 
 ## Automatización Git por proyecto — 0.19.46
 
@@ -909,4 +930,3 @@ FlatLaf 3.7.2, publicado por FormDev bajo Apache License 2.0. Artefacto `com.for
 FlatLaf Extras 3.7.2 y JSVG 2.1.0 renderizan los SVG. Los logotipos de motores proceden de Devicon (MIT) y del proyecto H2; las marcas pertenecen a sus respectivos propietarios y se usan únicamente para identificar el motor seleccionado.
 
 JSch 2.28.0, mantenido por Matthias Wiedemann y colaboradores bajo licencia BSD, proporciona los túneles SSH incluidos en AdisDB. El artefacto `com.github.mwiede:jsch:2.28.0` se verifica con SHA-256 `916f950708937fa1e7813f1e0b6879854e456c10770033dee54fa4df1de73974`.
-

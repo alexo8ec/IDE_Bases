@@ -55,6 +55,8 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -161,6 +163,11 @@ public final class MainFrame extends JFrame {
     private final WorkspaceLayoutStore workspaceLayouts=WorkspaceLayoutStore.configured();
     private final Timer recoveryTimer;
     private final Map<String, JdbcSession> sessions = new LinkedHashMap<>();
+    private final Map<String, InterruptedConnection> interruptedConnections = new LinkedHashMap<>();
+    private final Set<String> connectingProfiles = new HashSet<>();
+    private final Set<JdbcSession> loadingCatalogs = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    private record InterruptedConnection(String database, LazyNode node, java.util.concurrent.CompletableFuture<Void> closed) {}
     private final Set<String> readingConnectionCredentials = new HashSet<>();
     private JdbcSession session;
     private int busyDepth;
@@ -1785,8 +1792,10 @@ public final class MainFrame extends JFrame {
 
             @Override protected void done() {
                 progressDialog.dispose();
+                Path packageFile = null;
+                boolean handedOff = false;
                 try {
-                    Path zip = get();
+                    packageFile = get();
                     if(!LicenseGate.ensure(MainFrame.this))return;
                     int install = JOptionPane.showConfirmDialog(DialogPosition.owner(MainFrame.this),
                             UpdateService.canInstallInPlace()
@@ -1795,7 +1804,8 @@ public final class MainFrame extends JFrame {
                             tr("Instalar actualización"), JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
                     if (install == JOptionPane.YES_OPTION) {
                         if(!canCloseStoredWorkspaces()||!queryPanel.confirmDiscardResults()||!queryPanel.saveDraftBeforeClose())return;
-                        updateService.launchInstaller(zip, update.version());
+                        updateService.launchInstaller(packageFile, update.version());
+                        handedOff = true;
                         if (UpdateService.canInstallInPlace()) {
                             closeAllSessions();
                             dispose();
@@ -1805,6 +1815,11 @@ public final class MainFrame extends JFrame {
                 } catch (Exception error) {
                     JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this), UpdateService.explainError(error),
                             tr("No se pudo instalar la actualización"), JOptionPane.WARNING_MESSAGE);
+                } finally {
+                    if (packageFile != null && !handedOff) {
+                        try { Files.deleteIfExists(packageFile); }
+                        catch (IOException ignored) { packageFile.toFile().deleteOnExit(); }
+                    }
                 }
             }
         };
@@ -1888,7 +1903,11 @@ public final class MainFrame extends JFrame {
             }
             @Override public void treeWillCollapse(TreeExpansionEvent event) {}
         });
-        objectTree.addTreeSelectionListener(event->{Object selected=objectTree.getLastSelectedPathComponent();if(selected instanceof LazyNode node)selectObjectDatabase(node.nodeSession(),node.item());});
+        objectTree.addTreeSelectionListener(event -> {
+            Object selected = objectTree.getLastSelectedPathComponent();
+            if (selected instanceof LazyNode node) selectObjectDatabase(node.nodeSession(), node.item());
+            updateConnectionActions();
+        });
         objectTree.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) { showTreeMenuIfNeeded(e); }
             @Override public void mouseReleased(MouseEvent e) { showTreeMenuIfNeeded(e); }
@@ -1899,7 +1918,9 @@ public final class MainFrame extends JFrame {
                 LazyNode node = (LazyNode) path.getLastPathComponent();
                 SchemaItem item = node.item();
                 JdbcSession target = node.nodeSession();
-                if (item.kind() == SchemaItem.Kind.ROOT && target != null) activateSession(target);
+                String interruptedId = interruptedNodeId(node);
+                if (interruptedId != null) retryConnection(interruptedId);
+                else if (item.kind() == SchemaItem.Kind.ROOT && target != null) activateSession(target);
                 else if (item.kind() == SchemaItem.Kind.SCHEMA
                         && target != null && target.profile().type() == DatabaseType.POSTGRESQL) activateDatabase(target, item);
                 else if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) openTable(target, item, item.kind()==SchemaItem.Kind.TABLE?TableWorkbenchPanel.COLUMNS:TableWorkbenchPanel.DATA);
@@ -1971,6 +1992,7 @@ public final class MainFrame extends JFrame {
         int answer = JOptionPane.showConfirmDialog(DialogPosition.owner(this), tr("¿Eliminar el perfil “") + selected.name() + "”?", tr("Eliminar perfil"), JOptionPane.YES_NO_OPTION);
         if (answer == JOptionPane.YES_OPTION) {
             profileStore.delete(selected);
+            removeInterruptedNode(selected.id());
             secretStore.delete(selected.id());
             secretStore.delete(SshConfig.secretId(selected.id()));
             loadProfiles();
@@ -1992,6 +2014,10 @@ public final class MainFrame extends JFrame {
             newConnection();
             return;
         }
+        connectProfile(profile);
+    }
+
+    private void connectProfile(ConnectionProfile profile) {
         JdbcSession open = sessions.get(profile.id());
         if (open != null && open.isOpen()) {
             activateSession(open);
@@ -1999,11 +2025,14 @@ public final class MainFrame extends JFrame {
             setStatus(new Object[]{UiLanguage.key("Conexión activa: "), profile.name()});
             return;
         }
-        if (!readingConnectionCredentials.add(profile.id())) return;
+        if (connectingProfiles.contains(profile.id()) || !readingConnectionCredentials.add(profile.id())) return;
+        InterruptedConnection interrupted = interruptedConnections.get(profile.id());
+        if (interrupted != null) setStatus(new Object[]{UiLanguage.key("Reconectando a "), profile.name(), "…"});
         updateConnectionActions();
         setBusy(true);
         new SwingWorker<SavedConnectionCredentials, Void>() {
             @Override protected SavedConnectionCredentials doInBackground() throws Exception {
+                if (interrupted != null) interrupted.closed().get();
                 return readConnectionCredentials(profile, secretStore::load);
             }
 
@@ -2018,7 +2047,10 @@ public final class MainFrame extends JFrame {
                         clearCredential(saved.ssh());
                         return;
                     }
-                    connectWithCredentials(profile, saved);
+                    ConnectionProfile next = profile;
+                    if (interrupted != null && profile.type() == DatabaseType.POSTGRESQL && !interrupted.database().isBlank())
+                        next = PostgresSupport.withDatabase(profile, interrupted.database());
+                    connectWithCredentials(next, saved);
                 } catch (Exception error) {
                     showError(tr("No se pudieron recuperar las credenciales"), rootCause(error));
                 }
@@ -2114,6 +2146,12 @@ public final class MainFrame extends JFrame {
     }
 
     private void connect(ConnectionProfile profile,char[] password,char[] sshSecret,boolean rememberAfterSuccess,boolean rememberSshAfterSuccess) {
+        if (!connectingProfiles.add(profile.id())) {
+            clearCredential(password);
+            clearCredential(sshSecret);
+            return;
+        }
+        boolean reconnecting = interruptedConnections.containsKey(profile.id());
         char[] savedCandidate = rememberAfterSuccess ? Arrays.copyOf(password, password.length) : new char[0];
         char[] savedSshCandidate=rememberSshAfterSuccess?Arrays.copyOf(sshSecret,sshSecret.length):new char[0];
         setStatus(new Object[]{UiLanguage.key("Conectando a "), profile.name(), "…"});
@@ -2153,6 +2191,7 @@ public final class MainFrame extends JFrame {
                         return;
                     }
                     JdbcSession previous = sessions.put(profile.id(), next);
+                    removeInterruptedNode(profile.id());
                     if (previous != null && previous != next) {
                         removeConnectionNode(previous);
                         removeWorkspaceTabs(previous);
@@ -2170,13 +2209,19 @@ public final class MainFrame extends JFrame {
                     if(rememberSshAfterSuccess){try{secretStore.save(SshConfig.secretId(profile.id()),savedSshCandidate);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),"La conexión se abrió, pero Windows no pudo proteger la contraseña SSH.\n"+rootCause(error).getMessage(),"Contraseña SSH no guardada",JOptionPane.WARNING_MESSAGE);}}
                     activateSession(next);
                     showObjectsAfterConnection();
-                    setStatus(new Object[]{UiLanguage.key("Conectado a "), next.connection().getMetaData().getDatabaseProductName()});
+                    setStatus(new Object[]{UiLanguage.key(reconnecting ? "Conexión recuperada: " : "Conectado a "), next.profile().name()});
                     refreshConnectionObjects(next);
                 } catch (Exception ex) {
-                    JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
-                            ConnectionDialog.connectionFailureMessage(ex), tr("No se pudo conectar"), JOptionPane.ERROR_MESSAGE);
-                    setStatus(new Object[]{UiLanguage.key("Error de conexión")});
+                    if (reconnecting && CatalogConnectionFailure.isTransportFailure(ex)) {
+                        setStatus(new Object[]{UiLanguage.key("El servidor sigue sin responder: "), profile.name(),
+                                ". ", UiLanguage.key("Pulsa Actualizar para volver a intentar.")});
+                    } else {
+                        JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
+                                ConnectionDialog.connectionFailureMessage(ex), tr("No se pudo conectar"), JOptionPane.ERROR_MESSAGE);
+                        setStatus(new Object[]{UiLanguage.key("Error de conexión")});
+                    }
                 } finally {
+                    connectingProfiles.remove(profile.id());
                     Arrays.fill(savedCandidate, '\0');
                     Arrays.fill(savedSshCandidate,'\0');
                     busyBar.setIndeterminate(true);
@@ -2258,7 +2303,7 @@ public final class MainFrame extends JFrame {
         DatabaseType engine = type == null ? DatabaseType.GENERIC : type;
         LazyNode group = new LazyNode(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "",
                 engine.displayName(), key), true, null);
-        objectRoot.add(group);
+        objectModel.insertNodeInto(group, objectRoot, objectRoot.getChildCount());
         return group;
     }
 
@@ -2274,11 +2319,13 @@ public final class MainFrame extends JFrame {
             try { type = DatabaseType.valueOf(name.toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException ignored) { type = DatabaseType.GENERIC; }
             int count = counts.getOrDefault(type, 0);
-            if (count == 0) objectRoot.remove(group);
-            else group.setUserObject(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "",
-                    type.displayName() + " (" + count + ")", group.item().detail()));
+            if (count == 0 && group.getChildCount() == 0) objectModel.removeNodeFromParent(group);
+            else {
+                group.setUserObject(new SchemaItem(SchemaItem.Kind.SERVER_CATEGORY, "", "",
+                        type.displayName() + " (" + count + ")", group.item().detail()));
+                objectModel.nodeChanged(group);
+            }
         }
-        objectModel.reload(objectRoot);
         updateConnectionCountLabel();
     }
 
@@ -2292,14 +2339,11 @@ public final class MainFrame extends JFrame {
     private void removeConnectionNode(JdbcSession target) {
         if (target == null) return;
         LazyNode node = findConnectionNode(target.profile().id());
-        if (node != null) {
-            if (node.getParent() instanceof DefaultMutableTreeNode parent) parent.remove(node);
-        }
+        if (node != null && node.getParent() != null) objectModel.removeNodeFromParent(node);
         updateEngineGroups();
         objectRoot.setUserObject(new SchemaItem(SchemaItem.Kind.ROOT, "", "",
                 sessions.isEmpty() ? tr("Conexiones activas") : tr("Conexiones activas (") + sessions.size() + ")", ""));
-        objectModel.reload(objectRoot);
-        objectTree.expandRow(0);
+        objectModel.nodeChanged(objectRoot);
     }
 
     private void removeWorkspaceTabs(JdbcSession target) {
@@ -2347,20 +2391,96 @@ public final class MainFrame extends JFrame {
         explorerEngineBadge.setToolTipText(endpoint.isBlank() ? type.displayName() : type.displayName() + " · " + endpoint);
     }
 
+    private String interruptedNodeId(Object node) {
+        for (var entry : interruptedConnections.entrySet()) {
+            if (entry.getValue().node() == node) return entry.getKey();
+        }
+        return null;
+    }
+
+    private void retryConnection(String id) {
+        for (int i = 0; i < profileModel.size(); i++) {
+            var profile = profileModel.get(i);
+            if (!profile.id().equals(id)) continue;
+            connectProfile(profile);
+            return;
+        }
+        removeInterruptedNode(id);
+    }
+
+    private void removeInterruptedNode(String id) {
+        InterruptedConnection interrupted = interruptedConnections.remove(id);
+        if (interrupted == null) return;
+        if (interrupted.node().getParent() != null) objectModel.removeNodeFromParent(interrupted.node());
+        updateEngineGroups();
+        updateConnectionActions();
+    }
+
+    private void sessionInterrupted(JdbcSession target) {
+        String id = target.profile().id();
+        if (!sessions.remove(id, target)) return;
+        boolean active = session == target;
+        LazyNode old = findConnectionNode(id);
+        boolean selected = old != null && objectTree.getSelectionPath() != null
+                && new TreePath(old.getPath()).isDescendant(objectTree.getSelectionPath());
+        if (old != null && old.getParent() != null) objectModel.removeNodeFromParent(old);
+        var group = engineGroup(target.profile().type(), true);
+        var interrupted = new LazyNode(new SchemaItem(SchemaItem.Kind.ROOT, "", "", target.profile().name(),
+                tr("Conexión interrumpida · Actualizar para reconectar")), true);
+        String database = target.profile().database();
+        var closed = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try { target.close(); } catch (Exception ignored) { /* The transport was already closed. */ }
+        });
+        interruptedConnections.put(id, new InterruptedConnection(database, interrupted, closed));
+        objectModel.insertNodeInto(interrupted, group, group.getChildCount());
+        updateEngineGroups();
+        if (active) {
+            session = null;
+            queryPanel.detachInterruptedSession();
+            searchGeneration++;
+            objectSearch.setText("");
+            updateExplorerEngine(null);
+            setTitle(com.nexodb.util.ProductBrand.TITLE);
+        }
+        if (active || selected) {
+            objectTree.expandPath(new TreePath(group.getPath()));
+            objectTree.setSelectionPath(new TreePath(interrupted.getPath()));
+        }
+        setStatus(new Object[]{UiLanguage.key("Se perdió la conexión con "), target.profile().name(),
+                ". ", UiLanguage.key("Pulsa Actualizar para reconectar esta sesión.")});
+        updateConnectionActions();
+    }
+
     private void refreshObjects() {
+        String interruptedId = navigator.getSelectedIndex() == 1
+                ? interruptedNodeId(objectTree.getLastSelectedPathComponent()) : null;
+        if (interruptedId == null && (session == null || navigator.getSelectedIndex() == 0)) {
+            ConnectionProfile selected = profileList.getSelectedValue();
+            if (selected != null && interruptedConnections.containsKey(selected.id())) interruptedId = selected.id();
+            else if (session == null && interruptedConnections.size() == 1)
+                interruptedId = interruptedConnections.keySet().iterator().next();
+        }
+        if (interruptedId != null) {
+            retryConnection(interruptedId);
+            return;
+        }
         if (session == null) return;
-        queryPanel.refreshCompletions();
         refreshConnectionObjects(session);
     }
 
     private void refreshConnectionObjects(JdbcSession target) {
-        if (target == null || !target.isOpen()) return;
+        if (target == null || sessions.get(target.profile().id()) != target) return;
+        if (!target.isOpen()) {
+            sessionInterrupted(target);
+            return;
+        }
+        if (!loadingCatalogs.add(target)) return;
         LazyNode connectionNode = findConnectionNode(target.profile().id());
         if (connectionNode == null) {
             connectionNode = new LazyNode(new SchemaItem(SchemaItem.Kind.ROOT, "", "", target.profile().name(),
                     target.profile().host() + (target.profile().port() > 0 ? ":" + target.profile().port() : "")), true, target);
             LazyNode group = engineGroup(target.profile().type(), true);
-            group.add(connectionNode);
+            objectModel.insertNodeInto(connectionNode, group, group.getChildCount());
             updateEngineGroups();
         }
         LazyNode finalConnectionNode = connectionNode;
@@ -2369,7 +2489,9 @@ public final class MainFrame extends JFrame {
         objectModel.reload(finalConnectionNode);
         setBusy(true);
         new SwingWorker<List<SchemaItem>, Void>() {
-            @Override protected List<SchemaItem> doInBackground() throws Exception { return loadSchemas(target); }
+            @Override protected List<SchemaItem> doInBackground() throws Exception {
+                return CatalogConnectionFailure.read(target.connection(), () -> loadSchemas(target));
+            }
             @Override protected void done() {
                 try {
                     if (sessions.get(target.profile().id()) != target) return;
@@ -2406,17 +2528,35 @@ public final class MainFrame extends JFrame {
                             && finalConnectionNode.getChildAt(0) instanceof LazyNode databases) {
                         objectTree.expandPath(new TreePath(databases.getPath()));
                     }
+                    if (session == target) queryPanel.refreshCompletions();
                     setStatus(new Object[]{(target.profile().name()), " · ", schemas.size(), UiLanguage.key(" esquemas cargados")});
                 } catch (Exception ex) {
+                    if (catalogReadFailed(target, ex)) return;
                     finalConnectionNode.removeAllChildren();
-                    finalConnectionNode.add(new LazyNode(new SchemaItem(SchemaItem.Kind.COLUMN, "", "", tr("Error al cargar objetos"), ""), true, target));
+                    boolean transport = CatalogConnectionFailure.isTransportFailure(ex);
+                    finalConnectionNode.add(new LazyNode(new SchemaItem(SchemaItem.Kind.COLUMN, "", "",
+                            tr(transport ? "Pulsa Actualizar para volver a intentar" : "Error al cargar objetos"), ""), true, target));
                     objectModel.reload(finalConnectionNode);
-                    showError(tr("No se pudo leer el catálogo"), rootCause(ex));
+                    if (!transport) showError(tr("No se pudo leer el catálogo"), rootCause(ex));
                 } finally {
+                    loadingCatalogs.remove(target);
                     setBusy(false);
                 }
             }
         }.execute();
+    }
+
+    private boolean catalogReadFailed(JdbcSession target, Exception error) {
+        if (sessions.get(target.profile().id()) != target) return true;
+        if (error.getCause() instanceof CatalogConnectionFailure) {
+            sessionInterrupted(target);
+            return true;
+        }
+        if (CatalogConnectionFailure.isTransportFailure(error)) {
+            setStatus(new Object[]{UiLanguage.key("Se interrumpió la lectura del catálogo de "), target.profile().name(),
+                    ". ", UiLanguage.key("Pulsa Actualizar para volver a intentar.")});
+        }
+        return false;
     }
 
     private void addServerCategory(LazyNode parent, JdbcSession target, String name, String key) {
@@ -2879,20 +3019,23 @@ public final class MainFrame extends JFrame {
         }
         new SwingWorker<List<SchemaItem>, Void>() {
             @Override protected List<SchemaItem> doInBackground() throws Exception {
-                if (item.kind() == SchemaItem.Kind.SERVER_CATEGORY) return loadSqlServerCategory(target, item);
-                if (item.kind() == SchemaItem.Kind.TABLES) return loadTables(target, item, "TABLE", SchemaItem.Kind.TABLE);
-                if (item.kind() == SchemaItem.Kind.VIEWS) return loadTables(target, item, "VIEW", SchemaItem.Kind.VIEW);
-                if (item.kind() == SchemaItem.Kind.PROCEDURES) return loadRoutines(target, item, false);
-                if (item.kind() == SchemaItem.Kind.SYSTEM_PROCEDURES) return loadRoutines(target, item, false, true);
-                if (item.kind() == SchemaItem.Kind.FUNCTIONS) return loadRoutines(target, item, true);
-                if (item.kind() == SchemaItem.Kind.TRIGGERS) return loadInformationSchemaObjects(target, item, true);
-                if (item.kind() == SchemaItem.Kind.EVENTS) return loadInformationSchemaObjects(target, item, false);
-                if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) return loadColumns(target, item);
-                return List.of();
+                return CatalogConnectionFailure.read(target.connection(), () -> {
+                    if (item.kind() == SchemaItem.Kind.SERVER_CATEGORY) return loadSqlServerCategory(target, item);
+                    if (item.kind() == SchemaItem.Kind.TABLES) return loadTables(target, item, "TABLE", SchemaItem.Kind.TABLE);
+                    if (item.kind() == SchemaItem.Kind.VIEWS) return loadTables(target, item, "VIEW", SchemaItem.Kind.VIEW);
+                    if (item.kind() == SchemaItem.Kind.PROCEDURES) return loadRoutines(target, item, false);
+                    if (item.kind() == SchemaItem.Kind.SYSTEM_PROCEDURES) return loadRoutines(target, item, false, true);
+                    if (item.kind() == SchemaItem.Kind.FUNCTIONS) return loadRoutines(target, item, true);
+                    if (item.kind() == SchemaItem.Kind.TRIGGERS) return loadInformationSchemaObjects(target, item, true);
+                    if (item.kind() == SchemaItem.Kind.EVENTS) return loadInformationSchemaObjects(target, item, false);
+                    if (item.kind() == SchemaItem.Kind.TABLE || item.kind() == SchemaItem.Kind.VIEW) return loadColumns(target, item);
+                    return List.of();
+                });
             }
 
             @Override protected void done() {
                 try {
+                    if (sessions.get(target.profile().id()) != target || node.getRoot() != objectRoot) return;
                     node.removeAllChildren();
                     for (SchemaItem child : get()) {
                         boolean lazy = child.kind() == SchemaItem.Kind.TABLE || child.kind() == SchemaItem.Kind.VIEW
@@ -2929,7 +3072,9 @@ public final class MainFrame extends JFrame {
                     objectModel.reload(node);
                 } catch (Exception ex) {
                     node.loaded = false;
-                    showError(tr("No se pudieron cargar los objetos"), rootCause(ex));
+                    if (!catalogReadFailed(target, ex) && !CatalogConnectionFailure.isTransportFailure(ex)) {
+                        showError(tr("No se pudieron cargar los objetos"), rootCause(ex));
+                    }
                 } finally {
                     setBusy(false);
                 }
@@ -3073,6 +3218,13 @@ public final class MainFrame extends JFrame {
         SchemaItem item = node.item();
         JdbcSession target = node.nodeSession();
         JPopupMenu menu = new JPopupMenu();
+        String interruptedId = interruptedNodeId(node);
+        if (interruptedId != null) {
+            JMenuItem retry = new JMenuItem(tr("Reconectar"), IconFactory.of(IconFactory.Kind.REFRESH, 16));
+            retry.addActionListener(event -> retryConnection(interruptedId));
+            menu.add(retry);
+            return menu;
+        }
         if(target!=null&&StoredObjectService.supported(target.profile().type())&&StoredObjectService.objectKind(item.kind())!=null
                 &&!(target.profile().type()==DatabaseType.SQLSERVER&&(item.kind()==SchemaItem.Kind.EVENT||item.kind()==SchemaItem.Kind.EVENTS))){storedObjectMenu(menu,node);return menu;}
         if (target != null && target.profile().type() != DatabaseType.MONGODB && item.kind() == SchemaItem.Kind.TABLE) {
@@ -3462,6 +3614,10 @@ public final class MainFrame extends JFrame {
         objectMenuEntry(menu,storedCaption(kind,"drop"),"object-drop",IconFactory.Kind.DELETE,KeyEvent.VK_DELETE,writable&&selected,()->dropStoredObject(target,item));
         if(kind==SchemaItem.Kind.VIEW||kind==SchemaItem.Kind.EVENT||kind==SchemaItem.Kind.TRIGGER){menu.addSeparator();var rename=objectMenuEntry(menu,"Renombrar…","object-rename",IconFactory.Kind.EDIT,KeyEvent.VK_F2,writable&&selected&&kind!=SchemaItem.Kind.TRIGGER,()->renameStoredObject(target,item));if(kind==SchemaItem.Kind.TRIGGER)UiLanguage.tooltip(rename,UiLanguage.key("MySQL/MariaDB no permiten renombrar un trigger directamente; modifica su definición y créalo con otro nombre."));}
         menu.addSeparator();objectMenuEntry(menu,"Exportar definición…","object-export",IconFactory.Kind.EXPORT,0,selected,()->exportStoredObject(target,item));objectMenuEntry(menu,"Guardar en proyecto Git…","object-git",IconFactory.Kind.HISTORY,0,selected,()->exportStoredObjectToProject(target,item));
+        if (selected && (kind == SchemaItem.Kind.FUNCTION || kind == SchemaItem.Kind.PROCEDURE)) {
+            addMenu(menu, "Preparar transferencia de rutina…", IconFactory.Kind.COMPARE,
+                    e -> prepareRoutineTransfer(target, item));
+        }
         if(kind==SchemaItem.Kind.VIEW){objectMenuEntry(menu,"Ver datos","object-data",IconFactory.Kind.TABLE,0,selected,()->openTable(target,item,TableWorkbenchPanel.DATA));objectMenuEntry(menu,"Exportar datos…","object-export-data",IconFactory.Kind.EXPORT,0,selected,()->exportTable(target,item));}
         if(kind==SchemaItem.Kind.PROCEDURE){
             if(target.profile().type()==DatabaseType.SQLSERVER)objectMenuEntry(menu,"Ejecutar procedimiento…","object-execute",IconFactory.Kind.PLAY,0,selected,()->insertTemplate(target,procedureInvocation(target,item)));
@@ -3473,6 +3629,43 @@ public final class MainFrame extends JFrame {
         menu.addSeparator();objectMenuEntry(menu,"Actualizar","object-refresh",IconFactory.Kind.REFRESH,0,true,()->{if(isGroup(item.kind()))refreshNode(node);else if(node.getParent() instanceof LazyNode parent)refreshNode(parent);});
     }
     private JMenuItem objectMenuEntry(JPopupMenu menu,String caption,String name,IconFactory.Kind icon,int key,boolean enabled,Runnable action){JMenuItem entry=UiLanguage.text(new JMenuItem(tr(caption),IconFactory.of(icon,16)),UiLanguage.key(caption));entry.setName(name);entry.setEnabled(enabled);if(key!=0)entry.setAccelerator(KeyStroke.getKeyStroke(key,0));entry.addActionListener(e->action.run());menu.add(entry);return entry;}
+    private void prepareRoutineTransfer(JdbcSession source, SchemaItem item) {
+        record Destination(JdbcSession session) {
+            @Override public String toString() {
+                return session.profile().name() + " · " + session.profile().type().displayName();
+            }
+        }
+        var candidates = sessions.values().stream().filter(JdbcSession::isOpen)
+                .filter(target -> !target.profile().readOnly())
+                .filter(target -> com.nexodb.db.RoutineTransfer.supported(source.profile().type(),
+                        target.profile().type(), item.kind()))
+                .map(Destination::new).toList();
+        String title = "Preparar transferencia de rutina";
+        if (candidates.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Abre una conexión de escritura compatible para preparar la rutina.", title,
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        Destination destination = (Destination) JOptionPane.showInputDialog(this, "Conexión de destino", title,
+                JOptionPane.PLAIN_MESSAGE, null, candidates.toArray(), candidates.get(0));
+        if (destination == null) return;
+        JdbcSession target = destination.session();
+        boolean mysql = target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB;
+        String namespace = JOptionPane.showInputDialog(this, mysql ? "Base de destino" : "Esquema de destino",
+                mysql ? target.profile().database() : target.profile().type() == DatabaseType.SQLSERVER ? "dbo" : "public");
+        if (namespace == null || namespace.isBlank()) return;
+        String name = JOptionPane.showInputDialog(this, "Nombre de la rutina en el destino", item.name());
+        if (name == null || name.isBlank()) return;
+        readStoredObject(source, item, definition -> {
+            String sql = com.nexodb.db.RoutineTransfer.draft(source.profile().type(), target.profile().type(), item.kind(),
+                    definition.sql(), StoredObjectService.namespace(item), namespace.strip(), name.strip());
+            if (!target.isOpen()) throw new IllegalStateException("La conexión de destino se cerró.");
+            activateSession(target);
+            workspaceTabs.setSelectedIndex(0);
+            if (queryPanel.openScopedQuery(sql, target)) setStatus("Rutina preparada para revisión · " + destination);
+        });
+    }
+
     private String procedureInvocation(JdbcSession target,SchemaItem item){return target.profile().type()==DatabaseType.SQLSERVER?"EXEC "+StoredObjectService.qualified(item)+" @p_id = NULL;\n":"CALL "+StoredObjectService.qualified(item)+"();\n";}
     private String functionInvocation(JdbcSession target,SchemaItem item){return target.profile().type()==DatabaseType.SQLSERVER?"SELECT "+StoredObjectService.qualified(item)+"(NULL) AS resultado;\n":"SELECT "+StoredObjectService.qualified(item)+"();\n";}
     private void createStoredObject(JdbcSession target, SchemaItem parent) {
@@ -4416,9 +4609,9 @@ public final class MainFrame extends JFrame {
         boolean connected = session != null && session.isOpen();
         ConnectionProfile selected = profileList.getSelectedValue();
         connectButton.setEnabled(selected != null && !sessions.containsKey(selected.id())
-                && !readingConnectionCredentials.contains(selected.id()));
+                && !readingConnectionCredentials.contains(selected.id()) && !connectingProfiles.contains(selected.id()));
         disconnectButton.setEnabled(connected);
-        refreshButton.setEnabled(connected);
+        refreshButton.setEnabled(connected || !interruptedConnections.isEmpty());
         compareButton.setEnabled(connected);
     }
 

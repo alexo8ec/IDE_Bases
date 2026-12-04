@@ -155,6 +155,15 @@ public final class MigrationService {
     }
 
     public static Result migrate(Connection connection,DatabaseType type,Path folder,BooleanSupplier cancelled) throws Exception {
+        return migrate(connection, type, folder, cancelled, false);
+    }
+
+    public static Result promote(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled) throws Exception {
+        return migrate(connection, type, folder, cancelled, true);
+    }
+
+    private static Result migrate(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled,
+                                  boolean verify) throws Exception {
         if(!supported(type))throw new IllegalArgumentException("Las migraciones versionadas requieren un motor SQL relacional reconocido.");
         if(!connection.getAutoCommit())throw new SQLException("Finaliza la transacción actual antes de ejecutar migraciones.");
         List<Plan> plan=plan(connection,type,folder);
@@ -164,8 +173,10 @@ public final class MigrationService {
         int rank=history(connection,type).stream().mapToInt(History::rank).max().orElse(0);List<String> applied=new ArrayList<>();long totalStart=System.nanoTime();
         for(Migration migration:pending){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada antes de "+migration.script());long start=System.nanoTime();boolean transactional=transactionalDdl(type);boolean original=connection.getAutoCommit();
             if(transactional)connection.setAutoCommit(false);
-            try(Reader input=Files.newBufferedReader(migration.file(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input)){
+            try(Reader input=Files.newBufferedReader(migration.file(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input,type)){
                 SqlScriptReader.Statement item;while((item=reader.next())!=null){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada en la línea "+item.line());try(Statement statement=connection.createStatement()){statement.execute(item.sql());consume(statement,cancelled);}}
+                if (verify) MigrationSandboxService.verifyAssertions(connection, type,
+                        migration.file().resolveSibling("verify.sql"), cancelled);
                 long elapsed=millis(start);insertHistory(connection,type,++rank,migration,elapsed,true);if(transactional)connection.commit();applied.add(migration.version());
             }catch(Exception error){if(transactional)try{connection.rollback();}catch(SQLException rollback){error.addSuppressed(rollback);}try{insertHistory(connection,type,++rank,migration,millis(start),false);}catch(SQLException record){error.addSuppressed(record);}throw error;
             }finally{if(transactional)connection.setAutoCommit(original);}
@@ -181,7 +192,7 @@ public final class MigrationService {
         if(migration.rollbackFile()==null)throw new SQLException("La migración "+version+" no tiene archivo .down.sql.");
         boolean transactional=transactionalDdl(type), original=connection.getAutoCommit(); long start=System.nanoTime();
         if(transactional)connection.setAutoCommit(false);
-        try(Reader input=Files.newBufferedReader(migration.rollbackFile(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input)){
+        try(Reader input=Files.newBufferedReader(migration.rollbackFile(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input,type)){
             SqlScriptReader.Statement item;while((item=reader.next())!=null){if(cancelled.getAsBoolean())throw new CancellationException("Reversión cancelada en la línea "+item.line());try(Statement statement=connection.createStatement()){statement.execute(item.sql());consume(statement,cancelled);}}
             try(PreparedStatement delete=connection.prepareStatement("DELETE FROM "+quote(type,HISTORY_TABLE)+" WHERE version=?")){delete.setString(1,migration.version());delete.executeUpdate();}
             if(transactional)connection.commit();

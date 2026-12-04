@@ -8,6 +8,7 @@ import java.util.List;
 
 public final class SqlText {
     public record Batch(List<String> statements, String incompleteTail) {}
+    public record StatementSlice(String text, int caret) {}
     private SqlText() {}
 
     /** Run exactly the selection, or the entire buffer when no text is selected. */
@@ -36,13 +37,22 @@ public final class SqlText {
     }
 
     public static String currentStatement(String sql, int caret) {
-        if (sql == null || sql.isEmpty()) return "";
+        return statementSlice(sql, caret).text();
+    }
+
+    public static StatementSlice statementSlice(String sql, int caret) {
+        return statementSlice(sql, caret, DatabaseType.GENERIC);
+    }
+
+    public static StatementSlice statementSlice(String sql, int caret, DatabaseType dialect) {
+        if (sql == null || sql.isEmpty()) return new StatementSlice("", 0);
         int safeCaret = Math.max(0, Math.min(caret, sql.length()));
         if(safeCaret==sql.length()&&safeCaret>0&&sql.charAt(safeCaret-1)==';')safeCaret--;
         int start = 0;
         int end = sql.length();
         boolean single = false;
-        boolean doub = false;
+        char identifierEnd = 0;
+        String dollar = null;
         boolean lineComment = false;
         boolean blockComment = false;
         for (int i = 0; i < sql.length(); i++) {
@@ -56,16 +66,45 @@ public final class SqlText {
                 if (c == '*' && n == '/') { blockComment = false; i++; }
                 continue;
             }
-            if (!single && !doub && c == '-' && n == '-') { lineComment = true; i++; continue; }
-            if (!single && !doub && c == '/' && n == '*') { blockComment = true; i++; continue; }
-            if (!doub && c == '\'' && (i == 0 || sql.charAt(i - 1) != '\\')) { single = !single; continue; }
-            if (!single && c == '"' && (i == 0 || sql.charAt(i - 1) != '\\')) { doub = !doub; continue; }
-            if (!single && !doub && c == ';') {
+            if (dollar != null) {
+                if (sql.startsWith(dollar, i)) { i += dollar.length() - 1; dollar = null; }
+                continue;
+            }
+            if (identifierEnd != 0) {
+                if (c == identifierEnd) {
+                    if (n == identifierEnd) i++; else identifierEnd = 0;
+                }
+                continue;
+            }
+            if (single) {
+                if ((dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB || dialect == DatabaseType.GENERIC)
+                        && c == '\\' && n != '\0') i++;
+                else if (c == '\'') { if (n == '\'') i++; else single = false; }
+                continue;
+            }
+            if (c == '-' && n == '-') { lineComment = true; i++; continue; }
+            if (c == '/' && n == '*') { blockComment = true; i++; continue; }
+            if ((dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB) && c == '#') { lineComment = true; continue; }
+            if (c == '\'') { single = true; continue; }
+            if (c == '"' || c == '`' || c == '[' && dialect == DatabaseType.SQLSERVER) {
+                identifierEnd = c == '[' ? ']' : c;
+                continue;
+            }
+            if (c == '$' && dialect == DatabaseType.POSTGRESQL
+                    && (i == 0 || !Character.isJavaIdentifierPart(sql.charAt(i - 1)))) {
+                int next = sql.indexOf('$', i + 1);
+                if (next > i && next - i <= 128 && sql.substring(i + 1, next).matches("(?:[A-Za-z_][A-Za-z_0-9]*)?")) {
+                    dollar = sql.substring(i, next + 1);
+                    i = next;
+                    continue;
+                }
+            }
+            if (c == ';') {
                 if (i < safeCaret) start = i + 1;
                 else { end = i; break; }
             }
         }
-        return sql.substring(start, end);
+        return new StatementSlice(sql.substring(start, end), Math.min(safeCaret, end) - start);
     }
 
     public static Batch splitCompleteStatements(String sql) {

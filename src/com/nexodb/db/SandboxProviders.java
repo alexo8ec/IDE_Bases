@@ -88,9 +88,7 @@ public final class SandboxProviders {
         }
         DockerSpec spec = DockerSpec.forType(type);
         if (spec == null) return false;
-        Path labs = labsRoot();
-        if (labs == null || !Files.isRegularFile(labs.resolve("docker-compose.yml")) || !Files.isRegularFile(labs.resolve(".env"))) return false;
-        return !readEnv(labs.resolve(".env")).getOrDefault(spec.passwordVariable(), "").trim().isBlank() && dockerAvailable();
+        return SandboxProviders.class.getResource("/labs/docker-compose.yml") != null && dockerAvailable();
     }
 
     /** Creates a real-engine provider backed by a fresh Docker Compose project.
@@ -101,32 +99,40 @@ public final class SandboxProviders {
         DockerSpec spec = DockerSpec.forType(type);
         if (spec == null) return null;
         return () -> {
+            if (!dockerAvailable()) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                throw new IOException("El laboratorio requiere un Docker local activo en modo de contenedores Linux y Docker Compose.");
+            }
             Path labs = prepareLabs();
-            Path compose = labs == null ? null : labs.resolve("docker-compose.yml");
-            Path envFile = labs == null ? null : labs.resolve(".env");
-            if (compose == null || !Files.isRegularFile(compose) || envFile == null || !Files.isRegularFile(envFile))
-                throw new IOException("Configura labs/.env y conserva labs/docker-compose.yml para crear el laboratorio aislado.");
+            Path envFile = labs.resolve(".env");
             Map<String, String> env = readEnv(envFile);
             String password = env.getOrDefault(spec.passwordVariable(), "").trim();
             if (password.isBlank()) throw new IOException("Falta " + spec.passwordVariable() + " en labs/.env; usa una credencial exclusiva de laboratorio.");
-            if (!dockerAvailable()) throw new IOException("Docker Desktop no está instalado o el daemon no está activo.");
-            return openDocker(spec, labs, compose, envFile, password);
+            File driver = DriverDownloadService.supports(type) ? DriverDownloadService.ensureDownloaded(type, null) : null;
+            return openDocker(spec, labs, envFile, env, password, driver);
         };
     }
 
-    private static MigrationSandboxService.SandboxTarget openDocker(DockerSpec spec, Path labs, Path compose,
-                                                                      Path envFile, String password) throws Exception {
+    private static MigrationSandboxService.SandboxTarget openDocker(DockerSpec spec, Path labs, Path envFile,
+                                                                       Map<String, String> environment, String password,
+                                                                       File driver) throws Exception {
         String runId = "run-" + Instant.now().toEpochMilli() + "-" + UUID.randomUUID().toString().replace('-', '_');
         String project = "adisdb-sandbox-" + runId.toLowerCase(java.util.Locale.ROOT).replace('_', '-');
-        List<String> up = composeCommand(project, envFile, compose, spec.composeProfile(), "up", "-d", "--wait");
-        DockerResources resources = new DockerResources(project, labs, envFile, compose, spec.composeProfile());
+        // Use the current bundled template even when a previous install cached a copy.
+        Path compose = Files.createTempFile(labs, "compose-", ".yml");
+        DockerResources resources = new DockerResources(project, labs, envFile, compose, spec.composeProfile(), environment);
         JdbcSession session = null;
         try {
-            run(up, labs, 180);
+            copyBundledCompose(compose);
+            resources.started = true;
+            resources.command(900, "up", "-d", "--wait");
+            int port = parsePublishedPort(resources.command(20, "port", spec.composeProfile(),
+                    Integer.toString(spec.type().defaultPort())));
             ConnectionProfile profile = new ConnectionProfile(
                     "sandbox-" + runId, "AdisDB " + spec.label() + " sandbox " + runId,
-                    spec.type(), "127.0.0.1", spec.port(), spec.database(), spec.user(), spec.jdbcUrl(),
-                    spec.type().driverClass(), "", AuthenticationMode.DATABASE, SshConfig.disabled(), false);
+                    spec.type(), "127.0.0.1", port, spec.database(), spec.user(), spec.jdbcTemplate().formatted(port),
+                    spec.type().driverClass(), driver == null ? "" : driver.getAbsolutePath(),
+                    AuthenticationMode.DATABASE, SshConfig.disabled(), false);
             char[] secret = password.toCharArray();
             try {
                 session = JdbcSession.open(profile, secret);
@@ -145,78 +151,148 @@ public final class SandboxProviders {
         } catch (Exception error) {
             if (session != null) try { session.close(); } catch (Exception cleanup) { error.addSuppressed(cleanup); }
             try { resources.close(); } catch (Exception cleanup) { error.addSuppressed(cleanup); }
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             throw error;
         }
     }
 
     private record DockerSpec(DatabaseType type, String label, String composeProfile, String passwordVariable,
-                              String user, String database, int port, String jdbcUrl) {
+                              String user, String database, String jdbcTemplate) {
         static DockerSpec forType(DatabaseType type) {
             if (type == null) return null;
             return switch (type) {
-                case MYSQL -> new DockerSpec(type, "MySQL", "mysql", "MYSQL_PASSWORD", "adisdb_lab", "adisdb_lab", 13306,
-                        "jdbc:mysql://127.0.0.1:13306/adisdb_lab?useSSL=false&allowPublicKeyRetrieval=true");
-                case MARIADB -> new DockerSpec(type, "MariaDB", "mariadb", "MARIADB_PASSWORD", "adisdb_lab", "adisdb_lab", 13307,
-                        "jdbc:mariadb://127.0.0.1:13307/adisdb_lab?sslMode=disable");
-                case POSTGRESQL -> new DockerSpec(type, "PostgreSQL", "postgres", "POSTGRES_PASSWORD", "adisdb_lab", "adisdb_lab", 15432,
-                        "jdbc:postgresql://127.0.0.1:15432/adisdb_lab");
-                case SQLSERVER -> new DockerSpec(type, "SQL Server", "sqlserver", "MSSQL_SA_PASSWORD", "sa", "master", 11433,
-                        "jdbc:sqlserver://127.0.0.1:11433;databaseName=master;encrypt=false;trustServerCertificate=true");
-                case ORACLE -> new DockerSpec(type, "Oracle Free", "oracle", "ORACLE_APP_PASSWORD", "adisdb_lab", "FREEPDB1", 11521,
-                        "jdbc:oracle:thin:@//127.0.0.1:11521/FREEPDB1");
+                case MYSQL -> new DockerSpec(type, "MySQL", "mysql", "MYSQL_PASSWORD", "adisdb_lab", "adisdb_lab",
+                        "jdbc:mysql://127.0.0.1:%d/adisdb_lab?useSSL=false&allowPublicKeyRetrieval=true");
+                case MARIADB -> new DockerSpec(type, "MariaDB", "mariadb", "MARIADB_PASSWORD", "adisdb_lab", "adisdb_lab",
+                        "jdbc:mariadb://127.0.0.1:%d/adisdb_lab?sslMode=disable");
+                case POSTGRESQL -> new DockerSpec(type, "PostgreSQL", "postgres", "POSTGRES_PASSWORD", "adisdb_lab", "adisdb_lab",
+                        "jdbc:postgresql://127.0.0.1:%d/adisdb_lab");
+                case SQLSERVER -> new DockerSpec(type, "SQL Server", "sqlserver", "MSSQL_SA_PASSWORD", "sa", "master",
+                        "jdbc:sqlserver://127.0.0.1:%d;databaseName=master;encrypt=false;trustServerCertificate=true");
+                case ORACLE -> new DockerSpec(type, "Oracle Free", "oracle", "ORACLE_APP_PASSWORD", "adisdb_lab", "FREEPDB1",
+                        "jdbc:oracle:thin:@//127.0.0.1:%d/FREEPDB1");
                 default -> null;
             };
         }
     }
 
+    static int parsePublishedPort(String output) throws IOException {
+        var endpoint = java.util.regex.Pattern.compile("^127\\.0\\.0\\.1:([0-9]{1,5})$", java.util.regex.Pattern.MULTILINE)
+                .matcher(output);
+        if (endpoint.find()) {
+            int port = Integer.parseInt(endpoint.group(1));
+            if (port > 0 && port <= 65535 && !endpoint.find()) return port;
+        }
+        throw new IOException("Docker no devolvió un puerto local válido para el laboratorio.");
+    }
+
     private static final class DockerResources implements AutoCloseable {
-        private final String project; private final Path labs, envFile, compose; private final String profile;
+        private final String project;
+        private final Path labs, envFile, compose;
+        private final String profile;
+        private final Map<String, String> environment;
+        private boolean started;
         private boolean closed;
-        private DockerResources(String project, Path labs, Path envFile, Path compose, String profile) {
-            this.project = project; this.labs = labs; this.envFile = envFile; this.compose = compose; this.profile = profile;
+
+        private DockerResources(String project, Path labs, Path envFile, Path compose, String profile,
+                                Map<String, String> environment) {
+            this.project = project;
+            this.labs = labs;
+            this.envFile = envFile;
+            this.compose = compose;
+            this.profile = profile;
+            this.environment = environment;
         }
+
+        String command(int timeout, String... args) throws Exception {
+            List<String> command = new ArrayList<>(List.of("docker", "compose", "--project-name", project,
+                    "--env-file", envFile.toString(), "--file", compose.toString(), "--profile", profile));
+            command.addAll(List.of(args));
+            return run(command, labs, timeout, environment);
+        }
+
         @Override public synchronized void close() throws Exception {
-            if (closed) return; closed = true;
-            run(composeCommand(project, envFile, compose, profile, "down", "-v", "--remove-orphans"), labs, 90);
+            if (closed) return;
+            boolean interrupted = Thread.interrupted();
+            try {
+                if (started) command(90, "down", "-v", "--remove-orphans");
+                Files.deleteIfExists(compose);
+                closed = true;
+            } catch (Exception error) {
+                throw new IOException("No se pudo limpiar el laboratorio Docker " + project + ".", error);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
         }
     }
 
-    private static List<String> composeCommand(String project, Path envFile, Path compose, String profile, String... args) {
-        List<String> command = new ArrayList<>(List.of("docker", "compose", "--project-name", project,
-                "--env-file", envFile.toAbsolutePath().toString(), "--file", compose.toAbsolutePath().toString(),
-                "--profile", profile));
-        command.addAll(List.of(args));
-        return command;
-    }
-
-    private static void run(List<String> command, Path workingDirectory, int timeoutSeconds) throws Exception {
+    private static String run(List<String> command, Path workingDirectory, int timeoutSeconds,
+                              Map<String, String> environment) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(command).directory(workingDirectory.toFile()).redirectErrorStream(true);
+        environment.forEach((key, value) -> {
+            if (key.endsWith("_PASSWORD") || key.equals("MONGO_ROOT_USERNAME")) {
+                builder.environment().put(key, value);
+            }
+        });
+        builder.environment().remove("COMPOSE_PROFILES");
         Process process = builder.start();
         var output = new java.io.ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
-            try (var input = process.getInputStream()) { input.transferTo(output); }
-            catch (IOException ignored) { }
+            try (var input = process.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 64 * 1024) output.reset();
+                    output.write(buffer, 0, count);
+                }
+            } catch (IOException ignored) { }
         }, "adisdb-docker-output");
-        reader.setDaemon(true); reader.start();
-        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                throw new IOException("Docker no respondió dentro del tiempo límite del laboratorio.");
+            }
             reader.join(2000);
-            throw new IOException("Docker no respondió dentro del tiempo límite del laboratorio.");
-        }
-        reader.join(2000);
-        if (process.exitValue() != 0) {
-            String detail = output.toString(java.nio.charset.StandardCharsets.UTF_8)
-                    .replaceAll("(?i)(password|secret|token)[^\\r\\n]*", "$1=<redacted>").trim();
-            if (detail.length() > 1200) detail = detail.substring(Math.max(0, detail.length() - 1200));
-            throw new IOException("No se pudo preparar el laboratorio Docker (código " + process.exitValue() + ").\n" + detail);
+            if (reader.isAlive()) throw new IOException("No se pudo leer la respuesta del laboratorio Docker.");
+            String result = output.toString(java.nio.charset.StandardCharsets.UTF_8).trim();
+            if (process.exitValue() != 0) {
+                String detail = result.replaceAll("(?i)(password|secret|token)[^\r\n]*", "$1=<redacted>");
+                for (var entry : environment.entrySet()) {
+                    if (entry.getKey().contains("PASSWORD") && !entry.getValue().isBlank()) {
+                        detail = detail.replace(entry.getValue(), "<redacted>");
+                    }
+                }
+                if (detail.length() > 1200) detail = detail.substring(detail.length() - 1200);
+                throw new IOException("Docker no pudo completar la operación (código " + process.exitValue() + ").\n" + detail);
+            }
+            return result;
+        } finally {
+            if (process.isAlive()) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+            }
         }
     }
 
     private static boolean dockerAvailable() {
         try {
-            Process process = new ProcessBuilder("docker", "compose", "version").redirectErrorStream(true).start();
-            return process.waitFor(12, TimeUnit.SECONDS) && process.exitValue() == 0;
-        } catch (Exception ignored) { return false; }
+            Path workingDirectory = Path.of(System.getProperty("java.io.tmpdir"));
+            run(List.of("docker", "compose", "version"), workingDirectory, 12, Map.of());
+            String endpoint = System.getenv("DOCKER_HOST");
+            if (endpoint == null || endpoint.isBlank() || System.getenv("DOCKER_CONTEXT") != null) {
+                endpoint = run(List.of("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"),
+                        workingDirectory, 12, Map.of());
+            }
+            if (!endpoint.startsWith("unix://") && !endpoint.startsWith("npipe://")) return false;
+            return run(List.of("docker", "info", "--format", "{{.OSType}}"), workingDirectory, 12, Map.of()).equals("linux");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static Path labsRoot() {
@@ -240,21 +316,15 @@ public final class SandboxProviders {
      * writes credentials into the installation directory when it is read-only;
      * it uses the user's local application data folder instead.
      */
-    private static Path prepareLabs() throws IOException {
+    private static synchronized Path prepareLabs() throws IOException {
         Path configured = labsRoot();
         if (configured != null && Files.isRegularFile(configured.resolve(".env"))) return configured;
 
         Path target = explicitLabsDirectory();
         if (target == null) target = userLabsDirectory();
         Files.createDirectories(target);
-        Path bundled = configured;
-        if (bundled == null || !Files.isRegularFile(bundled.resolve("docker-compose.yml"))) {
-            bundled = locateBundledLabs();
-        }
         Path compose = target.resolve("docker-compose.yml");
-        if (!Files.isRegularFile(compose) && bundled != null && Files.isRegularFile(bundled.resolve("docker-compose.yml"))) {
-            Files.copy(bundled.resolve("docker-compose.yml"), compose);
-        }
+        if (!Files.isRegularFile(compose)) copyBundledCompose(compose);
         Path env = target.resolve(".env");
         if (!Files.isRegularFile(env)) writeGeneratedEnv(env);
         return target;
@@ -276,20 +346,11 @@ public final class SandboxProviders {
         return override.isBlank() ? null : Path.of(override).toAbsolutePath().normalize();
     }
 
-    private static Path locateBundledLabs() {
-        List<Path> candidates = new ArrayList<>();
-        candidates.add(Paths.get(System.getProperty("user.dir", "."), "labs"));
-        try {
-            Path code = Paths.get(SandboxProviders.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            Path root = Files.isRegularFile(code) ? code.getParent() : code;
-            candidates.add(root.resolve("labs"));
-            candidates.add(root.resolve("..\\labs").normalize());
-        } catch (Exception ignored) { }
-        for (Path candidate : candidates) {
-            if (Files.isRegularFile(candidate.resolve("docker-compose.yml")))
-                return candidate.toAbsolutePath().normalize();
+    private static void copyBundledCompose(Path destination) throws IOException {
+        try (var source = SandboxProviders.class.getResourceAsStream("/labs/docker-compose.yml")) {
+            if (source == null) throw new IOException("La instalación de AdisDB no incluye la plantilla del laboratorio.");
+            Files.copy(source, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
-        return null;
     }
 
     private static void writeGeneratedEnv(Path file) throws IOException {

@@ -259,6 +259,14 @@ public final class MigrationSandboxService {
         return file;
     }
 
+    static void verifyAssertions(Connection connection, DatabaseType type, Path file,
+                                 BooleanSupplier cancelled) throws Exception {
+        var run = new ScriptRun();
+        execute(connection, type, file, cancelled, run);
+        if (run.statementRows.isEmpty() || run.statementRows.stream().anyMatch(rows -> rows == 0))
+            throw new SQLException("verify.sql debe devolver evidencia para cada comprobación.", "22000");
+    }
+
     private static void execute(Connection connection, DatabaseType type, Path script,
                                 BooleanSupplier cancelled, ScriptRun run) throws Exception {
         try (Reader input = Files.newBufferedReader(script, StandardCharsets.UTF_8);

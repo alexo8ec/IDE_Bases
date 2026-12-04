@@ -72,4 +72,17 @@ Referencias: [Developer ID](https://developer.apple.com/developer-id/), [notariz
 
 Conserva la misma identidad de editor entre versiones. Genera el manifiesto de actualización después de obtener los archivos definitivos firmados y notarizados, usando sus hashes finales. Una descarga íntegra por HTTPS y SHA-256 comprueba el archivo esperado; no reemplaza la firma del editor ni la notarización.
 
+## Autenticidad del manifiesto
+
+El actualizador limita el tamaño de cada descarga, compara la longitud declarada y
+el SHA-256, y rechaza instalar una versión igual o anterior. El tamaño es opcional en
+manifiestos históricos. En macOS se comprueba además la versión dentro de la aplicación.
+
+La autenticidad del canal y la protección contra replay requieren metadatos firmados
+independientemente de la licencia, una raíz de confianza incluida en el cliente,
+rotación y caducidad. TUF define esos controles con roles `root`, `timestamp`,
+`snapshot` y `targets`, y conserva el estado de confianza entre ejecuciones. La
+implementación actual cubre integridad y versión instalada. La integración de TUF
+y la autoridad de publicación quedan pendientes. [Especificación de The Update Framework](https://theupdateframework.github.io/specification/latest/).
+
 Cada entrega genera `dist/security-manifest.json`. El informe registra hashes, estado Authenticode, identidad pública del firmante y presencia del sello de tiempo, sin incluir claves privadas. En Windows, `-RequireWindowsSigning` impide terminar una publicación si el instalador o el lanzador no tienen una firma válida. La firma y notarización de macOS deben verificarse en un Mac mediante el flujo documentado; nunca se infieren a partir del nombre del archivo.

@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.19.129 — reconexión desde el explorador
+
+- Cuando se interrumpe una sesión al leer el catálogo, el explorador identifica la conexión afectada y permite recuperarla con Actualizar o Reconectar. Las demás sesiones siguen abiertas.
+- La reconexión vuelve a abrir la base PostgreSQL seleccionada mediante el perfil original y reconstruye el túnel SSH cuando está configurado.
+
+## 0.19.128 — restauración SQL y comprobaciones en staging
+
+- El diálogo abre la base PostgreSQL elegida y cambia a la base SQL Server seleccionada antes de transferir objetos.
+- La restauración valida el archivo revisado. Los respaldos SQL preservan más estructura y datos en las rutas verificadas, incluidos valores Unicode, columnas generadas y restricciones PostgreSQL.
+- La inspección consulta el catálogo para detectar columnas calificadas ausentes y comparaciones numéricas con texto. La promoción ejecuta verify.sql en el destino antes de registrar la versión.
+
+## 0.19.127 — transferencia nativa, inspección SQL y promoción
+
+- La copia conserva índices parciales, funcionales y con columnas incluidas entre destinos PostgreSQL. SQL Server conserva índices de filas compatibles, incluidos sus filtros y columnas incluidas.
+- La copia comprueba restricciones CHECK antes de insertar filas. La transferencia de rutinas remapea referencias en SQL literal de PREPARE y señala las expresiones dinámicas que necesitan revisión.
+- El menú del editor permite inspeccionar alias y CTE duplicados. La CLI puede promover artefactos aprobados a un ambiente explícito con credenciales externas y registro de ejecución.
+
+## 0.19.126 — índices, relaciones y rutinas
+
+- La copia de tablas conserva índices parciales y funcionales entre bases SQLite, y prefijos de índices entre MySQL y MariaDB.
+- Copia claves foráneas inmediatas compatibles después de cargar los datos. El reemplazo se detiene si otras tablas referencian el destino.
+- Los borradores de rutinas MySQL/MariaDB reasignan referencias estáticas de la base de origen e identifican dependencias externas para su revisión.
+- El lector de scripts admite los separadores largos que AdisDB genera al exportar procedimientos y funciones.
+
+## 0.19.125 — editor, transferencia y automatización
+
+- El editor resuelve columnas declaradas en CTE y subconsultas derivadas y distingue el alcance del cursor en subconsultas de selección.
+- Copiar una tabla conserva los índices ordinarios de columnas, incluidos los compuestos y únicos, antes de reemplazar la tabla destino.
+- El Explorador prepara borradores de rutinas MySQL y MariaDB. Las funciones aritméticas con parámetros y retorno INTEGER pueden prepararse para PostgreSQL y SQL Server.
+- AdisDB incorpora comandos sin interfaz gráfica para prevalidar y ensayar migraciones y un flujo de comprobación en GitHub Actions.
+
+## 0.19.124 — laboratorios y actualizaciones
+
+- AdisDB incluye la plantilla de los laboratorios Docker. Las ejecuciones reciben un puerto local independiente y preparan el controlador antes de iniciar el contenedor.
+- El laboratorio comprueba que Docker pueda ejecutar contenedores Linux y limpia sus recursos al cancelar o fallar. Hay una prueba de migración repetible por motor.
+- El actualizador verifica el tamaño y el SHA-256 de los paquetes y rechaza versiones anteriores. En macOS comprueba la versión de la aplicación antes del reemplazo.
+- La compilación nativa de Linux y macOS incorpora el historial, la versión y la biblioteca SSH.
+
 ## 0.19.123 — menús de tablas y bases de datos
 
 - El Explorador de objetos organiza las acciones de tablas y bases en menús de creación, mantenimiento, respaldo e importación.

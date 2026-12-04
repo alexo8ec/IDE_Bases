@@ -18,6 +18,9 @@ function Assert-PackageHash($asset, [string]$file) {
     if (-not $uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo) { throw "URL HTTPS inválida para $file." }
     $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
     if ($actual -ne $asset.sha256) { throw "El SHA-256 no coincide con el manifiesto: $file." }
+    if ($asset.PSObject.Properties['sizeBytes'] -and $asset.sizeBytes -ne (Get-Item -LiteralPath $file).Length) {
+        throw "El tamaño no coincide con el manifiesto: $file."
+    }
 }
 
 $desktopManifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist 'update-manifest.json') | ConvertFrom-Json
@@ -44,7 +47,8 @@ if ($desktopManifest.platforms) {
         $files += $file
     }
     $windows = $desktopManifest.platforms.'windows-x64'
-    if ($desktopManifest.downloadUrl -cne $windows.downloadUrl -or $desktopManifest.sha256 -cne $windows.sha256) {
+    if ($desktopManifest.downloadUrl -cne $windows.downloadUrl -or $desktopManifest.sha256 -cne $windows.sha256 -or
+        $desktopManifest.sizeBytes -ne $windows.sizeBytes) {
         throw 'Los campos de compatibilidad para Windows deben coincidir con windows-x64.'
     }
     if (-not $DesktopOnly) {

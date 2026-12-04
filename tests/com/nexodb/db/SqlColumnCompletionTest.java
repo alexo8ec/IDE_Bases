@@ -13,10 +13,10 @@ public final class SqlColumnCompletionTest {
             case "storesUpperCaseIdentifiers","storesLowerCaseIdentifiers" -> false;
             case "getColumns" -> {
                 reads.incrementAndGet();String table=values[2].toString();
-                if(table.equals("odd\\_\\%"))yield MetadataFixture.rows(new String[]{"COLUMN_NAME","ORDINAL_POSITION"},new Object[]{"strange",1});
-                if(table.equals("items")){equal("db2",values[0]);yield MetadataFixture.rows(new String[]{"COLUMN_NAME","ORDINAL_POSITION"},new Object[]{"item_id",1});}
+                if(table.equals("odd\\_\\%"))yield MetadataFixture.rows(new String[]{"COLUMN_NAME","ORDINAL_POSITION","DATA_TYPE"},new Object[]{"strange",1,java.sql.Types.VARCHAR});
+                if(table.equals("items")){equal("db2",values[0]);yield MetadataFixture.rows(new String[]{"COLUMN_NAME","ORDINAL_POSITION","DATA_TYPE"},new Object[]{"item_id",1,java.sql.Types.INTEGER});}
                 equal("people",table);
-                yield MetadataFixture.rows(new String[]{"COLUMN_NAME","ORDINAL_POSITION"},new Object[]{"full name",2},new Object[]{"id",1});
+                yield MetadataFixture.rows(new String[]{"COLUMN_NAME","ORDINAL_POSITION","DATA_TYPE"},new Object[]{"full name",2,java.sql.Types.VARCHAR},new Object[]{"id",1,java.sql.Types.INTEGER});
             }
             default -> throw new AssertionError(method.getName());
         });
@@ -35,7 +35,29 @@ public final class SqlColumnCompletionTest {
         equal("`full name`",provider.identifier("full name"));equal("`a``b`",provider.identifier("a`b"));
         provider.columns("SELECT * FROM people WHERE id=1","","db2",List.of());equal(4,reads.get());
         provider.clear();provider.columns("SELECT * FROM people","","db1",List.of());equal(5,reads.get());
+        String cte = "WITH customers(customer_id, display_name) AS (SELECT id, name FROM people) SELECT c. FROM customers c";
+        int point = cte.indexOf("c.") + 2;
+        equal(List.of("customers"), SqlColumnCompletion.cteNames(cte, point));
+        equal(List.of("customer_id", "display_name"), provider.suggestions(cte, point, "c", "db1", List.of())
+                .stream().map(SqlColumnCompletion.Suggestion::column).toList());
+        String derived = "SELECT d. FROM (SELECT p.id, UPPER(p.name) AS display_name FROM people p) d";
+        equal(List.of("id", "display_name"), provider.suggestions(derived, 9, "d", "db1", List.of())
+                .stream().map(SqlColumnCompletion.Suggestion::column).toList());
+        equal(List.of(), provider.suggestions(derived, 9, "p", "db1", List.of()));
+        String nested = "SELECT p.id FROM people p WHERE EXISTS (SELECT i. FROM db2.items i)";
+        equal(List.of("item_id"), provider.suggestions(nested, nested.indexOf("i.") + 2, "i", "db1", List.of())
+                .stream().map(SqlColumnCompletion.Suggestion::column).toList());
+        String union = "SELECT p. FROM people p UNION ALL SELECT i.* FROM db2.items i";
+        equal(List.of(), provider.suggestions(union, union.indexOf("p.") + 2, "i", "db1", List.of()));
         equal(false,SqlColumnCompletion.inCode("SELECT 'FROM people"));equal(false,SqlColumnCompletion.inCode("SELECT /* unfinished"));
+        var issues = SqlSemanticInspection.inspect("WITH first AS (SELECT 1), FIRST AS (SELECT 2) "
+                + "SELECT p.id FROM people p JOIN people P ON p.id = 2;", DatabaseType.POSTGRESQL, 4);
+        equal(List.of(new SqlSemanticInspection.Issue(4, "CTE", "FIRST"),
+                new SqlSemanticInspection.Issue(4, "ALIAS", "P")), issues);
+        equal(List.of(), SqlSemanticInspection.inspect("SELECT p.id FROM people p WHERE EXISTS "
+                + "(SELECT p.id FROM people p) UNION ALL SELECT p.id FROM people p;", DatabaseType.POSTGRESQL, 1));
+        equal(List.of(), SqlSemanticInspection.inspect("SELECT a.id FROM people a JOIN people \"A\" ON a.id = 1;",
+                DatabaseType.POSTGRESQL, 1));
         System.out.println("SqlColumnCompletionTest: OK (automatic aliases, multi-table labels, schemas, escaping, cache and database isolation)");
     }
 }

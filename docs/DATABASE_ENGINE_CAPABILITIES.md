@@ -1,8 +1,8 @@
-# AdisDB 0.19.118 — Matriz real de capacidades por motor
+# AdisDB — Matriz real de capacidades por motor
 
-**Corte:** 3 de diciembre de 2026. Esta matriz corresponde al paquete Windows generado en `dist/AdisDB-0.19.118-win64.zip`.
+**Corte:** 3 de diciembre de 2026. La matriz recoge las capacidades de 0.19.123 y el trabajo local de 0.19.124 en laboratorios y distribución.
 
-La auditoría del mismo corte confirmó el ciclo SQLite temporal (`SandboxProvidersTest`) y mantiene los laboratorios MySQL/MariaDB/PostgreSQL/SQL Server/Oracle como pendientes de servidor real mientras Docker no esté disponible.
+El ciclo SQLite temporal tiene una prueba de integración. La verificación de MySQL, MariaDB, PostgreSQL, SQL Server y Oracle en Docker sigue pendiente y ya puede ejecutarse por motor con el [flujo de laboratorios](REAL_ENGINE_LABS.md).
 
 Esta matriz separa lo que está implementado, lo que está parcialmente cubierto y lo que todavía debe verificarse contra una instancia real. Las imágenes de referencia no se consideran una fuente de capacidades: solo orientan la presentación visual.
 

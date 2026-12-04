@@ -1,8 +1,85 @@
 # AdisDB — estado de implementación
 
-**Versión actual de escritorio:** 0.19.121
-**Fecha:** 3 de diciembre de 2026
-**Entrega de referencia:** 0.19.120 publicada en el canal de `main`. La entrega 0.19.121 está preparada localmente.
+**Versión de desarrollo:** 0.19.129
+**Fecha:** 4 de diciembre de 2026
+**Entrega de referencia:** los paquetes y el manifiesto versionados en `dist` corresponden a 0.19.123. La 0.19.129 corresponde a trabajo local de desarrollo.
+
+## Avance de 0.19.129
+
+- El explorador separa la pérdida de la sesión de un fallo transitorio al usar una conexión auxiliar. El mensaje identifica el perfil y mantiene el nodo con la opción **Reconectar**. **Actualizar** recupera el perfil interrumpido que se seleccionó.
+- La recuperación usa el perfil original y las credenciales guardadas. Para PostgreSQL conserva la base seleccionada y vuelve a abrir el túnel SSH cuando corresponde. El resto de las sesiones permanece conectado y la recuperación no repite sentencias SQL.
+- Pasaron las pruebas de diagnóstico para una conexión perdida y una conexión auxiliar fallida, recuperación y aislamiento de sesiones administradas, y configuración de túneles SSH.
+
+**Paquetes de prueba.** `build/desktop-0.19.129` contiene Windows x64 en ZIP, Linux x64 y ARM64 en DEB y macOS Intel y Apple Silicon en ZIP. Se comprobó la integridad de los cinco paquetes, la arquitectura de los runtimes, la coincidencia del JAR y la salida de versión de la CLI. La ejecución nativa en Linux y macOS queda pendiente. El manifiesto BETA y SHA256SUMS acompañan los paquetes locales.
+
+## Avance de 0.19.128
+
+- Respaldo e importación SQL. El diálogo PostgreSQL abre una conexión independiente a la base seleccionada. SQL Server cambia al catálogo seleccionado y escribe las tablas y vistas con nombres relativos a su esquema. La importación verifica el SHA-256 del archivo revisado y detiene los respaldos SQL Server antiguos que escribían nombres con el catálogo de origen.
+- PostgreSQL conserva los datos, identidades, columnas generadas, índices, claves foráneas y restricciones CHECK del alcance ensayado. La restauración crea el esquema y ordena las vistas dependientes después de las tablas. Las extensiones, permisos, rutinas y herramientas nativas conservan sus propios requisitos.
+- SQL Server incluye valores Unicode, inserción de identidades explícitas, índices de filas, CHECK compatibles y claves foráneas en el respaldo lógico. LocalDB 17.0.4025.3 confirmó la ejecución de los casos T-SQL de identidad, Unicode, binario, CHECK e índice filtrado. La prueba completa de respaldo e importación por JDBC está preparada en la matriz Docker.
+- Inspección SQL. El editor usa una conexión auxiliar de lectura para avisar sobre columnas calificadas ausentes e incompatibilidades evidentes de texto con columnas numéricas en PostgreSQL y SQL Server. El análisis de expresiones, tipos complejos y firmas sobrecargadas sigue pendiente.
+- Promoción. La CLI ejecuta verify.sql en el destino antes de registrar la versión y admite una CA explícita para PostgreSQL. La compensación depende del soporte transaccional del motor.
+
+### Evidencia de la compilación de prueba
+
+| Motor o flujo | Resultado |
+|---|---|
+| PostgreSQL 16.9 | Respaldo SQL generado por AdisDB e importado en otra base. La prueba comparó Unicode, binarios, una columna generada y dos vistas dependientes. El destino rechazó valores fuera del CHECK, claves foráneas huérfanas y duplicados del índice funcional filtrado. Una inserción posterior usó la identidad siguiente. Se rechazó un archivo modificado y se revirtió un INSERT seguido de SQL inválido. |
+| MariaDB 12.3.3 | Se restauraron respaldos de AdisDB y de mariadb-dump con 1 205 filas en la tabla principal. Pasaron las comprobaciones de estructura, datos, rutinas, triggers, vistas, eventos, binarios y decimales. |
+| H2 y SQLite | Pasó el respaldo y la importación de estructura y datos. SQLite conservó además la columna generada, el CHECK y el índice funcional filtrado de la prueba. |
+| SQL Server LocalDB 17.0.4025.3 | Se comprobó el SQL de identidad, Unicode, binarios, CHECK e índice filtrado en dos bases desechables. La prueba completa de los servicios por JDBC permanece pendiente, al igual que la matriz Docker cuando el equipo carece del runtime. |
+| Staging PostgreSQL con TLS | La CLI aplicó un artefacto aprobado una vez y omitió su repetición. Una promoción hacia un segundo destino se revirtió cuando verify.sql no encontró evidencia. El laboratorio usó una CA temporal y TLS con verificación de nombre. El staging externo requiere la infraestructura de ese ambiente. |
+
+El ZIP portátil de Windows x64 y su manifiesto BETA se generaron en `build/qa-restore-release-128`. Se verificaron la versión 0.19.128 del JAR y de la CLI, los 39 973 327 bytes del ZIP y su SHA-256 `aad04f037d64117914c5dfd40ba554f0d2c06a05ddeb49c4e21acbfad255346d`. Es una compilación local de prueba.
+
+## Avance de 0.19.127
+
+| Área | Estado | Alcance |
+|---|---|---|
+| Matriz nativa Docker | Bloqueada en el equipo local | Compose incluye PostgreSQL y SQL Server con casos que prueban la aplicación y compensación de la migración, índices con filtros y columnas incluidas y rechazo de datos por CHECK. Este equipo carece de Docker y WSL. |
+| Transferencia de índices | Implementada, verificación nativa por motor pendiente | PostgreSQL a PostgreSQL usa la definición nativa de índices válidos, incluidas expresiones, filtros y columnas incluidas. SQL Server a SQL Server reconstruye índices de filas compatibles. Quedan pendientes las variantes físicas, particiones, XML, columnstore y restricciones de exclusión. |
+| Restricciones CHECK | Implementadas | Se copian expresiones nativas en rutas admitidas y comparaciones numéricas sencillas entre dialectos. Los modos estricto y compatible bloquean una pérdida de validación. El modo de mejor esfuerzo identifica las restricciones omitidas. |
+| Dependencias SQL dinámicas | Parcial | Se remapean referencias explícitas en literales directos de PREPARE y EXECUTE IMMEDIATE en la familia MySQL/MariaDB. Los scripts que construyen su SQL con variables o expresiones conservan una indicación de revisión manual. |
+| Inspección del editor | Parcial | **Inspeccionar SQL** revisa la selección o el documento y muestra alias y CTE duplicados por bloque. El alcance de catálogo, tipos, funciones sobrecargadas y validaciones específicas de cada motor sigue abierto. |
+| Promoción por ambiente | Implementada en CLI y flujo manual | Exige artefactos versionados aprobados, confirmación de ambiente y destino y credenciales externas. Usa una copia temporal verificada y registra huellas y versiones. El despliegue en staging o producción requiere validar el flujo con infraestructura y credenciales de cada ambiente. |
+
+**Verificación local.** Pasaron siete clases de prueba sobre el JAR incluido en el ZIP. H2 y SQLite rechazaron valores que violaban CHECK después de una copia. SQLite aplicó una promoción aprobada, omitió su repetición y rechazó el ambiente incorrecto y el archivo verify.sql alterado. MariaDB 12.3.3 verificó CHECK, una clave foránea, un índice único por prefijo y rutinas con referencias estáticas, PREPARE y EXECUTE IMMEDIATE. La matriz Docker se intentó para MySQL, MariaDB, PostgreSQL, SQL Server y Oracle. Los cinco motores se detuvieron antes de iniciar por falta del runtime. Se validó la sintaxis de los bloques Bash de los tres flujos.
+
+**Paquete local.** El ZIP portátil Windows x64 y su manifiesto BETA están en `build/qa-promotion-release-127`. El ZIP pesa 39 956 466 bytes. Su SHA-256 es `66052605d02b46dfde0ad65a40802bf92b6bd11664deb4697f32dc39a76b501b`. Se verificaron el contenido del ZIP, la versión interna y la salida de la CLI. El ensayo de promoción en un servidor de staging o producción sigue pendiente.
+
+## Avance de 0.19.126
+
+- La copia SQLite → SQLite conserva la expresión, el filtro y la unicidad de los índices. El modo estricto rechaza una definición que el destino no puede representar. MySQL/MariaDB conserva la longitud de los prefijos de índices BTREE dentro de la misma familia.
+- La copia de estructura conserva referencias inmediatas con columnas ordenadas a padres del mismo catálogo o esquema cuando el destino es H2, MySQL, MariaDB o PostgreSQL. Los padres y las filas referenciadas deben existir en el destino. Las autorreferencias apuntan a la tabla copiada. Un padre de otro esquema, una clave diferida o una acción incompatible requiere revisión.
+- Antes del reemplazo, AdisDB comprueba que las tablas vecinas no dependan del nombre original por una clave foránea. La copia de estructura exige terminar la transacción activa del destino antes de emitir DDL.
+- Los borradores de rutinas MySQL/MariaDB remapean referencias estáticas en `FROM`, `JOIN`, `INTO`, `UPDATE` y `CALL`. Las referencias cualificadas a otras bases aparecen en las notas del borrador. SQL dinámico y referencias fuera de esos contextos requieren revisión manual.
+- Pasaron ocho comprobaciones con el JAR final. H2 conservó una relación compuesta con cascada, SQLite aplicó un índice parcial y funcional y MariaDB 12.3.3 verificó el prefijo único, la clave foránea y la ejecución de la rutina contra la base destino. El laboratorio MariaDB también pasó compensación de DDL, cancelación y pruebas con privilegios restringidos.
+- El ZIP portátil de Windows x64 está en `build/qa-transfer-release-final/AdisDB-0.19.126-win64.zip`. La versión interna, el JAR, el tamaño y el SHA-256 `752979ea4d62e0c2fdf7a8f095a6ca4ac71e713e630e827866ce708a68cbbeb4` se verificaron localmente.
+- Siguen abiertas la matriz de Docker, los índices con opciones propietarias de PostgreSQL y SQL Server, las restricciones `CHECK` y el despliegue automatizado por ambiente.
+
+## Avance de 0.19.125
+
+- Editor SQL con alcance de CTE y subconsultas, transferencia de índices ordinarios, borradores de rutinas compatibles y validación de migraciones mediante CLI y GitHub Actions.
+- Pasaron 13 pruebas dirigidas contra el JAR del paquete. H2 conservó índices únicos y compuestos y SQLite rechazó un duplicado después de copiar desde H2. La lectura del borrador T-SQL conservó el cuerpo de la función hasta `GO`.
+- La CLI pasó prevalidación, plan y ejecución H2. Rechazó el motor incorrecto, la aprobación ausente, la dependencia inexistente y una verificación sin filas. Se comprobó la sintaxis Bash del flujo de CI.
+- ZIP portátil Windows x64 en `build/qa-workflows-release-final/AdisDB-0.19.125-win64.zip`. Se verificaron la versión interna y el SHA-256 `46690eaca2bb28a671473d758e313029f41dd0776e871861f20e062ba0b73466`. El paquete de prueba no se publicó.
+- La prueba Docker opcional incluye crear, llamar y eliminar la función traducida en PostgreSQL y SQL Server. Queda pendiente ejecutarla con esos motores y revisar equivalencia y permisos en la matriz nativa.
+- La [comparativa actualizada](docs/COMPARATIVA_IDES_0.19.125.md) documenta las pruebas, las limitaciones por motor y la puntuación comparativa.
+
+## Avance de 0.19.124
+
+- El JAR incluye la plantilla Compose que usa Database DevOps, también al ejecutar fuera del repositorio. Docker asigna cada puerto en `127.0.0.1`. El IDE consulta ese puerto y comprueba el Docker local antes de abrir JDBC. PostgreSQL, SQL Server y Oracle preparan el controlador verificado antes de crear el contenedor.
+- El diálogo muestra la preparación mediante una barra de progreso. La cancelación detiene la preparación, o espera a que el servicio termine su operación SQL y ejecute la limpieza, antes de habilitar otra prueba. Cambiar de carpeta invalida la selección del resultado en la pantalla.
+- El actualizador rechaza versiones anteriores, contrasta el tamaño declarado además del SHA-256 y limita las descargas. Los manifiestos antiguos sin tamaño siguen funcionando. El instalador integrado de macOS comprueba el número de versión del paquete antes de sustituir la aplicación.
+- La compilación Unix agrega el marcador de versión, historial y biblioteca SSH. El flujo manual **Verificar laboratorios SQL** prueba los proveedores con artefactos que pasan y fallan `verify.sql`.
+- Pendientes de validación externa. MySQL, MariaDB, PostgreSQL, SQL Server y Oracle en Docker, matriz de privilegios por versión y ejecución de actualizaciones en macOS. La firma del manifiesto, la protección contra replay y el almacenamiento de metadatos de confianza siguen abiertos.
+
+### Evidencia de 0.19.124
+
+- Compilaron todas las pruebas Java. Pasaron 10 pruebas dirigidas de Explorador, H2, SQLite, aprobación y política de migraciones, Database DevOps, tres vías, historial y actualizador.
+- `SandboxProvidersTest` pasó también desde el JAR instalado en la imagen de prueba, fuera de la raíz de fuentes. El JAR contiene la plantilla y la versión 0.19.124.
+- El script Unix compiló desde una copia limpia bajo Git Bash en Windows. Se verificaron el marcador de versión, el manifiesto del JAR y la biblioteca SSH.
+- `build/qa-professional-release` contiene el ZIP portable de Windows x64, dos DEB Linux y dos ZIP macOS. Pasaron la validación estructural y la selección por plataforma, longitud y SHA-256 del manifiesto de prueba. Queda pendiente la instalación nativa en Linux y macOS. Estos archivos de prueba están fuera del canal público.
 
 ## Entregado y verificable en código
 
@@ -33,7 +110,7 @@
 
 ## Parcial
 
-- Database DevOps ya persiste el perfil por ambiente sin secretos; quedan pendientes políticas de permisos y confirmaciones más detalladas por ambiente.
+- Database DevOps persiste el perfil por ambiente y aplica confirmaciones diferenciadas. La matriz de privilegios efectivos sigue pendiente.
 - Catálogos nativos de varios motores tienen contratos y mocks, pero falta validación por versión, edición y permisos reales.
 - MongoDB tiene exploración MQL; escritura controlada, `explain` y comparación documental avanzada siguen pendientes.
 - CLI, MCP, CI/CD, Impact Analyzer, Time Machine, Performance Advisor, Health Center y SQL Testing Studio no están completos.
@@ -101,4 +178,4 @@
 
 ## Próxima tarea exacta
 
-Ejecutar los laboratorios Docker por motor, versión, edición y permisos. Después, verificar instalación y actualización en Linux y macOS, completar la firma de distribución y ampliar la paridad de transferencias y automatización. Las prioridades se detallan en `ADISDB_MASTER_ROADMAP.md`.
+Ejecutar **Verificar laboratorios SQL** en un equipo con Docker y extender la prueba a cuentas de solo lectura, DML y DDL por motor. En paralelo, verificar instalación y actualización en Linux y macOS y completar la firma de distribución. La hoja maestra conserva las transferencias, el editor, la automatización y la inteligencia como entregas posteriores.

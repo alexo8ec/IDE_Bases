@@ -1,0 +1,77 @@
+name: Promover migraciones de AdisDB
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Ambiente previamente configurado en GitHub
+        type: choice
+        options: [staging, produccion]
+        required: true
+      engine:
+        description: Motor del destino
+        type: choice
+        options: [POSTGRESQL, MYSQL, MARIADB, SQLSERVER]
+        required: true
+      target:
+        description: Destino confirmado en formato host:puerto/base
+        type: string
+        required: true
+      confirmation:
+        description: Escribe APLICAR para staging o PRODUCCION para producción
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: adisdb-migrations-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar y verificar el plan aprobado
+        env:
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          bash build.sh
+          java -jar build/nexodb-studio.jar --cli migration plan "$ENGINE" migrations --require-approval
+      - name: Aplicar y registrar el resultado
+        env:
+          ENGINE: ${{ inputs.engine }}
+          SELECTED_ENVIRONMENT: ${{ inputs.environment }}
+          EXPECTED_TARGET: ${{ inputs.target }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          ADISDB_PROMOTION_ENVIRONMENT: ${{ vars.ADISDB_PROMOTION_ENVIRONMENT }}
+          ADISDB_PROMOTION_HOST: ${{ vars.ADISDB_PROMOTION_HOST }}
+          ADISDB_PROMOTION_PORT: ${{ vars.ADISDB_PROMOTION_PORT }}
+          ADISDB_PROMOTION_DATABASE: ${{ vars.ADISDB_PROMOTION_DATABASE }}
+          ADISDB_PROMOTION_USER: ${{ secrets.ADISDB_PROMOTION_USER }}
+          ADISDB_PROMOTION_PASSWORD: ${{ secrets.ADISDB_PROMOTION_PASSWORD }}
+          POSTGRESQL_CA_PEM: ${{ secrets.ADISDB_PROMOTION_TLS_CA_PEM }}
+        run: |
+          set -o pipefail
+          if [[ "$ENGINE" == POSTGRESQL && -n "$POSTGRESQL_CA_PEM" ]]; then
+            umask 077
+            export ADISDB_PROMOTION_TLS_CA="$RUNNER_TEMP/adisdb-ca.pem"
+            printf '%s\n' "$POSTGRESQL_CA_PEM" > "$ADISDB_PROMOTION_TLS_CA"
+            trap 'rm -f -- "$ADISDB_PROMOTION_TLS_CA"' EXIT
+          fi
+          java -jar build/nexodb-studio.jar --cli migration promote "$ENGINE" migrations \
+            "$SELECTED_ENVIRONMENT" "$EXPECTED_TARGET" "$CONFIRMATION" | tee promotion-result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: promotion-result
+          path: promotion-result.json

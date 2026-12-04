@@ -13,6 +13,12 @@ public final class App {
     private App() {}
 
     public static void main(String[] args) {
+        if (args.length > 0 && args[0].equals("--cli")) {
+            int code = com.nexodb.tools.AdisDbCli.run(java.util.Arrays.copyOfRange(args, 1, args.length),
+                    System.out, System.err);
+            if (code != 0) System.exit(code);
+            return;
+        }
         // The simple UI does not need GPU acceleration. GDI avoids driver-level
         // hangs observed on some Windows laptops during Java2D initialization.
         System.setProperty("sun.java2d.d3d", "false");

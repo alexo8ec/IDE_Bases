@@ -17,52 +17,617 @@ public final class PortableBackupService {
 
     public static boolean supported(DatabaseType type){return type==DatabaseType.POSTGRESQL||type==DatabaseType.SQLSERVER||type==DatabaseType.ORACLE||type==DatabaseType.SQLITE||type==DatabaseType.H2;}
 
-    public static List<SqlBackupService.ObjectInfo> objects(Connection connection,String database)throws SQLException{
-        List<SqlBackupService.ObjectInfo> result=new ArrayList<>();DatabaseMetaData meta=connection.getMetaData();String catalog=catalog(connection,database),schema=schema(connection,database);
-        readObjects(meta,catalog,schema,result);if(result.isEmpty()&&(catalog!=null||schema!=null))readObjects(meta,null,null,result);
-        result.sort(Comparator.comparing(SqlBackupService.ObjectInfo::name,String.CASE_INSENSITIVE_ORDER));return List.copyOf(result);
-    }
-    private static void readObjects(DatabaseMetaData meta,String catalog,String schema,List<SqlBackupService.ObjectInfo> result)throws SQLException{
-        try(ResultSet rows=meta.getTables(catalog,schema,"%",new String[]{"TABLE","VIEW"})){while(rows.next()){String name=rows.getString("TABLE_NAME"),kind=rows.getString("TABLE_TYPE");if(name==null||name.equalsIgnoreCase(MigrationService.HISTORY_TABLE))continue;result.add(new SqlBackupService.ObjectInfo("VIEW".equalsIgnoreCase(kind)?SqlBackupService.Kind.VIEW:SqlBackupService.Kind.TABLE,name,"",""));}}
-    }
-
-    public static Report write(Connection connection,DatabaseType type,String database,List<SqlBackupService.ObjectInfo> objects,SqlBackupService.Options options,Path file,SqlTransferControl control,Consumer<SqlBackupService.Progress> progress)throws Exception{
-        if(!supported(type))throw new IllegalArgumentException("Este motor no admite el respaldo SQL portátil.");
-        List<SqlBackupService.ObjectInfo> selected=objects.stream().filter(o->o.kind()==SqlBackupService.Kind.TABLE||o.kind()==SqlBackupService.Kind.VIEW).toList();if(options.mode()==SqlBackupService.Mode.DATA)selected=selected.stream().filter(o->o.kind()==SqlBackupService.Kind.TABLE).toList();if(selected.isEmpty())throw new IllegalArgumentException("Selecciona al menos una tabla o vista.");
-        Path target=file.toAbsolutePath();Path parent=target.getParent();if(parent==null)throw new IOException("La ruta de respaldo no tiene una carpeta válida.");Files.createDirectories(parent);Path temp=Files.createTempFile(parent,"adisdb-portable-backup-",".part");boolean snapshot=false;long rows=0;int completed=0;boolean originalAuto=connection.getAutoCommit();
-        try{
-            if(options.consistent()&&options.mode()!=SqlBackupService.Mode.STRUCTURE){connection.setAutoCommit(false);snapshot=true;}
-            try(Writer out=Files.newBufferedWriter(temp,StandardCharsets.UTF_8)){
-                out.write("-- AdisDB portable SQL backup · "+Instant.now()+"\n-- Engine: "+type+"\n-- Database: "+database.replace('\n',' ').replace('\r',' ')+"\n\n");
-                if(options.disableForeignKeys())writeForeignKeys(out,type,false);
-                if(options.mode()!=SqlBackupService.Mode.DATA){List<SqlBackupService.ObjectInfo> reverse=new ArrayList<>(selected);Collections.reverse(reverse);if(options.drop())for(var object:reverse)out.write("DROP "+(object.kind()==SqlBackupService.Kind.VIEW?"VIEW":"TABLE")+" IF EXISTS "+qualified(connection,type,database,object.name())+";\n");for(var object:selected){control.check();if(object.kind()==SqlBackupService.Kind.TABLE)out.write(createTable(connection,type,database,object.name())+";\n\n");else{String ddl=viewDefinition(connection,type,database,object.name());out.write(ddl.isBlank()?"-- Vista no exportada automáticamente: "+object.name()+"\n":ddl+";\n\n");}if(options.mode()==SqlBackupService.Mode.STRUCTURE)progress.accept(new SqlBackupService.Progress(object.name(),rows,++completed,selected.size()));}}
-                if(options.mode()!=SqlBackupService.Mode.STRUCTURE)for(var object:selected)if(object.kind()==SqlBackupService.Kind.TABLE){control.check();rows+=writeData(connection,type,database,object.name(),out,control);progress.accept(new SqlBackupService.Progress(object.name(),rows,++completed,selected.size()));}
-                if(options.disableForeignKeys())writeForeignKeys(out,type,true);out.write("\n-- Backup complete\n");
+    public static List<SqlBackupService.ObjectInfo> objects(Connection connection, String database) throws SQLException {
+        List<SqlBackupService.ObjectInfo> result = new ArrayList<>();
+        var meta = connection.getMetaData();
+        try (var rows = meta.getTables(catalog(connection, database), schema(connection, database), "%", new String[]{"TABLE", "VIEW"})) {
+            while (rows.next()) {
+                String name = rows.getString("TABLE_NAME");
+                if (name == null || name.startsWith("sqlite_") || name.equalsIgnoreCase(MigrationService.HISTORY_TABLE)) continue;
+                var kind = "VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? SqlBackupService.Kind.VIEW : SqlBackupService.Kind.TABLE;
+                result.add(new SqlBackupService.ObjectInfo(kind, name, "", ""));
             }
-            if(snapshot){connection.rollback();snapshot=false;}try{Files.move(temp,target,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}catch(AtomicMoveNotSupportedException ignored){Files.move(temp,target,StandardCopyOption.REPLACE_EXISTING);}return new Report(selected.size(),rows,target);
-        }finally{try{if(snapshot)connection.rollback();if(connection.getAutoCommit()!=originalAuto)connection.setAutoCommit(originalAuto);}finally{Files.deleteIfExists(temp);}}
+        }
+        result.sort(Comparator.comparing(SqlBackupService.ObjectInfo::name, String.CASE_INSENSITIVE_ORDER));
+        return List.copyOf(result);
     }
 
-    public static SqlImportService.Report restore(Connection connection,DatabaseType type,SqlImportService.Analysis analysis,SqlTransferControl control,Consumer<SqlImportService.Progress> progress)throws Exception{
-        if(!supported(type))throw new IllegalArgumentException("Este motor no admite la restauración SQL portátil.");boolean transactional=type==DatabaseType.POSTGRESQL||type==DatabaseType.SQLSERVER||type==DatabaseType.SQLITE||type==DatabaseType.H2;boolean original=connection.getAutoCommit();long completed=0;int line=1;
-        try{if(transactional)connection.setAutoCommit(false);try(Reader input=Files.newBufferedReader(analysis.file(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input)){SqlScriptReader.Statement item;while((item=reader.next())!=null){control.check();line=item.line();try(Statement statement=connection.createStatement()){control.active(statement);statement.execute(item.sql());}finally{control.active(null);}completed++;progress.accept(new SqlImportService.Progress(completed,analysis.statements(),line));}}if(transactional)connection.commit();return new SqlImportService.Report(completed,0);
-        }catch(Exception error){if(transactional)try{connection.rollback();}catch(SQLException rollback){error.addSuppressed(rollback);}if(error instanceof java.util.concurrent.CancellationException)throw error;throw new SqlImportService.ImportFailure(completed,line,error);}finally{if(connection.getAutoCommit()!=original)connection.setAutoCommit(original);}
+    public static Report write(Connection connection, DatabaseType type, String database,
+                               List<SqlBackupService.ObjectInfo> objects, SqlBackupService.Options options, Path file,
+                               SqlTransferControl control, Consumer<SqlBackupService.Progress> progress) throws Exception {
+        if (!supported(type)) throw new IllegalArgumentException("Este motor no admite el respaldo SQL portátil.");
+        if (!connection.getAutoCommit()) throw new SQLException("El respaldo requiere una conexión sin transacciones pendientes.");
+        requireCatalog(connection, type, database);
+        var tables = objects.stream().filter(o -> o.kind() == SqlBackupService.Kind.TABLE).toList();
+        var views = options.mode() == SqlBackupService.Mode.DATA ? List.<SqlBackupService.ObjectInfo>of()
+                : objects.stream().filter(o -> o.kind() == SqlBackupService.Kind.VIEW).toList();
+        boolean structure = options.mode() != SqlBackupService.Mode.DATA;
+        boolean data = options.mode() != SqlBackupService.Mode.STRUCTURE;
+        int total = tables.size() + views.size();
+        if (total == 0) throw new IllegalArgumentException("Selecciona al menos una tabla o vista.");
+
+        Path target = file.toAbsolutePath();
+        Files.createDirectories(target.getParent());
+        Path temp = Files.createTempFile(target.getParent(), "adisdb-portable-backup-", ".part");
+        int isolation = connection.getTransactionIsolation();
+        boolean snapshot = false;
+        long rows = 0;
+        int completed = 0;
+        try {
+            if (options.consistent() && data) {
+                if (type == DatabaseType.POSTGRESQL || type == DatabaseType.H2)
+                    connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+                if (type == DatabaseType.SQLSERVER) connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+                connection.setAutoCommit(false);
+                snapshot = true;
+            }
+            try (Writer out = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
+                out.write("-- AdisDB portable SQL backup · " + Instant.now() + "\n-- Format: portable-v2\n-- Engine: " + type + "\n\n");
+                if (type == DatabaseType.SQLSERVER) out.write(IndexTransfer.SQL_SERVER_INDEX_OPTIONS + "\n");
+                if (type == DatabaseType.H2 && options.disableForeignKeys()) out.write("SET REFERENTIAL_INTEGRITY FALSE;\n");
+                if (type == DatabaseType.POSTGRESQL) {
+                    String scope = schema(connection, database);
+                    if (scope != null) {
+                        if (structure && !"public".equals(scope)) out.write("CREATE SCHEMA IF NOT EXISTS " + quote(type, scope) + ";\n");
+                        out.write("SET LOCAL search_path = " + quote(type, scope) + ", pg_catalog;\n");
+                    }
+                }
+                if (structure) {
+                    if (options.drop()) {
+                        writeDrops(connection, type, database, orderedViews(connection, type, views), "VIEW", out);
+                        writeDrops(connection, type, database, tables, "TABLE", out);
+                    }
+                    for (var table : tables) {
+                        control.check();
+                        out.write(createTable(connection, type, database, table.name()) + ";\n\n");
+                        if (!data) progress.accept(new SqlBackupService.Progress(table.name(), rows, ++completed, total));
+                    }
+                }
+                if (data) for (var table : tables) {
+                    control.check();
+                    rows += writeData(connection, type, database, table.name(), out, control);
+                    progress.accept(new SqlBackupService.Progress(table.name(), rows, ++completed, total));
+                }
+                if (structure) {
+                    if (type == DatabaseType.POSTGRESQL) writePostgresRelations(connection, database, tables, out, control);
+                    if (type == DatabaseType.SQLSERVER) writeSqlServerRelations(connection, database, tables, out, control);
+                    if (type == DatabaseType.SQLITE) writeSqliteAuxiliary(connection, tables, out);
+                    for (var view : orderedViews(connection, type, views)) {
+                        control.check();
+                        String ddl = viewDefinition(connection, type, database, view.name());
+                        if (ddl.isBlank()) throw new SQLException("No se pudo respaldar la definición de la vista " + view.name() + ".");
+                        out.write(ddl.stripTrailing().replaceFirst(";$", "") + ";\n\n");
+                        progress.accept(new SqlBackupService.Progress(view.name(), rows, ++completed, total));
+                    }
+                }
+                if (type == DatabaseType.H2 && options.disableForeignKeys()) out.write("SET REFERENTIAL_INTEGRITY TRUE;\n");
+                out.write("\n-- Backup complete\n");
+            }
+            control.check();
+            if (snapshot) { connection.rollback(); snapshot = false; }
+            try { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
+            catch (AtomicMoveNotSupportedException ignored) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
+            return new Report(total, rows, target);
+        } finally {
+            try {
+                if (snapshot) connection.rollback();
+                if (!connection.getAutoCommit()) connection.setAutoCommit(true);
+                if (connection.getTransactionIsolation() != isolation) connection.setTransactionIsolation(isolation);
+            } finally { Files.deleteIfExists(temp); }
+        }
     }
 
-    private static String createTable(Connection connection,DatabaseType type,String database,String table)throws SQLException{
-        DatabaseMetaData meta=connection.getMetaData();String catalog=catalog(connection,database),schema=schema(connection,database);List<Column> columns=new ArrayList<>();try(ResultSet rows=meta.getColumns(catalog,schema,table,"%")){while(rows.next())columns.add(new Column(rows.getString("COLUMN_NAME"),rows.getInt("DATA_TYPE"),rows.getString("TYPE_NAME"),rows.getInt("COLUMN_SIZE"),rows.getInt("DECIMAL_DIGITS"),rows.getInt("NULLABLE")!=DatabaseMetaData.columnNoNulls,rows.getString("COLUMN_DEF"),"YES".equalsIgnoreCase(safe(rows,"IS_AUTOINCREMENT")))) ;}
-        if(columns.isEmpty())throw new SQLException("No se pudieron leer las columnas de "+table);List<String> pk=new ArrayList<>();try(ResultSet keys=meta.getPrimaryKeys(catalog,schema,table)){TreeMap<Short,String> ordered=new TreeMap<>();while(keys.next())ordered.put(keys.getShort("KEY_SEQ"),keys.getString("COLUMN_NAME"));pk.addAll(ordered.values());}
-        List<String> definitions=new ArrayList<>();for(Column column:columns){StringBuilder value=new StringBuilder(quote(type,column.name())).append(' ').append(renderType(type,column));if(column.autoIncrement())value.append(identity(type));if(column.defaultValue()!=null&&!column.defaultValue().isBlank()&&!column.autoIncrement())value.append(" DEFAULT ").append(column.defaultValue());if(!column.nullable())value.append(" NOT NULL");definitions.add(value.toString());}if(!pk.isEmpty())definitions.add("PRIMARY KEY ("+String.join(",",pk.stream().map(name->quote(type,name)).toList())+")");return "CREATE TABLE "+qualified(connection,type,database,table)+" (\n  "+String.join(",\n  ",definitions)+"\n)";
+    public static SqlImportService.Report restore(Connection connection, DatabaseType type, SqlImportService.Analysis analysis,
+                                                   SqlTransferControl control, Consumer<SqlImportService.Progress> progress) throws Exception {
+        if (!supported(type)) throw new IllegalArgumentException("Este motor no admite la restauración SQL portátil.");
+        if (!connection.getAutoCommit()) throw new SQLException("La importación requiere una conexión sin transacciones pendientes.");
+        if (type == DatabaseType.SQLSERVER && analysis.preview().contains("-- AdisDB portable SQL backup")
+                && !analysis.preview().contains("-- Format: portable-v2")) {
+            throw new IOException("Este respaldo SQL Server antiguo incluye la base de origen en sus sentencias. Genera un respaldo nuevo antes de importarlo.");
+        }
+        String declaredEngine = analysis.preview().lines().filter(line -> line.startsWith("-- Engine: ")).findFirst().orElse("");
+        if (analysis.preview().contains("-- Format: portable-v2") && !declaredEngine.equals("-- Engine: " + type))
+            throw new IOException("El respaldo se generó para otro motor. Usa una conexión del motor de origen.");
+        boolean transactional = type != DatabaseType.ORACLE;
+        long completed = 0;
+        int line = 1;
+        try (var channel = SqlImportService.openReviewedFile(analysis, control)) {
+            boolean identityInsertOpen = false;
+            String identityTarget = "";
+            try {
+                if (transactional) connection.setAutoCommit(false);
+                if (type == DatabaseType.SQLITE) {
+                    try (var statement = connection.createStatement()) { statement.execute("PRAGMA defer_foreign_keys=ON"); }
+                }
+                try (var reader = new SqlScriptReader(java.nio.channels.Channels.newReader(channel, StandardCharsets.UTF_8), type)) {
+                    for (var item = reader.next(); item != null; item = reader.next()) {
+                        control.check();
+                        line = item.line();
+                        validateScope(item.sql(), type, connection.getCatalog());
+                        try (Statement statement = connection.createStatement()) {
+                            control.active(statement);
+                            statement.execute(item.sql());
+                        } finally { control.active(null); }
+                        if (type == DatabaseType.SQLSERVER) {
+                            var tokens = QueryEditSupport.tokenize(item.sql());
+                            if (tokens.size() >= 4 && tokens.get(0).keyword("SET") && tokens.get(1).keyword("IDENTITY_INSERT")) {
+                                var last = tokens.get(tokens.size() - 1);
+                                identityInsertOpen = last.keyword("ON");
+                                if (identityInsertOpen) identityTarget = item.sql().substring(tokens.get(2).start(), last.start()).strip();
+                            }
+                        }
+                        progress.accept(new SqlImportService.Progress(++completed, analysis.statements(), line));
+                    }
+                }
+                control.check();
+                if (transactional) connection.commit();
+                return new SqlImportService.Report(completed, 0);
+            } catch (Exception error) {
+                if (transactional) try { connection.rollback(); } catch (SQLException rollback) { error.addSuppressed(rollback); }
+                if (error instanceof java.util.concurrent.CancellationException) throw error;
+                throw new SqlImportService.ImportFailure(completed, line, error);
+            } finally {
+                try {
+                    if (identityInsertOpen) try (var statement = connection.createStatement()) {
+                        statement.execute("SET IDENTITY_INSERT " + identityTarget + " OFF");
+                    } catch (SQLException ignored) { /* A rollback may already have removed the table. */ }
+                } finally { if (transactional) connection.setAutoCommit(true); }
+            }
+        }
     }
-    private static String renderType(DatabaseType type,Column column){String name=column.typeName()==null?"VARCHAR":column.typeName();String upper=name.toUpperCase(Locale.ROOT);if(upper.contains("CHAR")||upper.contains("BINARY"))return name+(column.size()>0?"("+column.size()+")":"");if(Set.of(Types.NUMERIC,Types.DECIMAL).contains(column.jdbcType())&&column.size()>0)return name+"("+column.size()+","+Math.max(0,column.scale())+")";return name;}
-    private static String identity(DatabaseType type){return switch(type){case POSTGRESQL,H2->" GENERATED BY DEFAULT AS IDENTITY";case SQLSERVER->" IDENTITY(1,1)";case ORACLE->" GENERATED BY DEFAULT AS IDENTITY";default->"";};}
-    private static long writeData(Connection connection,DatabaseType type,String database,String table,Writer out,SqlTransferControl control)throws Exception{String target=qualified(connection,type,database,table);long rows=0;try(Statement statement=connection.createStatement(ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY)){statement.setFetchSize(256);control.active(statement);try(ResultSet result=statement.executeQuery("SELECT * FROM "+target)){ResultSetMetaData meta=result.getMetaData();while(result.next()){control.check();out.write("INSERT INTO "+target+" VALUES (");for(int i=1;i<=meta.getColumnCount();i++){if(i>1)out.write(',');writeValue(result,i,meta.getColumnType(i),type,out);}out.write(");\n");rows++;}}finally{control.active(null);}}return rows;}
-    private static void writeValue(ResultSet result,int index,int jdbcType,DatabaseType type,Writer out)throws Exception{if(Set.of(Types.BINARY,Types.VARBINARY,Types.LONGVARBINARY,Types.BLOB).contains(jdbcType)){byte[] value=result.getBytes(index);if(value==null)out.write("NULL");else{String hex=HexFormat.of().formatHex(value);out.write(switch(type){case POSTGRESQL->"decode('"+hex+"','hex')";case SQLSERVER->"0x"+hex;case ORACLE->"hextoraw('"+hex+"')";default->"X'"+hex+"'";});}return;}String value=result.getString(index);if(value==null){out.write("NULL");return;}if(Set.of(Types.TINYINT,Types.SMALLINT,Types.INTEGER,Types.BIGINT,Types.NUMERIC,Types.DECIMAL,Types.REAL,Types.FLOAT,Types.DOUBLE).contains(jdbcType)&&value.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")){out.write(value);return;}if(jdbcType==Types.BOOLEAN||jdbcType==Types.BIT){out.write(type==DatabaseType.POSTGRESQL?(result.getBoolean(index)?"TRUE":"FALSE"):(result.getBoolean(index)?"1":"0"));return;}out.write("'"+value.replace("'","''")+"'");}
-    private static String viewDefinition(Connection connection,DatabaseType type,String database,String view)throws SQLException{String sql=switch(type){case POSTGRESQL->"SELECT definition FROM pg_views WHERE schemaname=current_schema() AND viewname=?";case SQLSERVER->"SELECT OBJECT_DEFINITION(OBJECT_ID(?))";case ORACLE->"SELECT text FROM user_views WHERE view_name=?";case SQLITE->"SELECT sql FROM sqlite_master WHERE type='view' AND name=?";case H2->"SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_NAME=?";default->"";};if(sql.isBlank())return "";try(PreparedStatement statement=connection.prepareStatement(sql)){statement.setString(1,type==DatabaseType.ORACLE||type==DatabaseType.H2?view.toUpperCase(Locale.ROOT):view);try(ResultSet result=statement.executeQuery()){if(!result.next())return "";String definition=result.getString(1);if(definition==null)return "";return definition.trim().toUpperCase(Locale.ROOT).startsWith("CREATE")?definition:"CREATE VIEW "+qualified(connection,type,database,view)+" AS "+definition;}}catch(SQLException error){return "";}}
-    private static void writeForeignKeys(Writer out,DatabaseType type,boolean enable)throws IOException{String sql=switch(type){case POSTGRESQL->"SET session_replication_role = "+(enable?"origin":"replica")+";";case SQLSERVER->"-- Usa ALTER TABLE ... "+(enable?"WITH CHECK CHECK":"NOCHECK")+" CONSTRAINT ALL por tabla si es necesario";case SQLITE->"PRAGMA foreign_keys = "+(enable?"ON":"OFF")+";";case H2->"SET REFERENTIAL_INTEGRITY "+(enable?"TRUE":"FALSE")+";";default->"-- Las claves foráneas permanecen activas en este motor";};out.write(sql+"\n");}
-    private static String qualified(Connection connection,DatabaseType type,String database,String object)throws SQLException{if(type==DatabaseType.SQLITE||type==DatabaseType.H2||type==DatabaseType.ORACLE)return quote(type,object);String schema=connection.getSchema();if(type==DatabaseType.POSTGRESQL&&schema!=null&&!schema.isBlank())return quote(type,schema)+"."+quote(type,object);if(type==DatabaseType.SQLSERVER&&database!=null&&!database.isBlank())return quote(type,database)+"."+quote(type,schema==null||schema.isBlank()?"dbo":schema)+"."+quote(type,object);return quote(type,object);}
-    private static String quote(DatabaseType type,String name){return type==DatabaseType.SQLSERVER?"["+name.replace("]","]]")+"]":"\""+name.replace("\"","\"\"")+"\"";}
-    private static String catalog(Connection connection,String database)throws SQLException{String product=connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);if(product.contains("postgres")||product.contains("sqlite"))return null;if(product.contains("h2"))return connection.getCatalog();return database==null||database.isBlank()?connection.getCatalog():database;}
-    private static String schema(Connection connection,String database)throws SQLException{String product=connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);return product.contains("postgres")||product.contains("h2")?connection.getSchema():null;}
-    private static String safe(ResultSet row,String column){try{return row.getString(column);}catch(SQLException ignored){return "";}}
+
+    private static void validateScope(String sql, DatabaseType type, String catalog) throws SQLException {
+        if (type != DatabaseType.POSTGRESQL && type != DatabaseType.SQLSERVER) return;
+        var tokens = QueryEditSupport.tokenize(sql);
+        if (tokens.isEmpty()) return;
+        var first = tokens.get(0);
+        if (first.keyword("USE") || tokens.size() > 1 && tokens.get(1).keyword("DATABASE")
+                && (first.keyword("CREATE") || first.keyword("DROP") || first.keyword("ALTER") || first.keyword("BACKUP")
+                || first.keyword("RESTORE"))) throw new SQLException("El archivo intenta cambiar o administrar la base seleccionada.");
+        if (type != DatabaseType.SQLSERVER) return;
+        Set<String> contexts = Set.of("FROM", "JOIN", "INTO", "UPDATE", "REFERENCES", "TABLE", "VIEW", "IDENTITY_INSERT");
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            var keyword = tokens.get(i);
+            if (keyword.identifier() || !contexts.contains(keyword.value().toUpperCase(Locale.ROOT))) continue;
+            int start = i + 1;
+            if (start + 1 < tokens.size() && tokens.get(start).keyword("IF") && tokens.get(start + 1).keyword("EXISTS")) start += 2;
+            if (start + 3 >= tokens.size() || !tokens.get(start).name() || !tokens.get(start + 1).keyword(".")) continue;
+            boolean qualified = tokens.get(start + 2).keyword(".")
+                    || tokens.get(start + 2).name() && tokens.get(start + 3).keyword(".");
+            if (qualified && (!tokens.get(start).value().equalsIgnoreCase(catalog)
+                    || start + 5 < tokens.size() && tokens.get(start + 5).keyword(".")))
+                throw new SQLException("El archivo incluye un nombre calificado fuera de la base seleccionada.");
+        }
+    }
+
+    private static void requireCatalog(Connection connection, DatabaseType type, String database) throws SQLException {
+        if ((type == DatabaseType.POSTGRESQL && !Objects.toString(database, "").equals(connection.getCatalog()))
+                || (type == DatabaseType.SQLSERVER && !Objects.toString(database, "").equalsIgnoreCase(connection.getCatalog())))
+            throw new SQLException("La conexión del respaldo debe estar abierta en la base seleccionada.");
+    }
+
+    private static void writeDrops(Connection connection, DatabaseType type, String database, List<SqlBackupService.ObjectInfo> objects,
+                                   String kind, Writer writer) throws SQLException, IOException {
+        for (int i = objects.size() - 1; i >= 0; i--) {
+            writer.write("DROP " + kind + " IF EXISTS " + qualified(connection, type, database, objects.get(i).name()) + ";\n");
+        }
+    }
+
+    private static String createTable(Connection connection, DatabaseType type, String database, String table) throws SQLException {
+        if (type == DatabaseType.SQLITE) {
+            try (var statement = connection.prepareStatement("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?")) {
+                statement.setString(1, table);
+                try (var rows = statement.executeQuery()) {
+                    if (rows.next()) {
+                        String ddl = rows.getString(1);
+                        if (ddl != null && !ddl.stripLeading().toUpperCase(Locale.ROOT).startsWith("CREATE VIRTUAL TABLE")) return ddl;
+                        throw new SQLException("El respaldo de tablas virtuales SQLite requiere las herramientas nativas.");
+                    }
+                }
+            }
+            throw new SQLException("No se encontró la tabla SQLite " + table + ".");
+        }
+        if (type == DatabaseType.POSTGRESQL) return postgresTable(connection, database, table);
+        var metadata = connection.getMetaData();
+        String catalog = catalog(connection, database), scope = schema(connection, database);
+        List<String> definitions = new ArrayList<>();
+        try (var rows = metadata.getColumns(catalog, scope, metadataPattern(metadata, table), "%")) {
+            while (rows.next()) {
+                if (!table.equals(rows.getString("TABLE_NAME"))) continue;
+                var column = new Column(rows.getString("COLUMN_NAME"), rows.getInt("DATA_TYPE"), rows.getString("TYPE_NAME"),
+                        rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS"),
+                        rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls, rows.getString("COLUMN_DEF"),
+                        "YES".equalsIgnoreCase(safe(rows, "IS_AUTOINCREMENT")));
+                if ("YES".equalsIgnoreCase(safe(rows, "IS_GENERATEDCOLUMN")))
+                    throw new SQLException("La columna calculada " + table + "." + column.name() + " requiere un respaldo nativo.");
+                var definition = new StringBuilder(quote(type, column.name())).append(' ').append(renderType(type, column));
+                if (column.autoIncrement()) definition.append(identity(type));
+                else if (column.defaultValue() != null && !column.defaultValue().isBlank())
+                    definition.append(" DEFAULT ").append(column.defaultValue());
+                if (!column.nullable()) definition.append(" NOT NULL");
+                definitions.add(definition.toString());
+            }
+        }
+        if (definitions.isEmpty()) throw new SQLException("No se pudieron leer las columnas de " + table);
+        var ordered = new TreeMap<Short, String>();
+        try (var rows = metadata.getPrimaryKeys(catalog, scope, table)) {
+            while (rows.next()) ordered.put(rows.getShort("KEY_SEQ"), quote(type, rows.getString("COLUMN_NAME")));
+        }
+        if (!ordered.isEmpty()) definitions.add("PRIMARY KEY" + (type == DatabaseType.SQLSERVER
+                && sqlServerPrimaryNonClustered(connection, qualified(connection, type, database, table)) ? " NONCLUSTERED" : "")
+                + " (" + String.join(",", ordered.values()) + ")");
+        if (type == DatabaseType.SQLSERVER || type == DatabaseType.H2) {
+            var item = new SchemaItem(SchemaItem.Kind.TABLE, catalog, scope, table, "");
+            definitions.addAll(CheckTransfer.read(connection, type, item, connection, type,
+                    type == DatabaseType.SQLSERVER ? "[" : "\"", Map.of(), TransferCompatibilityPolicy.Mode.STRICT).clauses());
+        }
+        return tableDdl(connection, type, database, table, definitions);
+    }
+
+    private static String postgresTable(Connection connection, String database, String table) throws SQLException {
+        List<String> definitions = new ArrayList<>();
+        try (var statement = connection.prepareStatement("""
+                SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull,
+                       a.attidentity, a.attgenerated, pg_catalog.pg_get_expr(d.adbin, d.adrelid)
+                FROM pg_catalog.pg_attribute a
+                LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+                WHERE a.attrelid=pg_catalog.to_regclass(?) AND a.attnum>0 AND NOT a.attisdropped
+                ORDER BY a.attnum
+                """)) {
+            statement.setString(1, qualified(connection, DatabaseType.POSTGRESQL, database, table));
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String name = rows.getString(1);
+                    String defaultSql = rows.getString(6);
+                    StringBuilder column = new StringBuilder(quote(DatabaseType.POSTGRESQL, name)).append(' ').append(rows.getString(2));
+                    if (!rows.getString(5).isEmpty()) column.append(" GENERATED ALWAYS AS (").append(defaultSql).append(") STORED");
+                    else if (!rows.getString(4).isEmpty() || ownsSequence(connection, database, table, name))
+                        column.append(" GENERATED ").append("a".equals(rows.getString(4)) ? "ALWAYS" : "BY DEFAULT").append(" AS IDENTITY");
+                    else if (defaultSql != null) column.append(" DEFAULT ").append(defaultSql);
+                    if (rows.getBoolean(3)) column.append(" NOT NULL");
+                    definitions.add(column.toString());
+                }
+            }
+        }
+        if (definitions.isEmpty()) throw new SQLException("No se pudieron leer las columnas de " + table);
+        try (var statement = connection.prepareStatement("""
+                SELECT conname, pg_catalog.pg_get_constraintdef(oid)
+                FROM pg_catalog.pg_constraint
+                WHERE conrelid=pg_catalog.to_regclass(?) AND contype IN ('p','u','c','x') AND convalidated ORDER BY conname
+                """)) {
+            statement.setString(1, qualified(connection, DatabaseType.POSTGRESQL, database, table));
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) definitions.add("CONSTRAINT " + quote(DatabaseType.POSTGRESQL, rows.getString(1)) + " " + rows.getString(2));
+            }
+        }
+        return tableDdl(connection, DatabaseType.POSTGRESQL, database, table, definitions);
+    }
+
+    private static boolean ownsSequence(Connection connection, String database, String table, String column) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT pg_catalog.pg_get_serial_sequence(?,?) IS NOT NULL")) {
+            statement.setString(1, qualified(connection, DatabaseType.POSTGRESQL, database, table));
+            statement.setString(2, column);
+            try (var rows = statement.executeQuery()) { return rows.next() && rows.getBoolean(1); }
+        }
+    }
+
+    private static void writePostgresRelations(Connection connection, String database, List<SqlBackupService.ObjectInfo> tables,
+                                               Writer writer, SqlTransferControl control) throws SQLException, IOException {
+        var type = DatabaseType.POSTGRESQL;
+        try (var indexes = connection.prepareStatement("""
+                SELECT pg_catalog.pg_get_indexdef(i.indexrelid) FROM pg_catalog.pg_index i
+                WHERE i.indrelid=pg_catalog.to_regclass(?) AND i.indisvalid
+                  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+                                  WHERE c.conindid=i.indexrelid AND c.conrelid=i.indrelid AND c.contype IN ('p','u','x'))
+                ORDER BY i.indexrelid
+                """);
+             var constraints = connection.prepareStatement("""
+                SELECT conname, pg_catalog.pg_get_constraintdef(oid)
+                FROM pg_catalog.pg_constraint WHERE conrelid=pg_catalog.to_regclass(?)
+                  AND (contype='f' OR contype='c' AND NOT convalidated)
+                ORDER BY conname
+                """)) {
+            for (var table : tables) {
+                control.check();
+                indexes.setString(1, qualified(connection, type, database, table.name()));
+                try (var rows = indexes.executeQuery()) { while (rows.next()) writer.write(rows.getString(1) + ";\n"); }
+            }
+            for (var table : tables) {
+                control.check();
+                String reference = qualified(connection, type, database, table.name());
+                constraints.setString(1, reference);
+                try (var rows = constraints.executeQuery()) {
+                    while (rows.next()) writer.write("ALTER TABLE " + reference + " ADD CONSTRAINT "
+                            + quote(type, rows.getString(1)) + " " + rows.getString(2) + ";\n");
+                }
+            }
+        }
+    }
+
+    private static boolean sqlServerPrimaryNonClustered(Connection connection, String target) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT type FROM sys.indexes WHERE object_id=OBJECT_ID(?) AND is_primary_key=1")) {
+            statement.setString(1, target);
+            try (var rows = statement.executeQuery()) { return rows.next() && rows.getInt(1) == 2; }
+        }
+    }
+
+    private static void writeSqlServerRelations(Connection connection, String database, List<SqlBackupService.ObjectInfo> tables,
+                                                 Writer writer, SqlTransferControl control) throws SQLException, IOException {
+        var type = DatabaseType.SQLSERVER;
+        for (var table : tables) {
+            control.check();
+            String reference = qualified(connection, type, database, table.name());
+            var item = new SchemaItem(SchemaItem.Kind.TABLE, catalog(connection, database), schema(connection, database), table.name(), "");
+            Set<String> columns = new HashSet<>();
+            for (var column : dataColumns(connection, type, database, table.name(), reference)) columns.add(column.name());
+            for (String ddl : IndexTransfer.sqlServerBackupStatements(connection, item, columns, reference)) writer.write(ddl + ";\n");
+        }
+        try (var statement = connection.prepareStatement("""
+                SELECT fk.name, SCHEMA_NAME(parent.schema_id), parent.name, childColumn.name, parentColumn.name,
+                       REPLACE(fk.delete_referential_action_desc,'_',' '), REPLACE(fk.update_referential_action_desc,'_',' '),
+                       fk.is_not_trusted, fk.is_disabled, fk.is_not_for_replication
+                FROM sys.foreign_keys fk
+                JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id
+                JOIN sys.tables parent ON parent.object_id=fk.referenced_object_id
+                JOIN sys.columns childColumn ON childColumn.object_id=fkc.parent_object_id AND childColumn.column_id=fkc.parent_column_id
+                JOIN sys.columns parentColumn ON parentColumn.object_id=fkc.referenced_object_id AND parentColumn.column_id=fkc.referenced_column_id
+                WHERE fk.parent_object_id=OBJECT_ID(?)
+                ORDER BY fk.object_id, fkc.constraint_column_id
+                """)) {
+            for (var table : tables) {
+                control.check();
+                String reference = qualified(connection, type, database, table.name());
+                statement.setString(1, reference);
+                record Constraint(String name, String parent, String delete, String update, boolean untrusted, boolean disabled, boolean replication) {}
+                var constraints = new LinkedHashMap<Constraint, List<ForeignKeyDefinition.ColumnPair>>();
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        var constraint = new Constraint(rows.getString(1), quote(type, rows.getString(2)) + "." + quote(type, rows.getString(3)),
+                                rows.getString(6), rows.getString(7), rows.getBoolean(8), rows.getBoolean(9), rows.getBoolean(10));
+                        constraints.computeIfAbsent(constraint, ignored -> new ArrayList<>())
+                                .add(new ForeignKeyDefinition.ColumnPair(rows.getString(4), rows.getString(5)));
+                    }
+                }
+                for (var entry : constraints.entrySet()) {
+                    var constraint = entry.getKey();
+                    var pairs = entry.getValue();
+                    var local = pairs.stream().map(pair -> quote(type, pair.local())).toList();
+                    var referenced = pairs.stream().map(pair -> quote(type, pair.referenced())).toList();
+                    String name = quote(type, constraint.name());
+                    writer.write("ALTER TABLE " + reference + (constraint.untrusted() ? " WITH NOCHECK" : " WITH CHECK")
+                            + " ADD CONSTRAINT " + name + " FOREIGN KEY (" + String.join(", ", local) + ") REFERENCES "
+                            + constraint.parent() + " (" + String.join(", ", referenced) + ") ON DELETE " + constraint.delete()
+                            + " ON UPDATE " + constraint.update() + (constraint.replication() ? " NOT FOR REPLICATION" : "") + ";\n");
+                    if (constraint.disabled()) writer.write("ALTER TABLE " + reference + " NOCHECK CONSTRAINT " + name + ";\n");
+                }
+            }
+        }
+    }
+
+    private static void writeSqliteAuxiliary(Connection connection, List<SqlBackupService.ObjectInfo> tables,
+                                             Writer writer) throws SQLException, IOException {
+        try (var statement = connection.prepareStatement("""
+                SELECT sql FROM main.sqlite_schema
+                WHERE tbl_name=? AND type='index' AND sql IS NOT NULL ORDER BY name
+                """)) {
+            for (var table : tables) {
+                statement.setString(1, table.name());
+                try (var rows = statement.executeQuery()) { while (rows.next()) writer.write(rows.getString(1) + ";\n"); }
+            }
+        }
+    }
+
+    private static List<SqlBackupService.ObjectInfo> orderedViews(Connection connection, DatabaseType type,
+                                                                  List<SqlBackupService.ObjectInfo> views) throws SQLException {
+        if (type != DatabaseType.POSTGRESQL || views.size() < 2) return views;
+        var pending = new LinkedHashMap<String, SqlBackupService.ObjectInfo>();
+        for (var view : views) pending.put(view.name(), view);
+        Map<String, Set<String>> dependencies = new HashMap<>();
+        try (var statement = connection.prepareStatement("""
+                SELECT DISTINCT rel.relname FROM pg_catalog.pg_rewrite r
+                JOIN pg_catalog.pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=r.oid
+                JOIN pg_catalog.pg_class rel ON d.refclassid='pg_class'::regclass AND d.refobjid=rel.oid
+                JOIN pg_catalog.pg_namespace n ON n.oid=rel.relnamespace
+                WHERE r.ev_class=pg_catalog.to_regclass(?) AND rel.relkind='v' AND rel.oid<>r.ev_class
+                  AND n.nspname=current_schema()
+                """)) {
+            for (var view : views) {
+                var names = new HashSet<String>();
+                statement.setString(1, qualified(connection, type, "", view.name()));
+                try (var rows = statement.executeQuery()) { while (rows.next()) names.add(rows.getString(1)); }
+                dependencies.put(view.name(), names);
+            }
+        }
+        List<SqlBackupService.ObjectInfo> ordered = new ArrayList<>();
+        while (!pending.isEmpty()) {
+            var ready = pending.keySet().stream().filter(name -> Collections.disjoint(dependencies.get(name), pending.keySet())).toList();
+            if (ready.isEmpty()) throw new SQLException("No se pudo ordenar las dependencias entre vistas.");
+            for (String name : ready) ordered.add(pending.remove(name));
+        }
+        return ordered;
+    }
+
+    private static String tableDdl(Connection connection, DatabaseType type, String database, String table,
+                                   List<String> definitions) throws SQLException {
+        return "CREATE TABLE " + qualified(connection, type, database, table) + " (\n  " + String.join(",\n  ", definitions) + "\n)";
+    }
+
+    private static String renderType(DatabaseType type, Column column) {
+        String name = column.typeName() == null ? "VARCHAR" : column.typeName().replaceFirst("(?i) identity$", "");
+        String upper = name.toUpperCase(Locale.ROOT);
+        if (upper.contains("CHAR") || upper.contains("BINARY")) {
+            if (type == DatabaseType.SQLSERVER && column.size() > 8000
+                    && (upper.equals("VARCHAR") || upper.equals("NVARCHAR") || upper.equals("VARBINARY"))) return name + "(max)";
+            return name + (column.size() > 0 ? "(" + column.size() + ")" : "");
+        }
+        if (Set.of(Types.NUMERIC, Types.DECIMAL).contains(column.jdbcType()) && column.size() > 0)
+            return name + "(" + column.size() + "," + Math.max(0, column.scale()) + ")";
+        return name;
+    }
+
+    private static String identity(DatabaseType type) {
+        return type == DatabaseType.SQLSERVER ? " IDENTITY(1,1)" : " GENERATED BY DEFAULT AS IDENTITY";
+    }
+
+    private record DataColumn(String name, boolean identity) {}
+
+    private static List<DataColumn> dataColumns(Connection connection, DatabaseType type, String database,
+                                                String table, String target) throws SQLException {
+        var columns = new ArrayList<DataColumn>();
+        if (type == DatabaseType.SQLITE) {
+            try (var statement = connection.createStatement();
+                 var rows = statement.executeQuery("PRAGMA main.table_xinfo(" + quote(type, table) + ")")) {
+                while (rows.next()) if (rows.getInt("hidden") == 0) columns.add(new DataColumn(rows.getString("name"), false));
+            }
+        } else if (type == DatabaseType.POSTGRESQL) {
+            try (var statement = connection.prepareStatement("""
+                    SELECT attname, pg_catalog.pg_get_serial_sequence(?,attname) IS NOT NULL
+                    FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass(?)
+                      AND attnum>0 AND NOT attisdropped AND attgenerated='' ORDER BY attnum
+                    """)) {
+                statement.setString(1, target); statement.setString(2, target);
+                try (var rows = statement.executeQuery()) {
+                    while (rows.next()) columns.add(new DataColumn(rows.getString(1), rows.getBoolean(2)));
+                }
+            }
+        } else {
+            var metadata = connection.getMetaData();
+            try (var rows = metadata.getColumns(catalog(connection, database), schema(connection, database), metadataPattern(metadata, table), "%")) {
+                while (rows.next()) {
+                    if (table.equals(rows.getString("TABLE_NAME")) && !"YES".equalsIgnoreCase(safe(rows, "IS_GENERATEDCOLUMN")))
+                        columns.add(new DataColumn(rows.getString("COLUMN_NAME"), "YES".equalsIgnoreCase(safe(rows, "IS_AUTOINCREMENT"))));
+                }
+            }
+        }
+        if (columns.isEmpty()) throw new SQLException("No se encontraron columnas exportables en " + table + ".");
+        return List.copyOf(columns);
+    }
+
+    private static long writeData(Connection connection, DatabaseType type, String database, String table, Writer out,
+                                  SqlTransferControl control) throws Exception {
+        String target = qualified(connection, type, database, table);
+        var columns = dataColumns(connection, type, database, table, target);
+        boolean identity = columns.stream().anyMatch(DataColumn::identity);
+        String columnList = String.join(", ", columns.stream().map(column -> quote(type, column.name())).toList());
+        if (identity && type == DatabaseType.SQLSERVER) out.write("SET IDENTITY_INSERT " + target + " ON;\n");
+        String insert = "INSERT INTO " + target + " (" + columnList + ")"
+                + (identity && type == DatabaseType.POSTGRESQL ? " OVERRIDING SYSTEM VALUE" : "") + " VALUES (";
+        long count = 0;
+        try (var statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+            statement.setFetchSize(256); control.active(statement);
+            try (var rows = statement.executeQuery("SELECT " + columnList + " FROM " + target)) {
+                var metadata = rows.getMetaData();
+                while (rows.next()) {
+                    control.check(); out.write(insert);
+                    for (int i = 1; i <= columns.size(); i++) {
+                        if (i > 1) out.write(',');
+                        writeValue(rows, i, metadata.getColumnType(i), type, out);
+                    }
+                    out.write(");\n"); count++;
+                }
+            } finally { control.active(null); }
+        }
+        if (identity && type == DatabaseType.SQLSERVER) out.write("SET IDENTITY_INSERT " + target + " OFF;\n");
+        if (type == DatabaseType.POSTGRESQL && count > 0) for (var column : columns) {
+            if (!column.identity()) continue;
+            String expression = quote(type, column.name());
+            out.write("SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence(" + literal(type, target)
+                    + ", " + literal(type, column.name()) + "), MAX(" + expression + "), TRUE) FROM " + target + ";\n");
+        }
+        return count;
+    }
+
+    private static void writeValue(ResultSet result, int index, int jdbcType, DatabaseType type, Writer out) throws SQLException, IOException {
+        if (Set.of(Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB).contains(jdbcType)) {
+            byte[] value = result.getBytes(index);
+            if (value == null) { out.write("NULL"); return; }
+            String hex = HexFormat.of().formatHex(value);
+            out.write(switch (type) {
+                case POSTGRESQL -> "decode('" + hex + "','hex')";
+                case SQLSERVER -> "0x" + hex;
+                case ORACLE -> "hextoraw('" + hex + "')";
+                default -> "X'" + hex + "'";
+            });
+            return;
+        }
+        Object sqlite = type == DatabaseType.SQLITE ? result.getObject(index) : null;
+        if (sqlite instanceof byte[] bytes) {
+            out.write("X'" + HexFormat.of().formatHex(bytes) + "'");
+            return;
+        }
+        String value = result.getString(index);
+        if (value == null) { out.write("NULL"); return; }
+        if (sqlite instanceof Number || Set.of(Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.NUMERIC,
+                Types.DECIMAL, Types.REAL, Types.FLOAT, Types.DOUBLE).contains(jdbcType)
+                && value.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) {
+            out.write(value); return;
+        }
+        if (jdbcType == Types.BOOLEAN || jdbcType == Types.BIT && type != DatabaseType.POSTGRESQL) {
+            out.write(type == DatabaseType.POSTGRESQL ? (result.getBoolean(index) ? "TRUE" : "FALSE") : (result.getBoolean(index) ? "1" : "0"));
+            return;
+        }
+        out.write(literal(type, value));
+    }
+
+    private static String literal(DatabaseType type, String value) {
+        if (type == DatabaseType.SQLITE && value.indexOf(0) >= 0) return "CAST(X'" + HexFormat.of().formatHex(value.getBytes(StandardCharsets.UTF_8)) + "' AS TEXT)";
+        return (type == DatabaseType.SQLSERVER ? "N'" : "'") + value.replace("'", "''") + "'";
+    }
+
+    private static String viewDefinition(Connection connection, DatabaseType type, String database, String view) throws SQLException {
+        String sql = switch (type) {
+            case POSTGRESQL -> "SELECT definition FROM pg_catalog.pg_views WHERE schemaname=current_schema() AND viewname=?";
+            case SQLSERVER -> "SELECT OBJECT_DEFINITION(OBJECT_ID(?))";
+            case ORACLE -> "SELECT text FROM user_views WHERE view_name=?";
+            case SQLITE -> "SELECT sql FROM main.sqlite_schema WHERE type='view' AND name=?";
+            case H2 -> "SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA=CURRENT_SCHEMA AND TABLE_NAME=?";
+            default -> throw new IllegalArgumentException();
+        };
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, type == DatabaseType.SQLSERVER ? qualified(connection, type, database, view) : view);
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) return "";
+                String definition = rows.getString(1);
+                if (definition == null) return "";
+                return definition.stripLeading().toUpperCase(Locale.ROOT).startsWith("CREATE") ? definition
+                        : "CREATE VIEW " + qualified(connection, type, database, view) + " AS " + definition;
+            }
+        }
+    }
+
+    private static String qualified(Connection connection, DatabaseType type, String database, String object) throws SQLException {
+        if (type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER) {
+            String scope = schema(connection, database);
+            return quote(type, scope == null || scope.isBlank() ? (type == DatabaseType.SQLSERVER ? "dbo" : "public") : scope)
+                    + "." + quote(type, object);
+        }
+        return quote(type, object);
+    }
+
+    private static String quote(DatabaseType type, String name) {
+        return IndexTransfer.quoted(name, type == DatabaseType.SQLSERVER ? "[" : "\"");
+    }
+
+    private static String catalog(Connection connection, String database) throws SQLException {
+        String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
+        if (product.contains("sqlite") || product.contains("oracle")) return null;
+        return connection.getCatalog();
+    }
+
+    private static String schema(Connection connection, String database) throws SQLException {
+        String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
+        if (product.contains("sqlite")) return null;
+        String scope = connection.getSchema();
+        return product.contains("sql server") && (scope == null || scope.isBlank()) ? "dbo" : scope;
+    }
+
+    private static String metadataPattern(DatabaseMetaData metadata, String identifier) throws SQLException {
+        String escape = metadata.getSearchStringEscape();
+        if (escape == null || escape.isEmpty()) return identifier;
+        return identifier.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
+    }
+
+    private static String safe(ResultSet row, String column) {
+        try { return row.getString(column); } catch (SQLException ignored) { return ""; }
+    }
 }
