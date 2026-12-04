@@ -92,13 +92,7 @@ public final class SchemaMetadataReader {
                         try (ResultSet rows = metadata.getColumns(catalog, schema, table, "%")) {
                             while (rows.next()) {
                                 checkInterrupted();
-                                String generated = optional(rows, "IS_GENERATEDCOLUMN");
-                                columns.get(table).add(new Positioned(rows.getInt("ORDINAL_POSITION"),
-                                        new ColumnDef(rows.getString("COLUMN_NAME"), rows.getString("TYPE_NAME"),
-                                                rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS"),
-                                                rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
-                                                rows.getString("COLUMN_DEF"), optional(rows, "IS_AUTOINCREMENT"),
-                                                "YES".equalsIgnoreCase(generated), false)));
+                                columns.get(table).add(readColumn(rows));
                             }
                         }
                     }
@@ -109,13 +103,7 @@ public final class SchemaMetadataReader {
                     String table = rows.getString("TABLE_NAME");
                     List<Positioned> tableColumns = columns.get(table.toLowerCase(Locale.ROOT));
                     if (tableColumns == null) continue;
-                    String generated = optional(rows, "IS_GENERATEDCOLUMN");
-                    ColumnDef definition = new ColumnDef(rows.getString("COLUMN_NAME"), rows.getString("TYPE_NAME"),
-                            rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS"),
-                            rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
-                            rows.getString("COLUMN_DEF"), optional(rows, "IS_AUTOINCREMENT"),
-                            "YES".equalsIgnoreCase(generated), false);
-                    tableColumns.add(new Positioned(rows.getInt("ORDINAL_POSITION"), definition));
+                    tableColumns.add(readColumn(rows));
                 }
             }
             Map<String, DbObject> objects = new LinkedHashMap<>();
@@ -136,6 +124,21 @@ public final class SchemaMetadataReader {
         if (escape == null || escape.isEmpty()) return value;
         return value.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
     }
+    private static Positioned readColumn(ResultSet rows) throws SQLException {
+        String name = rows.getString("COLUMN_NAME");
+        String type = rows.getString("TYPE_NAME");
+        int size = rows.getInt("COLUMN_SIZE");
+        int decimals = rows.getInt("DECIMAL_DIGITS");
+        boolean nullable = rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls;
+        // Read the Oracle LONG before accessing later metadata fields.
+        String defaultValue = rows.getString("COLUMN_DEF");
+        int position = rows.getInt("ORDINAL_POSITION");
+        String identity = optional(rows, "IS_AUTOINCREMENT");
+        boolean generated = "YES".equalsIgnoreCase(optional(rows, "IS_GENERATEDCOLUMN"));
+        return new Positioned(position, new ColumnDef(name, type, size, decimals, nullable, defaultValue,
+                identity, generated, false));
+    }
+
     private static String optional(ResultSet rows, String name) { try { return rows.getString(name); } catch (SQLException ignored) { return ""; } }
     private static void checkInterrupted() throws SQLException { if (Thread.currentThread().isInterrupted()) throw new SQLException("Lectura de catálogo cancelada."); }
 

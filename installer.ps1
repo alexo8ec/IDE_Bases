@@ -3,12 +3,15 @@ param(
     [string]$UpdateManifestUrl = '',
     [string]$CertificateThumbprint = $env:NEXODB_SIGN_CERT_THUMBPRINT,
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
-    [switch]$RequireSigning
+    [switch]$RequireSigning,
+    [string]$BuildRoot = '',
+    [string]$DistRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $projectRoot 'tools/CodeSigning.ps1')
+. (Join-Path $projectRoot 'tools/BuildScratch.ps1')
 $javacCommand = Get-Command javac -ErrorAction Stop
 $jdkBin = Split-Path -Parent $javacCommand.Source
 $jpackageExe = Join-Path $jdkBin 'jpackage.exe'
@@ -34,18 +37,23 @@ if (-not (Test-Path (Join-Path $wixRoot 'candle.exe'))) {
     Expand-Archive -LiteralPath $wixArchive -DestinationPath $wixRoot -Force
 }
 
-& (Join-Path $projectRoot 'package.ps1') -UpdateBaseUrl $DownloadBaseUrl -UpdateManifestUrl $embeddedManifestUrl -CertificateThumbprint $CertificateThumbprint -Channel $Channel -RequireSigning:$RequireSigning
+if (-not $BuildRoot) { $BuildRoot = Join-Path $projectRoot 'build' }
+elseif (-not [IO.Path]::IsPathRooted($BuildRoot)) { $BuildRoot = Join-Path $projectRoot $BuildRoot }
+if (-not $DistRoot) { $DistRoot = Join-Path $projectRoot 'dist' }
+elseif (-not [IO.Path]::IsPathRooted($DistRoot)) { $DistRoot = Join-Path $projectRoot $DistRoot }
+$BuildRoot = [IO.Path]::GetFullPath($BuildRoot)
+$DistRoot = [IO.Path]::GetFullPath($DistRoot)
+
+& (Join-Path $projectRoot 'package.ps1') -UpdateBaseUrl $DownloadBaseUrl -UpdateManifestUrl $embeddedManifestUrl -CertificateThumbprint $CertificateThumbprint -Channel $Channel -RequireSigning:$RequireSigning -BuildRoot $BuildRoot -DistRoot $DistRoot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$installerRoot = Join-Path $projectRoot 'dist\installer'
-$installerBuildRoot = Join-Path ([IO.Path]::GetTempPath()) ('adisdb-installer-' + [Guid]::NewGuid().ToString('N'))
-$iconPath = Join-Path $projectRoot 'build\adisdb.ico'
+$installerRoot = Join-Path $DistRoot 'installer'
+$iconPath = Join-Path $BuildRoot 'adisdb.ico'
 New-Item -ItemType Directory -Path $installerRoot -Force | Out-Null
-New-Item -ItemType Directory -Path $installerBuildRoot | Out-Null
 $existingInstaller = Join-Path $installerRoot ("AdisDB-$version.exe")
-if (Test-Path -LiteralPath $existingInstaller) { Remove-Item -LiteralPath $existingInstaller -Force }
 
 $previousPath = $env:PATH
+$scratch = New-AdisDBBuildScratch installer
 try {
     $env:PATH = "$wixRoot;$previousPath"
     & $jpackageExe `
@@ -55,9 +63,9 @@ try {
         --vendor 'Alex Mite Salazar' `
         --copyright 'Copyright © 2026 Alex Mite Salazar' `
         --description 'Cliente profesional y universal de bases de datos' `
-        --app-image (Join-Path $projectRoot "dist/$version/AdisDB") `
+        --app-image (Join-Path $DistRoot "$version/AdisDB") `
         --icon $iconPath `
-        --dest $installerBuildRoot `
+        --dest $scratch.FullName `
         --install-dir 'AdisDB' `
         --win-per-user-install `
         --win-dir-chooser `
@@ -67,23 +75,20 @@ try {
         --win-shortcut-prompt `
         --win-upgrade-uuid '8b7eafbb-43c1-4b70-a75c-fc964e02ea6e'
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear el instalador de Windows.' }
+    $generatedInstaller = Get-Item -LiteralPath (Join-Path $scratch.FullName "AdisDB-$version.exe")
+    if ($signer) { Invoke-NexoSignFile $signer $generatedInstaller.FullName }
+    Move-Item -LiteralPath $generatedInstaller.FullName -Destination $existingInstaller -Force
 } finally {
     $env:PATH = $previousPath
+    Remove-AdisDBBuildScratch $scratch
 }
 
-$generatedInstaller = Get-ChildItem -LiteralPath $installerBuildRoot -Filter '*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$portable = Join-Path $projectRoot "dist\AdisDB-$version-win64.zip"
-if (-not $generatedInstaller) { throw 'No se encontró el instalador generado.' }
-if ($signer) { Invoke-NexoSignFile $signer $generatedInstaller.FullName }
-Move-Item -LiteralPath $generatedInstaller.FullName -Destination $existingInstaller -Force
-if (!(Get-ChildItem -LiteralPath $installerBuildRoot -Force | Select-Object -First 1)) {
-    Remove-Item -LiteralPath $installerBuildRoot
-}
+$portable = Join-Path $DistRoot "AdisDB-$version-win64.zip"
 $installer = Get-Item -LiteralPath $existingInstaller
 $installerHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant()
-$launcherPath = Join-Path $projectRoot "dist\$version\AdisDB\AdisDB.exe"
-$taskLauncherPath = Join-Path $projectRoot "dist\$version\AdisDB\AdisDB Tasks.exe"
+$launcherPath = Join-Path $DistRoot "$version\AdisDB\AdisDB.exe"
+$taskLauncherPath = Join-Path $DistRoot "$version\AdisDB\AdisDB Tasks.exe"
 $signing = [ordered]@{
     required = [bool]$RequireSigning
     certificateConfigured = [bool]$signer
@@ -114,12 +119,12 @@ $release = [ordered]@{
     signing = $signing
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText((Join-Path $projectRoot 'dist\release-manifest.json'),($release | ConvertTo-Json -Depth 4),$utf8NoBom)
+[System.IO.File]::WriteAllText((Join-Path $DistRoot 'release-manifest.json'),($release | ConvertTo-Json -Depth 4),$utf8NoBom)
 @(
     "$installerHash  $($installer.Name)"
     "$portableHash  $(Split-Path -Leaf $portable)"
-) | Set-Content -LiteralPath (Join-Path $projectRoot 'dist\SHA256SUMS.txt') -Encoding ascii
+) | Set-Content -LiteralPath (Join-Path $DistRoot 'SHA256SUMS.txt') -Encoding ascii
 
 Write-Host "Instalador profesional listo: $($installer.FullName)"
 Write-Host "Portable: $portable"
-Write-Host "Manifiesto para el servidor: $(Join-Path $projectRoot 'dist\release-manifest.json')"
+Write-Host "Manifiesto para el servidor: $(Join-Path $DistRoot 'release-manifest.json')"

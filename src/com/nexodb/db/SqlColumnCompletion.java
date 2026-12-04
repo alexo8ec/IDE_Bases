@@ -38,7 +38,9 @@ public final class SqlColumnCompletion {
 
     public List<Suggestion> suggestions(String sql,int caret,String qualifier,String database,Collection<String> knownTables)throws SQLException {
         if(session==null||!session.isOpen())return List.of();
-        List<Source> sources=SqlCompletionScope.sources(sql, caret);
+        DatabaseType type = session.profile().type();
+        DatabaseType identifierRules = type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE ? type : DatabaseType.GENERIC;
+        List<Source> sources=SqlCompletionScope.sources(QueryEditSupport.tokenize(sql, type), caret, identifierRules);
         if(!qualifier.isBlank()) {
             String last=qualifier.substring(qualifier.lastIndexOf('.')+1).replace("`","").replace("\"","").replace("[","").replace("]","");
             sources=sources.stream().filter(source->source.alias().equalsIgnoreCase(last)||source.table().equalsIgnoreCase(last)).toList();

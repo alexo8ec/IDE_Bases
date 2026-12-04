@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.132 en verificación local · 4 de diciembre de 2026
+**Corte:** 0.19.132 publicada · 4 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -12,7 +12,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 1 — Estabilización del núcleo
 
-**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. Queda ejecutar la matriz fuera de Windows y ampliar los casos por motor y permisos.
+**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. GitHub Actions verificó los paquetes en Linux y macOS. Queda repetir la comprobación de Windows con la corrección de rutas y ampliar la cobertura por motor y permisos.
 
 ### Fase 2 — Database DevOps y migraciones
 
@@ -20,7 +20,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 3 — Laboratorios multimotor
 
-**Estado: PARTIAL/BLOCKED.** Los proveedores Docker para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle usan una plantilla dentro del paquete, puertos locales asignados en cada ejecución y controladores preparados antes del arranque. SQLite y H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio en una instancia temporal. Docker sigue bloqueado en esta máquina. El flujo de GitHub Actions permite verificar los cinco motores de forma independiente.
+**Estado: PARTIAL/BLOCKED.** Los proveedores Docker para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle usan una plantilla dentro del paquete, puertos locales asignados en cada ejecución y controladores preparados antes del arranque. SQLite y H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio en una instancia temporal. En GitHub Actions pasaron MySQL, MariaDB, PostgreSQL y SQL Server con Docker. Oracle 23ai arrancó y ejecutó la migración, pero falló el cálculo de la huella. Queda repetir Oracle con la corrección de lectura del catálogo y comprobar su respaldo y restauración.
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
@@ -32,7 +32,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 6 — Inteligencia y gobierno
 
-**Estado: PARTIAL/PENDING.** Hay integración con proveedores de IA e inspecciones de alias, CTE, columnas de catálogo y comparaciones numéricas evidentes. Falta completar Impact Analyzer, Time Machine, Performance Advisor, Health Center, SQL Testing Studio y Data Pipeline Studio.
+**Estado: PARTIAL/PENDING.** Hay integración con proveedores de IA e inspecciones de alias, CTE, columnas de catálogo y comparaciones numéricas evidentes. El editor en desarrollo añade navegación a la posición exacta y validación de columnas calificadas en proyecciones explícitas de CTE y subconsultas. Siguen pendientes la detección de ambigüedad en columnas sin calificar, la resolución de firmas sobrecargadas y la cobertura completa de referencias correlacionadas. Falta completar Impact Analyzer, Time Machine, Performance Advisor, Health Center, SQL Testing Studio y Data Pipeline Studio.
 
 ## Orden siguiente obligatorio
 

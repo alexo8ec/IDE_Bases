@@ -160,6 +160,13 @@ public final class NativePostgresRestoreTest {
         equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "c.missing"),
                 new SqlSemanticInspection.Issue(1, "TYPE", "c.qty")), type);
         equal(List.of(), SqlSemanticInspection.inspect("SELECT c.qty FROM inventory.child c WHERE c.qty='42';", ENGINE, 1, source, SOURCE));
+        String script = "SELECT 1;\nWITH ready(qty) AS (SELECT child.qty FROM inventory.child)\n"
+                + "SELECT ready.missing FROM ready; SELECT child.other FROM inventory.child;";
+        var findings = SqlSemanticInspection.findings(script, ENGINE, 11, source, SOURCE);
+        equal(List.of(new SqlSemanticInspection.Issue(13, "PROJECTION", "ready.missing"),
+                new SqlSemanticInspection.Issue(13, "COLUMN", "child.other")),
+                findings.stream().map(SqlSemanticInspection.Finding::issue).toList());
+        equal(List.of("missing", "other"), findings.stream().map(f -> script.substring(f.start(), f.end())).toList());
     }
 
     private static void verifyPromotion(int port, Path root, Path driver, char[] password) throws Exception {

@@ -58,6 +58,37 @@ public final class SqlColumnCompletionTest {
                 + "(SELECT p.id FROM people p) UNION ALL SELECT p.id FROM people p;", DatabaseType.POSTGRESQL, 1));
         equal(List.of(), SqlSemanticInspection.inspect("SELECT a.id FROM people a JOIN people \"A\" ON a.id = 1;",
                 DatabaseType.POSTGRESQL, 1));
+        verifyInspection(session);
         System.out.println("SqlColumnCompletionTest: OK (automatic aliases, multi-table labels, schemas, escaping, cache and database isolation)");
+    }
+
+    private static void verifyInspection(JdbcSession session) throws Exception {
+        var pg = DatabaseType.POSTGRESQL;
+        String script = "\uFEFF-- Cabecera\r\n   SELECT 1; WITH \"c\"(\"Shown\") AS (SELECT id, description FROM people) "
+                + "SELECT c.\"Missing\", c.\"Shown\", c.description FROM c;";
+        var findings = SqlSemanticInspection.findings(script, pg, 7, null, "");
+        equal(1, findings.size());
+        var finding = findings.get(0);
+        equal(new SqlSemanticInspection.Issue(8, "PROJECTION", "c.Missing"), finding.issue());
+        equal(script.indexOf("\"Missing\""), finding.start());
+        equal("\"Missing\"", script.substring(finding.start(), finding.end()));
+
+        equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "d.a")),
+                SqlSemanticInspection.inspect("SELECT d.a, d.x, d.b FROM (SELECT 1 AS a, 2 AS b) AS d(x);", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "WITH c AS (SELECT people.*, 1 AS rank FROM people) SELECT c.missing FROM c;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "WITH c AS (SELECT TRUE, 1 AS n) SELECT c.missing FROM c;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "WITH c AS (SELECT 1 AS n) SELECT $literal$c.missing; FROM ignored$literal$, c.n FROM c;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "people.missing")),
+                SqlSemanticInspection.inspect("SELECT people.id, people.missing FROM people;",
+                        DatabaseType.MYSQL, 1, session, "db1"));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT id FROM people p WHERE EXISTS (SELECT p.id FROM messages p);", pg, 1));
+        String batches = "SELECT 1;\r\nGO\r\nSELECT d.missing FROM (SELECT 1 AS id) d;\r\n";
+        var batchFinding = SqlSemanticInspection.findings(batches, DatabaseType.SQLSERVER, 1, null, "").get(0);
+        equal(3, batchFinding.issue().line());
+        equal(batches.indexOf("missing"), batchFinding.start());
     }
 }

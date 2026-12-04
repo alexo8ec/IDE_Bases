@@ -2,10 +2,12 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,6 +43,7 @@ public final class MigrationSandboxServiceTest {
             }
             return;
         }
+        verifyStreamingDefault();
         Path artifact = Files.createTempDirectory("adisdb-sandbox-artifact-");
         try {
             Files.writeString(artifact.resolve("up.sql"),
@@ -159,6 +162,35 @@ public final class MigrationSandboxServiceTest {
         verifyCancellationDuringUp(DatabaseType.H2,
                 () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_rollback_cancel;DB_CLOSE_DELAY=-1"));
         System.out.println("MigrationSandboxServiceTest: OK (aislamiento H2, verify, limpieza y cancelación)");
+    }
+
+    private static void verifyStreamingDefault() throws SQLException {
+        equal("1:12:ID1:26:NUMBER2:101:01:01:7", readStreamingDefault("7"));
+        if (readStreamingDefault("7").equals(readStreamingDefault("8"))) {
+            throw new AssertionError("The fingerprint did not capture the changed default");
+        }
+    }
+
+    private static String readStreamingDefault(String defaultValue) throws SQLException {
+        var afterStream = new AtomicBoolean();
+        ResultSet row = (ResultSet) Proxy.newProxyInstance(ResultSet.class.getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, arguments) -> switch ((String) arguments[0]) {
+                    case "COLUMN_NAME" -> "ID";
+                    case "DATA_TYPE" -> "2";
+                    case "TYPE_NAME" -> "NUMBER";
+                    case "COLUMN_SIZE" -> "10";
+                    case "DECIMAL_DIGITS", "NULLABLE" -> "0";
+                    case "COLUMN_DEF" -> {
+                        if (afterStream.get()) throw new SQLException("ORA-17027: Stream has already been closed.");
+                        yield defaultValue;
+                    }
+                    case "ORDINAL_POSITION" -> {
+                        afterStream.set(true);
+                        yield "1";
+                    }
+                    default -> throw new AssertionError(arguments[0]);
+                });
+        return MigrationSandboxService.columnSignature(row);
     }
 
     @FunctionalInterface

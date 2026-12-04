@@ -1,15 +1,36 @@
 # AdisDB — estado de implementación
 
-**Versión de prueba:** 0.19.132
+**Versión publicada:** 0.19.132
 **Fecha:** 4 de diciembre de 2026
-**Entrega preparada:** el canal estable 0.19.132 está generado y verificado localmente en las rutas de `dist` que sigue Git. El repositorio remoto debe recibir el manifiesto con sus paquetes para ofrecer la actualización desde el IDE.
+**Entrega publicada:** GitHub Actions verificó los paquetes de 0.19.132 en main y confirmó la sincronización del manifiesto estable con el enlace histórico.
+
+## Verificación de la entrega 0.19.132
+
+| Comprobación | Resultado de GitHub Actions |
+|---|---|
+| Publicación | Completada. El canal de Git y el enlace histórico de GitHub Releases sirven el mismo manifiesto. |
+| Linux y macOS | Pasaron el arranque del paquete de cada sistema, las pruebas de actualización y las regresiones JDBC. |
+| MySQL, MariaDB, PostgreSQL y SQL Server | Pasaron la migración y compensación en Docker. SQL Server también pasó el respaldo y la restauración por JDBC. |
+| Windows | El paquete inició. La prueba de relanzamiento falló al comparar el alias corto de TEMP con la ruta larga del mismo ejecutable. |
+| Oracle | Oracle 23ai Free aplicó, verificó y ejecutó la compensación. El controlador cerró la lectura del valor predeterminado antes de calcular las huellas. El respaldo y la restauración quedaban después de ese paso. |
+
+[Resultados de la matriz publicada](https://github.com/alexo8ec/IDE_Bases/actions/runs/47343232509)
+
+## Correcciones en desarrollo
+
+- **Editor SQL.** La inspección comprueba referencias con alias o nombre de tabla y las columnas que exponen las CTE y subconsultas con proyección conocida. Respeta nombres entre comillas, renombres de columnas y el alcance del bloque. Deja sin advertencia las proyecciones incompletas, como `SELECT *`.
+- **Navegación.** El resultado muestra línea, columna, incidencia e identificador. **Ir a la incidencia** selecciona el token exacto en la consulta, también en selecciones parciales y lotes de varias sentencias. Si cambia el texto o la conexión, se descarta el resultado anterior.
+- **Pruebas del editor.** Pasaron siete suites de autocompletado, lectura de scripts, edición, pestañas y lotes. PostgreSQL 16.9 en una instancia desechable comprobó avisos de catálogo y de proyección, rangos exactos, respaldo, restauración y reconexión.
+- El catálogo y la verificación de migraciones leen los valores predeterminados de Oracle antes de consultar la posición y otros campos posteriores. La huella conserva esos valores y sigue comprobando la recuperación tras la compensación. La prueba nativa de Oracle comprueba también el valor predeterminado al restaurar.
+- La prueba de actualización de Windows compara las rutas reales de los ejecutables. El empaquetado, el instalador y la verificación de Windows usan carpetas temporales independientes que se limpian al terminar. La matriz de GitHub queda pendiente de repetir con estos cambios.
+- La compilación aislada de Windows verificó el instalador y el módulo criptográfico del Java incluido. Pasaron las regresiones de migración en H2 y de lectura de metadatos que reproducen el orden de lectura de los valores predeterminados de Oracle.
 
 ## Avance de 0.19.132
 
 - El menú **Operaciones de base de datos** ofrece vaciar filas conservando la estructura o eliminar tablas. AdisDB revisa el alcance y las claves foráneas antes de confirmar. En PostgreSQL 16.9 se comprobó el orden de eliminación de filas entre esquemas, el bloqueo por una vista dependiente, la reversión y la conservación de una vista independiente. También pasaron las pruebas en H2 y SQLite.
 - **Tareas programadas → Programar migración…** usa recetas con conexiones y mapeos guardados. La creación de tablas se agenda una vez. La comparación por clave y la copia incremental admiten recurrencia. El ensayo H2 comprobó almacenamiento, credenciales independientes, reanudación sin duplicados, rechazo de cambios en la receta o estructura y exclusión entre ejecutores.
 - Los paquetes de Windows, Linux x64/ARM64 y macOS Intel/Apple Silicon reemplazan los archivos de nombre fijo. El canal estable conserva el APK de Android. Las comprobaciones locales verificaron SHA-256, arquitectura, permisos y contenido. El paquete de Windows arrancó con su Java incluido.
-- Al cambiar `VERSION` en `main`, GitHub Actions valida o genera la entrega, actualiza el enlace histórico y programa la verificación nativa en Linux, macOS y los motores con Docker. La ejecución en Linux/macOS y la restauración de Oracle quedan pendientes. El intento local de Oracle se detuvo antes de abrir la base debido a la ausencia de Docker.
+- Al cambiar `VERSION` en `main`, GitHub Actions valida o genera la entrega, actualiza el enlace histórico y programa la verificación nativa en Linux, macOS y los motores con Docker. Los resultados del primer flujo de publicación figuran en la matriz de arriba.
 
 ## Avance de 0.19.131
 

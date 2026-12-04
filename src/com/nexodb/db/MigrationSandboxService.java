@@ -319,9 +319,7 @@ public final class MigrationSandboxService {
                                 || !Objects.equals(object.schema(), columns.getString("TABLE_SCHEM"))
                                 || !Objects.equals(object.catalog(), columns.getString("TABLE_CAT"))) continue;
                         hasColumns = true;
-                        rows.add("column" + key + signature(columns.getString("ORDINAL_POSITION"), columns.getString("COLUMN_NAME"),
-                                columns.getString("DATA_TYPE"), columns.getString("TYPE_NAME"), columns.getString("COLUMN_SIZE"),
-                                columns.getString("DECIMAL_DIGITS"), columns.getString("NULLABLE"), columns.getString("COLUMN_DEF")));
+                        rows.add("column" + key + columnSignature(columns));
                     }
                 }
                 if (!hasColumns) throw new SQLException("El controlador no informó las columnas de " + object.name() + ".");
@@ -332,6 +330,19 @@ public final class MigrationSandboxService {
             warnings.add(warning + ": " + message(error));
             return null;
         }
+    }
+
+    static String columnSignature(ResultSet columns) throws SQLException {
+        String name = columns.getString("COLUMN_NAME");
+        String dataType = columns.getString("DATA_TYPE");
+        String typeName = columns.getString("TYPE_NAME");
+        String size = columns.getString("COLUMN_SIZE");
+        String digits = columns.getString("DECIMAL_DIGITS");
+        String nullable = columns.getString("NULLABLE");
+        // Oracle streams COLUMN_DEF as LONG, ahead of ORDINAL_POSITION.
+        String defaultValue = columns.getString("COLUMN_DEF");
+        String position = columns.getString("ORDINAL_POSITION");
+        return signature(position, name, dataType, typeName, size, digits, nullable, defaultValue);
     }
 
     private static String escapePattern(String value, String escape) {

@@ -139,6 +139,7 @@ La recuperación tras cierre inesperado conserva además la hora del último pun
 ## Publicación reproducible y verificada — 0.18.97
 
 - `publish.ps1` ejecuta la compilación limpia, las pruebas automáticas, la generación de Windows/Linux/macOS/Android y la verificación final antes de dejar la entrega lista.
+- El empaquetado y la verificación de Windows usan carpetas temporales separadas de OneDrive y las limpian al terminar. Para una entrega de prueba aislada, `installer.ps1 -BuildRoot <carpeta-de-compilación> -DistRoot <carpeta-de-entrega>` permite elegir ambos destinos.
 - `tools/verify-release-artifacts.ps1` comprueba que todos los paquetes existan, que las versiones coincidan, que cada plataforma tenga SHA-256 válido y genera `dist/publication-report.json`.
 - La publicación conserva un solo archivo vigente por plataforma (`AdisDB-win64.zip`, `AdisDB-linux-x64.deb`, `AdisDB-macos-arm64.zip`, etc.); la versión y el hash cambian únicamente en los manifiestos, por lo que las actualizaciones automáticas siguen funcionando sin acumular copias.
 - Esta entrega no exige firma pública ni certificado. La firma queda fuera del flujo normal hasta que exista un certificado específico para aplicaciones.
@@ -499,6 +500,7 @@ Todas las nuevas lecturas usan conexiones auxiliares o procesos en segundo plano
 - El archivo se construye primero en una ubicación temporal y solo reemplaza al destino cuando termina correctamente. Si la base, el disco o el usuario interrumpen el proceso, se elimina el temporal y se conserva intacto cualquier archivo anterior.
 - La exportación directa de una tabla usa `0 = todas` como valor predeterminado y también transmite las filas por bloques, por lo que admite volúmenes grandes sin agotar la memoria.
 - Cuando una consulta usa un alias, el autocompletado inserta automáticamente el prefijo, por ejemplo `v.id_empresa`. Si participan varias tablas, la ventana identifica cada sugerencia con su tabla y alias para elegir la columna correcta.
+- En una compilación de desarrollo, usa **clic derecho → Inspeccionar SQL…** para revisar la selección o la pestaña completa. En la lista de incidencias, **Ir a la incidencia** o el doble clic seleccionan el identificador. La revisión usa metadatos de lectura y analiza localmente las CTE y subconsultas con columnas explícitas.
 - Las pruebas verifican 25.005 filas más allá de la primera página, parámetros preparados, progreso, recuperación atómica ante errores y selección de alias entre varias tablas.
 
 ## Filtros y orden global en resultados virtuales — 0.18.43

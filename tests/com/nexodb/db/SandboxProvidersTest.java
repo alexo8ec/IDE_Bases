@@ -76,10 +76,11 @@ public final class SandboxProvidersTest {
             }
             var factory = SandboxProviders.dockerCompose(type);
             require(factory != null, "Docker provider missing for " + type);
-            var evidence = MigrationSandboxService.run(type, factory, artifact, () -> false);
+            var lifecycleFactory = type == DatabaseType.ORACLE ? oracleWithDefault(factory) : factory;
+            var evidence = MigrationSandboxService.run(type, lifecycleFactory, artifact, () -> false);
             require(evidence.success() && evidence.recovered(), "The native migration failed: " + evidence);
             Files.writeString(artifact.resolve("verify.sql"), "SELECT id FROM adisdb_probe WHERE 1=0;");
-            var rejected = MigrationSandboxService.run(type, factory, artifact, () -> false);
+            var rejected = MigrationSandboxService.run(type, lifecycleFactory, artifact, () -> false);
             require(!rejected.success() && !rejected.verifyPassed() && rejected.recovered(),
                     "Empty verification should fail and roll back: " + rejected);
             if (type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER) {
@@ -97,12 +98,26 @@ public final class SandboxProvidersTest {
         }
     }
 
+    private static MigrationSandboxService.SandboxFactory oracleWithDefault(MigrationSandboxService.SandboxFactory factory) {
+        return () -> {
+            var target = factory.open();
+            try (var sql = target.connection().createStatement()) {
+                sql.execute("CREATE TABLE ADISDB_BASELINE (ID NUMBER(10) DEFAULT 7 NOT NULL)");
+                return target;
+            } catch (Exception error) {
+                try (target) {
+                    throw error;
+                }
+            }
+        };
+    }
+
     private static void verifyOracleRestore(MigrationSandboxService.SandboxFactory factory, Path root) throws Exception {
         Path backup = root.resolve("oracle-backup.sql");
         try (var origin = factory.open()) {
             var connection = origin.connection();
             try (var sql = connection.createStatement()) {
-                sql.execute("CREATE TABLE ADISDB_BACKUP_PROBE (ID NUMBER(10) PRIMARY KEY, LABEL VARCHAR2(80), PAYLOAD RAW(16))");
+                sql.execute("CREATE TABLE ADISDB_BACKUP_PROBE (ID NUMBER(10) PRIMARY KEY, LABEL VARCHAR2(80) DEFAULT 'pendiente', PAYLOAD RAW(16))");
                 sql.execute("INSERT INTO ADISDB_BACKUP_PROBE VALUES(9,'Réplicá ñ',HEXTORAW('00FF'))");
             }
             var selected = PortableBackupService.objects(connection, "").stream()
@@ -122,6 +137,10 @@ public final class SandboxProvidersTest {
                             && "00FF".equals(rows.getString(3)) && !rows.next(), "Oracle restored data differs");
                 }
                 expectConstraintFailure(sql, "INSERT INTO ADISDB_BACKUP_PROBE(ID) VALUES(9)");
+                sql.executeUpdate("INSERT INTO ADISDB_BACKUP_PROBE(ID) VALUES(10)");
+                try (var rows = sql.executeQuery("SELECT LABEL FROM ADISDB_BACKUP_PROBE WHERE ID=10")) {
+                    require(rows.next() && "pendiente".equals(rows.getString(1)), "Oracle column default was lost");
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $projectRoot 'tools/CodeSigning.ps1')
+. (Join-Path $projectRoot 'tools/BuildScratch.ps1')
 $javacCommand = Get-Command javac -ErrorAction Stop
 $jdkBin = Split-Path -Parent $javacCommand.Source
 $javaExe = Join-Path $jdkBin 'java.exe'
@@ -32,78 +33,85 @@ elseif (-not [IO.Path]::IsPathRooted($DistRoot)) { $DistRoot = Join-Path $projec
 $distRoot = [IO.Path]::GetFullPath($DistRoot)
 $releaseRoot = Join-Path $distRoot $version
 $appRoot = Join-Path $releaseRoot 'AdisDB'
-$packageRoot = Join-Path ([IO.Path]::GetTempPath()) ("nexodb-package-" + [guid]::NewGuid().ToString('N'))
-$iconPath = Join-Path $BuildRoot 'adisdb.ico'
-$productionInput = Join-Path $BuildRoot 'package-input'
-$taskLauncherProperties = Join-Path $BuildRoot 'task-runner.properties'
-if (Test-Path -LiteralPath $productionInput) { Remove-Item -LiteralPath $productionInput -Recurse -Force }
-New-Item -ItemType Directory -Path $productionInput -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $BuildRoot 'nexodb-studio.jar') -Destination $productionInput
-Copy-Item -LiteralPath (Join-Path $BuildRoot 'lib') -Destination $productionInput -Recurse
-Copy-Item -LiteralPath (Join-Path $BuildRoot 'drivers') -Destination $productionInput -Recurse
-@(
-    'main-jar=nexodb-studio.jar'
-    'main-class=com.nexodb.tools.TaskRunnerMain'
-    'win-console=false'
-    'java-options=-Dfile.encoding=UTF-8'
-) | Set-Content -LiteralPath $taskLauncherProperties -Encoding ascii
 $embeddedManifestUrl = if ($UpdateManifestUrl) {
     $UpdateManifestUrl.Trim()
 } elseif ($UpdateBaseUrl) {
     $UpdateBaseUrl.TrimEnd('/') + '/update-manifest.json'
 } else { '' }
+$iconPath = Join-Path $BuildRoot 'adisdb.ico'
 & $javaExe -cp (Join-Path $BuildRoot 'classes') com.nexodb.tools.IconBuilder `
     (Join-Path $projectRoot 'resources\com\nexodb\assets\adisdb-icon.png') `
     $iconPath
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo generar el icono de Windows.' }
-if (Test-Path $appRoot) {
-    Remove-Item -LiteralPath $appRoot -Recurse -Force
-}
 New-Item -ItemType Directory -Path $releaseRoot -Force | Out-Null
-New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
-
-& $jpackageExe `
-    --type app-image `
-    --name 'AdisDB' `
-    --app-version $version `
-    --vendor 'AdisOne' `
-    --description 'Cliente universal de bases de datos' `
-    --input $productionInput `
-    --main-jar 'nexodb-studio.jar' `
-    --main-class 'com.nexodb.App' `
-    --add-launcher "AdisDB Tasks=$taskLauncherProperties" `
-    --icon $iconPath `
-    --dest $packageRoot `
-    --add-modules 'java.desktop,java.sql,java.prefs,java.naming,java.net.http,java.security.jgss,jdk.security.auth,jdk.crypto.ec' `
-    --java-options '-Dfile.encoding=UTF-8' `
-    --java-options '-Djava.net.useSystemProxies=true' `
-    --java-options '-Dsun.java2d.d3d=false' `
-    --java-options '-Dsun.java2d.opengl=false' `
-    --java-options '-Dsun.security.jgss.native=true' `
-    --java-options "-Dnexodb.updateManifest=$embeddedManifestUrl" `
-    --java-options '-Xms16m' `
-    --java-options '-Xmx256m' `
-    --java-options '-XX:+UseSerialGC'
-
-if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la aplicacion portable.' }
-$sourceApp = Join-Path $packageRoot 'AdisDB'
-$copied = $false
-$copyError = $null
-for ($attempt = 1; $attempt -le 8 -and -not $copied; $attempt++) {
-    try {
-        if (Test-Path -LiteralPath $appRoot) { Remove-Item -LiteralPath $appRoot -Recurse -Force }
-        Copy-Item -LiteralPath $sourceApp -Destination $appRoot -Recurse -Force
-        if (-not (Test-Path -LiteralPath (Join-Path $appRoot 'AdisDB.exe'))) {
-            throw 'El ejecutable no apareció en la copia de salida.'
-        }
-        $copied = $true
-    } catch {
-        $copyError = $_
-        Start-Sleep -Milliseconds 750
-    }
+if ((Get-Item -LiteralPath $distRoot -Force).LinkType -or (Get-Item -LiteralPath $releaseRoot -Force).LinkType) {
+    throw 'La ruta de distribución redirige a otro directorio.'
 }
-if (-not $copied) { throw "Windows mantuvo bloqueado el ejecutable generado: $copyError" }
-Remove-Item -LiteralPath $packageRoot -Recurse -Force -ErrorAction SilentlyContinue
+$scratch = New-AdisDBBuildScratch package
+try {
+    $productionInput = Join-Path $scratch.FullName 'input'
+    $imageOutput = Join-Path $scratch.FullName 'image'
+    $taskLauncherProperties = Join-Path $scratch.FullName 'task-runner.properties'
+    New-Item -ItemType Directory -Path $productionInput | Out-Null
+    Copy-Item -LiteralPath (Join-Path $BuildRoot 'nexodb-studio.jar') -Destination $productionInput
+    Copy-Item -LiteralPath (Join-Path $BuildRoot 'lib') -Destination $productionInput -Recurse
+    Copy-Item -LiteralPath (Join-Path $BuildRoot 'drivers') -Destination $productionInput -Recurse
+    @(
+        'main-jar=nexodb-studio.jar'
+        'main-class=com.nexodb.tools.TaskRunnerMain'
+        'win-console=false'
+        'java-options=-Dfile.encoding=UTF-8'
+    ) | Set-Content -LiteralPath $taskLauncherProperties -Encoding ascii
+    & $jpackageExe `
+        --type app-image `
+        --name 'AdisDB' `
+        --app-version $version `
+        --vendor 'AdisOne' `
+        --description 'Cliente universal de bases de datos' `
+        --input $productionInput `
+        --main-jar 'nexodb-studio.jar' `
+        --main-class 'com.nexodb.App' `
+        --add-launcher "AdisDB Tasks=$taskLauncherProperties" `
+        --icon $iconPath `
+        --dest $imageOutput `
+        --add-modules 'java.desktop,java.sql,java.prefs,java.naming,java.net.http,java.security.jgss,jdk.security.auth,jdk.crypto.ec' `
+        --java-options '-Dfile.encoding=UTF-8' `
+        --java-options '-Djava.net.useSystemProxies=true' `
+        --java-options '-Dsun.java2d.d3d=false' `
+        --java-options '-Dsun.java2d.opengl=false' `
+        --java-options '-Dsun.security.jgss.native=true' `
+        --java-options "-Dnexodb.updateManifest=$embeddedManifestUrl" `
+        --java-options '-Xms16m' `
+        --java-options '-Xmx256m' `
+        --java-options '-XX:+UseSerialGC'
+
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la aplicacion portable.' }
+    $sourceApp = Join-Path $imageOutput 'AdisDB'
+    $copied = $false
+    $copyError = $null
+    for ($attempt = 1; $attempt -le 8 -and -not $copied; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $appRoot) {
+                $existing = Get-Item -LiteralPath $appRoot -Force
+                if ($existing.LinkType -or (Resolve-Path -LiteralPath $appRoot).ProviderPath -ne $appRoot) {
+                    throw 'La ruta de la imagen de salida no es válida.'
+                }
+                Remove-Item -LiteralPath $appRoot -Recurse -Force
+            }
+            Copy-Item -LiteralPath $sourceApp -Destination $appRoot -Recurse -Force
+            if (-not (Test-Path -LiteralPath (Join-Path $appRoot 'AdisDB.exe'))) {
+                throw 'El ejecutable no apareció en la copia de salida.'
+            }
+            $copied = $true
+        } catch {
+            $copyError = $_
+            Start-Sleep -Milliseconds 750
+        }
+    }
+    if (-not $copied) { throw "Windows mantuvo bloqueado el ejecutable generado: $copyError" }
+} finally {
+    Remove-AdisDBBuildScratch $scratch
+}
 # Marker used by the in-place updater to verify that the extracted package is the requested version.
 Set-Content -LiteralPath (Join-Path $appRoot 'app\adisdb-version.txt') -Value $version -Encoding ascii
 foreach ($legacyName in @('AdisDB-0.1.0-win64.zip', 'AdisDB-0.2.0-win64.zip', 'AdisDB-0.3.0-win64.zip', 'AdisDB-0.3.1-win64.zip')) {

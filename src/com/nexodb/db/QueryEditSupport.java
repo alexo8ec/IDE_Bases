@@ -390,11 +390,28 @@ public final class QueryEditSupport {
         throw new IllegalArgumentException("Not a single-table SELECT");
     }
     static List<Token> tokenize(String sql) {
+        return tokenize(sql, DatabaseType.GENERIC);
+    }
+
+    static List<Token> tokenize(String sql, DatabaseType dialect) {
         List<Token> tokens=new ArrayList<>();
         for(int i=0;i<sql.length();) {
             char c=sql.charAt(i);if(Character.isWhitespace(c)){i++;continue;}
-            if(c=='#'||c=='-'&&i+1<sql.length()&&sql.charAt(i+1)=='-'){while(i<sql.length()&&sql.charAt(i)!='\n')i++;continue;}
+            boolean hashComment = dialect == DatabaseType.GENERIC || dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB;
+            if(c=='#'&&hashComment||c=='-'&&i+1<sql.length()&&sql.charAt(i+1)=='-'){while(i<sql.length()&&sql.charAt(i)!='\n')i++;continue;}
             if(c=='/'&&i+1<sql.length()&&sql.charAt(i+1)=='*'){int end=sql.indexOf("*/",i+2);if(end<0)return List.of();i=end+2;continue;}
+            if (c == '$' && dialect == DatabaseType.POSTGRESQL) {
+                int separator = sql.indexOf('$', i + 1);
+                if (separator >= 0 && separator - i <= 63 && sql.substring(i + 1, separator).matches("[a-zA-Z_][a-zA-Z_0-9]*|")) {
+                    String delimiter = sql.substring(i, separator + 1);
+                    int close = sql.indexOf(delimiter, separator + 1);
+                    if (close < 0) return List.of();
+                    int end = close + delimiter.length();
+                    tokens.add(new Token("<string>", false, i, end));
+                    i = end;
+                    continue;
+                }
+            }
             if(c=='\''||c=='"'||c=='`'||c=='[') {
                 int start=i;char end=c=='['?']':c;boolean identifier=c!='\'';StringBuilder value=new StringBuilder();boolean closed=false;i++;
                 while(i<sql.length()) {

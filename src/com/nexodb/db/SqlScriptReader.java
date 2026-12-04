@@ -10,6 +10,7 @@ public final class SqlScriptReader implements AutoCloseable {
     private final PushbackReader input;
     private String delimiter=";", dollar;
     private int line=1,state;
+    private long offset, statementOffset;
     private boolean lineStart=true,noBackslash;
     private final boolean sqlServerBatches;
     private final boolean mysqlComments;
@@ -25,26 +26,43 @@ public final class SqlScriptReader implements AutoCloseable {
     }
     private boolean followsIgnoreCase(String text)throws IOException{char[] chars=new char[text.length()];int count=0;while(count<chars.length){int read=input.read(chars,count,chars.length-count);if(read<0)break;count+=read;}if(count>0)input.unread(chars,0,count);return count==text.length()&&new String(chars).equalsIgnoreCase(text);}
     private boolean dashComment()throws IOException{char[] peek=new char[2];int count=0;while(count<2){int read=input.read(peek,count,2-count);if(read<0)break;count+=read;}if(count>0)input.unread(peek,0,count);return count>0&&peek[0]=='-'&&(count==1||Character.isWhitespace(peek[1])||Character.isISOControl(peek[1]));}
-    private void consume(int count)throws IOException{while(count-->0)input.read();}
+    private int readChar() throws IOException {
+        int next = input.read();
+        if (next != -1) offset++;
+        return next;
+    }
+    private void consume(int count)throws IOException{while(count-->0)readChar();}
+    /** Character offset of the most recent returned statement in the original input. */
+    public long statementOffset() { return statementOffset; }
+    private Statement finish(StringBuilder sql, int line, long start) {
+        int leading = 0;
+        while (leading < sql.length() && sql.charAt(leading) <= ' ') leading++;
+        String statement = sql.toString().trim();
+        statementOffset = start + leading;
+        updateMode(statement);
+        return new Statement(statement, line);
+    }
     public Statement next()throws IOException {
-        StringBuilder sql=new StringBuilder();boolean code=false,routineBatch=false;int start=line;
-        for(int value;(value=input.read())!=-1;) {
+        StringBuilder sql=new StringBuilder();boolean code=false,routineBatch=false;int start=line;long startOffset=offset;
+        for(int value;(value=readChar())!=-1;) {
             char c=(char)value;
-            if(c=='\uFEFF'&&line==1&&sql.isEmpty()&&state==0)continue;
+            if(c=='\uFEFF'&&line==1&&sql.isEmpty()&&state==0){startOffset=offset;continue;}
             if(sql.length()>32*1024*1024)throw new IOException("Una sentencia supera 32 MB. Genera INSERT más pequeños para importar este archivo.");
             if(sqlServerBatches&&state==0&&lineStart&&(c=='G'||c=='g')&&followsIgnoreCase("O")){
-                consume(1);StringBuilder rest=new StringBuilder();int next;while((next=input.read())!=-1&&next!='\n')rest.append((char)next);
+                int second=readChar();StringBuilder rest=new StringBuilder();int next;while((next=readChar())!=-1&&next!='\n')rest.append((char)next);
                 String suffix=rest.toString().trim();
                 if(suffix.isEmpty()||suffix.matches("\\d+")){
-                    if(next=='\n')line++;lineStart=true;String statement=sql.toString().trim();
-                    if(code){updateMode(statement);return new Statement(statement,start);}sql.setLength(0);start=line;continue;
+                    if(next=='\n')line++;lineStart=true;
+                    if(code)return finish(sql,start,startOffset);
+                    sql.setLength(0);start=line;startOffset=offset;continue;
                 }
-                sql.append("GO").append(rest);code=true;lineStart=false;if(next=='\n'){line++;lineStart=true;}continue;
+                sql.append(c).append((char)second).append(rest);code=true;lineStart=false;
+                if(next=='\n'){sql.append('\n');line++;lineStart=true;}continue;
             }
             if(state==0&&lineStart&&!code&&(c=='D'||c=='d')&&followsIgnoreCase("ELIMITER")) {
-                consume(8);StringBuilder rest=new StringBuilder();int next;while((next=input.read())!=-1&&next!='\n')rest.append((char)next);
+                consume(8);StringBuilder rest=new StringBuilder();int next;while((next=readChar())!=-1&&next!='\n')rest.append((char)next);
                 String configured=rest.toString().trim();if(configured.isEmpty()||configured.length()>64||configured.chars().anyMatch(Character::isWhitespace))throw new IOException("DELIMITER no válido en la línea "+line);
-                delimiter=configured;sql.setLength(0);if(next=='\n')line++;lineStart=true;start=line;continue;
+                delimiter=configured;sql.setLength(0);if(next=='\n')line++;lineStart=true;start=line;startOffset=offset;continue;
             }
             if(state==0&&c==delimiter.charAt(0)&&follows(delimiter.substring(1))) {
                 if (sqlServerBatches && delimiter.equals(";") && (routineBatch || isSqlServerDefinition(sql.toString()))) {
@@ -53,27 +71,28 @@ public final class SqlScriptReader implements AutoCloseable {
                     lineStart = false;
                     continue;
                 }
-                consume(delimiter.length()-1);String statement=sql.toString().trim();lineStart=false;
-                if(code){updateMode(statement);return new Statement(statement,start);}sql.setLength(0);start=line;continue;
+                consume(delimiter.length()-1);lineStart=false;
+                if(code)return finish(sql,start,startOffset);
+                sql.setLength(0);start=line;startOffset=offset;continue;
             }
             if(!code&&!Character.isWhitespace(c)&&state==0)start=line;
             sql.append(c);
             if(state==5){if(c=='\n'||c=='\r')state=0;}
             else if(state==6){if(c=='*'&&follows("/")){consume(1);sql.append('/');state=0;}}
             else if(state==7){if(c=='$'&&follows(dollar.substring(1))){consume(dollar.length()-1);sql.append(dollar.substring(1));state=0;dollar=null;}}
-            else if(state>0){char quote=state==1?'\'':state==2?'"':state==3?'`':']';if(c=='\\'&&mysqlComments&&!noBackslash&&(state==1||state==2)){int escaped=input.read();if(escaped<0)throw new IOException("Texto SQL incompleto en la línea "+line);sql.append((char)escaped);if(escaped=='\n')line++;}else if(c==quote){if(follows(String.valueOf(quote))){consume(1);sql.append(quote);}else state=0;}}
+            else if(state>0){char quote=state==1?'\'':state==2?'"':state==3?'`':']';if(c=='\\'&&mysqlComments&&!noBackslash&&(state==1||state==2)){int escaped=readChar();if(escaped<0)throw new IOException("Texto SQL incompleto en la línea "+line);sql.append((char)escaped);if(escaped=='\n')line++;}else if(c==quote){if(follows(String.valueOf(quote))){consume(1);sql.append(quote);}else state=0;}}
             else {
                 if(c=='#'&&mysqlComments)state=5;
                 else if(c=='-'&&(mysqlComments?dashComment():follows("-"))){consume(1);sql.append('-');state=5;}
                 else if(c=='/'&&follows("*")){consume(1);sql.append('*');state=6;if(follows("!")||follows("M!"))code=true;}
                 else if(c=='\''||c=='"'||c=='`'||c=='['){state=c=='\''?1:c=='"'?2:c=='`'?3:4;code=true;}
-                else if(c=='$'&&delimiter.equals(";")){StringBuilder tag=new StringBuilder("$");int read;while(tag.length()<64&&(read=input.read())!=-1){char t=(char)read;if(t=='$'){tag.append(t);break;}if(!Character.isLetterOrDigit(t)&&t!='_'){input.unread(t);break;}tag.append(t);}if(tag.length()>1&&tag.charAt(tag.length()-1)=='$'){dollar=tag.toString();sql.append(tag.substring(1));state=7;}else if(tag.length()>1)input.unread(tag.substring(1).toCharArray());code=true;}
+                else if(c=='$'&&delimiter.equals(";")){StringBuilder tag=new StringBuilder("$");int read;while(tag.length()<64&&(read=readChar())!=-1){char t=(char)read;if(t=='$'){tag.append(t);break;}if(!Character.isLetterOrDigit(t)&&t!='_'){input.unread(t);offset--;break;}tag.append(t);}if(tag.length()>1&&tag.charAt(tag.length()-1)=='$'){dollar=tag.toString();sql.append(tag.substring(1));state=7;}else if(tag.length()>1){input.unread(tag.substring(1).toCharArray());offset-=tag.length()-1;}code=true;}
                 else if(!Character.isWhitespace(c))code=true;
             }
             if(c=='\n'){line++;lineStart=true;}else if(!Character.isWhitespace(c))lineStart=false;
         }
         if(state!=0&&state!=5)throw new IOException("Comillas o comentario sin cerrar cerca de la línea "+line);
-        if(!code)return null;String statement=sql.toString().trim();updateMode(statement);return new Statement(statement,start);
+        if(!code)return null;return finish(sql,start,startOffset);
     }
     private static boolean isSqlServerDefinition(String sql) {
         var tokens = SqlScriptTools.tokens(sql);
