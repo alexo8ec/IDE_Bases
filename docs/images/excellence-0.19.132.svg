@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" role="img" aria-labelledby="title desc">
+<title id="title">AdisDB 0.19.132 · madurez y cobertura</title>
+<desc id="desc">Radar de doce dimensiones. El puntaje ponderado es 5,60 de 10. Pasaron siete de ocho comprobaciones remotas.</desc>
+<rect x="1" y="1" width="998" height="468" rx="14" fill="#f7fafc" stroke="#cbd5e1"/>
+<g font-family="Segoe UI, Arial, sans-serif" fill="#152638">
+<text x="33" y="41" font-size="23" font-weight="700">AdisDB 0.19.132</text>
+<text x="33" y="65" font-size="15">Madurez por dimensión y cobertura observada</text>
+<polygon points="323.0,214.4 336.8,218.1 346.9,228.2 350.6,242.0 346.9,255.8 336.8,265.9 323.0,269.6 309.2,265.9 299.1,255.8 295.4,242.0 299.1,228.2 309.2,218.1" fill="none" stroke="#cbd5e1"/>
+<polygon points="323.0,186.8 350.6,194.2 370.8,214.4 378.2,242.0 370.8,269.6 350.6,289.8 323.0,297.2 295.4,289.8 275.2,269.6 267.8,242.0 275.2,214.4 295.4,194.2" fill="none" stroke="#cbd5e1"/>
+<polygon points="323.0,159.2 364.4,170.3 394.7,200.6 405.8,242.0 394.7,283.4 364.4,313.7 323.0,324.8 281.6,313.7 251.3,283.4 240.2,242.0 251.3,200.6 281.6,170.3" fill="none" stroke="#cbd5e1"/>
+<polygon points="323.0,131.6 378.2,146.4 418.6,186.8 433.4,242.0 418.6,297.2 378.2,337.6 323.0,352.4 267.8,337.6 227.4,297.2 212.6,242.0 227.4,186.8 267.8,146.4" fill="none" stroke="#cbd5e1"/>
+<polygon points="323.0,104.0 392.0,122.5 442.5,173.0 461.0,242.0 442.5,311.0 392.0,361.5 323.0,380.0 254.0,361.5 203.5,311.0 185.0,242.0 203.5,173.0 254.0,122.5" fill="none" stroke="#cbd5e1"/>
+<line x1="323" y1="242" x2="323.0" y2="104.0" stroke="#d4dce6"/>
+<text x="323.0" y="94.2" text-anchor="middle" font-size="13">Editor 6</text>
+<line x1="323" y1="242" x2="392.0" y2="122.5" stroke="#d4dce6"/>
+<text x="398.9" y="114.5" text-anchor="start" font-size="13">Conectividad 7</text>
+<line x1="323" y1="242" x2="442.5" y2="173.0" stroke="#d4dce6"/>
+<text x="454.5" y="170.1" text-anchor="start" font-size="13">Transferencias 6</text>
+<line x1="323" y1="242" x2="461.0" y2="242.0" stroke="#d4dce6"/>
+<text x="474.8" y="246.0" text-anchor="start" font-size="13">DevOps 7</text>
+<line x1="323" y1="242" x2="442.5" y2="311.0" stroke="#d4dce6"/>
+<text x="454.5" y="321.9" text-anchor="start" font-size="13">Seguridad 6</text>
+<line x1="323" y1="242" x2="392.0" y2="361.5" stroke="#d4dce6"/>
+<text x="398.9" y="377.5" text-anchor="start" font-size="13">Rendimiento 5</text>
+<line x1="323" y1="242" x2="323.0" y2="380.0" stroke="#d4dce6"/>
+<text x="323.0" y="397.8" text-anchor="middle" font-size="13">Automatización 5</text>
+<line x1="323" y1="242" x2="254.0" y2="361.5" stroke="#d4dce6"/>
+<text x="247.1" y="377.5" text-anchor="end" font-size="13">Administración DBA 4</text>
+<line x1="323" y1="242" x2="203.5" y2="311.0" stroke="#d4dce6"/>
+<text x="191.5" y="321.9" text-anchor="end" font-size="13">Inteligencia artificial 3</text>
+<line x1="323" y1="242" x2="185.0" y2="242.0" stroke="#d4dce6"/>
+<text x="171.2" y="246.0" text-anchor="end" font-size="13">Experiencia de usuario 4</text>
+<line x1="323" y1="242" x2="203.5" y2="173.0" stroke="#d4dce6"/>
+<text x="191.5" y="170.1" text-anchor="end" font-size="13">Respaldos 6</text>
+<line x1="323" y1="242" x2="254.0" y2="122.5" stroke="#d4dce6"/>
+<text x="247.1" y="114.5" text-anchor="end" font-size="13">Distribución 6</text>
+<polygon points="323.0,159.2 371.3,158.3 394.7,200.6 419.6,242.0 394.7,283.4 357.5,301.8 323.0,311.0 295.4,289.8 287.1,262.7 267.8,242.0 251.3,200.6 281.6,170.3" fill="#22a69a" fill-opacity=".25" stroke="#087f74" stroke-width="2.5"/>
+<circle cx="323.0" cy="159.2" r="3.2" fill="#087f74"/>
+<circle cx="371.3" cy="158.3" r="3.2" fill="#087f74"/>
+<circle cx="394.7" cy="200.6" r="3.2" fill="#087f74"/>
+<circle cx="419.6" cy="242.0" r="3.2" fill="#087f74"/>
+<circle cx="394.7" cy="283.4" r="3.2" fill="#087f74"/>
+<circle cx="357.5" cy="301.8" r="3.2" fill="#087f74"/>
+<circle cx="323.0" cy="311.0" r="3.2" fill="#087f74"/>
+<circle cx="295.4" cy="289.8" r="3.2" fill="#087f74"/>
+<circle cx="287.1" cy="262.7" r="3.2" fill="#087f74"/>
+<circle cx="267.8" cy="242.0" r="3.2" fill="#087f74"/>
+<circle cx="251.3" cy="200.6" r="3.2" fill="#087f74"/>
+<circle cx="281.6" cy="170.3" r="3.2" fill="#087f74"/>
+<rect x="635" y="94" width="331" height="338" rx="11" fill="#fff" stroke="#d4dce6"/>
+<text x="657" y="134" font-size="31" font-weight="700" fill="#087f74">5,60 / 10</text>
+<text x="657" y="156" font-size="14">Evaluación ponderada de 12 dimensiones</text>
+<text x="657" y="191" font-size="16" font-weight="700">Pruebas aprobadas</text>
+<text x="657" y="217" font-size="13">Escritorio en CI</text>
+<text x="942" y="217" font-size="13" text-anchor="end">3 / 3</text>
+<rect x="657" y="224" rx="4" width="285" height="7" fill="#e2e8f0"/>
+<rect x="657" y="224" rx="4" width="285.0" height="7" fill="#087f74"/>
+<text x="657" y="256" font-size="13">Motores en Docker</text>
+<text x="942" y="256" font-size="13" text-anchor="end">4 / 5</text>
+<rect x="657" y="263" rx="4" width="285" height="7" fill="#e2e8f0"/>
+<rect x="657" y="263" rx="4" width="228.0" height="7" fill="#087f74"/>
+<text x="657" y="295" font-size="13">Motores embebidos</text>
+<text x="942" y="295" font-size="13" text-anchor="end">2 / 2</text>
+<rect x="657" y="302" rx="4" width="285" height="7" fill="#e2e8f0"/>
+<rect x="657" y="302" rx="4" width="285.0" height="7" fill="#087f74"/>
+<text x="657" y="334" font-size="13">Primera matriz de publicación</text>
+<text x="942" y="334" font-size="13" text-anchor="end">6 / 8</text>
+<rect x="657" y="341" rx="4" width="285" height="7" fill="#e2e8f0"/>
+<rect x="657" y="341" rx="4" width="213.8" height="7" fill="#087f74"/>
+<text x="657" y="373" font-size="13">Matriz remota repetida</text>
+<text x="942" y="373" font-size="13" text-anchor="end">7 / 8</text>
+<rect x="657" y="380" rx="4" width="285" height="7" fill="#e2e8f0"/>
+<rect x="657" y="380" rx="4" width="249.4" height="7" fill="#087f74"/>
+</g>
+</svg>

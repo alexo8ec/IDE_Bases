@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.133 — recuperación y validación de Oracle
+
+- El sandbox Oracle calcula las huellas de migración y reversión en el esquema inicial del laboratorio. Los objetos visibles de otros propietarios quedan fuera de la comprobación.
+- El respaldo portátil limita tablas y columnas al esquema seleccionado, incluso si su nombre contiene guiones bajos. La restauración de prueba comprueba Unicode, datos binarios, clave primaria y valores predeterminados.
+- Se mejoró la validación del actualizador de Windows para comprobar la recuperación cuando falla el relanzamiento.
+- La entrega de escritorio reutiliza los nombres de archivo de cada plataforma. GitHub Actions verifica los paquetes antes de publicar y sincroniza el enlace histórico.
+
 ## 0.19.132 — operaciones de base y migraciones programadas
 
 - El menú de base permite vaciar todas las filas o eliminar todas las tablas del alcance seleccionado. AdisDB muestra las tablas antes de confirmar y comprueba sus claves foráneas.

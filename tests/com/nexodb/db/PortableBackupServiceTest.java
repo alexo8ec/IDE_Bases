@@ -20,9 +20,56 @@ public final class PortableBackupServiceTest {
             PortableBackupService.restore(target,DatabaseType.H2,analysis,new SqlTransferControl(),progress->{});
             try(var rows=target.createStatement().executeQuery("SELECT NOMBRE,PRECIO,ACTIVO FROM PRODUCTOS")){equal(true,rows.next());equal("Café niño",rows.getString(1));equal("12.50",rows.getBigDecimal(2).toPlainString());equal(true,rows.getBoolean(3));equal(false,rows.next());}
         }finally{Files.deleteIfExists(file);}
+        verifySchemaScope();
         if (!System.getProperty("adisdb.sqlite.driver", "").isBlank()) verifySqlite();
         System.out.println("PortableBackupServiceTest: OK (streamed structure, data, binary and restore)");
     }
+    private static void verifySchemaScope() throws Exception {
+        var file = Files.createTempFile("adisdb-backup-schema-", ".sql");
+        try (var source = DriverManager.getConnection("jdbc:h2:mem:portable_scope");
+             var setup = source.createStatement();
+             var destination = DriverManager.getConnection("jdbc:h2:mem:portable_scope_restore")) {
+            setup.execute("CREATE SCHEMA ADISDB_LAB");
+            setup.execute("CREATE SCHEMA ADISDBXLAB");
+            setup.execute("CREATE TABLE ADISDB_LAB.ITEMS(ID INT PRIMARY KEY, LABEL VARCHAR(80) DEFAULT 'pendiente', PAYLOAD VARBINARY(16))");
+            setup.execute("CREATE TABLE ADISDBXLAB.ITEMS(OTHER_COLUMN INT)");
+            setup.execute("CREATE TABLE ADISDBXLAB.OUTSIDE_SCOPE(ID INT)");
+            setup.execute("INSERT INTO ADISDB_LAB.ITEMS VALUES(9,'Réplicá ñ',X'00FF')");
+            setup.execute("INSERT INTO ADISDBXLAB.ITEMS VALUES(19)");
+            source.setSchema("ADISDB_LAB");
+
+            var selected = PortableBackupService.objects(source, "");
+            equal(java.util.List.of("ITEMS"), selected.stream().map(SqlBackupService.ObjectInfo::name).toList());
+            var report = PortableBackupService.write(source, DatabaseType.H2, "", selected,
+                    new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA, false, false, false, true, true),
+                    file, new SqlTransferControl(), ignored -> {});
+            equal(1L, report.rows());
+            String sql = Files.readString(file);
+            if (sql.contains("OTHER_COLUMN") || sql.contains("OUTSIDE_SCOPE"))
+                throw new AssertionError("Backup included objects from another schema");
+
+            var reviewed = SqlImportService.analyze(file, DatabaseType.H2, new SqlTransferControl());
+            PortableBackupService.restore(destination, DatabaseType.H2, reviewed, new SqlTransferControl(), ignored -> {});
+            try (var check = destination.createStatement();
+                 var row = check.executeQuery("SELECT LABEL, PAYLOAD FROM ITEMS WHERE ID=9")) {
+                equal(true, row.next());
+                equal("Réplicá ñ", row.getString(1));
+                equal("00ff", java.util.HexFormat.of().formatHex(row.getBytes(2)));
+            }
+            try (var check = destination.createStatement()) {
+                expectConstraint(check, "INSERT INTO ITEMS(ID) VALUES(9)");
+                check.executeUpdate("INSERT INTO ITEMS(ID) VALUES(10)");
+                try (var row = check.executeQuery("SELECT LABEL FROM ITEMS WHERE ID=10")) {
+                    equal(true, row.next());
+                    equal("pendiente", row.getString(1));
+                }
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        System.out.println("Portable backup and restore with similar JDBC schema names: OK");
+    }
+
     private static void verifySqlite() throws Exception {
         var root = Files.createTempDirectory("adisdb-sqlite-restore-");
         try {
@@ -68,7 +115,7 @@ public final class PortableBackupServiceTest {
     private static void expectConstraint(java.sql.Statement statement, String sql) throws Exception {
         try { statement.execute(sql); }
         catch (java.sql.SQLException expected) {
-            if (expected.getErrorCode() == 19) return;
+            if (expected.getErrorCode() == 19 || "23505".equals(expected.getSQLState())) return;
             throw expected;
         }
         throw new AssertionError("Se aceptó un valor que viola una restricción");

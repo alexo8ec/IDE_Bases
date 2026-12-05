@@ -1,10 +1,10 @@
 # Matriz de paridad profesional
 
-Para el corte 0.19.125 consulta la [comparativa por producto, pruebas y calificación](COMPARATIVA_IDES_0.19.125.md).
+El corte 0.19.132 se documenta en la [comparativa de 17 productos](COMPARATIVA_IDES_0.19.132.md) y el [scorecard ponderado](../ADISDB_EXCELLENCE_SCORECARD.md). La tabla siguiente conserva el corte 0.19.118 y sus avances históricos.
 
 La comparación describe alcance funcional observable, no una medición de rendimiento. No se atribuyen capacidades a otros productos sin una prueba reproducible con el mismo servidor, dataset y hardware.
 
-**Corte actual:** AdisDB 0.19.118 · 3 de diciembre de 2026. La referencia a AdisDB 0.19.99 queda conservada como historial y no debe usarse para decidir si una capacidad ya está implementada.
+**Corte histórico:** AdisDB 0.19.118 · 3 de diciembre de 2026. La referencia a AdisDB 0.19.99 queda conservada como historial y no debe usarse para decidir si una capacidad ya está implementada.
 
 ### Avance local de 0.19.124 y criterios abiertos
 

@@ -24,6 +24,10 @@
 
 `FULL` no aplica el umbral adaptativo de 200 tablas: recupera relaciones e índices para todo el conjunto leído, con comprobación de interrupción entre tablas. `ADAPTIVE` mantiene la ruta rápida para exploración y comparaciones interactivas grandes.
 
+## Frontera de escritura prevista
+
+Production Guardian debe usar la identidad y el ambiente de la conexión, el plan revisado y la evidencia del catálogo. La primera integración reutilizará `DatabaseTableMaintenance` y `TableMaintenance`. La entrada se podrá usar desde Swing o CLI, con el mismo rechazo de alcance obsoleto y registro de resultado. La política y la auditoría pertenecen al servicio, con independencia del cuadro de confirmación.
+
 ## Límites conocidos
 
 - El catálogo JDBC actual enumera tablas, vistas y columnas; la enumeración profunda de objetos programables depende de cada adaptador.

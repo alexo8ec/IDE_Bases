@@ -32,6 +32,8 @@ preparación o la ejecución. Un fallo de cierre impide la aprobación.
 
 ## Evidencia del cambio en desarrollo
 
+En la etapa 0, el laboratorio Oracle calcula ambas huellas sobre el esquema inicial de la sesión aislada. Se excluye el catálogo de otros propietarios y se mantiene el fallo cuando faltan las columnas de un objeto propio. El contrato local cubre defaults, cambios residuales y columnas inaccesibles. Falta la repetición con Oracle Free 23.5. [Pruebas por motor](REAL_ENGINE_LABS.md)
+
 El proveedor SQLite fue corregido para crear el archivo temporal antes de abrir JDBC; `SandboxProvidersTest` confirma conexión, `SELECT 1` y limpieza del destino. H2 continúa siendo evidencia exclusiva de H2 y no de los motores Docker.
 
 La prueba `MigrationSandboxServiceTest` cubre el flujo en H2 y permite repetir los casos
@@ -59,7 +61,7 @@ claves incrustadas.
 
 ## Pendiente
 
-- ejecutar la matriz reproducible con MySQL/MariaDB, PostgreSQL, SQL Server y Oracle en una máquina con Docker y credenciales aisladas;
+- repetir Oracle Free tras ajustar la huella y ampliar la matriz de permisos y versiones de los cuatro motores que ya pasaron;
 - validación específica de datos, procedimientos, triggers, particiones y extensiones;
 - clasificación de DDL transaccional por versión y capacidades reales del servidor;
 - integración visual del diálogo de evidencia en el flujo de diseño de migraciones.

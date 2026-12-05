@@ -1,4 +1,4 @@
-"""Run the desktop regression suite and smoke-test the checked-in package on its native OS."""
+"""Run the desktop regression suite and smoke-test the release package on its native OS."""
 import argparse
 import hashlib
 import json
@@ -73,13 +73,15 @@ def regressions(build):
                             "-cp", classpath, "com.nexodb." + test], cwd=ROOT, check=True)
 
 
-def package_smoke():
+def package_smoke(dist):
     systems = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
     cpus = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
     system = systems[platform.system()]
     key = f"{system}-{cpus[platform.machine().lower()]}"
-    dist = ROOT / "dist"
     manifest = json.loads((dist / "update-manifest.json").read_text(encoding="utf-8-sig"))
+    expected_version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
+    if manifest["version"] != expected_version:
+        raise ValueError(f"Manifest reports {manifest['version']} instead of VERSION {expected_version}")
     asset = manifest["platforms"][key]
     package = dist / Path(urlparse(asset["downloadUrl"]).path).name
     if sha256(package) != asset["sha256"] or package.stat().st_size != asset["sizeBytes"]:
@@ -100,7 +102,12 @@ def package_smoke():
         result = subprocess.run([*command, "--cli", "version"], cwd=folder, capture_output=True,
                                 text=True, encoding="utf-8", check=True, timeout=40)
         if system == "windows" and not result.stdout.strip():
-            # The jpackage GUI launcher can close successfully without an attached console.
+            # The GUI launcher may suppress stdout. A rejected CLI invocation must
+            # still return the Java application's exit code.
+            rejected = subprocess.run([*command, "--cli", "migration"], cwd=folder,
+                                      capture_output=True, timeout=40)
+            if rejected.returncode != 2:
+                raise ValueError(f"{key}: bundled launcher did not return the expected CLI error")
             with zipfile.ZipFile(folder / "app/nexodb-studio.jar") as app:
                 version = app.read("com/nexodb/version.txt").decode("utf-8").strip()
         else:
@@ -113,10 +120,11 @@ def package_smoke():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-root", type=Path, default=BUILD)
+    parser.add_argument("--dist-root", type=Path, default=ROOT / "dist")
     parser.add_argument("--drivers-only", action="store_true")
     args = parser.parse_args()
     if args.drivers_only:
         ensure_drivers(args.build_root.resolve())
     else:
-        package_smoke()
+        package_smoke(args.dist_root.resolve())
         regressions(args.build_root.resolve())

@@ -164,7 +164,11 @@ public final class MigrationSandboxService {
         List<String> warnings = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         if (!hasDown) warnings.add("El artefacto no tiene down.sql; la limpieza será manual.");
-        String initialFingerprint = fingerprint(connection, warnings, "No se pudo calcular la huella inicial");
+        String schema = type == DatabaseType.ORACLE ? connection.getSchema() : null;
+        if (type == DatabaseType.ORACLE && (schema == null || schema.isBlank())) {
+            throw new SQLException("No se pudo identificar el esquema del sandbox Oracle.");
+        }
+        String initialFingerprint = fingerprint(connection, schema, warnings, "No se pudo calcular la huella inicial");
         String finalFingerprint = null;
         ScriptRun application = new ScriptRun(), checks = new ScriptRun(), cleanup = new ScriptRun();
         boolean verifyPassed = false, cleanupAttempted = false, cleanupSucceeded = false;
@@ -220,7 +224,7 @@ public final class MigrationSandboxService {
                     rollbackQuietly(connection, errors);
                 }
             }
-            finalFingerprint = fingerprint(connection, warnings, "No se pudo calcular la huella final");
+            finalFingerprint = fingerprint(connection, schema, warnings, "No se pudo calcular la huella final");
             restoreAutoCommit(connection, originalAutoCommit, errors);
             report.accept(new Progress("Sandbox finalizado", 3, 3));
         }
@@ -295,18 +299,22 @@ public final class MigrationSandboxService {
         return resultRows;
     }
 
-    private static String fingerprint(Connection connection, List<String> warnings, String warning) {
+    static String fingerprint(Connection connection, String schema, List<String> warnings, String warning) {
         try {
             DatabaseMetaData metadata = connection.getMetaData();
             List<StructureObject> objects = new ArrayList<>();
             List<String> rows = new ArrayList<>();
-            try (ResultSet tables = metadata.getTables(connection.getCatalog(), null, "%", new String[]{"TABLE", "VIEW"})) {
+            String escape = metadata.getSearchStringEscape();
+            // Oracle can expose internal tables from other owners whose columns are not readable.
+            try (ResultSet tables = metadata.getTables(connection.getCatalog(), escapePattern(schema, escape),
+                    "%", new String[]{"TABLE", "VIEW"})) {
                 while (tables.next()) {
-                    objects.add(new StructureObject(tables.getString("TABLE_CAT"), tables.getString("TABLE_SCHEM"),
+                    String owner = tables.getString("TABLE_SCHEM");
+                    if (schema != null && !schema.equals(owner)) continue;
+                    objects.add(new StructureObject(tables.getString("TABLE_CAT"), owner,
                             tables.getString("TABLE_NAME"), tables.getString("TABLE_TYPE")));
                 }
             }
-            String escape = metadata.getSearchStringEscape();
             for (StructureObject object : objects) {
                 String key = signature(object.type(), object.catalog(), object.schema(), object.name());
                 rows.add("object" + key);

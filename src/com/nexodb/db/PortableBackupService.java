@@ -20,8 +20,11 @@ public final class PortableBackupService {
     public static List<SqlBackupService.ObjectInfo> objects(Connection connection, String database) throws SQLException {
         List<SqlBackupService.ObjectInfo> result = new ArrayList<>();
         var meta = connection.getMetaData();
-        try (var rows = meta.getTables(catalog(connection, database), schema(connection, database), "%", new String[]{"TABLE", "VIEW"})) {
+        String scope = schema(connection, database);
+        try (var rows = meta.getTables(catalog(connection, database), metadataPattern(meta, scope),
+                "%", new String[]{"TABLE", "VIEW"})) {
             while (rows.next()) {
+                if (!matchesSchema(rows, scope)) continue;
                 String name = rows.getString("TABLE_NAME");
                 if (name == null || name.startsWith("sqlite_") || name.equalsIgnoreCase(MigrationService.HISTORY_TABLE)) continue;
                 var kind = "VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? SqlBackupService.Kind.VIEW : SqlBackupService.Kind.TABLE;
@@ -231,9 +234,9 @@ public final class PortableBackupService {
         var metadata = connection.getMetaData();
         String catalog = catalog(connection, database), scope = schema(connection, database);
         List<String> definitions = new ArrayList<>();
-        try (var rows = metadata.getColumns(catalog, scope, metadataPattern(metadata, table), "%")) {
+        try (var rows = metadata.getColumns(catalog, metadataPattern(metadata, scope), metadataPattern(metadata, table), "%")) {
             while (rows.next()) {
-                if (!table.equals(rows.getString("TABLE_NAME"))) continue;
+                if (!matchesSchema(rows, scope) || !table.equals(rows.getString("TABLE_NAME"))) continue;
                 var column = new Column(rows.getString("COLUMN_NAME"), rows.getInt("DATA_TYPE"), rows.getString("TYPE_NAME"),
                         rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS"),
                         rows.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls, rows.getString("COLUMN_DEF"),
@@ -494,10 +497,15 @@ public final class PortableBackupService {
             }
         } else {
             var metadata = connection.getMetaData();
-            try (var rows = metadata.getColumns(catalog(connection, database), schema(connection, database), metadataPattern(metadata, table), "%")) {
+            String scope = schema(connection, database);
+            try (var rows = metadata.getColumns(catalog(connection, database), metadataPattern(metadata, scope),
+                    metadataPattern(metadata, table), "%")) {
                 while (rows.next()) {
-                    if (table.equals(rows.getString("TABLE_NAME")) && !"YES".equalsIgnoreCase(safe(rows, "IS_GENERATEDCOLUMN")))
-                        columns.add(new DataColumn(rows.getString("COLUMN_NAME"), "YES".equalsIgnoreCase(safe(rows, "IS_AUTOINCREMENT"))));
+                    if (!matchesSchema(rows, scope) || !table.equals(rows.getString("TABLE_NAME"))) continue;
+                    String name = rows.getString("COLUMN_NAME");
+                    boolean identity = "YES".equalsIgnoreCase(safe(rows, "IS_AUTOINCREMENT"));
+                    if (!"YES".equalsIgnoreCase(safe(rows, "IS_GENERATEDCOLUMN")))
+                        columns.add(new DataColumn(name, identity));
                 }
             }
         }
@@ -620,10 +628,18 @@ public final class PortableBackupService {
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         if (product.contains("sqlite")) return null;
         String scope = connection.getSchema();
+        if (product.contains("oracle") && (scope == null || scope.isBlank())) {
+            throw new SQLException("No se pudo identificar el esquema Oracle para el respaldo.");
+        }
         return product.contains("sql server") && (scope == null || scope.isBlank()) ? "dbo" : scope;
     }
 
+    private static boolean matchesSchema(ResultSet rows, String schema) throws SQLException {
+        return schema == null || schema.equals(rows.getString("TABLE_SCHEM"));
+    }
+
     private static String metadataPattern(DatabaseMetaData metadata, String identifier) throws SQLException {
+        if (identifier == null) return null;
         String escape = metadata.getSearchStringEscape();
         if (escape == null || escape.isEmpty()) return identifier;
         return identifier.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");

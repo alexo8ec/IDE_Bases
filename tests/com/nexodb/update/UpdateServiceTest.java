@@ -81,7 +81,10 @@ public final class UpdateServiceTest {
             rejects(() -> service.launchInstaller(source, UpdateService.CURRENT_VERSION));
             equal(before, tempUpdates());
         } finally { Files.deleteIfExists(source); }
-        if(System.getProperty("os.name","").startsWith("Windows"))verifyRebrandUpdater();
+        if (System.getProperty("os.name", "").startsWith("Windows")) {
+            verifyRebrandUpdater();
+            verifyWindowsRollback();
+        }
         verifyMacUpdater();
         System.out.println("UpdateServiceTest: OK (multi-platform manifests, hashes and Windows/macOS in-place updaters)");
     }
@@ -187,7 +190,7 @@ public final class UpdateServiceTest {
         if (!System.getProperty("os.name", "").startsWith("Windows")) throw new IllegalStateException("Windows required");
         Path root = Files.createTempDirectory("adisdb-real-update-");
         try {
-            Path installation = Files.createDirectory(root.resolve("previous installation"));
+            Path installation = Files.createDirectory(root.resolve("instalación anterior"));
             Path stage = Files.createDirectory(root.resolve("working"));
             Path expand = Files.writeString(root.resolve("extract.ps1"),
                     "param($zip,$install)\n$ErrorActionPreference='Stop'\nExpand-Archive -LiteralPath $zip -DestinationPath $install -Force\n");
@@ -214,7 +217,7 @@ public final class UpdateServiceTest {
                     updater.toString(), "2147483647", zip.toString(), installation.toString(), launcher.toString(),
                     UpdateService.CURRENT_VERSION);
             equal(UpdateService.CURRENT_VERSION, Files.readString(marker).trim());
-            equal(launcher.toString(), Files.readString(stage.resolve("launch.txt")));
+            equal(launcher.toRealPath(), Path.of(Files.readString(stage.resolve("launch.txt"))).toRealPath());
             equal(false, Files.exists(zip));
             equal(false, Files.exists(updater));
             try (var staging = Files.list(stage)) {
@@ -266,6 +269,61 @@ public final class UpdateServiceTest {
         }
         // Only remove paths created under this verified, isolated temporary fixture.
         try(var paths=Files.walk(root)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList()){if(!path.toAbsolutePath().startsWith(root))throw new AssertionError("Unsafe test cleanup");Files.delete(path);}}
+    }
+
+    private static void verifyWindowsRollback() throws Exception {
+        Path root = Files.createTempDirectory("adisdb-update-rollback-");
+        try {
+            Path install = Files.createDirectory(root.resolve("instalación de prueba"));
+            Path stage = Files.createDirectory(root.resolve("temporal"));
+            Path marker = Files.createDirectories(install.resolve("app")).resolve("adisdb-version.txt");
+            Files.writeString(marker, "1.2.3");
+            Path launcher = Files.writeString(install.resolve("AdisDB.exe"), "original");
+            Path archive = root.resolve("update.zip");
+            try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("AdisDB.exe"));
+                zip.write("candidate".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zip.closeEntry();
+                zip.putNextEntry(new java.util.zip.ZipEntry("app/adisdb-version.txt"));
+                zip.write("1.2.4".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+            var method = UpdateService.class.getDeclaredMethod("updaterScript", String.class);
+            method.setAccessible(true);
+            String stub = """
+                    function Start-Process {
+                        param([string]$FilePath, [string]$WorkingDirectory, [switch]$PassThru)
+                        Add-Content -LiteralPath (Join-Path $env:TEMP 'launches.txt') -Value (Get-Content -LiteralPath $FilePath)
+                        if ($PassThru) { return [PSCustomObject]@{ HasExited = $true; ExitCode = 23 } }
+                    }
+                    """;
+            String script = (String) method.invoke(null, "1.2.4");
+            Path updater = Files.writeString(root.resolve("apply.ps1"),
+                    script.replace("$ErrorActionPreference = 'Stop'", stub + "$ErrorActionPreference = 'Stop'"));
+            var builder = new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    updater.toString(), "2147483647", archive.toString(), install.toString(), launcher.toString(), "1.2.4")
+                    .redirectErrorStream(true).redirectOutput(stage.resolve("console.txt").toFile());
+            builder.environment().put("TEMP", stage.toString());
+            builder.environment().put("TMP", stage.toString());
+            var process = builder.start();
+            if (!process.waitFor(40, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new AssertionError("Windows rollback fixture timed out");
+            }
+            if (process.exitValue() == 0) throw new AssertionError("A failed relaunch was accepted");
+            equal(List.of("candidate", "original"), Files.readAllLines(stage.resolve("launches.txt")));
+            equal("1.2.3", Files.readString(marker));
+            equal("original", Files.readString(launcher));
+            try (var staging = Files.list(stage); var siblings = Files.list(root)) {
+                if (staging.anyMatch(Files::isDirectory) || siblings.anyMatch(path -> path.getFileName().toString().startsWith(".AdisDB-backup-")))
+                    throw new AssertionError("Windows rollback left a staging directory or backup");
+            }
+            System.out.println("Windows rollback after failed relaunch in a Unicode path: OK");
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
     }
 
     private static Set<Path> tempUpdates() throws Exception {

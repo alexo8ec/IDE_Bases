@@ -6,7 +6,21 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto asignado en `127.0.0.1` y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
-## Estado al corte 0.19.118
+## Corte 0.19.132 · matriz nativa remota
+
+| Motor y versión | Evidencia |
+|---|---|
+| MySQL 8.4.3 | Migración, verificación, aserción vacía rechazada y compensación aprobadas |
+| MariaDB 11.4.3 | Migración, verificación, aserción vacía rechazada y compensación aprobadas |
+| PostgreSQL 16.4 | Migración y compensación, traducción de función, índice funcional filtrado con columnas incluidas y CHECK |
+| SQL Server 16.00.4145 | Migración y compensación, índice filtrado con columnas incluidas, CHECK y restauración del respaldo lógico |
+| Oracle Free 23.5 | Migración y SQL de compensación ejecutados. Huella fallida al examinar un objeto interno ajeno al esquema. El ajuste del alcance pasó el contrato local. El respaldo/restauración requiere volver a ejecutar el laboratorio |
+| SQLite y H2 | Pruebas de integración locales en archivo temporal y memoria respectivamente |
+| MongoDB | Fuera de la matriz de migraciones SQL. La prueba contra MongoDB real sigue pendiente |
+
+[Resultados de CI de f785713](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752). La falta de Docker bloquea la repetición nativa en el equipo Windows local.
+
+## Estado histórico al corte 0.19.118
 
 La ejecución de esta auditoría volvió a detectar el mismo bloqueo: no existe `docker`/daemon disponible. Se verificó que el build puede trasladarse a una carpeta aislada, pero eso no sustituye el runtime necesario para iniciar los motores.
 

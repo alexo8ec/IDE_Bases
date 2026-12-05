@@ -8,6 +8,11 @@ on:
         description: Commit de los paquetes que se verificarán
         type: string
         required: true
+      artifact:
+        description: Candidato de publicación generado en esta ejecución
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,8 +44,16 @@ jobs:
       - name: Compilar en Linux y macOS
         if: runner.os != 'Windows'
         run: bash ./build.sh
+      - name: Descargar candidato de publicación
+        if: inputs.artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/adisdb-candidate
       - name: Verificar paquete, actualizador, reconexión y respaldos
-        run: python tools/verify-desktop.py
+        env:
+          ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
+        run: python tools/verify-desktop.py --dist-root "${{ env.ADISDB_PACKAGE_DIR }}"
 
   sandbox:
     name: Sandbox ${{ matrix.engine }}

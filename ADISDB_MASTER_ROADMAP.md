@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.132 publicada · 4 de diciembre de 2026
+**Corte:** 0.19.132 publicada · 0.19.133 STABLE preparada localmente · 4 de diciembre de 2026
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -8,11 +8,25 @@
 
 Este documento conserva el orden de trabajo del proyecto. No convierte una maqueta, un mock o una prueba aislada en capacidad terminada.
 
-## Prioridad actual
+## Prioridades de Project Excellence
+
+| Etapa | Estado del corte | Entregable verificable |
+|---|---|---|
+| 0. Correcciones críticas | En curso | Windows verificado. Repetir huella, compensación y restauración Oracle en Docker con la revisión corregida. Verificar el flujo manual con candidato aislado antes de cualquier promoción. |
+| 1. Confiabilidad | Pendiente | Unificar la política de escritura y auditoría en Production Guardian. Después exigir autenticidad, caducidad y rotación para el manifiesto de actualización. |
+| 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
+| 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
+| 4. Ingeniería de datos | Parcial | Añadir reanudación persistente, reconciliación y restauración con evidencia por ruta. |
+| 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
+| 6. Automatización | Parcial | Completar CLI y gobernanza MCP sobre servicios compartidos. |
+
+[Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Comparativa vigente](docs/COMPARATIVA_IDES_0.19.132.md)
+
+## Capacidades en desarrollo
 
 ### Fase 1 — Estabilización del núcleo
 
-**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. GitHub Actions verificó los paquetes en Linux y macOS. Queda repetir la comprobación de Windows con la corrección de rutas y ampliar la cobertura por motor y permisos.
+**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. GitHub Actions verificó Windows x64, Linux x64 y macOS ARM64 con la corrección de rutas. Queda ampliar la cobertura por arquitectura, motor y permisos.
 
 ### Fase 2 — Database DevOps y migraciones
 
@@ -20,7 +34,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 3 — Laboratorios multimotor
 
-**Estado: PARTIAL/BLOCKED.** Los proveedores Docker para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle usan una plantilla dentro del paquete, puertos locales asignados en cada ejecución y controladores preparados antes del arranque. SQLite y H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio en una instancia temporal. En GitHub Actions pasaron MySQL, MariaDB, PostgreSQL y SQL Server con Docker. Oracle 23ai arrancó y ejecutó la migración, pero falló el cálculo de la huella. Queda repetir Oracle con la corrección de lectura del catálogo y comprobar su respaldo y restauración.
+**Estado: PARTIAL.** Los proveedores Docker para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle usan una plantilla dentro del paquete, puertos locales asignados en cada ejecución y controladores preparados antes del arranque. SQLite y H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio en una instancia temporal. En GitHub Actions pasaron MySQL, MariaDB, PostgreSQL y SQL Server con Docker. Oracle 23ai ejecutó la migración y compensación. Tras corregir el orden de lectura JDBC, apareció una segunda falla al incluir una tabla interna ajena al esquema. Se corrigió y se comprobó el alcance localmente. Falta revalidar la huella y restauración en Docker.
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
@@ -36,10 +50,11 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Ejecutar los proveedores Docker por motor, versión, edición y permisos; registrar `VERIFIED`, `PARTIAL`, `BLOCKED` o `FAILED`.
-2. Completar seguridad de distribución con firma verificable, caducidad, estado de confianza persistente y pruebas de actualización restringida. Ya se comprueban tamaño, SHA-256 y versión mínima instalada. [Evaluación del modelo de TUF](docs/signing.md#autenticidad-del-manifiesto).
-3. Completar la paridad de transferencias y el despliegue controlado por ambiente.
-4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.
+1. Repetir Oracle con la corrección local y verificar permisos y versiones más allá de los casos ya aprobados.
+2. Centralizar autorización, confirmación, alcance y auditoría de escrituras en Production Guardian, con prioridad en operaciones masivas.
+3. Completar seguridad de distribución con firma verificable, caducidad, estado de confianza persistente y pruebas de actualización restringida. Ya se comprueban tamaño, SHA-256 y versión mínima instalada. [Evaluación del modelo de TUF](docs/signing.md#autenticidad-del-manifiesto).
+4. Completar la paridad de transferencias y el despliegue controlado por ambiente.
+5. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.
 
 ## Reglas de continuidad
 

@@ -4,7 +4,36 @@
 **Fecha:** 4 de diciembre de 2026
 **Entrega publicada:** GitHub Actions verificó los paquetes de 0.19.132 en main y confirmó la sincronización del manifiesto estable con el enlace histórico.
 
-## Verificación de la entrega 0.19.132
+## 0.19.133 · entrega de escritorio preparada
+
+- Los seis archivos de escritorio se regeneraron para STABLE y quedaron en los nombres fijos rastreados de `dist`. La versión, los enlaces HTTPS, los hashes y la selección de paquete para cinco plataformas coinciden con el manifiesto. Pasaron el arranque del ZIP STABLE de Windows y la transición temporal del paquete publicado 0.19.132 a 0.19.133. Android conserva su entrega independiente en el mismo canal.
+- Un cambio de `VERSION` integrado en `main` activa el flujo de entrega. Reutiliza los artefactos de la revisión si coinciden con la nueva versión y pasan el verificador. Si la revisión contiene la entrega anterior, genera los paquetes nuevos. La publicación automatizada y la sincronización del enlace histórico ocurren después de la matriz nativa.
+- La entrega STABLE 0.19.133 está en el directorio de trabajo. El manifiesto web aún sirve STABLE 0.19.132. Los archivos de `dist` que entren directamente en `main` pasan a estar accesibles en el canal web en ese momento.
+
+### Pruebas previas del candidato BETA
+
+- La huella del sandbox Oracle se limita al esquema en el que inició el laboratorio. Si faltan columnas de un objeto de ese esquema, la verificación de recuperación se detiene.
+- El respaldo portátil escapa los nombres de esquema para JDBC y comprueba el propietario de las tablas y columnas que devuelve el controlador. El paquete publicado 0.19.132 reprodujo un listado mezclado de `ADISDB_LAB` y `ADISDBXLAB`. Con el ajuste se respaldó únicamente el esquema seleccionado y se restauraron Unicode, bytes, clave primaria y el valor predeterminado en H2. También pasó la restauración SQLite.
+- El ensayo Oracle comprueba ahora la longitud de RAW tras la restauración. La ejecución nativa de esta revisión quedó `BLOCKED` antes de abrir Oracle porque el equipo carece de Docker en modo Linux. Sigue pendiente verificar el respaldo y las dos huellas en Oracle Free 23.5.
+- La compilación limpia y la batería completa `test.ps1` terminaron con código 0. Registro local: `build/test-0.19.133.log`.
+- Los seis artefactos en `build/release-0.19.133` pasaron SHA-256. El manifiesto BETA identificó los cinco paquetes de actualización y mantuvo los campos de Windows para clientes anteriores. El ZIP Windows arrancó con Java integrado y pasó el reemplazo real de 0.19.132 a 0.19.133 en una instalación temporal. En Linux y macOS se verificaron arquitectura, permisos, runtime y contenido. El arranque nativo de esos cuatro paquetes queda pendiente. El canal público corresponde a 0.19.132.
+
+## Etapa 0 de excelencia · 4 de diciembre de 2026
+
+**Inicio y resultado local.** 0.19.132, revisión `f785713` y cambios locales de la etapa 0. La versión pública y sus paquetes siguen en 0.19.132. [Rúbrica y cobertura](ADISDB_EXCELLENCE_SCORECARD.md) · [Comparativa de 17 productos](docs/COMPARATIVA_IDES_0.19.132.md)
+
+| Bloque | Resultado | Evidencia y alcance |
+|---|---|---|
+| Matriz repetida en GitHub | 7 de 8 aprobados | Windows x64, Linux x64 y macOS ARM64 pasaron arranque y regresiones. MySQL 8.4.3, MariaDB 11.4.3, PostgreSQL 16.4 y SQL Server 16.00.4145 pasaron migración y compensación. SQL Server completó el ensayo de respaldo/restauración. [Matriz f785713](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752) |
+| Oracle 23ai Free 23.5 · JDBC 23.26 | `FAILED` en GitHub · corrección local verificada por contrato | `up.sql`, `verify.sql` y `down.sql` terminaron. La huella intentó leer las columnas de `SCHEDULER$_FWQ_ANT`, objeto visible de otro propietario. Se fijó el esquema inicial para las dos huellas. La prueba dirigida comprueba que un objeto externo se excluye, un valor predeterminado cambiado altera la huella y una tabla propia con columnas ilegibles sigue bloqueando la recuperación. [Registro de Oracle](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752/job/145362039276) |
+| Actualizador Windows | `PASSED` | El caso de ruta corta/larga pasó en GitHub. En Windows local se reemplazó una instalación temporal con el ZIP real de 0.19.130 y el nuevo candidato 0.19.132. Una prueba separada provocó el cierre del lanzador actualizado y comprobó restauración, relanzamiento de la versión anterior y limpieza en una ruta Unicode. El caso de elevación UAC con una cuenta restringida queda `NOT_RUN`. |
+| Publicación | Validación local del flujo | Se separaron preparación, pruebas y publicación. Cualquier falla en la matriz impide llegar al trabajo que escribe en GitHub. El candidato se verifica al preparar y al recuperar los archivos. Se validaron el YAML, el orden de trabajos, los permisos y el rechazo de un manifiesto de otra versión y archivos faltantes. Linux ARM64 y macOS Intel se añadieron al flujo local, pendientes de la primera ejecución. |
+| Compilación y regresiones locales | `PASSED` | `test.ps1` terminó con código 0. Se repitieron las pruebas dirigidas del actualizador y del laboratorio sobre el JAR limpio del candidato. Pasaron H2 y SQLite, la protección de escritura y la cancelación en los casos de la suite. |
+| Paquete de prueba | `PASSED` | ZIP portable Windows x64 y manifiesto BETA en `build/excellence-0132/packages`. 40 078 333 bytes y SHA-256 `2d2496c11cedb7e78a3a4056073e3f09cf43901b6c36eec7cb94c0aac359ca19`. Arrancaron el candidato y el ZIP publicado desde copias temporales. Se confirmó que el ejecutable inicia la CLI con el Java incluido y que un hash adulterado se rechaza. |
+
+**Próximo objetivo de aceptación.** Ejecutar la matriz sobre la revisión que incluya el ajuste de Oracle. El caso Oracle debe capturar las dos huellas, comprobar el retorno al estado inicial y restaurar Unicode, RAW, clave primaria y valor predeterminado en un laboratorio nuevo. Después corresponde Production Guardian para escritura y operaciones masivas, seguido por autenticidad firmada de la distribución. El equipo local carece de un runtime Docker. El rendimiento antes/después quedó `NOT_RUN`. El flujo de publicación modificado permanece local.
+
+## Verificación histórica de la primera publicación 0.19.132
 
 | Comprobación | Resultado de GitHub Actions |
 |---|---|
@@ -22,7 +51,7 @@
 - **Navegación.** El resultado muestra línea, columna, incidencia e identificador. **Ir a la incidencia** selecciona el token exacto en la consulta, también en selecciones parciales y lotes de varias sentencias. Si cambia el texto o la conexión, se descarta el resultado anterior.
 - **Pruebas del editor.** Pasaron siete suites de autocompletado, lectura de scripts, edición, pestañas y lotes. PostgreSQL 16.9 en una instancia desechable comprobó avisos de catálogo y de proyección, rangos exactos, respaldo, restauración y reconexión.
 - El catálogo y la verificación de migraciones leen los valores predeterminados de Oracle antes de consultar la posición y otros campos posteriores. La huella conserva esos valores y sigue comprobando la recuperación tras la compensación. La prueba nativa de Oracle comprueba también el valor predeterminado al restaurar.
-- La prueba de actualización de Windows compara las rutas reales de los ejecutables. El empaquetado, el instalador y la verificación de Windows usan carpetas temporales independientes que se limpian al terminar. La matriz de GitHub queda pendiente de repetir con estos cambios.
+- La prueba de actualización de Windows compara las rutas reales de los ejecutables. El empaquetado, el instalador y la verificación de Windows usan carpetas temporales independientes que se limpian al terminar. La repetición con estos cambios queda registrada en la etapa 0.
 - La compilación aislada de Windows verificó el instalador y el módulo criptográfico del Java incluido. Pasaron las regresiones de migración en H2 y de lectura de metadatos que reproducen el orden de lectura de los valores predeterminados de Oracle.
 
 ## Avance de 0.19.132
@@ -30,7 +59,7 @@
 - El menú **Operaciones de base de datos** ofrece vaciar filas conservando la estructura o eliminar tablas. AdisDB revisa el alcance y las claves foráneas antes de confirmar. En PostgreSQL 16.9 se comprobó el orden de eliminación de filas entre esquemas, el bloqueo por una vista dependiente, la reversión y la conservación de una vista independiente. También pasaron las pruebas en H2 y SQLite.
 - **Tareas programadas → Programar migración…** usa recetas con conexiones y mapeos guardados. La creación de tablas se agenda una vez. La comparación por clave y la copia incremental admiten recurrencia. El ensayo H2 comprobó almacenamiento, credenciales independientes, reanudación sin duplicados, rechazo de cambios en la receta o estructura y exclusión entre ejecutores.
 - Los paquetes de Windows, Linux x64/ARM64 y macOS Intel/Apple Silicon reemplazan los archivos de nombre fijo. El canal estable conserva el APK de Android. Las comprobaciones locales verificaron SHA-256, arquitectura, permisos y contenido. El paquete de Windows arrancó con su Java incluido.
-- Al cambiar `VERSION` en `main`, GitHub Actions valida o genera la entrega, actualiza el enlace histórico y programa la verificación nativa en Linux, macOS y los motores con Docker. Los resultados del primer flujo de publicación figuran en la matriz de arriba.
+- El flujo usado en la primera publicación sincronizó el enlace histórico y ejecutó la verificación nativa a continuación. La etapa 0 cambia el orden y deja el disparo de una publicación a cargo del responsable del repositorio.
 
 ## Avance de 0.19.131
 

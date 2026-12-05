@@ -1,13 +1,13 @@
 # AdisDB
 
-La versión preparada de escritorio es **0.19.132**. Android mantiene su ciclo independiente. La actualización desde el IDE queda disponible cuando los paquetes y el manifiesto estable se publican juntos.
+La versión preparada de escritorio es **0.19.133**. La última entrega publicada es **0.19.132**. Android mantiene su ciclo independiente. La actualización desde el IDE queda disponible cuando los paquetes y el manifiesto estable se publican juntos.
 
 En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. La confirmación muestra el alcance y la lista de tablas. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
 
-Las descargas de escritorio usan nombres fijos. El repositorio conserva un archivo por formato y arquitectura junto al manifiesto y sus SHA-256. Cuando cambia `VERSION` en `main`, GitHub Actions genera y publica la entrega. La descarga de Windows incluye un instalador y el ZIP que usa el actualizador.
+Las descargas de escritorio usan nombres fijos. El repositorio conserva un archivo por formato y arquitectura junto al manifiesto y sus SHA-256. Al integrar un cambio de `VERSION` a `main`, GitHub Actions prepara o reutiliza los paquetes del repositorio y ejecuta la matriz antes de completar la publicación. La descarga de Windows incluye un instalador y el ZIP que usa el actualizador.
 
 
-En el Explorador de objetos, **Migrar tablas relacionadas…** permite elegir un destino y revisar las tablas vinculadas por claves foráneas antes de copiar su estructura y datos. El [estado de implementación](IMPLEMENTATION_STATUS.md) detalla los motores y escenarios verificados. La [comparativa comercial](docs/COMPARATIVA_IDES_0.19.125.md) conserva el corte anterior frente a cinco IDE.
+En el Explorador de objetos, **Migrar tablas relacionadas…** permite elegir un destino y revisar las tablas vinculadas por claves foráneas antes de copiar su estructura y datos. El [estado de implementación](IMPLEMENTATION_STATUS.md) detalla los motores y escenarios verificados. La [comparativa comercial](docs/COMPARATIVA_IDES_0.19.132.md) revisa 17 herramientas y la [evaluación de excelencia](ADISDB_EXCELLENCE_SCORECARD.md) registra la evidencia por área.
 
 El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSMS, DataGrip, DBeaver y herramientas nativas se documentan en [ADISDB_MASTER_ROADMAP.md](ADISDB_MASTER_ROADMAP.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), el reporte publicado [docs/reporte-estado-0.19.112.md](docs/reporte-estado-0.19.112.md), el reporte anterior [docs/reporte-estado-0.19.118.md](docs/reporte-estado-0.19.118.md), la [auditoría reproducida](docs/AUDIT-0.19.118-2026-12-03.md), la matriz verificable [docs/DATABASE_ENGINE_CAPABILITIES.md](docs/DATABASE_ENGINE_CAPABILITIES.md), la [matriz de pruebas](docs/TEST_MATRIX.md), la matriz de paridad [docs/PROFESSIONAL_PARITY_MATRIX.md](docs/PROFESSIONAL_PARITY_MATRIX.md) y la hoja de ruta por fases [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Cada fase verificable puede generar un paquete de prueba en `dist/` antes de publicarse.
 
@@ -147,7 +147,7 @@ La recuperación tras cierre inesperado conserva además la hora del último pun
 
 ### Publicación automática
 
-El flujo `.github/workflows/publish.yml` se ejecuta manualmente desde **Actions → Publicar AdisDB → Run workflow** o al crear una etiqueta `v*`. Ejecuta las pruebas, prepara los runtimes nativos, genera los paquetes estables, valida que `VERSION`, los manifiestos y los SHA-256 coincidan, y conserva un único paquete vigente por plataforma.
+El flujo `.github/workflows/publish.yml` se inicia al cambiar `VERSION` en `main`. También se puede lanzar desde **Actions → Publicar AdisDB → Run workflow** para repetir una entrega o elegir otro canal. Prepara un candidato con los nombres fijos por plataforma, valida versión y SHA-256, y ejecuta la matriz de escritorio y motores. Solo una matriz aprobada permite publicar y sincronizar los enlaces del canal. [Lista de entrega](docs/RELEASE_CHECKLIST.md)
 
 El flujo no firma Windows ni macOS: esas firmas quedan excluidas hasta disponer de certificados públicos. Android mantiene su firma de actualización; por eso el repositorio debe tener los secretos `ADISDB_ANDROID_KEYSTORE_BASE64` y `ADISDB_ANDROID_SIGNING_PROPERTIES`.
 
@@ -831,7 +831,7 @@ La versión 0.10.4 añade MongoDB mediante su **Atlas SQL Interface** y el contr
 
 La versión 0.10.5 corrige la descarga bajo demanda de controladores JDBC. Usa el servidor canónico de Maven Central, reintenta con TLS 1.2 y, si Java es bloqueado por el proxy o antivirus, utiliza la conexión HTTPS nativa de Windows. PostgreSQL no se incluye previamente: se descarga al pulsar **Verificar / descargar driver** o al iniciar la primera conexión, y se valida con SHA-256 antes de usarlo.
 
-Canal estable de actualizaciones: `https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json`. El workflow de publicación admite `STABLE`, `BETA` y `NIGHTLY`: el canal estable conserva esta URL y los canales de prueba se escriben en `dist/channels/beta` y `dist/channels/nightly`, con un campo `channel` obligatorio en cada manifiesto. La selección y validación están implementadas; todavía debe ejecutarse el workflow y revisar sus artefactos antes de declarar una publicación remota. Los demás archivos generados permanecen excluidos de Git.
+Canal estable de actualizaciones: `https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json`. El workflow de publicación admite `STABLE`, `BETA` y `NIGHTLY`: el canal estable conserva esta URL y los canales de prueba se escriben en `dist/channels/beta` y `dist/channels/nightly`, con un campo `channel` obligatorio en cada manifiesto. La publicación 0.19.132 usa el canal estable. El flujo manual con verificación previa se documenta en la lista de entrega. Los demás archivos generados permanecen excluidos de Git.
 
 La versión 0.10.3 añadió en el formulario de conexión el botón **Verificar / descargar driver**. Comprueba el archivo, su firma y la clase JDBC sin abrir una conexión; si falta, lo descarga y muestra el progreso. También diferencia los errores de controlador de los rechazos SSL/TLS del servidor.
 

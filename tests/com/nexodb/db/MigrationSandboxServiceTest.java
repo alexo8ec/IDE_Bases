@@ -1,5 +1,6 @@
 package com.nexodb.db;
 
+import com.nexodb.MetadataFixture;
 import com.nexodb.model.DatabaseType;
 
 import java.lang.reflect.Proxy;
@@ -44,6 +45,7 @@ public final class MigrationSandboxServiceTest {
             return;
         }
         verifyStreamingDefault();
+        verifyOracleFingerprintScope();
         Path artifact = Files.createTempDirectory("adisdb-sandbox-artifact-");
         try {
             Files.writeString(artifact.resolve("up.sql"),
@@ -162,6 +164,44 @@ public final class MigrationSandboxServiceTest {
         verifyCancellationDuringUp(DatabaseType.H2,
                 () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_rollback_cancel;DB_CLOSE_DELAY=-1"));
         System.out.println("MigrationSandboxServiceTest: OK (aislamiento H2, verify, limpieza y cancelación)");
+    }
+
+    private static void verifyOracleFingerprintScope() throws Exception {
+        var tables = new String[]{"TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "TABLE_TYPE"};
+        var columns = new String[]{"TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE",
+                "TYPE_NAME", "COLUMN_SIZE", "DECIMAL_DIGITS", "NULLABLE", "COLUMN_DEF", "ORDINAL_POSITION"};
+        String[] defaultValue = {"7"};
+        List<String> warnings = new ArrayList<>();
+        try (var session = MetadataFixture.session("oracle-fingerprint", DatabaseType.ORACLE, (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "getTables":
+                    equal("ADISDB\\_LAB", args[1]);
+                    return MetadataFixture.rows(tables, new Object[]{"db1", "SYS", "SCHEDULER$_FWQ_ANT", "TABLE"},
+                            new Object[]{"db1", "ADISDB_LAB", "ADISDB_BASELINE", "TABLE"});
+                case "getColumns":
+                    equal("ADISDB\\_LAB", args[1]);
+                    equal("ADISDB\\_BASELINE", args[2]);
+                    if (defaultValue[0] == null) return MetadataFixture.rows(columns);
+                    return MetadataFixture.rows(columns,
+                            new Object[]{"db1", "ADISDB_LAB", "ADISDB_BASELINE", "ID", 2, "NUMBER", 10, 0, 0,
+                                    defaultValue[0], 1});
+                default:
+                    throw new AssertionError("Unexpected metadata operation: " + method.getName());
+            }
+        })) {
+            var connection = session.connection();
+            String initial = MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Initial");
+            if (initial == null || !warnings.isEmpty()) throw new AssertionError(warnings);
+            defaultValue[0] = "8";
+            String changed = MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Changed");
+            if (changed == null || initial.equals(changed)) throw new AssertionError("Schema drift was ignored");
+            defaultValue[0] = "7";
+            equal(initial, MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Restored"));
+            defaultValue[0] = null;
+            equal(null, MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Unreadable"));
+            equal(1, warnings.size());
+            if (!warnings.get(0).contains("ADISDB_BASELINE")) throw new AssertionError(warnings);
+        }
     }
 
     private static void verifyStreamingDefault() throws SQLException {

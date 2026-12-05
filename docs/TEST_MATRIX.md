@@ -2,8 +2,19 @@
 
 Esta matriz separa el estado de implementación del nivel de evidencia. Una compilación correcta no se considera una prueba de motor real ni una verificación gráfica.
 
-**Corte reproducido:** 0.19.118 · 3 de diciembre de 2026 · commit `85aa027`
-La matriz 0.19.99 que aparece en documentos históricos no representa el estado actual. Las filas heredadas se conservan para rastrear cobertura, pero el bloque siguiente es la fuente de verdad de esta auditoría.
+**Corte local · 0.19.133 BETA · 4 de diciembre de 2026.** La regresión de respaldo con esquemas JDBC de nombres similares falló con el binario publicado 0.19.132 y pasó con 0.19.133. Se verificaron el respaldo de un solo esquema y la restauración de Unicode, datos binarios VARBINARY en H2, clave primaria y valor predeterminado. La prueba real de Oracle quedó `BLOCKED` al detectar que Docker en modo Linux no está disponible.
+
+**Último corte remoto · 0.19.132 · 4 de diciembre de 2026.** [Registro completo](../IMPLEMENTATION_STATUS.md)
+
+| Escenario | Resultado | Evidencia | Alcance pendiente |
+|---|---|---|---|
+| Paquetes Windows x64, Linux x64 y macOS ARM64 | `PASSED` | Arrancaron Java integrado y CLI 0.19.132. Pasaron regresiones JDBC y del actualizador en la [matriz f785713](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752). | Instalación interactiva y UAC con cuenta restringida, Linux ARM64 y macOS Intel. |
+| Actualizador Windows local | `PASSED` | ZIP 0.19.130 → candidato 0.19.132 en instalación temporal. El fallo provocado al relanzar restauró el ejecutable de origen en una ruta Unicode y limpió el directorio de preparación. | Ensayar instalación firmada y actualización restringida. |
+| MySQL, MariaDB, PostgreSQL y SQL Server | `PASSED` | Ensayo nativo Docker con comprobación SQL y compensación. SQL Server también restauró el respaldo lógico. [Registros de CI](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752) | Matriz de roles, versiones y ediciones. |
+| Oracle 23.5 | `FAILED` en CI, contrato del ajuste local `PASSED` | El orden de lectura de LONG dejó de fallar en el punto anterior. Una tabla interna visible impidió calcular las huellas. El caso local verifica el filtro por propietario, cambio de default y fallo por columnas inaccesibles del esquema propio. [Registro Oracle](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752/job/145362039276) | Repetir fase nativa con el ajuste y llegar a respaldo/restauración de Unicode y RAW. |
+| Publicación manual y cadena de pruebas | `PASSED` local | YAML y PowerShell válidos. Solo el trabajo posterior a la matriz tiene permiso de escritura. Se rechazó un candidato incompleto y otro de versión distinta. | Primera ejecución remota del flujo modificado y firma de metadatos. |
+
+El resto de la matriz conserva casos de los cortes anteriores. **Corte histórico reproducido** · 0.19.118 · 3 de diciembre de 2026 · commit `85aa027`.
 
 ## Estados
 

@@ -132,6 +132,11 @@ public final class SandboxProvidersTest {
             var reviewed = SqlImportService.analyze(backup, DatabaseType.ORACLE, new SqlTransferControl());
             PortableBackupService.restore(connection, DatabaseType.ORACLE, reviewed, new SqlTransferControl(), ignored -> {});
             try (var sql = connection.createStatement()) {
+                try (var rows = sql.executeQuery("SELECT DATA_TYPE, DATA_LENGTH FROM USER_TAB_COLUMNS "
+                        + "WHERE TABLE_NAME='ADISDB_BACKUP_PROBE' AND COLUMN_NAME='PAYLOAD'")) {
+                    require(rows.next() && "RAW".equals(rows.getString(1)) && rows.getInt(2) == 16 && !rows.next(),
+                            "Oracle RAW length was not preserved");
+                }
                 try (var rows = sql.executeQuery("SELECT ID,LABEL,RAWTOHEX(PAYLOAD) FROM ADISDB_BACKUP_PROBE")) {
                     require(rows.next() && rows.getInt(1) == 9 && "Réplicá ñ".equals(rows.getString(2))
                             && "00FF".equals(rows.getString(3)) && !rows.next(), "Oracle restored data differs");
