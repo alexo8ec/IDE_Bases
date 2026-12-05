@@ -10,6 +10,7 @@ import com.nexodb.db.PostgresSupport;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
 import com.nexodb.db.StoredObjectService;
+import com.nexodb.db.StoredObjectWriteReview;
 import com.nexodb.db.TableMaintenance;
 import com.nexodb.db.DatabaseTableMaintenance;
 import com.nexodb.db.ExplorerSql;
@@ -3699,9 +3700,53 @@ public final class MainFrame extends JFrame {
     private void storedObjectDefinitionChanged(JdbcSession target){if(target.isOpen()&&target==session)queryPanel.refreshCompletions();}
     private void readStoredObject(JdbcSession target,SchemaItem item,java.util.function.Consumer<StoredObjectService.Definition> action){if(!LicenseGate.ensure(this)||!target.isOpen())return;setBusy(true);new SwingWorker<StoredObjectService.Definition,Void>(){protected StoredObjectService.Definition doInBackground()throws Exception{return StoredObjectService.read(target,item);}protected void done(){setBusy(false);try{action.accept(get());}catch(Exception error){showError(tr("No se pudo abrir la definición"),rootCause(error));}}}.execute();}
     private void editStoredObject(JdbcSession target,SchemaItem item){selectObjectDatabase(target,item);String editorName="stored-object-editor:"+StoredObjectFormatStore.key(target.profile(),item);for(int i=0;i<workspaceTabs.getTabCount();i++)if(editorName.equals(workspaceTabs.getComponentAt(i).getName())){workspaceTabs.setSelectedIndex(i);return;}readStoredObject(target,item,definition->addToolTab(tr("Modificar objeto")+" · "+item.name(),new StoredObjectEditorPanel(target,item,definition,this::storedObjectDefinitionChanged)));}
-    private void runStoredDdl(JdbcSession target,String sql){if(!LicenseGate.ensure(this))return;try{StoredObjectService.requireWritable(target);}catch(Exception error){showError(tr("Modificar objeto"),error);return;}if(!Confirmations.ask(this,"Modificar objeto",target.profile().name()+"\n\n"+sql+"\n\n"+tr("Esta operación modifica la estructura y no se puede deshacer con Rollback. ¿Continuar?")))return;setBusy(true);new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{StoredObjectService.apply(target,sql);return null;}protected void done(){setBusy(false);try{get();storedObjectsChanged(target);setStatus(tr("Objeto actualizado."));}catch(Exception error){showError(tr("No se pudo modificar el objeto"),rootCause(error));}}}.execute();}
-    private void dropStoredObject(JdbcSession target,SchemaItem item){runStoredDdl(target,StoredObjectService.dropSql(item));}
-    private void renameStoredObject(JdbcSession target,SchemaItem item){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nuevo nombre:"),item.name());if(name==null||name.equals(item.name()))return;try{runStoredDdl(target,StoredObjectService.renameSql(item,name));}catch(Exception error){showError(tr("Renombrar"),error);}}
+    private void runStoredDdl(JdbcSession target, SchemaItem item, String renameTo) {
+        if (!LicenseGate.ensure(this)) return;
+        String title = renameTo == null ? "Eliminar objeto…" : "Renombrar objeto…";
+        setBusy(true);
+        new SwingWorker<StoredObjectWriteReview, Void>() {
+            @Override protected StoredObjectWriteReview doInBackground() throws SQLException {
+                return renameTo == null ? StoredObjectWriteReview.drop(target, item)
+                        : StoredObjectWriteReview.rename(target, item, renameTo);
+            }
+
+            @Override protected void done() {
+                setBusy(false);
+                try {
+                    var review = get();
+                    String detail = target.profile().name() + " · " + review.target() + "\n\n" + review.preview();
+                    String confirmation = Confirmations.requestTarget(MainFrame.this, title, detail, review.target());
+                    if (confirmation != null) applyStoredDdl(target, review, confirmation);
+                } catch (Exception error) {
+                    showError(tr(title), error.getCause() == null ? error : error.getCause());
+                }
+            }
+        }.execute();
+    }
+
+    private void applyStoredDdl(JdbcSession target, StoredObjectWriteReview review, String confirmation) {
+        setBusy(true);
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws SQLException {
+                review.execute(target, confirmation);
+                return null;
+            }
+
+            @Override protected void done() {
+                setBusy(false);
+                try {
+                    get();
+                    storedObjectsChanged(target);
+                    setStatus(tr("Objeto actualizado."));
+                } catch (Exception error) {
+                    showError(tr("No se pudo modificar el objeto"), error.getCause() == null ? error : error.getCause());
+                }
+            }
+        }.execute();
+    }
+
+    private void dropStoredObject(JdbcSession target,SchemaItem item){runStoredDdl(target,item,null);}
+    private void renameStoredObject(JdbcSession target,SchemaItem item){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nuevo nombre:"),item.name());if(name!=null&&!name.equals(item.name()))runStoredDdl(target,item,name);}
     private void exportStoredObject(JdbcSession target,SchemaItem item){readStoredObject(target,item,definition->{JFileChooser chooser=new JFileChooser();chooser.setSelectedFile(new java.io.File(item.name()+".sql"));if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path path=chooser.getSelectedFile().toPath();if(java.nio.file.Files.exists(path)&&!Confirmations.ask(this,"Reemplazar archivo",path.toString()))return;try{java.nio.file.Files.writeString(path,StoredObjectService.exportSql(definition,target.profile().type()));setStatus(tr("Definición exportada: ")+path.getFileName());}catch(Exception error){showError(tr("Exportar definición"),error);}});}
     private void exportStoredObjectToProject(JdbcSession target,SchemaItem item){List<SqlProjectPanel> projects=new ArrayList<>();for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project)projects.add(project);if(projects.isEmpty()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un Proyecto SQL desde el menú Archivo."),tr("Guardar en proyecto Git"),JOptionPane.INFORMATION_MESSAGE);return;}record Choice(SqlProjectPanel panel){@Override public String toString(){return panel.projectName()+" · "+panel.root();}}List<Choice> choices=projects.stream().map(Choice::new).toList();Choice selected=(Choice)JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Selecciona el proyecto que conservará la definición y su historial:"),tr("Guardar en proyecto Git"),JOptionPane.PLAIN_MESSAGE,null,choices.toArray(),choices.get(0));if(selected==null)return;readStoredObject(target,item,definition->{String database=safeProjectName(StoredObjectService.namespace(item)),kind=item.kind().name().toLowerCase(Locale.ROOT),name=safeProjectName(item.name());Path relative=Path.of("objetos",database,kind,name+".sql");selected.panel().importSql(relative,StoredObjectService.exportSql(definition,target.profile().type()));workspaceTabs.setSelectedComponent(selected.panel());setStatus(tr("Definición preparada para Git: ")+relative);});}
     private static String safeProjectName(String value){String safe=Objects.toString(value,"objeto").replaceAll("[^A-Za-z0-9._-]+","_");return safe.isBlank()?"objeto":safe;}
@@ -4021,28 +4066,28 @@ public final class MainFrame extends JFrame {
         String title = dropping ? "Eliminar todas las tablas…" : "Vaciar datos de todas las tablas…";
         setBusy(true);
         setStatus(tr("Revisando las tablas y sus claves foráneas…"));
-        new SwingWorker<DatabaseTableMaintenance.Plan, Void>() {
-            @Override protected DatabaseTableMaintenance.Plan doInBackground() throws SQLException {
+        new SwingWorker<DatabaseTableMaintenance.Review, Void>() {
+            @Override protected DatabaseTableMaintenance.Review doInBackground() throws SQLException {
                 return DatabaseTableMaintenance.prepare(target, database, action);
             }
             @Override protected void done() {
                 setBusy(false);
                 try {
-                    var plan = get();
+                    var review = get();
+                    var plan = review.plan();
                     if (plan.tables().isEmpty()) {
                         tableMaintenanceInProgress.remove(target);
                         setStatus(tr("La selección no contiene tablas de usuario."));
                         return;
                     }
-                    String scope = database.schema() == null ? objectNamespace(target, database)
-                            : database.catalog() == null ? database.schema() : database.catalog() + "." + database.schema();
-                    String message = target.profile().name() + " · " + scope + "\n"
+                    String message = target.profile().name() + " · " + review.target() + "\n"
                             + tr(dropping ? "Se eliminarán las tablas y sus datos." : "Se borrarán todas las filas y se conservará la estructura.")
                             + "\n" + tr("Tablas afectadas") + " · " + plan.tables().size()
                             + (plan.transactional() ? "" : "\n" + tr("Si falla una sentencia, los cambios previos pueden quedar aplicados."))
                             + "\n\n" + String.join("\n", plan.tables());
-                    if (Confirmations.ask(MainFrame.this, title, message)) {
-                        executeDatabaseTableChange(target, plan, title);
+                    String confirmation = Confirmations.requestTarget(MainFrame.this, title, message, review.target());
+                    if (confirmation != null) {
+                        executeDatabaseTableChange(target, review, title, confirmation);
                     } else {
                         tableMaintenanceInProgress.remove(target);
                         setStatus(tr("Operación cancelada."));
@@ -4055,13 +4100,15 @@ public final class MainFrame extends JFrame {
         }.execute();
     }
 
-    private void executeDatabaseTableChange(JdbcSession target, DatabaseTableMaintenance.Plan plan, String title) {
+    private void executeDatabaseTableChange(JdbcSession target, DatabaseTableMaintenance.Review review,
+                                            String title, String confirmation) {
+        var plan = review.plan();
         boolean dropping = plan.action() == TableMaintenance.DROP;
         setBusy(true);
         setStatus(tr(dropping ? "Eliminando tablas…" : "Vaciando tablas…"));
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() throws SQLException {
-                DatabaseTableMaintenance.execute(target, plan);
+                DatabaseTableMaintenance.execute(target, review, confirmation);
                 return null;
             }
             @Override protected void done() {
@@ -4076,8 +4123,11 @@ public final class MainFrame extends JFrame {
                         }
                     }
                     setStatus(tr(dropping ? "Tablas eliminadas" : "Tablas vaciadas") + " · " + plan.tables().size());
-                } catch (Exception error) {
-                    showError(tr(title), rootCause(error));
+                } catch (java.util.concurrent.ExecutionException failure) {
+                    showError(tr(title), failure.getCause());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    showError(tr(title), interrupted);
                 } finally {
                     if (dropping) storedObjectsChanged(target);
                 }
@@ -4193,15 +4243,15 @@ public final class MainFrame extends JFrame {
         };
         tableMaintenanceInProgress.add(target);
         setBusy(true);
-        new SwingWorker<TableMaintenance.Command, Void>() {
-            @Override protected TableMaintenance.Command doInBackground() throws SQLException {
-                return action.prepare(target, table);
+        new SwingWorker<DatabaseTableMaintenance.Review, Void>() {
+            @Override protected DatabaseTableMaintenance.Review doInBackground() throws SQLException {
+                return DatabaseTableMaintenance.prepare(target, table, action);
             }
 
             @Override protected void done() {
                 setBusy(false);
                 try {
-                    confirmTableChange(node, action, title, get());
+                    confirmTableChange(node, target, title, get());
                 } catch (Exception error) {
                     tableMaintenanceInProgress.remove(target);
                     showError(tr(title), rootCause(error));
@@ -4210,9 +4260,11 @@ public final class MainFrame extends JFrame {
         }.execute();
     }
 
-    private void confirmTableChange(LazyNode node, TableMaintenance action, String title, TableMaintenance.Command command) {
-        JdbcSession target = node.nodeSession();
-        SchemaItem table = node.item();
+    private void confirmTableChange(LazyNode node, JdbcSession target, String title, DatabaseTableMaintenance.Review review) {
+        var plan = review.plan();
+        TableMaintenance action = plan.action();
+        SchemaItem table = plan.scope();
+        TableMaintenance.Command command = plan.commands().get(0);
         boolean dropping = action == TableMaintenance.DROP;
         String effect = switch (action) {
             case DROP -> tr("Se eliminarán la estructura de la tabla y todos sus datos.");
@@ -4225,7 +4277,8 @@ public final class MainFrame extends JFrame {
         String detail = context + "\n\n" + command.sql() + ";\n\n" + effect
                 + "\n" + tr("Se aplican las reglas de la base de datos para claves foráneas y disparadores.")
                 + "\n" + tr("La operación se confirma de inmediato. ¿Continuar?");
-        if (!Confirmations.ask(this, title, detail)) {
+        String confirmation = Confirmations.requestTarget(this, title, detail, review.target());
+        if (confirmation == null) {
             tableMaintenanceInProgress.remove(target);
             return;
         }
@@ -4234,7 +4287,7 @@ public final class MainFrame extends JFrame {
         setBusy(true);
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() throws SQLException {
-                action.execute(target, table, command);
+                DatabaseTableMaintenance.execute(target, review, confirmation);
                 return null;
             }
 

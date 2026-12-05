@@ -27,7 +27,13 @@ public final class SqlColumnCompletion {
         return quote + name.replace(end,end+end) + end;
     }
 
-    public static List<String> cteNames(String sql, int caret) { return SqlCompletionScope.cteNames(sql, caret); }
+    public static List<String> cteNames(String sql, int caret) {
+        return cteNames(sql, caret, DatabaseType.GENERIC);
+    }
+
+    public static List<String> cteNames(String sql, int caret, DatabaseType type) {
+        return SqlCompletionScope.cteNames(sql, caret, type);
+    }
 
     public List<String> columns(String sql,String qualifier,String database,Collection<String> knownTables)throws SQLException {
         return suggestions(sql,qualifier,database,knownTables).stream().map(Suggestion::column).distinct().toList();
@@ -39,26 +45,87 @@ public final class SqlColumnCompletion {
     public List<Suggestion> suggestions(String sql,int caret,String qualifier,String database,Collection<String> knownTables)throws SQLException {
         if(session==null||!session.isOpen())return List.of();
         DatabaseType type = session.profile().type();
-        DatabaseType identifierRules = type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE ? type : DatabaseType.GENERIC;
-        List<Source> sources=SqlCompletionScope.sources(QueryEditSupport.tokenize(sql, type), caret, identifierRules);
-        if(!qualifier.isBlank()) {
-            String last=qualifier.substring(qualifier.lastIndexOf('.')+1).replace("`","").replace("\"","").replace("[","").replace("]","");
-            sources=sources.stream().filter(source->source.alias().equalsIgnoreCase(last)||source.table().equalsIgnoreCase(last)).toList();
-            if(sources.isEmpty()&&knownTables.stream().anyMatch(name->name.equalsIgnoreCase(qualifier)||name.equalsIgnoreCase(last)||name.toLowerCase(Locale.ROOT).endsWith("."+last.toLowerCase(Locale.ROOT)))) {
-                List<Token> tokens=QueryEditSupport.tokenize(qualifier);List<Token> parts=new ArrayList<>();
-                for(Token token:tokens)if(token.name())parts.add(token);
-                if(!parts.isEmpty())sources=List.of(new Source(parts,null,null));
+        var tokens = QueryEditSupport.tokenize(sql, type);
+        var blocks = SqlCompletionScope.visibleBlocks(tokens, caret, type);
+        boolean explicit = !qualifier.isBlank();
+        List<Source> sources = explicit ? qualifiedSources(blocks, qualifier, type, knownTables) : visibleSources(blocks, type);
+        Set<Source> local = new HashSet<>(blocks.get(0).sources());
+        List<Suggestion> result = new ArrayList<>();
+        Set<String> labels = new LinkedHashSet<>();
+        if (!explicit) {
+            var ordering = SqlCompletionScope.orderColumns(tokens, blocks.get(0), caret, type);
+            Map<String, Integer> appearances = new HashMap<>();
+            for (Token column : ordering) appearances.merge(SqlCompletionScope.identifierKey(column, type), 1, Integer::sum);
+            for (Token column : ordering) {
+                String output = SqlCompletionScope.outputName(column, type);
+                if (appearances.get(SqlCompletionScope.identifierKey(column, type)) == 1 && labels.add(output))
+                    result.add(new Suggestion(output, output, output, "", ""));
             }
         }
-        boolean explicit=!qualifier.isBlank();List<Suggestion> result=new ArrayList<>();Set<String> labels=new LinkedHashSet<>();
-        for(Source source:sources)for(String column:source.projected() == null ? catalogColumns(source,database).stream().map(CatalogColumn::name).toList() : source.projected()){
-            String prefix=source.alias().isBlank()?(sources.size()>1?source.table():""):source.alias();
-            String insertion=explicit||prefix.isBlank()?column:prefix+"."+column;
-            String label=explicit||prefix.isBlank()?column:column+"  ·  "+source.table()+" ("+prefix+")";
-            if(labels.add(label))result.add(new Suggestion(label,insertion,column,source.table(),prefix));
+        for (Source source : sources) {
+            if (Thread.currentThread().isInterrupted()) return List.of();
+            List<String> columns;
+            try {
+                columns = source.projection() == null
+                        ? catalogColumns(source, database).stream().map(CatalogColumn::name).toList()
+                        : source.projected(type);
+            } catch (SQLException unavailable) {
+                continue;
+            }
+            String prefix = source.alias().isBlank() && sources.size() == 1 && local.contains(source) ? "" : source.qualifier().value();
+            String qualifierSql = source.qualifier().identifier() ? identifier(prefix) : prefix;
+            for (String column : columns) {
+                String insertion = explicit || prefix.isBlank() ? column : qualifierSql + "." + column;
+                String label = explicit || prefix.isBlank() ? column : column + "  ·  " + source.table() + " (" + prefix + ")";
+                if (labels.add(label)) result.add(new Suggestion(label, insertion, column, source.table(), prefix));
+            }
         }
         return List.copyOf(result);
     }
+
+    private static List<Source> visibleSources(List<SqlCompletionScope.Block> blocks, DatabaseType type) {
+        List<Source> sources = new ArrayList<>();
+        Set<String> shadowed = new HashSet<>();
+        for (var block : blocks) {
+            for (Source source : block.sources()) {
+                if (!shadowed.contains(SqlCompletionScope.identifierKey(source.qualifier(), type))) sources.add(source);
+            }
+            for (Source source : block.sources()) shadowed.add(SqlCompletionScope.identifierKey(source.qualifier(), type));
+        }
+        return sources;
+    }
+
+    private static List<Source> qualifiedSources(List<SqlCompletionScope.Block> blocks, String qualifier,
+                                                 DatabaseType type, Collection<String> knownTables) {
+        List<Token> parts = new ArrayList<>();
+        for (Token token : QueryEditSupport.tokenize(qualifier, type)) {
+            if (token.name()) parts.add(token);
+            else if (!token.keyword(".")) return List.of();
+        }
+        if (parts.isEmpty()) return List.of();
+        String last = parts.get(parts.size() - 1).value();
+        boolean hiddenTable = false;
+        for (var block : blocks) {
+            List<Source> matching = block.sources().stream()
+                    .filter(source -> SqlCompletionScope.matches(source, parts, type)).toList();
+            if (!matching.isEmpty()) return matching.size() == 1 ? matching : List.of();
+            hiddenTable |= block.sources().stream().anyMatch(source -> source.table().equalsIgnoreCase(last));
+        }
+        if (hiddenTable || knownTables.stream().noneMatch(name -> name.equalsIgnoreCase(qualifier)
+                || name.equalsIgnoreCase(last) || name.toLowerCase(Locale.ROOT).endsWith("." + last.toLowerCase(Locale.ROOT)))) {
+            return List.of();
+        }
+        return List.of(new Source(List.copyOf(parts), null, null));
+    }
+
+    public boolean needsCaseQuoting(String name) {
+        return switch (session.profile().type()) {
+            case POSTGRESQL -> !name.equals(name.toLowerCase(Locale.ROOT));
+            case ORACLE -> !name.equals(name.toUpperCase(Locale.ROOT));
+            default -> false;
+        };
+    }
+
     List<CatalogColumn> catalogColumns(Source source,String database)throws SQLException {
         synchronized(session.connection()) {
             DatabaseMetaData metadata=session.connection().getMetaData();DatabaseType type=session.profile().type();

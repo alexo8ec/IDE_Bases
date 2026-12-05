@@ -16,10 +16,53 @@ import java.util.function.IntConsumer;
 public final class SecureDownload {
     public static final class HttpStatusException extends IOException {
         private final int status;
-        public HttpStatusException(int status) { super("El servidor respondió HTTP " + status + "."); this.status = status; }
+        private final String retryAfter;
+
+        public HttpStatusException(int status) { this(status, null); }
+
+        private HttpStatusException(int status, String retryAfter) {
+            super("El servidor respondió HTTP " + status + ".");
+            this.status = status;
+            this.retryAfter = retryAfter;
+        }
         public int status() { return status; }
     }
     private SecureDownload() {}
+
+    public static void fetchWithRetry(URI uri, Path destination, long maxBytes, Duration timeout,
+                                      IntConsumer progress) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                fetch(uri, destination, maxBytes, timeout, progress);
+                return;
+            } catch (HttpStatusException failure) {
+                if (attempt == 3 || (failure.status() != 429 && failure.status() != 503)) throw failure;
+                long delay = retryDelayMillis(failure.retryAfter, attempt * 2_000L);
+                if (delay > 30_000) throw failure;
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+    }
+
+    private static long retryDelayMillis(String header, long fallback) {
+        if (header == null) return fallback;
+        try {
+            long seconds = Long.parseLong(header);
+            return seconds <= 30 ? Math.max(0, seconds) * 1_000 : Long.MAX_VALUE;
+        } catch (NumberFormatException invalidSeconds) {
+            try {
+                var retryAt = java.time.ZonedDateTime.parse(header, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+                return Math.max(0, Duration.between(java.time.Instant.now(), retryAt.toInstant()).toMillis());
+            } catch (java.time.format.DateTimeParseException invalidDate) {
+                return fallback;
+            }
+        }
+    }
 
     public static void fetch(URI uri, Path destination, long maxBytes, Duration timeout,
                              IntConsumer progress) throws Exception {
@@ -84,7 +127,7 @@ public final class SecureDownload {
         HttpResponse<InputStream> response = builder.build().send(request, HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream input = response.body()) {
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new HttpStatusException(response.statusCode());
+                throw new HttpStatusException(response.statusCode(), response.headers().firstValue("Retry-After").orElse(null));
             }
             long size = response.headers().firstValueAsLong("Content-Length").orElse(-1);
             if (size > maxBytes) throw new IOException("La descarga supera el tamaño permitido.");

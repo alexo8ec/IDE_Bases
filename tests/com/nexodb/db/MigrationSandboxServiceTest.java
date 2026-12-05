@@ -172,6 +172,8 @@ public final class MigrationSandboxServiceTest {
                 "TYPE_NAME", "COLUMN_SIZE", "DECIMAL_DIGITS", "NULLABLE", "COLUMN_DEF", "ORDINAL_POSITION"};
         String[] defaultValue = {"7"};
         List<String> warnings = new ArrayList<>();
+        String[] activeSchema = {"ADISDB_LAB"};
+        var closed = new AtomicInteger();
         try (var session = MetadataFixture.session("oracle-fingerprint", DatabaseType.ORACLE, (proxy, method, args) -> {
             switch (method.getName()) {
                 case "getTables":
@@ -188,9 +190,38 @@ public final class MigrationSandboxServiceTest {
                 default:
                     throw new AssertionError("Unexpected metadata operation: " + method.getName());
             }
+        }, (proxy, method, args) -> switch (method.getName()) {
+            case "getSchema" -> null;
+            case "createStatement" -> Proxy.newProxyInstance(MigrationSandboxServiceTest.class.getClassLoader(),
+                    new Class<?>[]{java.sql.Statement.class}, (stmt, operation, input) -> switch (operation.getName()) {
+                        case "setQueryTimeout" -> null;
+                        case "executeQuery" -> {
+                            equal("SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL", input[0]);
+                            yield MetadataFixture.track(MetadataFixture.rows(new String[]{"SCHEMA"},
+                                    new Object[]{activeSchema[0]}), closed::incrementAndGet);
+                        }
+                        case "close" -> { closed.incrementAndGet(); yield null; }
+                        default -> throw new AssertionError(operation.getName());
+                    });
+            default -> throw new AssertionError(method.getName());
         })) {
             var connection = session.connection();
-            String initial = MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Initial");
+            equal(null, connection.getSchema());
+            String schema = JdbcDatabaseContext.oracleSchema(connection);
+            equal("ADISDB_LAB", schema);
+            String initial = MigrationSandboxService.fingerprint(connection, schema, warnings, "Initial");
+            equal(List.of("ADISDB_BASELINE"), PortableBackupService.objects(connection, "")
+                    .stream().map(SqlBackupService.ObjectInfo::name).toList());
+            activeSchema[0] = "Mixed_Case";
+            equal("Mixed_Case", JdbcDatabaseContext.oracleSchema(connection));
+            activeSchema[0] = null;
+            try {
+                JdbcDatabaseContext.oracleSchema(connection);
+                throw new AssertionError("A missing Oracle schema must fail closed");
+            } catch (SQLException expected) {
+                if (!expected.getMessage().contains("esquema activo")) throw expected;
+            }
+            equal(8, closed.get());
             if (initial == null || !warnings.isEmpty()) throw new AssertionError(warnings);
             defaultValue[0] = "8";
             String changed = MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Changed");

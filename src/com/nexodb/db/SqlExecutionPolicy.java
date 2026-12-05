@@ -19,7 +19,18 @@ public final class SqlExecutionPolicy {
         var tokens=SqlScriptTools.tokens(sql);if(tokens.isEmpty())return true;String first=tokens.get(0).text().toUpperCase(Locale.ROOT);
         if(Set.of("SHOW","DESCRIBE","DESC","USE").contains(first))return true;
         if(!Set.of("SELECT","WITH","EXPLAIN").contains(first))return false;
-        for(var token:tokens){char c=sql.charAt(token.start());if(c=='`'||c=='"'||c=='\'')continue;String word=token.text().toUpperCase(Locale.ROOT);if(WRITES.contains(word)||word.equals("INTO")||first.equals("EXPLAIN")&&word.equals("ANALYZE"))return false;}
+        for (int index = 0; index < tokens.size(); index++) {
+            var token = tokens.get(index);
+            if (token.name() && (token.is("NEXTVAL") || token.is("SETVAL"))
+                    && index + 1 < tokens.size() && tokens.get(index + 1).is("(")) return false;
+            char opening = sql.charAt(token.start());
+            if (opening == '`' || opening == '"' || opening == '\'') continue;
+            String word = token.text().toUpperCase(Locale.ROOT);
+            if (WRITES.contains(word) || word.equals("INTO") || first.equals("EXPLAIN") && word.equals("ANALYZE")) return false;
+            if (word.equals("NEXT") && index + 2 < tokens.size() && tokens.get(index + 1).is("VALUE")
+                    && tokens.get(index + 2).is("FOR") && Character.isLetter(sql.charAt(tokens.get(index + 1).start()))
+                    && Character.isLetter(sql.charAt(tokens.get(index + 2).start()))) return false;
+        }
         return true;
     }
 

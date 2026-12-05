@@ -43,15 +43,18 @@ public final class NativePostgresRestoreTest {
             verifyInspection(source);
             verifyReconnect(source, target);
         }
-        try (var scratch = open(port, MAINTENANCE, driver, password)) {
-            verifyMaintenance(scratch);
+        try (var scratch = open(port, MAINTENANCE, driver, password);
+             var peer = open(port, MAINTENANCE, driver, password)) {
+            verifyMaintenance(scratch, peer);
+            verifyGridPrivileges(scratch);
         }
         verifyPromotion(port, root, driver, password);
+        verifyPinnedSession(port, driver, password);
         java.util.Arrays.fill(password, '\0');
         System.out.println("NativePostgresRestoreTest: round trip, reconnect, constraints, editor and TLS staging OK");
     }
 
-    private static void verifyMaintenance(JdbcSession session) throws Exception {
+    private static void verifyMaintenance(JdbcSession session, JdbcSession peer) throws Exception {
         var connection = session.connection();
         execute(connection, "CREATE SCHEMA app_inventory");
         execute(connection, "CREATE TABLE public.parent(id int PRIMARY KEY)");
@@ -60,32 +63,91 @@ public final class NativePostgresRestoreTest {
         execute(connection, "INSERT INTO public.parent VALUES(3)");
         execute(connection, "INSERT INTO app_inventory.child VALUES(3)");
         var scope = new SchemaItem(SchemaItem.Kind.SCHEMA, MAINTENANCE, null, MAINTENANCE, "");
+        var stale = DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.EMPTY);
+        var parent = new SchemaItem(SchemaItem.Kind.TABLE, MAINTENANCE, "public", "parent", "");
+        var staleTable = DatabaseTableMaintenance.prepare(session, parent, TableMaintenance.DROP);
+        String previousBackend = scalar(connection, "SELECT pg_backend_pid()");
+        equal("1", scalar(peer.connection(), "SELECT CASE WHEN pg_terminate_backend("
+                + Integer.parseInt(previousBackend) + ",5000) THEN 1 ELSE 0 END"));
+        ManagedConnection.maintain(connection);
+        if (previousBackend.equals(scalar(connection, "SELECT pg_backend_pid()"))) {
+            throw new AssertionError("The test did not reconnect");
+        }
+        for (var review : List.of(stale, staleTable)) {
+            try {
+                DatabaseTableMaintenance.execute(session, review, review.target());
+                throw new AssertionError("An approval survived reconnection");
+            } catch (SQLException expected) {
+                if (!expected.getMessage().contains("Cambió la sesión")) throw expected;
+            }
+        }
+        equal("1", scalar(connection, "SELECT COUNT(*) FROM public.parent"));
         var empty = DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.EMPTY);
-        if (!empty.tables().equals(List.of("app_inventory.child", "public.parent"))) throw new AssertionError(empty.tables());
-        DatabaseTableMaintenance.execute(session, empty);
+        if (!empty.plan().tables().equals(List.of("app_inventory.child", "public.parent"))) {
+            throw new AssertionError(empty.plan().tables());
+        }
+        DatabaseTableMaintenance.execute(session, empty, empty.target());
         equal("0", scalar(connection, "SELECT COUNT(*) FROM public.parent"));
         equal("0", scalar(connection, "SELECT COUNT(*) FROM app_inventory.child"));
 
         execute(connection, "CREATE VIEW public.depends_on_parent AS SELECT id FROM public.parent");
         var drop = DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.DROP);
         try {
-            DatabaseTableMaintenance.execute(session, drop);
+            DatabaseTableMaintenance.execute(session, drop, drop.target());
             throw new AssertionError("A dependent view must prevent the drop");
         } catch (SQLException expected) {
             equal("2BP01", expected.getSQLState());
         }
         equal("0", scalar(connection, "SELECT COUNT(*) FROM app_inventory.child"));
         execute(connection, "DROP VIEW public.depends_on_parent");
-        DatabaseTableMaintenance.execute(session, drop);
-        if (!DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.EMPTY).tables().isEmpty())
+        var revised = DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.DROP);
+        DatabaseTableMaintenance.execute(session, revised, revised.target());
+        if (!DatabaseTableMaintenance.prepare(session, scope, TableMaintenance.EMPTY).plan().tables().isEmpty())
             throw new AssertionError("Tables remain after the confirmed drop");
         equal("1", scalar(connection, "SELECT n FROM public.keep_view"));
-        System.out.println("PostgreSQL database maintenance: OK (scoped catalog, FK order, rollback and views)");
+        System.out.println("PostgreSQL database maintenance: OK (single-table and schema approvals, reconnect, FK order, rollback and views)");
+    }
+
+    private static void verifyGridPrivileges(JdbcSession session) throws Exception {
+        var connection = session.connection();
+        execute(connection, "CREATE TABLE public.adisdb_grid_permissions (id integer PRIMARY KEY, label text)");
+        execute(connection, "INSERT INTO public.adisdb_grid_permissions VALUES (1, 'original')");
+        execute(connection, "CREATE ROLE adisdb_qa_grid_reader NOLOGIN");
+        execute(connection, "GRANT USAGE ON SCHEMA public TO adisdb_qa_grid_reader");
+        execute(connection, "GRANT SELECT ON public.adisdb_grid_permissions TO adisdb_qa_grid_reader");
+        execute(connection, "SET ROLE adisdb_qa_grid_reader");
+        try {
+            var result = session.execute("SELECT id,label FROM public.adisdb_grid_permissions", 10);
+            var target = result.editing().target();
+            var review = GridWriteReview.prepare(session, target, JdbcDatabaseContext.Namespace.capture(connection));
+            review.enable();
+            var changes = List.of(new QueryEditSupport.RowChange(0, result.rows().get(0), java.util.Map.of(1, "denied")));
+            try {
+                review.batch(target, changes, false).execute();
+                throw new AssertionError("A read-only server role was allowed to edit the grid");
+            } catch (SQLException denied) {
+                equal("42501", denied.getSQLState());
+            }
+            var table = new SchemaItem(SchemaItem.Kind.TABLE, MAINTENANCE, "public", "adisdb_grid_permissions", "");
+            var maintenance = DatabaseTableMaintenance.prepare(session, table, TableMaintenance.EMPTY);
+            try {
+                DatabaseTableMaintenance.execute(session, maintenance, maintenance.target());
+                throw new AssertionError("A restricted server role was allowed to empty the table");
+            } catch (SQLException denied) {
+                equal("42501", denied.getSQLState());
+            }
+            equal("original", scalar(connection, "SELECT label FROM public.adisdb_grid_permissions"));
+        } finally {
+            execute(connection, "RESET ROLE");
+        }
+        System.out.println("PostgreSQL grid privileges: OK (server denied write, original row preserved)");
     }
 
     private static void verifyReconnect(JdbcSession source, JdbcSession target) throws SQLException {
         var connection = source.connection();
         connection.setSchema("inventory");
+        var mutation = "UPDATE inventory.parent SET label='unapproved-after-reconnect'";
+        var sqlReview = SqlWriteReview.prepare(source, ENGINE, SOURCE, List.of(mutation));
         String old = scalar(connection, "SELECT pg_backend_pid()");
         String independent = scalar(target.connection(), "SELECT pg_backend_pid()");
         equal("1", scalar(target.connection(), "SELECT CASE WHEN pg_terminate_backend("
@@ -93,9 +155,19 @@ public final class NativePostgresRestoreTest {
         ManagedConnection.maintain(connection);
         if (old.equals(scalar(connection, "SELECT pg_backend_pid()")))
             throw new AssertionError("La sesión no abrió una conexión nueva");
+        try {
+            sqlReview.execute(source, () -> {
+                source.executeAllEditable(mutation, 10, sqlReview, 0);
+                return new SqlWriteReview.Result<>(null, 1, false, false);
+            });
+            throw new AssertionError("An editor approval survived physical reconnect");
+        } catch (SQLException expected) {
+            equal("08007", expected.getSQLState());
+        }
         equal(SOURCE, scalar(connection, "SELECT current_database()"));
         equal("inventory", scalar(connection, "SELECT current_schema()"));
         equal("1", scalar(connection, "SELECT COUNT(*) FROM parent"));
+        equal("demo", scalar(connection, "SELECT label FROM parent"));
         equal(independent, scalar(target.connection(), "SELECT pg_backend_pid()"));
     }
 
@@ -160,6 +232,31 @@ public final class NativePostgresRestoreTest {
         equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "c.missing"),
                 new SqlSemanticInspection.Issue(1, "TYPE", "c.qty")), type);
         equal(List.of(), SqlSemanticInspection.inspect("SELECT c.qty FROM inventory.child c WHERE c.qty='42';", ENGINE, 1, source, SOURCE));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "id"),
+                        new SqlSemanticInspection.Issue(1, "UNRESOLVED", "absent")),
+                SqlSemanticInspection.inspect("SELECT id, absent FROM inventory.child c "
+                        + "JOIN inventory.parent p ON p.id=c.parent_id", ENGINE, 1, source, SOURCE));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT id FROM inventory.child c JOIN inventory.parent p USING (id) WHERE qty=7",
+                ENGINE, 1, source, SOURCE));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "TYPE", "qty"),
+                        new SqlSemanticInspection.Issue(1, "TYPE", "qty")),
+                SqlSemanticInspection.inspect("SELECT qty FROM inventory.child WHERE 'texto'=qty OR qty=TRUE",
+                        ENGINE, 1, source, SOURCE));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "c.absent")),
+                SqlSemanticInspection.inspect("SELECT c.qty FROM inventory.child c WHERE EXISTS "
+                        + "(SELECT 1 FROM inventory.parent p WHERE p.id=c.parent_id AND c.absent=1)",
+                        ENGINE, 1, source, SOURCE));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "inventory.child.absent")),
+                SqlSemanticInspection.inspect("SELECT inventory.child.absent FROM inventory.child",
+                        ENGINE, 1, source, SOURCE));
+        var provider = new SqlColumnCompletion(source);
+        String quoted = "SELECT (SELECT \"Outer Alias\". FROM inventory.parent p) FROM inventory.child \"Outer Alias\"";
+        equal(true, provider.suggestions(quoted, quoted.indexOf("\".") + 2, "\"Outer Alias\"", SOURCE, List.of())
+                .stream().anyMatch(value -> value.column().equals("qty")));
+        String folded = "SELECT d. FROM (SELECT 1 AS Mixed, 2 AS \"Kept.Case\") d";
+        equal(List.of("mixed", "Kept.Case"), provider.suggestions(folded, folded.indexOf("d.") + 2, "d", SOURCE, List.of())
+                .stream().map(SqlColumnCompletion.Suggestion::column).toList());
         String script = "SELECT 1;\nWITH ready(qty) AS (SELECT child.qty FROM inventory.child)\n"
                 + "SELECT ready.missing FROM ready; SELECT child.other FROM inventory.child;";
         var findings = SqlSemanticInspection.findings(script, ENGINE, 11, source, SOURCE);
@@ -183,6 +280,14 @@ public final class NativePostgresRestoreTest {
         }, artifact, () -> false);
         if (!evidence.success()) throw new AssertionError(evidence.errors());
         MigrationApprovalService.write(artifact, evidence);
+        try (var blocker = open(port, STAGING, driver, password)) {
+            equal("1", scalar(blocker.connection(),
+                    "SELECT CASE WHEN pg_try_advisory_lock(1972536486,790134) THEN 1 ELSE 0 END"));
+            if (!promote(root, migrations, STAGING, port, 1).contains("bloqueo de promoción")) {
+                throw new AssertionError("The CLI did not report the held promotion lock");
+            }
+            equal("0", scalar(blocker.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
+        }
         String result = promote(root, migrations, STAGING, port, 0);
         if (!result.contains("\"applied\":1")) throw new AssertionError(result);
         if (!promote(root, migrations, STAGING, port, 0).contains("\"applied\":0")) throw new AssertionError("Migración repetida");
@@ -191,6 +296,27 @@ public final class NativePostgresRestoreTest {
             equal("12", scalar(staging.connection(), "SELECT id FROM stage_probe"));
             equal("1", scalar(staging.connection(), "SELECT COUNT(*) FROM adisdb_schema_history WHERE success"));
             equal("0", scalar(rejected.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
+        }
+    }
+
+    private static void verifyPinnedSession(int port, Path driver, char[] password) throws Exception {
+        try (var guarded = open(port, STAGING, driver, password); var peer = open(port, STAGING, driver, password)) {
+            var connection = guarded.connection();
+            String pid = scalar(connection, "SELECT pg_backend_pid()");
+            try (var pin = ManagedConnection.pin(connection)) {
+                equal("1", scalar(connection,
+                        "SELECT CASE WHEN pg_try_advisory_lock(1972536486,790134) THEN 1 ELSE 0 END"));
+                equal("1", scalar(peer.connection(), "SELECT CASE WHEN pg_terminate_backend("
+                        + Integer.parseInt(pid) + ",5000) THEN 1 ELSE 0 END"));
+                try { scalar(connection, "SELECT 1"); }
+                catch (SQLException expected) { /* The driver may report the disconnect on this first call. */ }
+                reject(connection, "INSERT INTO stage_probe VALUES(99)", "08007");
+                equal("1", scalar(peer.connection(),
+                        "SELECT CASE WHEN pg_try_advisory_lock(1972536486,790134) THEN 1 ELSE 0 END"));
+                equal("0", scalar(peer.connection(), "SELECT COUNT(*) FROM stage_probe WHERE id=99"));
+            }
+            if (pid.equals(scalar(connection, "SELECT pg_backend_pid()")))
+                throw new AssertionError("Normal session recovery did not resume outside the guard");
         }
     }
 

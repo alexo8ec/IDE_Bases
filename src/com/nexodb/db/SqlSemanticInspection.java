@@ -1,5 +1,8 @@
 package com.nexodb.db;
 
+import com.nexodb.db.QueryEditSupport.Token;
+import com.nexodb.db.SqlCompletionScope.Block;
+import com.nexodb.db.SqlCompletionScope.Source;
 import com.nexodb.model.DatabaseType;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -8,9 +11,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -57,14 +62,7 @@ public final class SqlSemanticInspection {
                 }
                 var results = new StatementFindings(offset, statementLine, text);
                 reportDuplicates(SqlCompletionScope.cteDeclarations(tokens), type, "CTE", results);
-                int blocks = 0;
-                for (var token : tokens) {
-                    if (!token.keyword("SELECT") || blocks++ >= MAX_BLOCKS) continue;
-                    var aliases = SqlCompletionScope.sources(tokens, token.end(), type).stream()
-                            .map(SqlCompletionScope.Source::aliasToken).filter(java.util.Objects::nonNull).toList();
-                    reportDuplicates(aliases, type, "ALIAS", results);
-                }
-                inspectColumns(text, tokens, type, contextDatabase, catalog, results);
+                new ColumnInspection(text, tokens, type, contextDatabase, catalog, results).inspect();
                 issues.addAll(results.byOffset.values());
             }
         }
@@ -97,48 +95,286 @@ public final class SqlSemanticInspection {
     private static final Set<Integer> NUMERIC_TYPES = Set.of(Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT,
             Types.NUMERIC, Types.DECIMAL, Types.REAL, Types.FLOAT, Types.DOUBLE);
     private static final Set<String> COMPARISONS = Set.of("=", ">", "<", "!");
+    private static final Set<String> PREDICATES = Set.of("IS", "IN", "LIKE", "ILIKE", "BETWEEN", "REGEXP", "RLIKE");
+    private static final Set<String> CONSTANTS = Set.of("NULL", "TRUE", "FALSE", "UNKNOWN", "DEFAULT", "CURRENT_DATE",
+            "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "LOCALTIME",
+            "LOCALTIMESTAMP", "SYSDATE", "SYSTIMESTAMP", "USER");
+    private static final Set<String> PROJECTION_END = Set.of("FROM", "WHERE", "GROUP", "HAVING", "ORDER",
+            "LIMIT", "OFFSET", "FETCH", "FOR", "INTO", "WINDOW", "QUALIFY");
+    private static final Set<String> PREDICATE_START = Set.of("WHERE", "ON", "HAVING", "QUALIFY", "AND", "OR", "NOT", "WHEN", "(");
+    private static final Set<String> EXPRESSION_END = Set.of("AND", "OR", ")", "JOIN", "LEFT", "RIGHT",
+            "INNER", "OUTER", "CROSS", "FULL", "THEN");
+    private static final int MAX_COLUMN_REFERENCES = 2_048;
 
-    private static void inspectColumns(String sql, List<QueryEditSupport.Token> tokens, DatabaseType type, String database,
-                                       SqlColumnCompletion catalog, StatementFindings found) throws InterruptedIOException {
-        int inspected = 0;
-        for (int i = 0; i + 2 < tokens.size() && inspected < MAX_BLOCKS; i++) {
-            var qualifier = tokens.get(i);
-            var name = tokens.get(i + 2);
-            if (!qualifier.name() || !tokens.get(i + 1).keyword(".") || !name.name() || i > 0 && tokens.get(i - 1).keyword(".")) continue;
-            if (i + 3 < tokens.size() && (tokens.get(i + 3).keyword(".") || tokens.get(i + 3).keyword("("))) continue;
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-            inspected++;
-            var sources = SqlCompletionScope.sources(tokens, qualifier.start(), type).stream()
-                    .filter(source -> folded(source.qualifier(), type).equals(folded(qualifier, type))
-                            && source.parts().stream().noneMatch(part -> part.start() == qualifier.start()))
-                    .toList();
-            if (sources.size() != 1) continue;
-            var source = sources.get(0);
-            var projection = source.projection();
-            String identifier = qualifier.value() + "." + name.value();
-            if (projection != null) {
-                if (projection.complete() && projection.names().stream().noneMatch(column -> folded(column, type).equals(folded(name, type)))) {
-                    found.add(name, "PROJECTION", identifier);
-                }
-                continue;
-            }
-            if (catalog == null || implicitColumn(name, type)) continue;
-            List<SqlColumnCompletion.CatalogColumn> columns;
-            try { columns = catalog.catalogColumns(source, database); }
-            catch (SQLException unavailable) { continue; }
-            if (columns.isEmpty()) continue;
-            var column = columns.stream().filter(value -> type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE
-                            ? value.name().equals(folded(name, type)) : value.name().equalsIgnoreCase(name.value()))
-                    .findFirst();
-            if (column.isEmpty()) {
-                found.add(name, "COLUMN", identifier);
-                continue;
-            }
-            if ((type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER)
-                    && NUMERIC_TYPES.contains(column.get().jdbcType()) && incompatibleLiteral(sql, tokens, i + 3)) {
-                found.add(name, "TYPE", identifier);
+    private enum Clause { SELECT, FILTER, GROUP, HAVING, ORDER, OTHER }
+
+    private record Shape(Map<String, List<Integer>> columns, boolean complete) {
+        private static final Shape UNKNOWN = new Shape(Map.of(), false);
+    }
+
+    private static final class ColumnInspection {
+        private final String sql;
+        private final List<Token> tokens;
+        private final DatabaseType type;
+        private final String database;
+        private final SqlColumnCompletion catalog;
+        private final StatementFindings found;
+        private final Map<Source, Shape> shapes = new HashMap<>();
+        private int references;
+
+        ColumnInspection(String sql, List<Token> tokens, DatabaseType type, String database,
+                         SqlColumnCompletion catalog, StatementFindings found) {
+            this.sql = sql;
+            this.tokens = tokens;
+            this.type = type;
+            this.database = database;
+            this.catalog = catalog;
+            this.found = found;
+        }
+
+        void inspect() throws InterruptedIOException {
+            Set<Integer> blocks = new HashSet<>();
+            int attempts = 0;
+            for (Token token : tokens) {
+                if (!token.keyword("SELECT")) continue;
+                if (attempts++ >= MAX_BLOCKS || references >= MAX_COLUMN_REFERENCES) break;
+                checkInterrupted();
+                List<Block> visible = SqlCompletionScope.visibleBlocks(tokens, token.end(), type);
+                Block block = visible.get(0);
+                if (block.start() >= block.end() || tokens.get(block.start()) != token || !blocks.add(block.start())) continue;
+                var aliases = block.sources().stream().map(Source::aliasToken).filter(java.util.Objects::nonNull).toList();
+                reportDuplicates(aliases, type, "ALIAS", found);
+                inspectBlock(block, visible);
             }
         }
+
+        private void inspectBlock(Block block, List<Block> visible) throws InterruptedIOException {
+            var projection = SqlCompletionScope.projection(tokens, block.start(), block.end(), type);
+            if (block.setOperator() >= 0 && projection.fixedWidth()) {
+                var previous = SqlCompletionScope.projection(tokens, block.previousStart(), block.setOperator(), type);
+                if (previous.fixedWidth() && previous.positions().size() != projection.positions().size()) {
+                    Token operator = tokens.get(block.setOperator());
+                    found.add(operator, "SET_WIDTH", keyword(operator) + " · " + previous.positions().size()
+                            + " / " + projection.positions().size());
+                }
+            }
+            Set<String> outputNames = new HashSet<>();
+            for (Token name : projection.names())
+                outputNames.add(folded(name, type));
+
+            Clause clause = Clause.SELECT;
+            int depth = 0;
+            int start = SqlCompletionScope.selectListStart(tokens, block.start() + 1, block.end(), type);
+            for (int i = start; i < block.end() && references < MAX_COLUMN_REFERENCES; i++) {
+                Token token = tokens.get(i);
+                if (token.keyword("(")) {
+                    if (i + 1 < block.end() && SqlCompletionScope.startsQuery(tokens.get(i + 1))) {
+                        i = SqlCompletionScope.closing(tokens, i, block.end());
+                    } else depth++;
+                    continue;
+                }
+                if (token.keyword(")")) {
+                    depth--;
+                    continue;
+                }
+                if (depth == 0 && !token.identifier()) clause = clauseAt(clause, token);
+                if (clause == Clause.OTHER || !token.name() || constant(token)) continue;
+                Token previous = i > start ? tokens.get(i - 1) : null;
+                if (previous != null && (previous.keyword(".") || previous.keyword(":") || previous.keyword("@")
+                        || previous.keyword("AS") || previous.keyword("COLLATE"))) continue;
+                int last = i;
+                while (last + 2 < block.end() && tokens.get(last + 1).keyword(".") && tokens.get(last + 2).name()) last += 2;
+                if (last > i) {
+                    if (!at(last + 1, block.end(), "(") && !at(last + 1, block.end(), ".")) {
+                        checkInterrupted();
+                        references++;
+                        qualified(tokens.subList(i, last + 1), visible, i, last, block.end());
+                    }
+                    i = last;
+                    continue;
+                }
+                if (at(i + 1, block.end(), "(") || at(i + 1, block.end(), ".")) continue;
+                if (!bareCandidate(i, start, block.end(), clause, depth)) continue;
+                String name = folded(token, type);
+                boolean outputAlias = outputNames.contains(name);
+                if (clause == Clause.ORDER && (outputAlias || block.setOperation())) continue;
+                boolean aliasFallback = outputAlias && (clause == Clause.GROUP && type != DatabaseType.SQLSERVER
+                        || clause == Clause.HAVING && type != DatabaseType.POSTGRESQL && type != DatabaseType.SQLSERVER);
+                checkInterrupted();
+                references++;
+                unqualified(token, visible, i, block.end(), aliasFallback);
+            }
+        }
+
+        private boolean bareCandidate(int index, int start, int end, Clause clause, int depth) {
+            Token before = index > start ? tokens.get(index - 1) : null;
+            Token after = index + 1 < end ? tokens.get(index + 1) : null;
+            return switch (clause) {
+                case SELECT -> depth == 0 && (before == null || before.keyword(","))
+                        && (projectionBoundary(after) || after.keyword("AS")
+                        || index + 1 < end && SqlCompletionScope.implicitAlias(tokens, index, index + 2)
+                        && projectionBoundary(index + 2 < end ? tokens.get(index + 2) : null));
+                case GROUP, ORDER -> depth == 0 && before != null && (before.keyword("BY") || before.keyword(","))
+                        && (projectionBoundary(after) || after.keyword("ASC") || after.keyword("DESC")
+                        || after.keyword("NULLS"));
+                case FILTER, HAVING -> before != null && (
+                        predicateStart(before) && (expressionEnd(after) || comparison(after)
+                        || !after.identifier() && PREDICATES.contains(keyword(after))
+                        || after.keyword("NOT") && index + 2 < end && PREDICATES.contains(keyword(tokens.get(index + 2))))
+                        || comparison(before) && expressionEnd(after));
+                default -> false;
+            };
+        }
+
+        private void qualified(List<Token> parts, List<Block> visible, int start, int last, int end) {
+            Token name = parts.get(parts.size() - 1);
+            List<Token> qualifier = new ArrayList<>();
+            for (int i = 0; i + 1 < parts.size(); i += 2) qualifier.add(parts.get(i));
+            String identifier = parts.stream().map(Token::value).collect(java.util.stream.Collectors.joining());
+            for (Block block : visible) {
+                List<Source> matching = block.sources().stream().filter(source -> SqlCompletionScope.matches(source, qualifier, type)).toList();
+                if (matching.isEmpty()) continue;
+                if (matching.size() != 1) return;
+                Source source = matching.get(0);
+                if (source.projection() == null && implicitColumn(name, type)) return;
+                Shape shape = shape(source);
+                List<Integer> matches = shape.columns().getOrDefault(folded(name, type), List.of());
+                if (matches.size() > 1) found.add(name, "AMBIGUOUS", identifier);
+                else if (matches.isEmpty() && shape.complete()) {
+                    found.add(name, source.projection() == null ? "COLUMN" : "PROJECTION", identifier);
+                } else if (matches.size() == 1) checkType(name, identifier, matches.get(0), start, last, end);
+                return;
+            }
+        }
+
+        private void unqualified(Token name, List<Block> visible, int index, int end, boolean aliasFallback) {
+            if (implicitColumn(name, type)) return;
+            String key = folded(name, type);
+            boolean sourcesFound = false;
+            for (Block block : visible) {
+                boolean complete = block.complete();
+                int matches = 0;
+                int jdbcType = Types.OTHER;
+                boolean rowReference = false;
+                for (int i = 0; i < block.sources().size(); i++) {
+                    Source source = block.sources().get(i);
+                    sourcesFound = true;
+                    rowReference |= type == DatabaseType.POSTGRESQL && key.equals(folded(source.qualifier(), type));
+                    Shape shape = shape(source);
+                    complete &= shape.complete();
+                    List<Integer> columns = shape.columns().getOrDefault(key, List.of());
+                    var merge = block.merges().get(i);
+                    if (merge == null || !merge.includes(key) || matches != 1 || columns.size() != 1)
+                        matches += columns.size();
+                    if (columns.size() == 1) jdbcType = columns.get(0);
+                }
+                if (matches > 1)
+                    found.add(name, "AMBIGUOUS", name.value());
+                if (matches == 1 && complete) checkType(name, name.value(), jdbcType, index, index, end);
+                if (matches > 0 || !complete || rowReference) return;
+            }
+            if (sourcesFound && !aliasFallback) found.add(name, "UNRESOLVED", name.value());
+        }
+
+        private Shape shape(Source source) {
+            return shapes.computeIfAbsent(source, row -> {
+                var columns = new HashMap<String, List<Integer>>();
+                if (row.projection() != null) {
+                    for (Token column : row.projection().names())
+                        columns.computeIfAbsent(folded(column, type), name -> new ArrayList<>()).add(Types.OTHER);
+                    return new Shape(columns, row.projection().complete());
+                }
+                if (catalog == null) return Shape.UNKNOWN;
+                try {
+                    for (var column : catalog.catalogColumns(row, database)) {
+                        String key = type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE
+                                ? column.name() : column.name().toUpperCase(Locale.ROOT);
+                        columns.computeIfAbsent(key, name -> new ArrayList<>()).add(column.jdbcType());
+                    }
+                } catch (SQLException unavailable) {
+                    return Shape.UNKNOWN;
+                }
+                return columns.isEmpty() ? Shape.UNKNOWN : new Shape(columns, true);
+            });
+        }
+
+        private void checkType(Token column, String identifier, int jdbcType, int start, int last, int end) {
+            if (type != DatabaseType.POSTGRESQL && type != DatabaseType.SQLSERVER) return;
+            int right = last + 1;
+            if (right < end && comparison(tokens.get(right))) {
+                int value = right + 1;
+                if (at(value, end, "=") || at(value, end, ">")) value++;
+                if (value < end && expressionEnd(value + 1 < end ? tokens.get(value + 1) : null)
+                        && incompatibleLiteral(tokens.get(value), jdbcType)) {
+                    found.add(column, "TYPE", identifier);
+                    return;
+                }
+            }
+            int left = start - 1;
+            if (left > 0 && comparison(tokens.get(left))) {
+                int value = left - 1;
+                if ((tokens.get(left).keyword("=") || tokens.get(left).keyword(">")) && comparison(tokens.get(value))) value--;
+                if (value >= 0 && (value == 0 || predicateStart(tokens.get(value - 1)))
+                        && expressionEnd(last + 1 < end ? tokens.get(last + 1) : null)
+                        && incompatibleLiteral(tokens.get(value), jdbcType)) found.add(column, "TYPE", identifier);
+            }
+        }
+
+        private boolean incompatibleLiteral(Token value, int jdbcType) {
+            if (NUMERIC_TYPES.contains(jdbcType)) {
+                if (type == DatabaseType.POSTGRESQL && (value.keyword("TRUE") || value.keyword("FALSE"))) return true;
+                if (!value.keyword("<string>") || sql.charAt(value.start()) != '\'') return false;
+                String raw = sql.substring(value.start() + 1, value.end() - 1).strip();
+                return raw.matches("(?i)[a-záéíóúüñ][a-záéíóúüñ ]*")
+                        && !Set.of("nan", "inf", "infinity").contains(raw.toLowerCase(Locale.ROOT));
+            }
+            return type == DatabaseType.POSTGRESQL && jdbcType == Types.BOOLEAN
+                    && !value.identifier() && value.value().matches("[0-9]+");
+        }
+
+        private boolean at(int index, int end, String word) {
+            return index < end && tokens.get(index).keyword(word);
+        }
+    }
+
+    private static Clause clauseAt(Clause previous, Token token) {
+        return switch (keyword(token)) {
+            case "WHERE", "ON" -> Clause.FILTER;
+            case "GROUP" -> Clause.GROUP;
+            case "ORDER" -> Clause.ORDER;
+            case "HAVING", "QUALIFY" -> Clause.HAVING;
+            case "FROM", "JOIN", "APPLY", "USING", "INTO", "LIMIT", "OFFSET", "FETCH", "FOR", "WINDOW",
+                    "START", "CONNECT" -> Clause.OTHER;
+            default -> previous;
+        };
+    }
+
+    private static boolean projectionBoundary(Token token) {
+        return token == null || token.keyword(",") || !token.identifier() && PROJECTION_END.contains(keyword(token));
+    }
+
+    private static boolean predicateStart(Token token) {
+        return !token.identifier() && PREDICATE_START.contains(keyword(token));
+    }
+
+    private static boolean expressionEnd(Token token) {
+        return projectionBoundary(token) || !token.identifier() && EXPRESSION_END.contains(keyword(token));
+    }
+
+    private static boolean constant(Token token) {
+        return !token.identifier() && (CONSTANTS.contains(keyword(token)) || token.value().startsWith("$") && token.value().substring(1).matches("[0-9]+"));
+    }
+
+    private static boolean comparison(Token token) {
+        return token != null && !token.identifier() && COMPARISONS.contains(token.value());
+    }
+
+    private static String keyword(Token token) {
+        return token.value().toUpperCase(Locale.ROOT);
+    }
+
+    private static void checkInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
     }
 
     private static boolean implicitColumn(QueryEditSupport.Token name, DatabaseType type) {
@@ -151,28 +387,8 @@ public final class SqlSemanticInspection {
         };
     }
 
-    private static boolean incompatibleLiteral(String sql, List<QueryEditSupport.Token> tokens, int cursor) {
-        if (cursor >= tokens.size() || !COMPARISONS.contains(tokens.get(cursor).value())
-                || tokens.get(cursor).identifier()) return false;
-        if (++cursor < tokens.size() && (tokens.get(cursor).keyword("=") || tokens.get(cursor).keyword(">"))) cursor++;
-        if (cursor >= tokens.size()) return false;
-        var value = tokens.get(cursor);
-        if (!value.keyword("<string>")) return false;
-        if (cursor + 1 < tokens.size() && !Set.of("AND", "OR", ")", "ORDER", "GROUP", "LIMIT", "HAVING")
-                .contains(tokens.get(cursor + 1).value().toUpperCase(Locale.ROOT))) return false;
-        String raw = sql.substring(value.start() + 1, value.end() - 1).strip();
-        // Restrict this warning to unequivocal text. Values accepted by implicit casts vary by type.
-        return raw.matches("(?i)[a-záéíóúüñ][a-záéíóúüñ ]*")
-                && !Set.of("nan", "inf", "infinity").contains(raw.toLowerCase(Locale.ROOT));
-    }
-
-    private static String folded(QueryEditSupport.Token token, DatabaseType type) {
-        if (token.identifier()) return token.value();
-        return switch (type) {
-            case POSTGRESQL -> token.value().toLowerCase(Locale.ROOT);
-            case ORACLE -> token.value().toUpperCase(Locale.ROOT);
-            default -> token.value();
-        };
+    private static String folded(Token token, DatabaseType type) {
+        return SqlCompletionScope.identifierKey(token, type);
     }
 
     private static void reportDuplicates(List<QueryEditSupport.Token> names, DatabaseType type, String kind,

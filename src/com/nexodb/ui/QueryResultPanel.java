@@ -89,6 +89,7 @@ final class QueryResultPanel extends JPanel {
     private long renderMillis;
     private List<PerformanceDiagnosis.Finding> latestDiagnosis=List.of();
     private String lastWriteFailure="";private long lastWriteFailureAt;
+    private GridWriteReview writeReview;
     private final Set<Integer> autoSaveRows=new LinkedHashSet<>();
     private boolean autoSaveScheduled;
     private record PageKey(long offset,int size) {}
@@ -226,6 +227,7 @@ final class QueryResultPanel extends JPanel {
     }
     private void configureTargets(QueryResult result,String preferred){
         autoSaveRows.clear();activeModelRow=-1;
+        writeReview = null;
         editTargets=result.editing()==null?List.of():result.editing().targets();
         target=editTargets.stream().filter(item->preferred!=null&&item.qualifiedTable().equals(preferred)).findFirst().orElse(editTargets.isEmpty()?null:editTargets.get(0));
         model.setTarget(target);
@@ -253,7 +255,7 @@ final class QueryResultPanel extends JPanel {
     void setWriteEnabled(Runnable callback){writeEnabled=callback;}
     void setRowLimit(java.util.function.IntSupplier supplier){rowLimit=supplier;}
     void setRenderMillis(long value){renderMillis=Math.max(0,value);updateCount();}
-    void resetReadOnly(){finishEditing();edit.setSelected(false);updateActions();}
+    void resetReadOnly(){finishEditing();writeReview=null;edit.setSelected(false);updateActions();}
     void setExportAction(Runnable action){exportAction=action;}
     boolean canCancel(){return exportWorker!=null&&!exportWorker.isDone()||countWorker!=null&&!countWorker.isDone()||reloadWorker!=null&&!reloadWorker.isDone();}
     void cancelOperation(){if(exportWorker!=null&&!exportWorker.isDone()){if(exportOperation!=null)exportOperation.requestCancel();else{exportWorker.cancel(true);cancelLease(exportLease);}changed.accept(tr("Exportación cancelada"));return;}if(reloadWorker!=null&&!reloadWorker.isDone()){if(reloadOperation!=null)reloadOperation.requestCancel();else{reloadWorker.cancel(true);cancelLease(reloadLease);}changed.accept(tr("Actualización cancelada"));return;}cancelCount(true);}
@@ -326,8 +328,10 @@ final class QueryResultPanel extends JPanel {
         super.removeNotify();
     }
     void transactionFinished(boolean rollback){
+        writeReview = null;
+        edit.setSelected(false);
         if(rollback){cancelEditing();grid.clearChecked();model.discard();}
-        if(!pendingCommit)return;
+        if(!pendingCommit){updateActions();return;}
         pendingCommit=false;
         if(rollback){stale=true;edit.setSelected(false);UiLanguage.text(status,UiLanguage.key("Cambios revertidos. Recarga la consulta para actualizar el resultado."));}
         else UiLanguage.text(status,UiLanguage.key("Cambio guardado"));
@@ -526,9 +530,17 @@ final class QueryResultPanel extends JPanel {
         int row=autoSaveRows.iterator().next();List<QueryEditSupport.RowChange> changes=model.changesForRow(row);
         if(changes.isEmpty()){autoSaveRows.remove(row);flushAutoSave();return;}
         if(!finishEditing())return;
+        com.nexodb.db.GridWriteReview.Batch batch;
+        try {
+            batch = writeReview.batch(target, changes, true);
+        } catch (SQLException error) {
+            autoSaveRows.remove(row);
+            handleWriteError(error);
+            return;
+        }
         start();UiLanguage.text(status,UiLanguage.key("Guardando la fila anterior…"));
         new SwingWorker<QueryEditSupport.BatchSaved,Void>(){
-            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{return saveInResultContext(changes);}
+            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{return batch.execute();}
             protected void done(){
                 try{QueryEditSupport.BatchSaved saved=get();pendingCommit|=saved.pendingCommit();CellCursor cursor=currentCursor();model.accept(saved.rows());restoreCursor(cursor);UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));changed.accept(tr(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));}
                 catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se pudo guardar la fila; el cambio continúa pendiente."));handleWriteError(error);}
@@ -544,13 +556,31 @@ final class QueryResultPanel extends JPanel {
         table.changeSelection(row,column,false,false);table.scrollRectToVisible(table.getCellRect(row,column,true));
     }
     private void toggle(){
+        writeReview = null;
         if(!edit.isSelected()){finishEditing();updateActions();return;}
         if(!LicenseGate.ensure(this)){edit.setSelected(false);updateActions();return;}
-        if(origin.profile().readOnly()||!confirm.test("Habilitar edición de datos",origin.profile().name()+"\n"+target.qualifiedTable()+"\n"+tr("Podrás modificar, agregar o marcar filas para eliminar. Las filas modificadas se guardan al pasar a otra fila; Guardar aplica los demás cambios pendientes. ¿Habilitar edición?"))){edit.setSelected(false);updateActions();return;}
-        try {origin.setReadOnly(false);writeEnabled.run();setHint(model.definition());updateActions();}
-        catch(Exception error){edit.setSelected(false);updateActions();showError(error,"No se pudo activar la edición");}
+        var selected = target;
+        try {
+            var review = GridWriteReview.prepare(origin, selected, namespace);
+            boolean accepted = confirm.test("Habilitar edición de datos", origin.profile().name() + "\n"
+                    + selected.qualifiedTable() + "\n" + tr("Podrás modificar, agregar o marcar filas para eliminar. Las filas modificadas se guardan al pasar a otra fila; Guardar aplica los demás cambios pendientes. ¿Habilitar edición?"));
+            if (!accepted || !available || target != selected || !edit.isSelected()) {
+                edit.setSelected(false);
+                updateActions();
+                return;
+            }
+            review.enable();
+            writeReview = review;
+            writeEnabled.run();
+            setHint(model.definition());
+            updateActions();
+        } catch (SQLException error) {
+            handleWriteError(error);
+            edit.setSelected(false);
+            updateActions();
+        }
     }
-    private boolean canWrite(){return available&&!saving&&!stale&&target!=null&&!origin.profile().readOnly()&&edit.isSelected();}
+    private boolean canWrite(){return available&&!saving&&!stale&&writeReview!=null&&target!=null&&!origin.profile().readOnly()&&edit.isSelected();}
     private boolean canEditSelectedCell(){int row=table.getSelectedRow(),column=table.getSelectedColumn();int modelRow=row<0?-1:table.convertRowIndexToModel(row);return canWrite()&&row>=0&&column>=0&&(modelRow>=0&&model.isNewRow(modelRow)||!target.keys().isEmpty())&&!model.isDeleted(modelRow)&&target.columns().get(table.convertColumnIndexToModel(column)).writable();}
     private boolean enableEditing(){return canWrite();}
     private boolean hasReference(int column){return references.stream().anyMatch(r->r.contains(column));}
@@ -652,14 +682,27 @@ final class QueryResultPanel extends JPanel {
         if(!LicenseGate.ensure(this))return;
         if(!available||saving||stale||!finishEditing())return;
         List<QueryEditSupport.RowChange> changes=model.changes();if(changes.isEmpty())return;
+        if (!canWrite()) return;
+        var selectedTarget = target;
+        var approvedEditing = writeReview;
+        com.nexodb.db.GridWriteReview.Batch batch;
+        try { batch = approvedEditing.batch(selectedTarget, changes, false); }
+        catch (SQLException error) { handleWriteError(error); return; }
         long deletes=changes.stream().filter(row->row.kind()==QueryEditSupport.ChangeKind.DELETE).count();
-        if(!canWrite()||!confirm.test("Guardar cambios en la base",origin.profile().name()+"\n"+target.qualifiedTable()+"\n"+tr("Se aplicarán %s cambios, incluidas %s eliminaciones. ¿Guardar en la base de datos?",changes.size(),deletes)))return;
+        long inserts=changes.stream().filter(row->row.kind()==QueryEditSupport.ChangeKind.INSERT).count();
+        if(!confirm.test("Guardar cambios en la base",origin.profile().name()+"\n"+selectedTarget.qualifiedTable()+"\n"
+                +tr("Se aplicarán %s actualizaciones, %s inserciones y %s eliminaciones. ¿Guardar en la base de datos?",
+                        changes.size()-deletes-inserts,inserts,deletes)))return;
+        if (!canWrite() || target != selectedTarget || writeReview != approvedEditing || !changes.equals(model.changes())) {
+            UiLanguage.text(status, UiLanguage.key("Cambió el borrador de la cuadrícula. Pulsa Guardar para revisarlo otra vez."));
+            return;
+        }
         boolean refresh=changes.stream().anyMatch(row->row.kind()!=QueryEditSupport.ChangeKind.UPDATE||row.values().containsValue(QueryEditSupport.DefaultValue.INSTANCE));
         boolean keepEditing=edit.isSelected();
         start();UiLanguage.text(status,UiLanguage.key("Guardando cambios…"));
         new SwingWorker<SaveOutcome,Void>() {
             protected SaveOutcome doInBackground()throws Exception{
-                var saved = saveInResultContext(changes);
+                var saved = batch.execute();
                 if (refresh) {
                     try {
                         var fresh = inResultContext(() -> pagingRequested
@@ -674,7 +717,7 @@ final class QueryResultPanel extends JPanel {
             protected void done(){
                 try {
                     SaveOutcome outcome=get();QueryEditSupport.BatchSaved saved=outcome.saved();pendingCommit|=saved.pendingCommit();
-                    if(outcome.fresh()!=null){resetTotal();resetPagingState();long renderStarted=System.nanoTime();String selected=target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(outcome.fresh()));configureTargets(outcome.fresh(),selected);if(keepEditing)edit.setSelected(true);estimatedRows=pageOffset+outcome.fresh().rows().size()+(outcome.fresh().truncated()?1:0);if(!outcome.fresh().truncated())totalRows=pageOffset+outcome.fresh().rows().size();resize.accept(table);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);pageCache.put(new PageKey(pageOffset,pageSize),outcome.fresh());scheduleCount();loadReferences();}
+                    if(outcome.fresh()!=null){resetTotal();resetPagingState();long renderStarted=System.nanoTime();String selected=target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(outcome.fresh()));configureTargets(outcome.fresh(),selected);if(keepEditing&&approvedEditing.targets(target)){writeReview=approvedEditing;edit.setSelected(true);}estimatedRows=pageOffset+outcome.fresh().rows().size()+(outcome.fresh().truncated()?1:0);if(!outcome.fresh().truncated())totalRows=pageOffset+outcome.fresh().rows().size();resize.accept(table);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);pageCache.put(new PageKey(pageOffset,pageSize),outcome.fresh());scheduleCount();loadReferences();}
                     else if(outcome.refreshError()!=null){grid.clearChecked();model.discard();stale=true;edit.setSelected(false);UiLanguage.text(status,UiLanguage.key("Los cambios se guardaron, pero no se pudo recargar el resultado. Pulsa Recargar."));showError(outcome.refreshError(),"No se pudo recargar el resultado");return;}
                     else model.accept(saved.rows());
                     UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Cambio aplicado · pendiente de Commit":"Cambio guardado"));
@@ -736,19 +779,6 @@ final class QueryResultPanel extends JPanel {
         }
     }
 
-    private QueryEditSupport.BatchSaved saveInResultContext(List<QueryEditSupport.RowChange> changes) throws SQLException {
-        var connection = origin.connection();
-        var selected = target;
-        synchronized (connection) {
-            var table = selected.table();
-            boolean qualified = JdbcDatabaseContext.supportsUse(selected.type()) && table.catalog() != null
-                    && !table.catalog().isBlank() && (selected.type() != DatabaseType.SQLSERVER
-                    || table.schema() != null && !table.schema().isBlank());
-            if (!qualified) requireResultContext(origin);
-            return QueryEditSupport.saveChanges(connection, selected, changes);
-        }
-    }
-
     @FunctionalInterface
     private interface ResultWork<T> { T run() throws SQLException; }
 
@@ -766,7 +796,23 @@ final class QueryResultPanel extends JPanel {
             }
         }
     }
-    private void handleWriteError(Throwable error){Throwable cause=root(error);String message=Objects.toString(cause.getMessage(),cause.toString());String normalized=message.toLowerCase(java.util.Locale.ROOT);boolean permission=normalized.contains("denied")||normalized.contains("permission")||normalized.contains("privilege")||normalized.contains("not authorized")||normalized.contains("solo lectura")||normalized.contains("read-only")||normalized.contains("read only");if(permission){cancelEditing();edit.setSelected(false);model.setEditable(false);updateActions();UiLanguage.text(status,UiLanguage.key("No tienes permisos para modificar esta tabla. El cambio queda pendiente; puedes descartarlo."));long now=System.currentTimeMillis();if(!message.equals(lastWriteFailure)||now-lastWriteFailureAt>10_000){lastWriteFailure=message;lastWriteFailureAt=now;JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El servidor rechazó el cambio por permisos insuficientes. Se desactivó la edición para evitar reintentos automáticos. Puedes descartar el cambio pendiente o solicitar permisos de escritura."),tr("Permisos insuficientes"),JOptionPane.WARNING_MESSAGE);}return;}showError(error,"No se pudo actualizar la fila");}
+    private void handleWriteError(Throwable error){
+        Throwable failure = error instanceof java.util.concurrent.ExecutionException ? error.getCause() : error;
+        if (failure instanceof GridWriteReview.StaleApproval
+                || failure instanceof QueryEditSupport.WriteFailure) {
+            autoSaveRows.clear();
+            writeReview = null;
+            cancelEditing();
+            edit.setSelected(false);
+            if (failure instanceof QueryEditSupport.WriteFailure uncertain) {
+                stale = true;
+                if (uncertain.outcome() == QueryEditSupport.WriteOutcome.APPLIED_SESSION_RESET_FAILED) model.discard();
+            }
+            updateActions();
+            UiLanguage.text(status, UiLanguage.caption(failure.getMessage()));
+            return;
+        }
+        Throwable cause=root(error);String message=Objects.toString(cause.getMessage(),cause.toString());String normalized=message.toLowerCase(java.util.Locale.ROOT);boolean permission=normalized.contains("denied")||normalized.contains("permission")||normalized.contains("privilege")||normalized.contains("not authorized")||normalized.contains("solo lectura")||normalized.contains("read-only")||normalized.contains("read only");if(permission){cancelEditing();edit.setSelected(false);model.setEditable(false);updateActions();UiLanguage.text(status,UiLanguage.key("No tienes permisos para modificar esta tabla. El cambio queda pendiente; puedes descartarlo."));long now=System.currentTimeMillis();if(!message.equals(lastWriteFailure)||now-lastWriteFailureAt>10_000){lastWriteFailure=message;lastWriteFailureAt=now;JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El servidor rechazó el cambio por permisos insuficientes. Se desactivó la edición para evitar reintentos automáticos. Puedes descartar el cambio pendiente o solicitar permisos de escritura."),tr("Permisos insuficientes"),JOptionPane.WARNING_MESSAGE);}return;}showError(error,"No se pudo actualizar la fila");}
     private void showError(Throwable error,String title){while(error.getCause()!=null)error=error.getCause();JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr(title),JOptionPane.ERROR_MESSAGE);}
     private record ReferenceHeaderIcon(Icon base,Icon key) implements Icon{
         public int getIconWidth(){return key.getIconWidth()+(base==null?0:4+base.getIconWidth());}public int getIconHeight(){return Math.max(key.getIconHeight(),base==null?0:base.getIconHeight());}

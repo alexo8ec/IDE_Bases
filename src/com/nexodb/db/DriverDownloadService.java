@@ -74,7 +74,7 @@ public final class DriverDownloadService {
         notifyProgress(progress, 0);
 
         try {
-            com.nexodb.util.SecureDownload.fetch(item.uri(), partial, 512L * 1024 * 1024,
+            com.nexodb.util.SecureDownload.fetchWithRetry(item.uri(), partial, 512L * 1024 * 1024,
                     Duration.ofMinutes(5), progress);
         } catch (Exception error) {
             Files.deleteIfExists(partial);

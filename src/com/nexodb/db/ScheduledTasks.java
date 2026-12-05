@@ -451,6 +451,8 @@ public final class ScheduledTasks implements AutoCloseable {
                 states.put(task.id(), new State(true, "Ejecutando…", "", Instant.now()));
             }
             String status = "", output = "";
+            String auditConnection = task.profile();
+            boolean sqlApproved = false;
             boolean success = false;
             try {
                 if (!licenseCheck.getAsBoolean())
@@ -458,6 +460,7 @@ public final class ScheduledTasks implements AutoCloseable {
                 ConnectionProfile original = profiles.apply(task.profile());
                 if (original == null)
                     throw new IllegalStateException("La conexión de la tarea ya no existe.");
+                auditConnection = original.name();
                 synchronized (this) {
                     if (!signature(original).equals(signatures.get(task.id())))
                         throw new IllegalStateException(
@@ -519,10 +522,13 @@ public final class ScheduledTasks implements AutoCloseable {
                             var analyzed = SqlImportService.analyze(Path.of(task.script()), control);
                             if (!analyzed.sha256().equals(task.hash()))
                                 throw new IOException("El archivo SQL cambió. Revisa de nuevo la tarea.");
+                            sqlApproved = true;
+                            auditScript(task, auditConnection, "APPROVED");
                             var result = SqlImportService.restore(session.connection(), analyzed,
                                     new SqlImportService.Options(task.database(), false, false, false), control, p -> {
                                     });
                             status = "Script completado: " + result.executed() + " sentencias";
+                            auditScript(task, auditConnection, "EXECUTED");
                         }
                         case REPORT -> {
                             long rows = report(session.connection(), Path.of(task.script()), task.hash(), folder,
@@ -545,6 +551,12 @@ public final class ScheduledTasks implements AutoCloseable {
                 }
                 success = true;
             } catch (Exception error) {
+                if (task.kind() == Kind.SQL) {
+                    String outcome = !sqlApproved ? "BLOCKED" : control.cancelled() ? "CANCELLED"
+                            : error instanceof SqlImportService.ImportFailure failure && failure.completed() > 0
+                            ? "FAILED_AFTER_STATEMENTS" : "FAILED";
+                    auditScript(task, auditConnection, outcome);
+                }
                 Throwable cause = error;
                 while (cause.getCause() != null)
                     cause = cause.getCause();
@@ -575,6 +587,10 @@ public final class ScheduledTasks implements AutoCloseable {
         } finally {
             lease.close();
         }
+    }
+
+    private static void auditScript(Task task, String connection, String outcome) {
+        AuditLog.configured().record("SCHEDULED_SQL_WRITE", connection, task.database(), outcome, task.hash());
     }
 
     private ScheduledMigration.Result executeMigration(Task task, JdbcSession reader, SqlTransferControl control)
@@ -710,9 +726,9 @@ public final class ScheduledTasks implements AutoCloseable {
             while ((sql = reader.next()) != null) {
                 control.check();
                 var tokens = SqlScriptTools.tokens(sql.sql());
-                if (tokens.isEmpty() || !tokens.get(0).is("SELECT"))
+                if (tokens.isEmpty() || !tokens.get(0).is("SELECT") || !SqlExecutionPolicy.readOnly(sql.sql()))
                     throw new IllegalArgumentException(
-                            "Los reportes admiten sentencias SELECT. Para mantenimiento usa una tarea de script SQL.");
+                            "Los reportes admiten sentencias SELECT de solo lectura. Para mantenimiento usa una tarea de script SQL.");
                 try (Statement statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY,
                         ResultSet.CONCUR_READ_ONLY)) {
                     control.active(statement);

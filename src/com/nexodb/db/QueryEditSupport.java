@@ -177,6 +177,19 @@ public final class QueryEditSupport {
         public RowChange { original=Collections.unmodifiableList(new ArrayList<>(original));values=Collections.unmodifiableMap(new LinkedHashMap<>(values)); }
     }
     public record BatchSaved(List<RowChange> rows, boolean pendingCommit) {}
+
+    public enum WriteOutcome { INDETERMINATE, APPLIED_SESSION_RESET_FAILED, ROLLED_BACK_SESSION_RESET_FAILED }
+
+    public static final class WriteFailure extends SQLException {
+        private final WriteOutcome outcome;
+
+        private WriteFailure(WriteOutcome outcome, String message, Exception cause) {
+            super(tr(message), cause instanceof SQLException sql ? sql.getSQLState() : null, cause);
+            this.outcome = outcome;
+        }
+
+        public WriteOutcome outcome() { return outcome; }
+    }
     public static Saved save(Connection connection, Target target, List<Object> row, int column, Object input) throws SQLException {
         Map<Integer,Object> values=new LinkedHashMap<>();values.put(column,input);
         BatchSaved saved=saveChanges(connection,target,List.of(new RowChange(0,row,values)));
@@ -198,26 +211,65 @@ public final class QueryEditSupport {
         }
         synchronized(connection) {
             if(connection.isClosed() || connection.isReadOnly()) throw new SQLException(tr("La conexión está cerrada o en modo de solo lectura."));
-            boolean auto=connection.getAutoCommit();
-            Savepoint savepoint=null;boolean completed=false;
-            try {
-                if(auto) connection.setAutoCommit(false); else savepoint=connection.setSavepoint();
-                for(RowChange row:normalized)switch(row.kind()) {
-                    case UPDATE -> updateRow(connection,target,row);
-                    case INSERT -> insertRow(connection,target,row);
-                    case DELETE -> deleteRow(connection,target,row);
-                }
-                if(auto)connection.commit();
-                completed=true;
-                return new BatchSaved(List.copyOf(normalized),!auto);
-            }finally {
-                try {
-                    if(!completed) { if(auto)connection.rollback();else if(savepoint!=null)connection.rollback(savepoint); }
-                    if(savepoint!=null)try{connection.releaseSavepoint(savepoint);}catch(SQLException ignored){}
-                } finally { if(auto)connection.setAutoCommit(true); }
+            boolean auto = connection.getAutoCommit();
+            if (auto && ManagedConnection.hasActiveTransaction(connection)) {
+                throw new SQLException(tr("Finaliza la transacción del script antes de guardar desde la cuadrícula."));
             }
+            Savepoint savepoint = null;
+            if (auto) connection.setAutoCommit(false);
+            else savepoint = connection.setSavepoint();
+
+            boolean committing = false;
+            try {
+                for (RowChange row : normalized) switch (row.kind()) {
+                    case UPDATE -> updateRow(connection, target, row);
+                    case INSERT -> insertRow(connection, target, row);
+                    case DELETE -> deleteRow(connection, target, row);
+                }
+                if (auto) {
+                    committing = true;
+                    connection.commit();
+                }
+            } catch (SQLException | RuntimeException failure) {
+                try {
+                    if (auto) connection.rollback();
+                    else connection.rollback(savepoint);
+                } catch (SQLException rollback) {
+                    failure.addSuppressed(rollback);
+                    throw new WriteFailure(WriteOutcome.INDETERMINATE,
+                            "No se pudo confirmar la reversión. Reconecta la sesión y recarga el resultado antes de reintentar.", failure);
+                }
+                if (committing && failure instanceof SQLException sql
+                        && (sql.getSQLState() == null || sql.getSQLState().startsWith("08"))) {
+                    throw new WriteFailure(WriteOutcome.INDETERMINATE,
+                            "Se perdió la confirmación del guardado. Reconecta la sesión y recarga el resultado antes de reintentar.", failure);
+                }
+                if (auto) resetAfterWrite(connection, failure);
+                throw failure;
+            } finally {
+                if (savepoint != null) {
+                    try { connection.releaseSavepoint(savepoint); }
+                    catch (SQLException ignored) { /* Some drivers release it on rollback. */ }
+                }
+            }
+            if (auto) resetAfterWrite(connection, null);
+            return new BatchSaved(List.copyOf(normalized), !auto);
         }
     }
+    private static void resetAfterWrite(Connection connection, Exception writeFailure) throws SQLException {
+        try {
+            connection.setAutoCommit(true);
+        } catch (SQLException reset) {
+            if (writeFailure == null) {
+                throw new WriteFailure(WriteOutcome.APPLIED_SESSION_RESET_FAILED,
+                        "Los cambios se guardaron. Reconecta la sesión y recarga el resultado.", reset);
+            }
+            writeFailure.addSuppressed(reset);
+            throw new WriteFailure(WriteOutcome.ROLLED_BACK_SESSION_RESET_FAILED,
+                    "Se revirtieron los cambios. Reconecta la sesión antes de volver a guardar.", writeFailure);
+        }
+    }
+
     private static void updateRow(Connection connection,Target target,RowChange row)throws SQLException {
         if(target.keys().isEmpty())throw new SQLException(tr("La tabla no tiene clave primaria; no se puede actualizar una fila existente de forma segura."));
         Map<Integer,Object> changed=new LinkedHashMap<>();

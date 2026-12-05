@@ -9,6 +9,13 @@ import java.sql.*;
 
 public final class MetadataFixture {
     public static JdbcSession session(String id, DatabaseType type, InvocationHandler handler) throws Exception {
+        return session(id, type, handler, (proxy, method, args) -> {
+            throw new AssertionError("Unexpected database operation: " + method.getName());
+        });
+    }
+
+    public static JdbcSession session(String id, DatabaseType type, InvocationHandler handler,
+                                      InvocationHandler connectionHandler) throws Exception {
         DatabaseMetaData metadata=(DatabaseMetaData) Proxy.newProxyInstance(MetadataFixture.class.getClassLoader(),new Class<?>[]{DatabaseMetaData.class},(p,m,a)->switch(m.getName()) {
             case "getSearchStringEscape" -> "\\";
             case "getIdentifierQuoteString" -> "`";
@@ -26,7 +33,7 @@ public final class MetadataFixture {
             case "getCatalog" -> "db1";
             case "isReadOnly" -> false;
             case "close" -> null;
-            default -> throw new AssertionError("Unexpected database operation: "+m.getName());
+            default -> connectionHandler.invoke(p,m,a);
         });
         ConnectionProfile profile=new ConnectionProfile(id,id,type,"localhost",type.defaultPort(),"db1","tester",type.buildUrl("localhost",type.defaultPort(),"db1"),"","",true);
         Constructor<JdbcSession> constructor=JdbcSession.class.getDeclaredConstructor(ConnectionProfile.class,Connection.class,URLClassLoader.class);

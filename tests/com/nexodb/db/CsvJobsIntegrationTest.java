@@ -23,19 +23,42 @@ public final class CsvJobsIntegrationTest {
             Files.writeString(file,"id,name,amount,note\n9,changed,1,x\n");try{CsvImportService.importRows(session.connection(),preview,options,new SqlTransferControl(),n->{});throw new AssertionError("Changed CSV accepted");}catch(java.io.IOException expected){}
             Path script=root.resolve("report.sql"),store=root.resolve("jobs.properties"),out=root.resolve("output");Files.writeString(script,"SELECT id,name,amount FROM people ORDER BY id;");
             AtomicReference<ConnectionProfile> selected=new AtomicReference<>(profile);String id="report-job";
+            String previousSettings = System.setProperty("nexodb.settingsFile", root.resolve("audit-settings.properties").toString());
+            String previousPersistence = System.clearProperty("nexodb.disableDraftPersistence");
+            try {
             try(ScheduledTasks engine=new ScheduledTasks(store,p->selected.get(),p->new char[0],m->{},false)){
                 engine.put(task(id,ScheduledTasks.Kind.REPORT,script,out,profile));equal(true,engine.runNow(id));equal(false,engine.runNow(id));await(engine,id);equal(true,engine.state(id).status().contains("1205"));
                 try(var paths=Files.list(out)){Path html=paths.filter(p->p.toString().endsWith(".html")).findFirst().orElseThrow();String content=Files.readString(html);equal(true,content.contains("Mañana 😀"));equal(true,content.contains("1205"));}
                 Files.writeString(script,"DELETE FROM people;");equal(true,engine.runNow(id));await(engine,id);equal(true,engine.state(id).status().contains("cambió"));equal(1205,session.execute("SELECT * FROM people",2000).rows().size());
                 engine.put(task("wrong-report",ScheduledTasks.Kind.REPORT,script,out,profile));engine.runNow("wrong-report");await(engine,"wrong-report");equal(true,engine.state("wrong-report").status().contains("SELECT"));equal(1205,session.execute("SELECT * FROM people",2000).rows().size());
+                session.execute("CREATE SEQUENCE report_guard_seq START WITH 5", 10);
+                Files.writeString(script, "SELECT NEXT VALUE FOR report_guard_seq;");
+                engine.put(task("write-report", ScheduledTasks.Kind.REPORT, script, out, profile));
+                engine.runNow("write-report");
+                await(engine, "write-report");
+                equal(true, engine.state("write-report").status().contains("solo lectura"));
+                equal("5", session.execute("SELECT NEXT VALUE FOR report_guard_seq", 10).rows().get(0).get(0).toString());
                 Files.writeString(script,"INSERT INTO people(id,name) VALUES(9999,'job');");engine.put(task("sql-job",ScheduledTasks.Kind.SQL,script,out,profile));engine.runNow("sql-job");await(engine,"sql-job");equal(1,session.execute("SELECT * FROM people WHERE id=9999",10).rows().size());
                 engine.put(task("profile-job",ScheduledTasks.Kind.SQL,script,out,profile));selected.set(new ConnectionProfile(profile.id(),profile.name(),profile.type(),"changed-host",profile.port(),profile.database(),profile.username(),profile.jdbcUrl(),profile.driverClass(),profile.driverJar(),false));engine.enable("profile-job",true);engine.runNow("profile-job");await(engine,"profile-job");equal(true,engine.state("profile-job").status().contains("conexión cambió"));
             }
-            selected.set(profile);try(ScheduledTasks reopened=new ScheduledTasks(store,p->selected.get(),p->new char[0],m->{},false)){equal(4,reopened.list().size());equal(true,reopened.state(id).status().contains("cambió"));}
+            selected.set(profile);try(ScheduledTasks reopened=new ScheduledTasks(store,p->selected.get(),p->new char[0],m->{},false)){equal(5,reopened.list().size());equal(true,reopened.state(id).status().contains("cambió"));}
             equal(false,Files.readString(store).contains("password"));
+            var audit = AuditLog.configured().entries().stream().filter(entry -> entry.action().equals("SCHEDULED_SQL_WRITE")).toList();
+            equal(List.of("APPROVED", "EXECUTED", "BLOCKED"), audit.stream().map(AuditLog.Entry::outcome).toList());
+            equal(audit.get(0).fingerprint(), audit.get(1).fingerprint());
+            equal(false, Files.readString(root.resolve("audit-log.properties")).contains("9999"));
+            } finally {
+                restoreProperty("nexodb.settingsFile", previousSettings);
+                restoreProperty("nexodb.disableDraftPersistence", previousPersistence);
+            }
         }
         System.out.println("CsvJobsIntegrationTest: OK (1205 UTF-8/multiline CSV rows, mapping, NULL vs empty, decimal precision, all-batch rollback/cancel, changed-file guard, real scheduled reports and SQL, persisted jobs, duplicate prevention and connection-change isolation)");
     }
+    private static void restoreProperty(String key, String previous) {
+        if (previous == null) System.clearProperty(key);
+        else System.setProperty(key, previous);
+    }
+
     private static ScheduledTasks.Task task(String id,ScheduledTasks.Kind kind,Path script,Path out,ConnectionProfile profile)throws Exception{return new ScheduledTasks.Task(id,id,profile.id(),"PUBLIC",kind,script.toString(),SqlFiles.diskHash(script),out.toString(),60,Instant.now(),false);}
     private static void await(ScheduledTasks engine,String id)throws Exception{long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);while(engine.state(id).running()&&System.nanoTime()<end)Thread.sleep(20);if(engine.state(id).running())throw new AssertionError("Task timed out: "+id);}
     /** Share the in-memory test server across isolated JDBC connections without a network listener. */

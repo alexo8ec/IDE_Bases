@@ -41,6 +41,26 @@ public final class SecureDownloadTest {
         server.createContext("/missing", exchange -> {
             missingRequests.incrementAndGet(); exchange.sendResponseHeaders(404, -1); exchange.close();
         });
+        AtomicInteger throttledRequests = new AtomicInteger();
+        server.createContext("/throttled", exchange -> {
+            int attempt = throttledRequests.incrementAndGet();
+            exchange.getResponseHeaders().set("Retry-After", "0");
+            if (attempt <= 2) {
+                exchange.sendResponseHeaders(attempt == 1 ? 429 : 503, -1);
+                exchange.close();
+            } else {
+                byte[] payload = {4, 2};
+                exchange.sendResponseHeaders(200, payload.length);
+                try (var output = exchange.getResponseBody()) { output.write(payload); }
+            }
+        });
+        AtomicInteger longWaitRequests = new AtomicInteger();
+        server.createContext("/long-wait", exchange -> {
+            longWaitRequests.incrementAndGet();
+            exchange.getResponseHeaders().set("Retry-After", "3600");
+            exchange.sendResponseHeaders(429, -1);
+            exchange.close();
+        });
         server.start();
         Path download = folder.resolve("download.bin");
         URI base = URI.create("https://localhost:" + server.getAddress().getPort());
@@ -57,11 +77,24 @@ public final class SecureDownloadTest {
             if (!Files.readString(download).equals("verified HTTPS payload")) throw new AssertionError("TLS payload changed");
             Files.delete(download);
             try {
-                SecureDownload.fetch(base.resolve("/missing"), download, 4096, Duration.ofSeconds(5), null);
+                SecureDownload.fetchWithRetry(base.resolve("/missing"), download, 4096, Duration.ofSeconds(5), null);
                 throw new AssertionError("HTTP 404 was accepted");
             } catch (SecureDownload.HttpStatusException expected) {
                 if (expected.status() != 404 || missingRequests.get() != 1) throw new AssertionError("HTTP errors must not trigger TLS retries");
                 if (Files.exists(download)) throw new AssertionError("Failed HTTP download was left on disk");
+            }
+            SecureDownload.fetchWithRetry(base.resolve("/throttled"), download, 4096, Duration.ofSeconds(5), null);
+            if (throttledRequests.get() != 3 || !java.util.Arrays.equals(new byte[]{4, 2}, Files.readAllBytes(download))) {
+                throw new AssertionError("Temporary HTTP errors were not retried correctly");
+            }
+            Files.delete(download);
+            try {
+                SecureDownload.fetchWithRetry(base.resolve("/long-wait"), download, 4096, Duration.ofSeconds(5), null);
+                throw new AssertionError("A rate limit with a long Retry-After must be reported");
+            } catch (SecureDownload.HttpStatusException expected) {
+                if (expected.status() != 429 || longWaitRequests.get() != 1 || Files.exists(download)) {
+                    throw new AssertionError("The server wait or temporary-file cleanup was ignored");
+                }
             }
             try {
                 SecureDownload.fetch(base.resolve("/ok"), download, 8, Duration.ofSeconds(5), null);

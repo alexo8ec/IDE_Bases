@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte:** 0.19.132 publicada · 0.19.133 STABLE preparada localmente · 4 de diciembre de 2026
+**Corte del 4 de diciembre de 2026.** Canal web 0.19.133, enlace histórico 0.19.132 y correcciones de confiabilidad en el candidato local.
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -12,29 +12,29 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 | Etapa | Estado del corte | Entregable verificable |
 |---|---|---|
-| 0. Correcciones críticas | En curso | Windows verificado. Repetir huella, compensación y restauración Oracle en Docker con la revisión corregida. Verificar el flujo manual con candidato aislado antes de cualquier promoción. |
-| 1. Confiabilidad | Pendiente | Unificar la política de escritura y auditoría en Production Guardian. Después exigir autenticidad, caducidad y rotación para el manifiesto de actualización. |
+| 0. Correcciones críticas | En curso | Cinco combinaciones de escritorio aprobadas en CI. Repetir Oracle con resolución nativa del esquema y PostgreSQL Docker con descarga JDBC resiliente. |
+| 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva su bloqueo en la misma conexión física. Extender las comprobaciones a las escrituras restantes y exigir autenticidad, caducidad y rotación para el manifiesto de actualización. |
 | 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
 | 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
 | 4. Ingeniería de datos | Parcial | Añadir reanudación persistente, reconciliación y restauración con evidencia por ruta. |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
 | 6. Automatización | Parcial | Completar CLI y gobernanza MCP sobre servicios compartidos. |
 
-[Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Comparativa vigente](docs/COMPARATIVA_IDES_0.19.132.md)
+[Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de paridad actualizada](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## Capacidades en desarrollo
 
 ### Fase 1 — Estabilización del núcleo
 
-**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. GitHub Actions verificó Windows x64, Linux x64 y macOS ARM64 con la corrección de rutas. Queda ampliar la cobertura por arquitectura, motor y permisos.
+**Estado: PARTIAL.** El catálogo, las conexiones auxiliares, la cancelación, los límites de operaciones y la protección de resultados están implementados. La prueba PostgreSQL 16.9 cerró una conexión del laboratorio y confirmó que la recuperación conserva la base, el esquema y la otra sesión. La matriz de escritorio integra arranque del paquete, actualización y regresiones JDBC en Windows, Linux y macOS. GitHub Actions verificó Windows x64, Linux x64 y ARM64, y macOS x64 y ARM64 en 0.19.133. La instalación interactiva con permisos restringidos queda pendiente. [Matriz remota](https://github.com/alexo8ec/IDE_Bases/actions/runs/47457489505)
 
 ### Fase 2 — Database DevOps y migraciones
 
-**Estado: PARTIAL.** Existen comparación base/repositorio, tres vías, artefactos `up.sql`/`down.sql`/`verify.sql`, sandbox H2/SQLite, proveedores Docker Compose para MySQL/MariaDB/PostgreSQL/SQL Server/Oracle, progreso, aprobación criptográficamente ligada al artefacto, bloqueo en el servicio de migraciones, una revisión final con selección de ambiente, perfiles persistentes sin secretos, elección de una conexión destino independiente, auditoría local y políticas diferenciadas por ambiente. Faltan ejecutar laboratorios reales y verificar privilegios efectivos en cada servidor.
+**Estado: PARTIAL.** Existen comparación base/repositorio, tres vías, artefactos `up.sql`/`down.sql`/`verify.sql`, sandbox H2/SQLite, proveedores Docker Compose para MySQL/MariaDB/PostgreSQL/SQL Server/Oracle, progreso, aprobación criptográficamente ligada al artefacto, bloqueo en el servicio de migraciones, una revisión final con selección de ambiente, perfiles persistentes sin secretos, elección de una conexión destino independiente, auditoría local y políticas diferenciadas por ambiente. Los ensayos acumulados cubren MySQL, MariaDB, PostgreSQL y SQL Server. Quedan Oracle en el candidato actual y los escenarios de privilegios efectivos por motor.
 
 ### Fase 3 — Laboratorios multimotor
 
-**Estado: PARTIAL.** Los proveedores Docker para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle usan una plantilla dentro del paquete, puertos locales asignados en cada ejecución y controladores preparados antes del arranque. SQLite y H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio en una instancia temporal. En GitHub Actions pasaron MySQL, MariaDB, PostgreSQL y SQL Server con Docker. Oracle 23ai ejecutó la migración y compensación. Tras corregir el orden de lectura JDBC, apareció una segunda falla al incluir una tabla interna ajena al esquema. Se corrigió y se comprobó el alcance localmente. Falta revalidar la huella y restauración en Docker.
+**Estado: PARTIAL.** Los proveedores Docker para MySQL/MariaDB, PostgreSQL, SQL Server y Oracle usan una plantilla dentro del paquete, puertos locales asignados en cada ejecución y controladores preparados antes del arranque. SQLite y H2 usan destinos temporales locales. MariaDB 10.4.32 pasó una prueba nativa del servicio en una instancia temporal. En GitHub Actions pasaron MySQL, MariaDB, PostgreSQL y SQL Server con Docker. Oracle 23ai ejecutó la migración y compensación. Tras corregir el orden de lectura JDBC, apareció una segunda falla al incluir una tabla interna ajena al esquema. El siguiente ensayo remoto se detuvo al devolver JDBC un esquema vacío. El candidato consulta `SYS_CONTEXT` para resolver el esquema activo y aplica el mismo criterio al respaldo portátil. Falta acreditar huellas y restauración con ese ajuste en Docker. [Prueba de Oracle](https://github.com/alexo8ec/IDE_Bases/actions/runs/47457489505/job/145476162272)
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
@@ -42,18 +42,18 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 5 — Automatización
 
-**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción por CLI y GitHub Actions vincula ambiente, destino, aprobaciones y credenciales externas. El laboratorio local de staging con PostgreSQL y TLS comprobó la promoción y el rechazo de una verificación fallida. Quedan pendientes un ensayo de staging externo con los roles de ese ambiente, los controles del repositorio para producción y MCP Server.
+**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción por CLI y GitHub Actions vincula ambiente, destino, aprobaciones y credenciales externas. El laboratorio local de staging con PostgreSQL y TLS comprobó la promoción, el rechazo de una verificación fallida, la exclusión entre conexiones y la interrupción al perder la sesión titular del bloqueo. Quedan pendientes un ensayo de staging externo con los roles de ese ambiente, los controles del repositorio para producción y MCP Server.
 
 ### Fase 6 — Inteligencia y gobierno
 
-**Estado: PARTIAL/PENDING.** Hay integración con proveedores de IA e inspecciones de alias, CTE, columnas de catálogo y comparaciones numéricas evidentes. El editor en desarrollo añade navegación a la posición exacta y validación de columnas calificadas en proyecciones explícitas de CTE y subconsultas. Siguen pendientes la detección de ambigüedad en columnas sin calificar, la resolución de firmas sobrecargadas y la cobertura completa de referencias correlacionadas. Falta completar Impact Analyzer, Time Machine, Performance Advisor, Health Center, SQL Testing Studio y Data Pipeline Studio.
+**Estado: PARTIAL/PENDING.** Hay integración con proveedores de IA e inspecciones de alias, CTE, columnas de catálogo y comparaciones numéricas evidentes. El editor en desarrollo añade navegación a la posición exacta y validación de columnas calificadas en proyecciones explícitas de CTE y subconsultas. El editor detecta columnas sin calificar ambiguas, reconoce referencias correlacionadas y propone alias del ámbito visible. Falta ampliar el análisis de expresiones y tipos, resolver funciones sobrecargadas y probar los casos nativos restantes. [Estado del editor](IMPLEMENTATION_STATUS.md#editor-sql--siguiente-entrega-en-desarrollo) Falta completar Impact Analyzer, Time Machine, Performance Advisor, Health Center, SQL Testing Studio y Data Pipeline Studio.
 
 ## Orden siguiente obligatorio
 
-1. Repetir Oracle con la corrección local y verificar permisos y versiones más allá de los casos ya aprobados.
-2. Centralizar autorización, confirmación, alcance y auditoría de escrituras en Production Guardian, con prioridad en operaciones masivas.
+1. Repetir Oracle y PostgreSQL Docker con las correcciones locales. El criterio de Oracle incluye huellas antes y después y restauración con los datos y restricciones del ensayo.
+2. Extender Production Guardian desde el mantenimiento de tablas individuales y masivas, el editor, la cuadrícula y la promoción CLI hacia los objetos almacenados, la administración y las tareas. Comprobar privilegios efectivos y resultados inciertos en los motores restantes.
 3. Completar seguridad de distribución con firma verificable, caducidad, estado de confianza persistente y pruebas de actualización restringida. Ya se comprueban tamaño, SHA-256 y versión mínima instalada. [Evaluación del modelo de TUF](docs/signing.md#autenticidad-del-manifiesto).
-4. Completar la paridad de transferencias y el despliegue controlado por ambiente.
+4. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Añadir reanudación persistente y validar el despliegue por ambiente. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
 5. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.
 
 ## Reglas de continuidad

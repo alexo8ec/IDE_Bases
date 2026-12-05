@@ -41,6 +41,7 @@ public final class PortableBackupService {
         if (!supported(type)) throw new IllegalArgumentException("Este motor no admite el respaldo SQL portátil.");
         if (!connection.getAutoCommit()) throw new SQLException("El respaldo requiere una conexión sin transacciones pendientes.");
         requireCatalog(connection, type, database);
+        String oracleOwner = type == DatabaseType.ORACLE ? JdbcDatabaseContext.oracleSchema(connection) : null;
         var tables = objects.stream().filter(o -> o.kind() == SqlBackupService.Kind.TABLE).toList();
         var views = options.mode() == SqlBackupService.Mode.DATA ? List.<SqlBackupService.ObjectInfo>of()
                 : objects.stream().filter(o -> o.kind() == SqlBackupService.Kind.VIEW).toList();
@@ -82,13 +83,13 @@ public final class PortableBackupService {
                     }
                     for (var table : tables) {
                         control.check();
-                        out.write(createTable(connection, type, database, table.name()) + ";\n\n");
+                        out.write(createTable(connection, type, database, table.name(), oracleOwner) + ";\n\n");
                         if (!data) progress.accept(new SqlBackupService.Progress(table.name(), rows, ++completed, total));
                     }
                 }
                 if (data) for (var table : tables) {
                     control.check();
-                    rows += writeData(connection, type, database, table.name(), out, control);
+                    rows += writeData(connection, type, database, table.name(), oracleOwner, out, control);
                     progress.accept(new SqlBackupService.Progress(table.name(), rows, ++completed, total));
                 }
                 if (structure) {
@@ -97,7 +98,7 @@ public final class PortableBackupService {
                     if (type == DatabaseType.SQLITE) writeSqliteAuxiliary(connection, tables, out);
                     for (var view : orderedViews(connection, type, views)) {
                         control.check();
-                        String ddl = viewDefinition(connection, type, database, view.name());
+                        String ddl = viewDefinition(connection, type, database, view.name(), oracleOwner);
                         if (ddl.isBlank()) throw new SQLException("No se pudo respaldar la definición de la vista " + view.name() + ".");
                         out.write(ddl.stripTrailing().replaceFirst(";$", "") + ";\n\n");
                         progress.accept(new SqlBackupService.Progress(view.name(), rows, ++completed, total));
@@ -216,7 +217,8 @@ public final class PortableBackupService {
         }
     }
 
-    private static String createTable(Connection connection, DatabaseType type, String database, String table) throws SQLException {
+    private static String createTable(Connection connection, DatabaseType type, String database,
+                                      String table, String oracleOwner) throws SQLException {
         if (type == DatabaseType.SQLITE) {
             try (var statement = connection.prepareStatement("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?")) {
                 statement.setString(1, table);
@@ -232,7 +234,8 @@ public final class PortableBackupService {
         }
         if (type == DatabaseType.POSTGRESQL) return postgresTable(connection, database, table);
         var metadata = connection.getMetaData();
-        String catalog = catalog(connection, database), scope = schema(connection, database);
+        String catalog = catalog(connection, database);
+        String scope = oracleOwner == null ? schema(connection, database) : oracleOwner;
         List<String> definitions = new ArrayList<>();
         try (var rows = metadata.getColumns(catalog, metadataPattern(metadata, scope), metadataPattern(metadata, table), "%")) {
             while (rows.next()) {
@@ -362,7 +365,7 @@ public final class PortableBackupService {
             String reference = qualified(connection, type, database, table.name());
             var item = new SchemaItem(SchemaItem.Kind.TABLE, catalog(connection, database), schema(connection, database), table.name(), "");
             Set<String> columns = new HashSet<>();
-            for (var column : dataColumns(connection, type, database, table.name(), reference)) columns.add(column.name());
+            for (var column : dataColumns(connection, type, database, table.name(), reference, null)) columns.add(column.name());
             for (String ddl : IndexTransfer.sqlServerBackupStatements(connection, item, columns, reference)) writer.write(ddl + ";\n");
         }
         try (var statement = connection.prepareStatement("""
@@ -477,7 +480,7 @@ public final class PortableBackupService {
     private record DataColumn(String name, boolean identity) {}
 
     private static List<DataColumn> dataColumns(Connection connection, DatabaseType type, String database,
-                                                String table, String target) throws SQLException {
+                                                String table, String target, String oracleOwner) throws SQLException {
         var columns = new ArrayList<DataColumn>();
         if (type == DatabaseType.SQLITE) {
             try (var statement = connection.createStatement();
@@ -497,7 +500,7 @@ public final class PortableBackupService {
             }
         } else {
             var metadata = connection.getMetaData();
-            String scope = schema(connection, database);
+            String scope = oracleOwner == null ? schema(connection, database) : oracleOwner;
             try (var rows = metadata.getColumns(catalog(connection, database), metadataPattern(metadata, scope),
                     metadataPattern(metadata, table), "%")) {
                 while (rows.next()) {
@@ -513,10 +516,11 @@ public final class PortableBackupService {
         return List.copyOf(columns);
     }
 
-    private static long writeData(Connection connection, DatabaseType type, String database, String table, Writer out,
-                                  SqlTransferControl control) throws Exception {
+    private static long writeData(Connection connection, DatabaseType type, String database, String table,
+                                  String oracleOwner, Writer out, SqlTransferControl control) throws Exception {
         String target = qualified(connection, type, database, table);
-        var columns = dataColumns(connection, type, database, table, target);
+        String source = oracleOwner == null ? target : quote(type, oracleOwner) + "." + target;
+        var columns = dataColumns(connection, type, database, table, target, oracleOwner);
         boolean identity = columns.stream().anyMatch(DataColumn::identity);
         String columnList = String.join(", ", columns.stream().map(column -> quote(type, column.name())).toList());
         if (identity && type == DatabaseType.SQLSERVER) out.write("SET IDENTITY_INSERT " + target + " ON;\n");
@@ -525,7 +529,7 @@ public final class PortableBackupService {
         long count = 0;
         try (var statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
             statement.setFetchSize(256); control.active(statement);
-            try (var rows = statement.executeQuery("SELECT " + columnList + " FROM " + target)) {
+            try (var rows = statement.executeQuery("SELECT " + columnList + " FROM " + source)) {
                 var metadata = rows.getMetaData();
                 while (rows.next()) {
                     control.check(); out.write(insert);
@@ -584,17 +588,19 @@ public final class PortableBackupService {
         return (type == DatabaseType.SQLSERVER ? "N'" : "'") + value.replace("'", "''") + "'";
     }
 
-    private static String viewDefinition(Connection connection, DatabaseType type, String database, String view) throws SQLException {
+    private static String viewDefinition(Connection connection, DatabaseType type, String database,
+                                         String view, String oracleOwner) throws SQLException {
         String sql = switch (type) {
             case POSTGRESQL -> "SELECT definition FROM pg_catalog.pg_views WHERE schemaname=current_schema() AND viewname=?";
             case SQLSERVER -> "SELECT OBJECT_DEFINITION(OBJECT_ID(?))";
-            case ORACLE -> "SELECT text FROM user_views WHERE view_name=?";
+            case ORACLE -> "SELECT text FROM all_views WHERE view_name=? AND owner=?";
             case SQLITE -> "SELECT sql FROM main.sqlite_schema WHERE type='view' AND name=?";
             case H2 -> "SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA=CURRENT_SCHEMA AND TABLE_NAME=?";
             default -> throw new IllegalArgumentException();
         };
         try (var statement = connection.prepareStatement(sql)) {
             statement.setString(1, type == DatabaseType.SQLSERVER ? qualified(connection, type, database, view) : view);
+            if (type == DatabaseType.ORACLE) statement.setString(2, oracleOwner);
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) return "";
                 String definition = rows.getString(1);
@@ -627,10 +633,8 @@ public final class PortableBackupService {
     private static String schema(Connection connection, String database) throws SQLException {
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
         if (product.contains("sqlite")) return null;
+        if (product.contains("oracle")) return JdbcDatabaseContext.oracleSchema(connection);
         String scope = connection.getSchema();
-        if (product.contains("oracle") && (scope == null || scope.isBlank())) {
-            throw new SQLException("No se pudo identificar el esquema Oracle para el respaldo.");
-        }
         return product.contains("sql server") && (scope == null || scope.isBlank()) ? "dbo" : scope;
     }
 

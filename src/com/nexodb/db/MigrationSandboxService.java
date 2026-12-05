@@ -164,10 +164,7 @@ public final class MigrationSandboxService {
         List<String> warnings = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         if (!hasDown) warnings.add("El artefacto no tiene down.sql; la limpieza será manual.");
-        String schema = type == DatabaseType.ORACLE ? connection.getSchema() : null;
-        if (type == DatabaseType.ORACLE && (schema == null || schema.isBlank())) {
-            throw new SQLException("No se pudo identificar el esquema del sandbox Oracle.");
-        }
+        String schema = type == DatabaseType.ORACLE ? JdbcDatabaseContext.oracleSchema(connection) : null;
         String initialFingerprint = fingerprint(connection, schema, warnings, "No se pudo calcular la huella inicial");
         String finalFingerprint = null;
         ScriptRun application = new ScriptRun(), checks = new ScriptRun(), cleanup = new ScriptRun();

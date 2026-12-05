@@ -78,9 +78,123 @@ public final class QueryEditIntegrationTest {
             QueryResult beforeDelete=session.execute("SELECT * FROM entries ORDER BY id",100);
             QueryEditSupport.saveChanges(db,beforeDelete.editing().target(),List.of(new QueryEditSupport.RowChange(0,beforeDelete.rows().get(0),Map.of(),QueryEditSupport.ChangeKind.DELETE),new QueryEditSupport.RowChange(1,beforeDelete.rows().get(1),Map.of(),QueryEditSupport.ChangeKind.DELETE)));
             equal(0,session.execute("SELECT * FROM entries",100).rows().size());
+            verifyReviewedGrid(session);
+            verifyRollbackFailure(session);
+            verifyResetAfterCommit(session);
         }
-        System.out.println("QueryEditIntegrationTest: OK (real writes, aliases, composite keys, NULL, precision, namespaces, atomic batches, conflicts and rollback)");
+        System.out.println("QueryEditIntegrationTest: OK (real writes, namespaces, guarded batches, audit, conflicts and transaction recovery)");
     }
+    private static void verifyReviewedGrid(JdbcSession session) throws Exception {
+        var connection = session.connection();
+        var result = session.execute("SELECT * FROM people ORDER BY id", 10);
+        var target = result.editing().target();
+        var namespace = JdbcDatabaseContext.Namespace.capture(connection);
+        var values = List.of(change(0, result, 1, "guarded"));
+        var review = GridWriteReview.prepare(session, target, namespace);
+        review.enable();
+
+        var stale = review.batch(target, values, true);
+        connection.setSchema("OTHER");
+        expectStale(stale);
+        equal("untouched", session.execute("SELECT name FROM people", 10).rows().get(0).get(0));
+        connection.setSchema("PUBLIC");
+
+        var reviewed = review.batch(target, values, false);
+        connection.setAutoCommit(false);
+        expectStale(reviewed);
+        connection.rollback();
+        connection.setAutoCommit(true);
+
+        var approved = GridWriteReview.prepare(session, target, namespace);
+        approved.enable();
+        var batch = approved.batch(target, values, true);
+        var settings = java.nio.file.Files.createTempDirectory("adisdb-grid-audit-");
+        String originalSettings = System.setProperty("nexodb.settingsFile", settings.resolve("settings.properties").toString());
+        String persistence = System.clearProperty("nexodb.disableDraftPersistence");
+        try {
+            equal(false, batch.execute().pendingCommit());
+            expectStale(batch);
+            var entries = com.nexodb.util.AuditLog.configured().entries();
+            equal(List.of("APPROVED", "APPLIED", "BLOCKED"), entries.stream()
+                    .map(com.nexodb.util.AuditLog.Entry::outcome).toList());
+            equal(entries.get(0).fingerprint(), entries.get(1).fingerprint());
+            equal(false, java.nio.file.Files.readString(settings.resolve("audit-log.properties")).contains("guarded"));
+        } finally {
+            restoreProperty("nexodb.settingsFile", originalSettings);
+            restoreProperty("nexodb.disableDraftPersistence", persistence);
+            java.nio.file.Files.deleteIfExists(settings.resolve("audit-log.properties"));
+            java.nio.file.Files.deleteIfExists(settings);
+        }
+        equal("guarded", session.execute("SELECT name FROM people ORDER BY id", 10).rows().get(0).get(0));
+    }
+
+    private static void verifyRollbackFailure(JdbcSession session) throws Exception {
+        var connection = session.connection();
+        var entries = session.execute("SELECT id,name FROM people ORDER BY id", 10);
+        var firstBefore = entries.rows().get(0).get(1);
+        session.execute("UPDATE people SET name='new concurrent value' WHERE id=10", 10);
+        var changes = List.of(change(0, entries, 1, "must be rolled back"), change(1, entries, 1, "stale"));
+        var autoReset = new java.util.concurrent.atomic.AtomicBoolean();
+        var proxy = (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class}, (ignored, method, args) -> {
+                    if (method.getName().equals("rollback")) throw new SQLException("Simulated failed rollback", "08006");
+                    if (method.getName().equals("setAutoCommit") && Boolean.TRUE.equals(args[0])) autoReset.set(true);
+                    try { return method.invoke(connection, args); }
+                    catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                });
+        try {
+            QueryEditSupport.saveChanges(proxy, entries.editing().target(), changes);
+            throw new AssertionError("Expected an indeterminate outcome");
+        } catch (QueryEditSupport.WriteFailure failure) {
+            equal(QueryEditSupport.WriteOutcome.INDETERMINATE, failure.outcome());
+            equal(false, autoReset.get());
+            equal(false, connection.getAutoCommit());
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+        }
+        equal(firstBefore, session.execute("SELECT name FROM people ORDER BY id", 10).rows().get(0).get(0));
+    }
+
+    private static void verifyResetAfterCommit(JdbcSession session) throws Exception {
+        var connection = session.connection();
+        var result = session.execute("SELECT id,name FROM people WHERE id=10", 10);
+        var proxy = (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class}, (ignored, method, args) -> {
+                    if (method.getName().equals("setAutoCommit") && Boolean.TRUE.equals(args[0])) {
+                        throw new SQLException("Simulated failed reset after commit", "08006");
+                    }
+                    try { return method.invoke(connection, args); }
+                    catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                });
+        try {
+            QueryEditSupport.saveChanges(proxy, result.editing().target(),
+                    List.of(change(0, result, 1, "committed before reset")));
+            throw new AssertionError("The reset failure was not distinguishable from a normal save");
+        } catch (QueryEditSupport.WriteFailure failure) {
+            equal(QueryEditSupport.WriteOutcome.APPLIED_SESSION_RESET_FAILED, failure.outcome());
+            try (var reader = session.borrowReadOnly(5_000)) {
+                equal("committed before reset", value(reader.session(), 10, "name"));
+            }
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private static void expectStale(GridWriteReview.Batch batch) throws SQLException {
+        try {
+            batch.execute();
+            throw new AssertionError("Stale grid approval was accepted");
+        } catch (GridWriteReview.StaleApproval expected) {
+            equal("08007", expected.getSQLState());
+        }
+    }
+
+    private static void restoreProperty(String key, String value) {
+        if (value == null) System.clearProperty(key);
+        else System.setProperty(key, value);
+    }
+
     private static QueryEditSupport.RowChange change(int row,QueryResult result,int column,Object value){return new QueryEditSupport.RowChange(row,result.rows().get(row),Collections.singletonMap(column,value));}
     private static Object value(JdbcSession session,int id,String column)throws Exception{return session.execute("SELECT "+column+" FROM people WHERE id="+id,10).rows().get(0).get(0);}
     private static void requireTarget(QueryResult result){if(result.editing()==null||result.editing().target()==null)throw new AssertionError("Expected editable result: "+(result.editing()==null?"no metadata":result.editing().reason()));}

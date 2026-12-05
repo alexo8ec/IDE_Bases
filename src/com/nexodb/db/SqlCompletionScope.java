@@ -3,6 +3,8 @@ package com.nexodb.db;
 import com.nexodb.db.QueryEditSupport.Token;
 import com.nexodb.model.DatabaseType;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,20 +15,29 @@ import java.util.Set;
 final class SqlCompletionScope {
     private static final Set<String> CLAUSES = Set.of("WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER",
             "CROSS", "FULL", "ON", "USING", "SET", "VALUES", "ORDER", "GROUP", "HAVING", "LIMIT",
-            "OFFSET", "UNION", "INTERSECT", "EXCEPT", "MINUS", "RETURNING", "OUTPUT", "FETCH", "FOR", "WITH", "QUALIFY");
+            "OFFSET", "UNION", "INTERSECT", "EXCEPT", "MINUS", "RETURNING", "OUTPUT", "FETCH", "FOR", "WITH", "QUALIFY", "NATURAL", "LATERAL", "APPLY", "WINDOW", "CONNECT", "START", "TABLESAMPLE", "PARTITION", "PIVOT", "UNPIVOT");
     private static final Set<String> PROJECTION_END = Set.of("FROM", "WHERE", "ORDER", "GROUP", "HAVING", "LIMIT",
-            "OFFSET", "FETCH", "FOR", "UNION", "INTERSECT", "EXCEPT", "MINUS", "QUALIFY");
+            "OFFSET", "FETCH", "FOR", "UNION", "INTERSECT", "EXCEPT", "MINUS", "QUALIFY", "WINDOW", "INTO");
     private static final Set<String> UNNAMED_EXPRESSIONS = Set.of("NULL", "TRUE", "FALSE", "UNKNOWN",
             "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "SYSDATE", "SYSTIMESTAMP");
 
-    record Projection(List<Token> names, boolean complete) {
+    private static final Set<String> END_FROM = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT",
+            "OFFSET", "FETCH", "FOR", "QUALIFY", "WINDOW", "RETURNING", "OUTPUT", "SET", "VALUES", "CONNECT", "START");
+    private static final Set<String> ALIAS_PREFIXES = Set.of("AS", "NOT", "COLLATE", "ZONE", "INTERVAL", "DATE",
+            "TIMESTAMP", "TIME", "NEW");
+    private static final Set<String> SET_OPERATORS = Set.of("UNION", "INTERSECT", "EXCEPT", "MINUS");
+
+    record Projection(List<Token> positions, boolean fixedWidth) {
         static final Projection UNKNOWN = new Projection(List.of(), false);
 
+        List<Token> names() { return positions.stream().filter(java.util.Objects::nonNull).toList(); }
+        boolean complete() { return fixedWidth && !positions.isEmpty() && positions.stream().noneMatch(java.util.Objects::isNull); }
+
         Projection rename(List<Token> aliases) {
-            if (!complete || aliases.size() > names.size()) return new Projection(aliases, false);
-            List<Token> renamed = new ArrayList<>(aliases);
-            renamed.addAll(names.subList(aliases.size(), names.size()));
-            return new Projection(List.copyOf(renamed), true);
+            if (!fixedWidth || aliases.size() > positions.size()) return new Projection(aliases, false);
+            List<Token> renamed = new ArrayList<>(positions);
+            for (int i = 0; i < aliases.size(); i++) renamed.set(i, aliases.get(i));
+            return new Projection(Collections.unmodifiableList(renamed), true);
         }
     }
 
@@ -34,66 +45,140 @@ final class SqlCompletionScope {
         String alias() { return aliasToken == null ? "" : aliasToken.value(); }
         String table() { return parts.get(parts.size() - 1).value(); }
         Token qualifier() { return aliasToken == null ? parts.get(parts.size() - 1) : aliasToken; }
-        List<String> projected() {
-            return projection == null ? null : projection.names().stream().map(Token::value).distinct().toList();
+        List<String> projected(DatabaseType type) {
+            return projection == null ? null : projection.names().stream()
+                    .map(token -> outputName(token, type)).distinct().toList();
         }
     }
 
     private record With(int start, int end, Map<String, Source> entries) {}
 
-    static List<String> cteNames(String statement, int caret) {
-        List<Token> tokens = QueryEditSupport.tokenize(statement);
-        return with(tokens, caret, DatabaseType.GENERIC, null).entries().values().stream().map(Source::table).toList();
+    static List<String> cteNames(String statement, int caret, DatabaseType type) {
+        List<Token> tokens = QueryEditSupport.tokenize(statement, type);
+        return with(tokens, caret, type, null).entries().values().stream()
+                .map(source -> outputName(source.qualifier(), type)).toList();
+    }
+
+    /** Nearest block first. A derived table has its own namespace. */
+    record Block(int start, int end, int previousStart, int setOperator, List<Source> sources, Set<Integer> derivedTables,
+                 Map<Integer, Block> lateralParents, Map<Integer, JoinMerge> merges, boolean complete, boolean setOperation) {}
+
+    record JoinMerge(boolean natural, Set<String> columns) {
+        boolean includes(String name) { return natural || columns.contains(name); }
     }
 
     static List<Source> sources(List<Token> tokens, int caret, DatabaseType type) {
-        With with = with(tokens, caret, type, null);
-        int start = with.start();
-        int end = with.end();
-        // Descend into SELECT subqueries containing the caret. Parentheses in
-        // function calls still leave the caret in the surrounding query block.
-        if (caret >= 0) {
-            for (int i = start; i + 1 < end && tokens.get(i).start() < caret; i++) {
-                if (!tokens.get(i).keyword("(") || !tokens.get(i + 1).keyword("SELECT")) continue;
-                int close = closing(tokens, i, end);
-                if (close == end || tokens.get(close).start() >= caret) {
+        return visibleBlocks(tokens, caret, type).get(0).sources();
+    }
+
+    static List<Block> visibleBlocks(List<Token> tokens, int caret, DatabaseType type) {
+        List<Block> parents = new ArrayList<>();
+        Map<String, Source> entries = new LinkedHashMap<>();
+        int start = 0, end = tokens.size();
+        while (true) {
+            With local = with(tokens.subList(start, end), caret, type, null);
+            entries.putAll(local.entries());
+            end = start + local.end();
+            start += local.start();
+
+            boolean setOperation = false;
+            int previousStart = -1, setOperator = -1;
+            for (int i = start; caret >= 0 && i < end; i++) {
+                Token token = tokens.get(i);
+                if (token.keyword("(")) {
+                    i = closing(tokens, i, end);
+                } else if (!token.identifier() && SET_OPERATORS.contains(key(token))) {
+                    setOperation = true;
+                    if (token.start() >= caret) {
+                        end = i;
+                        break;
+                    }
+                    previousStart = start;
+                    setOperator = i;
                     start = i + 1;
-                    end = close;
+                    if (start < end && (tokens.get(start).keyword("ALL") || tokens.get(start).keyword("DISTINCT"))) start++;
                 }
             }
-        }
-        for (int i = start; caret >= 0 && i < end; i++) {
-            Token token = tokens.get(i);
-            if (token.keyword("(")) {
-                i = closing(tokens, i, end);
-            } else if (token.keyword("UNION") || token.keyword("INTERSECT") || token.keyword("EXCEPT") || token.keyword("MINUS")) {
-                if (token.start() >= caret) {
-                    end = i;
-                    break;
-                }
-                start = i + 1;
+
+            Block block = readBlock(tokens, start, end, previousStart, setOperator, type, entries, setOperation);
+            int child = subqueryAt(tokens, start, end, caret);
+            if (child < 0) {
+                var visible = new ArrayList<Block>();
+                visible.add(block);
+                for (int i = parents.size() - 1; i >= 0; i--) visible.add(parents.get(i));
+                return List.copyOf(visible);
             }
+            Block lateral = block.lateralParents().get(child);
+            if (lateral != null) parents.add(lateral);
+            else if (block.derivedTables().contains(child)) parents.clear();
+            else parents.add(block);
+            end = closing(tokens, child, end);
+            start = child + 1;
         }
+    }
+
+    private static int subqueryAt(List<Token> tokens, int start, int end, int caret) {
+        for (int i = start; caret >= 0 && i + 1 < end && tokens.get(i).start() < caret; i++) {
+            if (!tokens.get(i).keyword("(") || !startsQuery(tokens.get(i + 1))) continue;
+            int close = closing(tokens, i, end);
+            if (close == end || tokens.get(close).start() >= caret) return i;
+            i = close;
+        }
+        return -1;
+    }
+
+    static boolean startsQuery(Token token) {
+        return token.keyword("SELECT") || token.keyword("WITH");
+    }
+
+    private static Block readBlock(List<Token> tokens, int start, int end, int previousStart, int setOperator,
+                                   DatabaseType type,
+                                   Map<String, Source> entries, boolean setOperation) {
         List<Source> sources = new ArrayList<>();
-        boolean inFrom = false;
+        Set<Integer> derived = new HashSet<>();
+        Map<Integer, Block> lateralParents = new LinkedHashMap<>();
+        Map<Integer, JoinMerge> merges = new LinkedHashMap<>();
+        boolean inFrom = false, natural = false, complete = true;
         for (int i = start; i < end; i++) {
             Token token = tokens.get(i);
             boolean from = token.keyword("FROM");
-            boolean relation = from || token.keyword("JOIN") || token.keyword("UPDATE")
+            boolean relation = from || token.keyword("JOIN") || token.keyword("APPLY") || token.keyword("UPDATE")
                     || token.keyword("INTO") || (inFrom && token.keyword(","));
             if (from) inFrom = true;
-            else if (!relation && !token.identifier() && CLAUSES.contains(key(token))) inFrom = false;
+            else if (!token.identifier() && END_FROM.contains(key(token))) inFrom = false;
+            if (inFrom && token.keyword("NATURAL")) natural = true;
+            if (inFrom && token.keyword("USING") && i + 1 < end && tokens.get(i + 1).keyword("(")) {
+                int close = closing(tokens, i + 1, end);
+                Set<String> columns = new HashSet<>();
+                for (Token column : nameList(tokens, i + 2, close)) columns.add(identifierKey(column, type));
+                if (!sources.isEmpty()) merges.put(sources.size() - 1, new JoinMerge(false, Set.copyOf(columns)));
+                i = close;
+                continue;
+            }
             if (!relation || i + 1 >= end) {
                 if (token.keyword("(")) i = closing(tokens, i, end);
+                if (relation) complete = false;
                 continue;
             }
             int next = i + 1;
+            boolean lateral = token.keyword("APPLY") || tokens.get(next).keyword("LATERAL");
+            if (tokens.get(next).keyword("LATERAL") || tokens.get(next).keyword("ONLY")) next++;
+            if (next >= end) {
+                complete = false;
+                break;
+            }
             List<Token> parts = new ArrayList<>();
             Projection projected = null;
             if (tokens.get(next).keyword("(")) {
+                derived.add(next);
+                if (lateral) lateralParents.put(next, new Block(start, next, previousStart, setOperator, List.copyOf(sources), Set.of(), Map.of(),
+                        Map.copyOf(merges), complete, setOperation));
                 int close = closing(tokens, next, end);
-                if (close == end) break;
-                projected = projection(tokens, next + 1, close);
+                if (close == end) {
+                    complete = false;
+                    break;
+                }
+                projected = projection(tokens, next + 1, close, type);
                 next = close + 1;
             } else if (tokens.get(next).name()) {
                 parts.add(tokens.get(next++));
@@ -102,25 +187,42 @@ final class SqlCompletionScope {
                     next += 2;
                 }
                 if (parts.size() == 1) {
-                    Source cte = with.entries().get(identifierKey(parts.get(0), type));
+                    Source cte = entries.get(identifierKey(parts.get(0), type));
                     if (cte != null) projected = cte.projection();
                 }
-            } else continue;
+                if (next < end && tokens.get(next).keyword("(") && (inFrom || token.keyword("APPLY"))) {
+                    // A table-valued function needs catalog information about its result, not its name as a table.
+                    projected = Projection.UNKNOWN;
+                    next = closing(tokens, next, end) + 1;
+                }
+            } else {
+                complete = false;
+                continue;
+            }
             if (next < end && tokens.get(next).keyword("AS")) next++;
             Token alias = next < end && alias(tokens.get(next)) ? tokens.get(next++) : null;
             if (alias != null && next < end && tokens.get(next).keyword("(")) {
                 int close = closing(tokens, next, end);
-                if (close == end) break;
+                if (close == end) {
+                    complete = false;
+                    break;
+                }
                 List<Token> renamed = nameList(tokens, next + 1, close);
                 projected = renamed.isEmpty() ? Projection.UNKNOWN
                         : (projected == null ? Projection.UNKNOWN : projected).rename(renamed);
                 next = close + 1;
             }
             if (parts.isEmpty() && alias != null) parts.add(alias);
-            if (!parts.isEmpty()) sources.add(new Source(List.copyOf(parts), alias, projected));
+            if (parts.isEmpty()) complete = false;
+            else {
+                if (natural && token.keyword("JOIN")) merges.put(sources.size(), new JoinMerge(true, Set.of()));
+                sources.add(new Source(List.copyOf(parts), alias, projected));
+            }
+            if (token.keyword("JOIN")) natural = false;
             i = next - 1;
         }
-        return sources;
+        return new Block(start, end, previousStart, setOperator, List.copyOf(sources), Set.copyOf(derived), Map.copyOf(lateralParents),
+                Map.copyOf(merges), complete, setOperation);
     }
 
     static List<Token> cteDeclarations(List<Token> tokens) {
@@ -147,7 +249,7 @@ final class SqlCompletionScope {
             if (i < tokens.size() && tokens.get(i).keyword("MATERIALIZED")) i++;
             if (i >= tokens.size() || !tokens.get(i).keyword("(")) break;
             int close = closing(tokens, i, tokens.size());
-            Projection projected = projection(tokens, i + 1, close);
+            Projection projected = projection(tokens, i + 1, close, type);
             if (columns != null) projected = columns.isEmpty() ? Projection.UNKNOWN : projected.rename(columns);
             if (close + 1 < tokens.size() && (tokens.get(close + 1).keyword("SEARCH") || tokens.get(close + 1).keyword("CYCLE"))) {
                 projected = new Projection(projected.names(), false);
@@ -174,12 +276,11 @@ final class SqlCompletionScope {
         return (end - start) % 2 == 0 ? List.of() : List.copyOf(names);
     }
 
-    private static Projection projection(List<Token> tokens, int start, int end) {
+    static Projection projection(List<Token> tokens, int start, int end, DatabaseType type) {
         if (start >= end || !tokens.get(start).keyword("SELECT")) return Projection.UNKNOWN;
-        int columnStart = start + 1;
-        if (columnStart < end && (tokens.get(columnStart).keyword("ALL") || tokens.get(columnStart).keyword("DISTINCT"))) columnStart++;
-        List<Token> names = new ArrayList<>();
-        boolean complete = true;
+        int columnStart = selectListStart(tokens, start + 1, end, type);
+        List<Token> positions = new ArrayList<>();
+        boolean fixedWidth = true;
         for (int i = columnStart; i <= end; i++) {
             if (i < end && tokens.get(i).keyword("(")) {
                 i = closing(tokens, i, end);
@@ -187,24 +288,53 @@ final class SqlCompletionScope {
             }
             boolean finished = i == end || (!tokens.get(i).identifier() && PROJECTION_END.contains(key(tokens.get(i))));
             if (finished || tokens.get(i).keyword(",")) {
-                if (i < end && tokens.get(i).keyword("FOR")) complete = false;
+                if (i < end && tokens.get(i).keyword("FOR")) fixedWidth = false;
                 int size = i - columnStart;
                 if (size > 0) {
                     Token last = tokens.get(i - 1);
                     boolean simple = (size == 1 && (last.identifier() || !UNNAMED_EXPRESSIONS.contains(key(last))))
                             || (size == 3 && tokens.get(i - 2).keyword(".") && tokens.get(i - 3).name());
                     boolean named = size > 1 && tokens.get(i - 2).keyword("AS");
-                    if (last.name() && (simple || named)) names.add(last);
-                    else complete = false;
-                }
+                    boolean wildcard = last.keyword("*") && (size == 1 || tokens.get(i - 2).keyword("."));
+                    positions.add(last.name() && (simple || named || implicitAlias(tokens, columnStart, i)) ? last : null);
+                    fixedWidth &= !wildcard;
+                } else fixedWidth = false;
                 if (finished) break;
                 columnStart = i + 1;
             }
         }
-        return new Projection(List.copyOf(names), complete && !names.isEmpty());
+        return new Projection(Collections.unmodifiableList(positions), fixedWidth);
     }
 
-    private static int closing(List<Token> tokens, int open, int end) {
+    static int selectListStart(List<Token> tokens, int start, int end, DatabaseType type) {
+        if (start < end && (tokens.get(start).keyword("ALL") || tokens.get(start).keyword("DISTINCT"))) {
+            boolean distinct = tokens.get(start++).keyword("DISTINCT");
+            if (distinct && (type == DatabaseType.POSTGRESQL || type == DatabaseType.GENERIC) && start + 1 < end && tokens.get(start).keyword("ON") && tokens.get(start + 1).keyword("("))
+                start = Math.min(end, closing(tokens, start + 1, end) + 1);
+        }
+        if ((type == DatabaseType.SQLSERVER || type == DatabaseType.GENERIC) && start + 1 < end && tokens.get(start).keyword("TOP")
+                && (tokens.get(start + 1).keyword("(") || tokens.get(start + 1).value().matches("[0-9]+"))) {
+            start++;
+            start = tokens.get(start).keyword("(") ? Math.min(end, closing(tokens, start, end) + 1) : start + 1;
+            if (start < end && tokens.get(start).keyword("PERCENT")) start++;
+            if (start + 1 < end && tokens.get(start).keyword("WITH") && tokens.get(start + 1).keyword("TIES")) start += 2;
+        }
+        return start;
+    }
+
+    static boolean implicitAlias(List<Token> tokens, int start, int end) {
+        if (end - start < 2) return false;
+        Token last = tokens.get(end - 1), previous = tokens.get(end - 2);
+        if (!alias(last) || previous.end() == last.start() || tokens.get(start).keyword("INTERVAL")) return false;
+        if (previous.identifier() || previous.keyword(")") || previous.keyword("<string>")
+                || previous.value().matches("[0-9]+") || previous.keyword("END")) return true;
+        // Two adjacent identifiers can be a column followed by its alias. For
+        // longer expressions accept a qualified column or a clear terminator above.
+        return (end - start == 2 || end - start == 4 && tokens.get(start + 1).keyword("."))
+                && previous.name() && !ALIAS_PREFIXES.contains(key(previous));
+    }
+
+    static int closing(List<Token> tokens, int open, int end) {
         int depth = 1;
         for (int i = open + 1; i < end; i++) {
             if (tokens.get(i).keyword("(")) depth++;
@@ -219,6 +349,40 @@ final class SqlCompletionScope {
 
     private static String key(Token token) {
         return token.identifier() ? token.value() : token.value().toUpperCase(Locale.ROOT);
+    }
+
+    static List<Token> orderColumns(List<Token> tokens, Block block, int caret, DatabaseType type) {
+        if (caret < 0 || block.setOperation()) return List.of();
+        boolean ordering = false;
+        for (int i = block.start(); i < block.end() && tokens.get(i).start() < caret; i++) {
+            Token token = tokens.get(i);
+            if (token.keyword("(")) {
+                int close = closing(tokens, i, block.end());
+                if (close == block.end() || tokens.get(close).start() >= caret) return List.of();
+                i = close;
+            } else if (token.keyword("ORDER") && i + 1 < block.end() && tokens.get(i + 1).keyword("BY")
+                    && tokens.get(i + 1).end() <= caret) {
+                ordering = true;
+                i++;
+            } else if (ordering && !token.identifier() && END_FROM.contains(key(token))) {
+                ordering = false;
+            }
+        }
+        return ordering ? projection(tokens, block.start(), block.end(), type).names() : List.of();
+    }
+
+    static String outputName(Token token, DatabaseType type) {
+        return type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE ? identifierKey(token, type) : token.value();
+    }
+
+    static boolean matches(Source source, List<Token> qualifier, DatabaseType type) {
+        if (qualifier.size() == 1) return identifierKey(source.qualifier(), type).equals(identifierKey(qualifier.get(0), type));
+        if (source.aliasToken() != null || qualifier.size() > source.parts().size()) return false;
+        int offset = source.parts().size() - qualifier.size();
+        for (int i = 0; i < qualifier.size(); i++) {
+            if (!identifierKey(qualifier.get(i), type).equals(identifierKey(source.parts().get(i + offset), type))) return false;
+        }
+        return true;
     }
 
     static String identifierKey(Token token, DatabaseType type) {

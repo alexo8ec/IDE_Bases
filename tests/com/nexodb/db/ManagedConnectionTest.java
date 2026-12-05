@@ -4,6 +4,8 @@ import com.nexodb.util.BackgroundOperations;
 import java.lang.reflect.Proxy;
 import java.sql.*;
 import java.util.*;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class ManagedConnectionTest {
@@ -12,6 +14,7 @@ public final class ManagedConnectionTest {
         Connection managed=ManagedConnection.wrap(first.connection(),()->{opened.incrementAndGet();return next.connection();},cleaned::incrementAndGet);
         Class.forName("com.nexodb.db.JdbcSession");BackgroundOperations.clearFinished();BackgroundOperations.registerConnection(managed,"Conexión de prueba");
         managed.setCatalog("chosen_database");managed.setSchema("reporting");managed.setReadOnly(true);managed.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+        verifyStateWhileBusy(managed);
         try(Statement active=managed.createStatement()){int validations=first.validations;ManagedConnection.maintain(managed);equal(validations,first.validations);}
         ManagedConnection.maintain(managed);equal(1,first.validations);
         first.valid=false;ManagedConnection.maintain(managed);equal(1,opened.get());equal("chosen_database",next.catalog);equal("reporting",next.schema);equal(true,next.readOnly);equal(Connection.TRANSACTION_SERIALIZABLE,next.isolation);equal(0,next.executions);
@@ -40,8 +43,46 @@ public final class ManagedConnectionTest {
         managed.setCatalog("analytics");managed.setSchema("reporting");managed.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
         try(Connection background=ManagedConnection.openReadOnlySibling(managed)){equal(1,opened.get());equal(true,background.isReadOnly());equal("analytics",background.getCatalog());equal("reporting",background.getSchema());equal(Connection.TRANSACTION_SERIALIZABLE,background.getTransactionIsolation());try(Statement ignored=background.createStatement()){}}
         equal(false,managed.isClosed());managed.close();
+        verifyExplicitReconnect();
         System.out.println("ManagedConnectionTest: OK (idle heartbeat, recovery, independent read-only siblings, transaction exclusion, state restoration, no SQL replay and cleanup)");
     }
+    private static void verifyExplicitReconnect() throws Exception {
+        AtomicInteger reopened = new AtomicInteger();
+        var wire = new Wire();
+        try (var connection = ManagedConnection.wrap(wire.connection(), () -> {
+            reopened.incrementAndGet();
+            return new Wire().connection();
+        }, () -> {}); var existing = connection.createStatement()) {
+            ManagedConnection.requireReconnect(connection);
+            ManagedConnection.maintain(connection);
+            try {
+                connection.commit();
+                throw new AssertionError("The session tried to commit an unresolved write");
+            } catch (SQLException expected) {
+                equal("08007", expected.getSQLState());
+            }
+            try {
+                existing.execute("UPDATE fixture SET value=3");
+                throw new AssertionError("An existing statement tried to write on a blocked session");
+            } catch (SQLException expected) {
+                equal("08007", expected.getSQLState());
+            }
+            equal(0, wire.executions);
+            equal(0, reopened.get());
+        }
+    }
+
+    private static void verifyStateWhileBusy(Connection managed) throws Exception {
+        var state = new FutureTask<>(() -> List.of(managed.isClosed(), managed.getAutoCommit(),
+                managed.isReadOnly(), managed.getCatalog(), managed.getSchema()));
+        synchronized (managed) {
+            Thread reader = new Thread(state, "jdbc-state-test");
+            reader.setDaemon(true);
+            reader.start();
+            equal(List.of(false, true, true, "chosen_database", "reporting"), state.get(2, TimeUnit.SECONDS));
+        }
+    }
+
     private static final class Wire {
         boolean valid=true,closed,autoCommit=true,readOnly,failAfterExecute;String catalog="initial",schema="public";int isolation=Connection.TRANSACTION_READ_COMMITTED,validations,executions;
         Connection connection(){return (Connection)Proxy.newProxyInstance(Connection.class.getClassLoader(),new Class<?>[]{Connection.class},(proxy,method,args)->switch(method.getName()){

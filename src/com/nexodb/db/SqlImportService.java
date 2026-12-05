@@ -28,28 +28,58 @@ public final class SqlImportService {
     public static Analysis analyze(Path file, DatabaseType type, SqlTransferControl control)throws Exception {
         file=file.toAbsolutePath();long statements=0,destructive=0;Set<String> databases=new LinkedHashSet<>();
         StringBuilder preview=new StringBuilder();MessageDigest digest=MessageDigest.getInstance("SHA-256");
-        // Generated backups include an unambiguous source identifier even without USE/CREATE DATABASE.
-        try(Reader input=Files.newBufferedReader(file,StandardCharsets.UTF_8)){
-            char[] header=new char[64*1024];int count=0,read;while(count<header.length&&(read=input.read(header,count,header.length-count))>0)count+=read;
-            for(String line:new String(header,0,count).split("\\R",21))if(line.startsWith("-- NEXODB-DATABASE: "))try{databases.add(new String(Base64.getDecoder().decode(line.substring(20).trim()),StandardCharsets.UTF_8));}catch(IllegalArgumentException error){throw new IOException("Identificador de base no válido en el respaldo.",error);}
-        }
-        try(InputStream input=new DigestInputStream(Files.newInputStream(file),digest);SqlScriptReader reader=new SqlScriptReader(new InputStreamReader(input,StandardCharsets.UTF_8.newDecoder()), type)){
-            SqlScriptReader.Statement statement;while((statement=reader.next())!=null){control.check();statements++;if(SqlScriptTools.destructive(statement.sql()))destructive++;
-                if (type == null || SqlBackupService.supported(type)) {
-                    String database=SqlScriptTools.databaseDirective(statement.sql());if(database!=null)databases.add(database);
-                    databases.addAll(SqlScriptTools.referencedDatabases(statement.sql()));
+        try (var input = new DigestInputStream(Files.newInputStream(file), digest);
+             var decoded = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
+            readSourceHeader(decoded, databases);
+            try (var reader = new SqlScriptReader(decoded, type)) {
+                for (var statement = reader.next(); statement != null; statement = reader.next()) {
+                    control.check();
+                    statements++;
+                    String sql = statement.sql();
+                    if (SqlScriptTools.destructive(sql)) destructive++;
+                    if (type == null || SqlBackupService.supported(type)) {
+                        String database = SqlScriptTools.databaseDirective(sql);
+                        if (database != null) databases.add(database);
+                        databases.addAll(SqlScriptTools.referencedDatabases(sql));
+                    }
+                    if (preview.length() < 12_000) {
+                        preview.append("-- Línea ").append(statement.line()).append('\n');
+                        preview.append(sql, 0, Math.min(sql.length(), Math.max(0, 12_000 - preview.length())))
+                                .append(";\n\n");
+                    }
                 }
-                if(preview.length()<12000){preview.append("-- Línea ").append(statement.line()).append('\n');String text=statement.sql();preview.append(text,0,Math.min(text.length(),12000-preview.length())).append(";\n\n");}
             }
         }
         return new Analysis(file,HexFormat.of().formatHex(digest.digest()),Files.size(file),statements,destructive,Collections.unmodifiableSet(databases),preview.toString());
     }
+
+    private static void readSourceHeader(BufferedReader input, Set<String> databases) throws IOException {
+        // The header and preview must come from the same bytes as the digest.
+        char[] header = new char[64 * 1024];
+        input.mark(header.length + 1);
+        int count = 0;
+        while (count < header.length) {
+            int read = input.read(header, count, header.length - count);
+            if (read < 0) break;
+            count += read;
+        }
+        input.reset();
+        for (String line : new String(header, 0, count).split("\\R", 21)) {
+            if (!line.startsWith("-- NEXODB-DATABASE: ")) continue;
+            try {
+                databases.add(new String(Base64.getDecoder().decode(line.substring(20).trim()), StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException error) {
+                throw new IOException("Identificador de base no válido en el respaldo.", error);
+            }
+        }
+    }
+
     public static Report restore(Connection connection,Analysis analysis,Options options,SqlTransferControl control,Consumer<Progress> progress)throws Exception {
         if(!connection.getAutoCommit())throw new SQLException("La importación requiere una conexión independiente sin transacciones pendientes.");
         if(!options.preserveDatabaseNames()&&analysis.databases().size()>1)throw new IllegalArgumentException("El archivo contiene varias bases. Impórtalas respetando sus nombres originales o usa un archivo de una sola base.");
         if(!options.preserveDatabaseNames())SqlBackupService.quote(options.target());
         long completed=0,skipped=0;int line=1;
-        // Hold one open handle for verification and execution; on Windows this also denies file replacement.
+        // Materialize the exact reviewed bytes before executing the first statement.
         try(var channel = openReviewedFile(analysis, control)){
             if(options.createDatabase())execute(connection,"CREATE DATABASE IF NOT EXISTS "+SqlBackupService.quote(options.target())+" CHARACTER SET utf8mb4",control);
             if(!options.target().isBlank())connection.setCatalog(options.target());
@@ -72,17 +102,43 @@ public final class SqlImportService {
         }
     }
     static java.nio.channels.FileChannel openReviewedFile(Analysis analysis, SqlTransferControl control) throws Exception {
-        var channel = java.nio.channels.FileChannel.open(analysis.file(), StandardOpenOption.READ);
+        control.check();
+        var snapshot = Files.createTempFile("adisdb-reviewed-", ".sql");
+        java.nio.channels.FileChannel copy = null;
         try {
-            MessageDigest digest=MessageDigest.getInstance("SHA-256");java.nio.ByteBuffer buffer=java.nio.ByteBuffer.allocate(64*1024);
-            while(channel.read(buffer)!=-1){control.check();buffer.flip();digest.update(buffer);buffer.clear();}
-            if(channel.size()!=analysis.bytes()||!HexFormat.of().formatHex(digest.digest()).equals(analysis.sha256()))throw new IOException("El archivo SQL cambió después de revisarlo. Vuelve a abrirlo antes de importar.");
-            channel.position(0);control.check();
-            return channel;
+            copy = java.nio.channels.FileChannel.open(snapshot, StandardOpenOption.READ,
+                    StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE);
+            var digest = MessageDigest.getInstance("SHA-256");
+            long bytes = 0;
+            try (var input = Files.newInputStream(analysis.file())) {
+                var buffer = java.nio.ByteBuffer.allocate(64 * 1024);
+                for (int read; (read = input.read(buffer.array())) != -1;) {
+                    control.check();
+                    bytes += read;
+                    if (bytes > analysis.bytes()) throw changedFile();
+                    digest.update(buffer.array(), 0, read);
+                    buffer.clear().limit(read);
+                    while (buffer.hasRemaining()) copy.write(buffer);
+                }
+            }
+            if (bytes != analysis.bytes() || !HexFormat.of().formatHex(digest.digest()).equals(analysis.sha256())) {
+                throw changedFile();
+            }
+            control.check();
+            return copy.position(0);
         } catch (Exception error) {
-            try { channel.close(); } catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            try {
+                if (copy != null) copy.close();
+                else Files.deleteIfExists(snapshot);
+            } catch (IOException cleanup) {
+                error.addSuppressed(cleanup);
+            }
             throw error;
         }
+    }
+
+    private static IOException changedFile() {
+        return new IOException("El archivo SQL cambió después de revisarlo. Vuelve a abrirlo antes de importar.");
     }
 
     private static void execute(Connection connection,String sql,SqlTransferControl control)throws SQLException {

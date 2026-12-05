@@ -4,6 +4,7 @@ import com.nexodb.db.JdbcSession;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import javax.swing.*;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Statement;
 import java.util.List;
@@ -37,9 +38,51 @@ public final class AdvancedDataCompareTest {
                 require(result.script().contains("WHERE \"CODE\"=1"),"Mapped key not used by UPDATE");
                 require(result.script().contains("'Beta'"),"Missing source row not included in INSERT");
                 var bulkOptions=new DataCompareDialog.Options(false,false,false,false,false,30000,"",Set.of("bulk"),true,Map.of());var bulk=holder[0].buildComparison(left,"PUBLIC",right,"PUBLIC",bulkOptions,value->{}).tables().stream().filter(value->value.table().equalsIgnoreCase("bulk")).findFirst().orElseThrow();equal(25005,bulk.sourceRows());equal(25005,bulk.targetRows());equal(0,bulk.changed());equal("Igual",bulk.status());
+                verifyPartialComparison(holder[0], left, right, mapping);
             }finally{SwingUtilities.invokeAndWait(holder[0]::dispose);}
         }
-        System.out.println("AdvancedDataCompareTest: OK (renamed columns, custom key and streaming merge over 25,005 rows)");
+        System.out.println("AdvancedDataCompareTest: OK (mapping, 25,005 rows, comparison limits and private HTML report)");
+    }
+
+    private static void verifyPartialComparison(DataCompareDialog dialog, JdbcSession left, JdbcSession right,
+                                                DataCompareDialog.TableMapping mapping) throws Exception {
+        try (Statement sql = left.connection().createStatement()) {
+            sql.execute("CREATE TABLE offsets(id INT PRIMARY KEY)");
+            sql.execute("INSERT INTO offsets VALUES(2),(3)");
+            sql.execute("CREATE TABLE complete(id INT PRIMARY KEY, name VARCHAR(80))");
+            sql.execute("INSERT INTO complete VALUES(1,'updated')");
+        }
+        try (Statement sql = right.connection().createStatement()) {
+            sql.execute("CREATE TABLE offsets(id INT PRIMARY KEY)");
+            sql.execute("INSERT INTO offsets VALUES(1),(2),(3)");
+            sql.execute("CREATE TABLE complete(id INT PRIMARY KEY, name VARCHAR(80))");
+            sql.execute("INSERT INTO complete VALUES(1,'original')");
+        }
+        var partialOptions = new DataCompareDialog.Options(false, false, false, false, false, 1, "",
+                Set.of("items", "offsets"), true, Map.of("items", mapping));
+        var partial = dialog.buildComparison(left, "PUBLIC", right, "PUBLIC", partialOptions, value -> {});
+        equal("", partial.script());
+        var offsets = partial.tables().stream().filter(table -> table.table().equalsIgnoreCase("offsets")).findFirst().orElseThrow();
+        equal(true, offsets.partial()); equal(0, offsets.missing()); equal(1, offsets.extra());
+        var items = partial.tables().stream().filter(table -> table.table().equalsIgnoreCase("items")).findFirst().orElseThrow();
+        equal(true, items.partial()); equal(1, items.changed());
+
+        var mixedOptions = new DataCompareDialog.Options(false, false, false, false, false, 1, "",
+                Set.of("items", "complete"), true, Map.of("items", mapping));
+        var mixed = dialog.buildComparison(left, "PUBLIC", right, "PUBLIC", mixedOptions, value -> {});
+        require(mixed.script().contains("\"COMPLETE\""), "Complete table must remain eligible for synchronization");
+        require(!mixed.script().contains("\"ITEMS\""), "Partial table must not contribute SQL");
+        Path report = Files.createTempFile("adisdb-comparison-", ".html");
+        try {
+            DataCompareDialog.writeReport(mixed, report);
+            String contents = Files.readString(report);
+            require(contents.contains("Parcial") && contents.contains("COMPLETE")
+                    && contents.contains("Límite por tabla"), "Report must retain the coverage");
+            require(!contents.contains("'updated'") && !contents.contains("Falta en destino:"),
+                    "The report must not include row values or keys");
+        } finally {
+            Files.deleteIfExists(report);
+        }
     }
     private static void require(boolean condition,String message){if(!condition)throw new AssertionError(message);}
     private static void equal(Object expected,Object actual){if(!java.util.Objects.equals(expected,actual))throw new AssertionError("Expected ["+expected+"] got ["+actual+"]");}

@@ -94,6 +94,17 @@ public final class MysqlTableDesign {
             int start=words.get(i).end,end=definition.length();for(int j=i+1;j<words.size();j++)if(Set.of("COMMENT","AUTO_INCREMENT","ON","COLLATE","COLUMN_FORMAT","STORAGE","INVISIBLE","VISIBLE").contains(words.get(j).value)){end=words.get(j).start;break;}return definition.substring(start,end).trim();
         }return "";
     }
+    static String timestampUpdateExpression(String definition, boolean noBackslash) {
+        List<Word> tokens = words(definition, noBackslash);
+        for (int i = 0; i + 2 < tokens.size(); i++) {
+            if (tokens.get(i).value.equals("ON") && tokens.get(i + 1).value.equals("UPDATE")) {
+                var timestamp = Pattern.compile("(?i)^CURRENT_TIMESTAMP(?:\\([0-6]?\\))?(?=\\s|$)")
+                        .matcher(definition.substring(tokens.get(i + 2).start));
+                if (timestamp.find()) return timestamp.group();
+            }
+        }
+        return "";
+    }
     public static String literal(String value,boolean noBackslash){return "'"+(noBackslash?value:value.replace("\\","\\\\")).replace("'","''")+"'";}
     public static List<String> enumValues(String length,boolean noBackslash){
         String source=Objects.toString(length,"").trim();List<String> values=new ArrayList<>();int i=0;

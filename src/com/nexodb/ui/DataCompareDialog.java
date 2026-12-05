@@ -5,6 +5,7 @@ import static com.nexodb.util.I18n.tr;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.BackgroundOperations;
+import com.nexodb.util.DataExporter;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -15,6 +16,7 @@ import java.math.BigDecimal;
 import java.sql.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
@@ -64,11 +66,12 @@ public final class DataCompareDialog extends CenteredDialog {
     private final JButton generate = UiLanguage.text(new JButton(tr("Abrir script en editor"), IconFactory.of(IconFactory.Kind.SQL, 16)), UiLanguage.key("Abrir script en editor"));
     private final JButton saveScript = UiLanguage.text(new JButton(tr("Guardar .sql"), IconFactory.of(IconFactory.Kind.SAVE, 16)), UiLanguage.key("Guardar .sql"));
     private final JButton saveSeed = UiLanguage.text(new JButton(tr("Guardar como seed"), IconFactory.of(IconFactory.Kind.SAVE, 16)), UiLanguage.key("Guardar como seed"));
+    private final JButton saveReport = UiLanguage.text(new JButton(tr("Guardar informe…"), IconFactory.of(IconFactory.Kind.SAVE, 16)), UiLanguage.key("Guardar informe…"));
     private Comparison comparison;
     private final ComparisonChoices choices;
     private final ComparisonDatabaseSelector databaseSelector;
     private final ComparisonDatabaseSelector.Side sourceDatabases, targetDatabases;
-    private boolean comparing, disposed, choosing;
+    private boolean comparing, disposed, choosing, savingReport;
     private long selectionRevision;
     private JdbcSession comparisonTarget;
     private SwingWorker<Comparison, Void> compareWorker;
@@ -127,15 +130,20 @@ public final class DataCompareDialog extends CenteredDialog {
         generate.setEnabled(false);
         saveScript.setEnabled(false);
         saveSeed.setEnabled(false);
+        saveReport.setEnabled(false);
         JButton close = UiLanguage.text(new JButton(tr("Cerrar"), IconFactory.of(IconFactory.Kind.CANCEL, 16)), UiLanguage.key("Cerrar"));
         compare.addActionListener(e -> compare());
         cancelCompare.addActionListener(e -> requestComparisonCancel());
         generate.addActionListener(e -> generateScript());
         saveScript.addActionListener(e -> saveScript());
         saveSeed.addActionListener(e -> saveSeed());
+        saveReport.addActionListener(e -> saveReport());
         close.addActionListener(e -> dispose());
         cancelCompare.setEnabled(false);
         actions.add(progress); actions.add(compare); actions.add(cancelCompare); actions.add(generate); actions.add(saveScript); actions.add(saveSeed); actions.add(close);
+        JPanel outputActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        outputActions.add(saveReport);
+        bottom.add(outputActions, BorderLayout.NORTH);
         bottom.add(actions, BorderLayout.EAST);
         root.add(bottom, BorderLayout.SOUTH);
         return root;
@@ -181,6 +189,15 @@ public final class DataCompareDialog extends CenteredDialog {
         sourceConnection.addActionListener(e -> { loadDatabases(sourceSession(), source, true); });
         targetConnection.addActionListener(e -> { loadDatabases(targetSession(), target, false); });
         includeViews.addActionListener(e -> selectionChanged());
+        for (JCheckBox option : List.of(ignoreCase, trimText, nullEqualsEmpty, ignoreLobs)) {
+            option.addActionListener(e -> invalidateComparison());
+        }
+        maxRows.addChangeListener(e -> invalidateComparison());
+        tableFilter.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { invalidateComparison(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { invalidateComparison(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { invalidateComparison(); }
+        });
         container.add(endpoints, BorderLayout.NORTH);
 
         JPanel options = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 3));
@@ -215,12 +232,21 @@ public final class DataCompareDialog extends CenteredDialog {
         compare.setEnabled(ready); chooseTables.setEnabled(ready); configureMapping.setEnabled(ready);
     }
     private void selectionChanged() {
-        selectionRevision++; comparison = null; comparisonTarget = null;
+        invalidateComparison();
         mappings.clear(); updateMappingCaption();
-        generate.setEnabled(false); saveScript.setEnabled(false); scriptPreview.setText("");
         choices.tables(selectedTables, tableSelectionConfigured, includeViews.isSelected());
         updateActions();
         UiLanguage.text(status, UiLanguage.key("Selecciona las instancias, las bases y las tablas que deseas comparar."));
+    }
+
+    private void invalidateComparison() {
+        selectionRevision++;
+        comparison = null;
+        comparisonTarget = null;
+        for (JButton action : List.of(generate, saveScript, saveSeed, saveReport)) action.setEnabled(false);
+        model.setRowCount(0);
+        scriptPreview.setText("");
+        status.setText(tr("Pulsa Comparar datos para revisar la selección actual."));
     }
 
     private void compare() {
@@ -236,9 +262,10 @@ public final class DataCompareDialog extends CenteredDialog {
         Options options = new Options(ignoreCase.isSelected(), trimText.isSelected(), nullEqualsEmpty.isSelected(),
                 ignoreLobs.isSelected(), includeViews.isSelected(), ((Number) maxRows.getValue()).intValue(), tableFilter.getText().trim(),
                 Set.copyOf(selectedTables), tableSelectionConfigured, Map.copyOf(mappings));
+        invalidateComparison();
         long request = selectionRevision;
-        comparing = true; updateActions(); cancelCompare.setEnabled(true); generate.setEnabled(false); model.setRowCount(0);
-        saveScript.setEnabled(false); saveSeed.setEnabled(false); scriptPreview.setText(""); outputTabs.setSelectedIndex(0);
+        comparing = true; updateActions(); cancelCompare.setEnabled(true);
+        outputTabs.setSelectedIndex(0);
         progress.setValue(0); progress.setString(tr("Preparando…")); progress.setVisible(true);
         UiLanguage.text(status, UiLanguage.key("Comparando "), sourceSession.profile().name(), "/", sourceDb, UiLanguage.key(" con "), targetSession.profile().name(), "/", targetDb, "…");
         ComparisonControl control = new ComparisonControl(); comparisonControl = control;
@@ -264,10 +291,12 @@ public final class DataCompareDialog extends CenteredDialog {
                     generate.setEnabled(!comparison.script().isBlank());
                     saveScript.setEnabled(!comparison.script().isBlank());
                     saveSeed.setEnabled(!comparison.script().isBlank());
+                    saveReport.setEnabled(!savingReport && !comparison.tables().isEmpty());
                     scriptPreview.setText(comparison.script());
                     scriptPreview.setCaretPosition(0);
-                    long changedTables = comparison.tables().stream().filter(t -> !t.status().equals(tr("Igual"))).count();
-                    UiLanguage.text(status, (comparison.tables().size()), UiLanguage.key(" tablas revisadas · "), changedTables, UiLanguage.key(" con diferencias"));
+                    long partial = comparison.tables().stream().filter(TableDifference::partial).count();
+                    long changedTables = comparison.tables().stream().filter(t -> !t.partial() && !t.status().equals(tr("Igual"))).count();
+                    status.setText(tr("%d tablas revisadas · %d con diferencias · %d parciales", comparison.tables().size(), changedTables, partial));
                     operation.complete(comparison.tables().size()+tr(" tablas"));
                 } catch (Exception error) {
                     Throwable cause=rootCause(error);
@@ -351,7 +380,7 @@ public final class DataCompareDialog extends CenteredDialog {
                 List<ColumnMapping> selected=new ArrayList<>();Set<String> destinations=new HashSet<>();int keys=0;
                 for(int row=0;row<mappingModel.getRowCount();row++)if(Boolean.TRUE.equals(mappingModel.getValueAt(row,0))){String sourceName=String.valueOf(mappingModel.getValueAt(row,1)),targetName=String.valueOf(mappingModel.getValueAt(row,3)).trim();boolean key=Boolean.TRUE.equals(mappingModel.getValueAt(row,5));if(targetName.isBlank())throw new IllegalArgumentException(tr("Cada columna incluida necesita una columna de destino."));if(!destinations.add(targetName.toLowerCase(Locale.ROOT)))throw new IllegalArgumentException(tr("Una columna de destino no puede utilizarse dos veces."));selected.add(new ColumnMapping(sourceName,targetName,key));if(key)keys++;}
                 if(selected.isEmpty())throw new IllegalArgumentException(tr("Selecciona al menos una columna para comparar."));if(keys==0)throw new IllegalArgumentException(tr("Selecciona al menos una columna Clave."));
-                mappings.put(draft.pair().key(),new TableMapping(draft.pair().source(),draft.pair().target(),List.copyOf(selected)));updateMappingCaption();selectionRevision++;comparison=null;comparisonTarget=null;generate.setEnabled(false);saveScript.setEnabled(false);scriptPreview.setText("");status.setText(tr("Mapeo guardado para ")+draft.pair().source()+tr(". Pulsa Comparar datos para aplicarlo."));return;
+                mappings.put(draft.pair().key(),new TableMapping(draft.pair().source(),draft.pair().target(),List.copyOf(selected)));updateMappingCaption();invalidateComparison();status.setText(tr("Mapeo guardado para ")+draft.pair().source()+tr(". Pulsa Comparar datos para aplicarlo."));return;
             }catch(IllegalArgumentException error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Mapeo incompleto"),JOptionPane.WARNING_MESSAGE);}
         }
     }
@@ -384,9 +413,9 @@ public final class DataCompareDialog extends CenteredDialog {
             control.check();
             String sourceTable = sourceTables.get(key), targetTable = targetTables.get(key);
             if (sourceTable == null) {
-                differences.add(new TableDifference(targetTable, tr("Solo en destino"), 0, -1, 0, 0, 0, tr("No existe en origen"), List.of()));
+                differences.add(new TableDifference(targetTable, tr("Solo en destino"), 0, -1, 0, 0, 0, false, tr("No existe en origen"), List.of()));
             } else if (targetTable == null) {
-                differences.add(new TableDifference(sourceTable, tr("Solo en origen"), -1, 0, 0, 0, 0, tr("No existe en destino"), List.of()));
+                differences.add(new TableDifference(sourceTable, tr("Solo en origen"), -1, 0, 0, 0, 0, false, tr("No existe en destino"), List.of()));
             } else {
                 int completed=current,total=Math.max(1,filtered.size());
                 TableDifference difference = compareTable(sourceSession, sourceDb, targetSession, targetDb, sourceTable, targetTable, options, script,control,rows->{int within=(int)Math.min(99,rows*100L/Math.max(1L,options.maxRows()*2L));progressConsumer.accept(Math.min(99,(completed*100+within)/total));});
@@ -396,7 +425,10 @@ public final class DataCompareDialog extends CenteredDialog {
             progressConsumer.accept(filtered.isEmpty() ? 100 : Math.min(100, current * 100 / filtered.size()));
         }
         progressConsumer.accept(100);
-        return new Comparison(differences, script.toString());
+        if (!script.isEmpty() && differences.stream().anyMatch(TableDifference::partial)) {
+            script.insert(0, "-- " + tr("El script omite las tablas con comparación parcial.") + "\n\n");
+        }
+        return new Comparison(List.copyOf(differences), script.toString(), sourceDb, targetDb, options.maxRows());
     }
 
     private Map<String, String> tableNames(JdbcSession endpoint, String database, boolean views) throws SQLException {
@@ -433,18 +465,21 @@ public final class DataCompareDialog extends CenteredDialog {
         }
         List<String> sourceKeys=pairs.stream().filter(ColumnPair::key).map(pair->pair.source().name()).toList();
         List<String> targetKeys=pairs.stream().filter(ColumnPair::key).map(pair->pair.target().name()).toList();
-        if (pairs.isEmpty()) return new TableDifference(sourceTable, tr("Sin columnas comunes"), -1, -1, 0, 0, 0, tr("No se puede comparar"), List.of());
+        if (pairs.isEmpty()) return new TableDifference(sourceTable, tr("Sin columnas comunes"), -1, -1, 0, 0, 0, false, tr("No se puede comparar"), List.of());
         if(sourceKeys.isEmpty()) {
-            return new TableDifference(sourceTable, tr("Sin clave compatible"), -1, -1, 0, 0, 0,
+            return new TableDifference(sourceTable, tr("Sin clave compatible"), -1, -1, 0, 0, 0, false,
                     tr("Se necesita una clave compatible; usa Mapear columnas y claves"), List.of());
         }
         int missing = 0, extra = 0, changed = 0;
         List<String> details = new ArrayList<>();
+        int scriptStart = script.length();
         boolean leftTruncated,rightTruncated;int leftRows,rightRows;
         try(RowCursor left=new RowCursor(sourceSession,sourceDb,sourceTable,pairs.stream().map(ColumnPair::source).toList(),sourceKeys,options,control);
             RowCursor right=new RowCursor(targetSession,targetDb,targetTable,pairs.stream().map(ColumnPair::target).toList(),targetKeys,options,control)){
             boolean hasLeft=left.advance(),hasRight=right.advance();long processed=0;
             while(hasLeft||hasRight){
+                // The rest of the other cursor may match unread keys beyond the limit.
+                if ((!hasLeft && left.truncated()) || (!hasRight && right.truncated())) break;
                 control.check();int order=!hasLeft?1:!hasRight?-1:compareKeys(left.key(),right.key());
                 if(order<0){missing++;if(details.size()<100)details.add(tr("Falta en destino: ")+left.key().display());appendInsert(script,targetSession,targetDb,targetTable,pairs,left.row());hasLeft=left.advance();}
                 else if(order>0){extra++;if(details.size()<100)details.add(tr("Adicional en destino: ")+right.key().display());hasRight=right.advance();}
@@ -453,10 +488,12 @@ public final class DataCompareDialog extends CenteredDialog {
             }
             leftRows=left.count();rightRows=right.count();leftTruncated=left.truncated();rightTruncated=right.truncated();rowProgress.accept(leftRows+rightRows);
         }
-        String state = missing == 0 && extra == 0 && changed == 0
-                ? (leftTruncated || rightTruncated ? tr("Parcial") : tr("Igual")) : tr("Diferente");
-        String note = (leftTruncated || rightTruncated) ? tr("Límite alcanzado; comparación parcial") : pairs.size() + tr(" columnas comparadas")+(configured==null?"":tr(" · mapeo personalizado"));
-        return new TableDifference(sourceTable, state, leftRows, rightRows, missing, extra, changed, note, details);
+        boolean partial = leftTruncated || rightTruncated;
+        if (partial) script.setLength(scriptStart);
+        String state = partial ? tr("Parcial") : missing == 0 && extra == 0 && changed == 0 ? tr("Igual") : tr("Diferente");
+        String note = partial ? tr("Límite alcanzado. Solo se muestran diferencias observadas. Tabla excluida del script.")
+                : pairs.size() + tr(" columnas comparadas")+(configured==null?"":tr(" · mapeo personalizado"));
+        return new TableDifference(sourceTable, state, leftRows, rightRows, missing, extra, changed, partial, note, details);
     }
 
     private List<ColumnMeta> columns(JdbcSession endpoint, String database, String table, boolean ignoreLarge) throws SQLException {
@@ -523,7 +560,7 @@ public final class DataCompareDialog extends CenteredDialog {
         TableDifference difference = comparison.tables().get(row);
         JTextArea text = new JTextArea(18, 80);
         text.setEditable(false); text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        text.setText(difference.details().isEmpty() ? difference.detail() : String.join("\n", difference.details()));
+        text.setText(difference.detail() + (difference.details().isEmpty() ? "" : "\n\n" + String.join("\n", difference.details())));
         text.setCaretPosition(0);
         JOptionPane.showMessageDialog(DialogPosition.owner(this), new JScrollPane(text), tr("Diferencias de ") + difference.table(), JOptionPane.INFORMATION_MESSAGE);
     }
@@ -560,6 +597,54 @@ public final class DataCompareDialog extends CenteredDialog {
             UiLanguage.text(status, UiLanguage.key("Seed guardado: "), chooser.getSelectedFile().getName());
         } catch (Exception error) { JOptionPane.showMessageDialog(DialogPosition.owner(this), error.getMessage(), tr("No se pudo guardar el seed"), JOptionPane.ERROR_MESSAGE); }
     }
+
+    private void saveReport() {
+        Comparison reviewed = comparison;
+        if (reviewed == null || reviewed.tables().isEmpty() || savingReport) return;
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle(tr("Guardar informe de comparación"));
+        chooser.setSelectedFile(new java.io.File("comparacion-datos.html"));
+        if (chooser.showSaveDialog(DialogPosition.owner(this)) != JFileChooser.APPROVE_OPTION || comparison != reviewed) return;
+        Path destination = chooser.getSelectedFile().toPath();
+        if (Files.exists(destination) && !Confirmations.ask(this, tr("Reemplazar archivo"), destination.toString())) return;
+        savingReport = true;
+        saveReport.setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                writeReport(reviewed, destination);
+                return null;
+            }
+
+            @Override protected void done() {
+                savingReport = false;
+                if (disposed) return;
+                saveReport.setEnabled(comparison != null && !comparison.tables().isEmpty());
+                try {
+                    get();
+                    if (comparison == reviewed) status.setText(tr("Informe guardado en %s", destination.getFileName()));
+                } catch (Exception error) {
+                    JOptionPane.showMessageDialog(DialogPosition.owner(DataCompareDialog.this), rootCause(error).getMessage(),
+                            tr("No se pudo guardar el informe"), JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    static void writeReport(Comparison comparison, Path file) throws Exception {
+        DataExporter.writeStreaming(file, DataExporter.Format.HTML, "", writer -> {
+            writer.start(List.of(tr("Base de origen"), tr("Base de destino"), tr("Tabla"), tr("Estado"),
+                    tr("Límite por tabla"), tr("Filas leídas en origen"), tr("Filas leídas en destino"),
+                    tr("Faltan"), tr("Adicionales"), tr("Modificadas"), tr("Detalle")));
+            for (TableDifference table : comparison.tables()) {
+                writer.row(java.util.Arrays.asList(comparison.source(), comparison.target(), table.table(), table.status(),
+                        comparison.limit(), observed(table.sourceRows()), observed(table.targetRows()),
+                        table.missing(), table.extra(), table.changed(), table.detail()));
+            }
+            return comparison.tables().size();
+        });
+    }
+
+    private static Integer observed(int rows) { return rows < 0 ? null : rows; }
 
     private void chooseTables() {
         JdbcSession sourceSession = sourceSession();
@@ -681,8 +766,8 @@ public final class DataCompareDialog extends CenteredDialog {
         void register(Statement statement){if(cancelled.get())try{statement.cancel();}catch(SQLException ignored){}else statements.add(statement);}void unregister(Statement statement){statements.remove(statement);}void cancel(){if(!cancelled.compareAndSet(false,true))return;Statement[] active; synchronized(statements){active=statements.toArray(Statement[]::new);}for(Statement statement:active)try{statement.cancel();}catch(SQLException ignored){}}boolean cancelled(){return cancelled.get();}void check(){if(cancelled.get()||Thread.currentThread().isInterrupted())throw new CancellationException(tr("Comparación cancelada"));}
     }
     static record TableDifference(String table, String status, int sourceRows, int targetRows, int missing,
-                                   int extra, int changed, String detail, List<String> details) {}
-    static record Comparison(List<TableDifference> tables, String script) {}
+                                   int extra, int changed, boolean partial, String detail, List<String> details) {}
+    static record Comparison(List<TableDifference> tables, String script, String source, String target, int limit) {}
     private record SessionOption(JdbcSession session) {
         @Override public String toString() {
             String host = session.profile().host();

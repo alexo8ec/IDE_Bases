@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.134 — copia MySQL y sesiones protegidas
+
+- La copia entre bases MySQL y MariaDB conserva los tipos de fecha y hora, su precisión, sus valores predeterminados y la actualización automática de columnas como `updated_at`. La copia conserva la zona horaria al abrir sesiones auxiliares. Los valores predeterminados de fecha cero y los datos de esas columnas se conservan con un ajuste temporal del modo SQL.
+- La cuadrícula liga el guardado a la tabla y a la sesión revisadas. Si la sesión cambia, conserva el borrador. La promoción CLI se detiene si pierde la conexión que tiene el bloqueo.
+- La restauración ejecuta los bytes revisados. El editor amplía la inspección de ámbitos SQL y la descarga de controladores reintenta errores temporales.
+
 ## 0.19.133 — recuperación y validación de Oracle
 
 - El sandbox Oracle calcula las huellas de migración y reversión en el esquema inicial del laboratorio. Los objetos visibles de otros propietarios quedan fuera de la comprobación.

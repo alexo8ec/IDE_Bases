@@ -59,7 +59,66 @@ public final class SqlColumnCompletionTest {
         equal(List.of(), SqlSemanticInspection.inspect("SELECT a.id FROM people a JOIN people \"A\" ON a.id = 1;",
                 DatabaseType.POSTGRESQL, 1));
         verifyInspection(session);
-        System.out.println("SqlColumnCompletionTest: OK (automatic aliases, multi-table labels, schemas, escaping, cache and database isolation)");
+        verifyScopes(provider);
+        System.out.println("SqlColumnCompletionTest: OK (scoped columns, correlated queries, join merges, aliases, catalog cache)");
+    }
+
+    private static void verifyScopes(SqlColumnCompletion provider) throws Exception {
+        var pg = DatabaseType.POSTGRESQL;
+        String join = "WITH l AS (SELECT 1 AS id), r AS (SELECT 2 AS id) ";
+        String ambiguous = join + "SELECT id, missing FROM l JOIN r ON l.id=r.id WHERE unknown_value=1;";
+        var problems = SqlSemanticInspection.findings(ambiguous, pg, 4, null, "");
+        equal(List.of(new SqlSemanticInspection.Issue(4, "AMBIGUOUS", "id"),
+                new SqlSemanticInspection.Issue(4, "UNRESOLVED", "missing"),
+                new SqlSemanticInspection.Issue(4, "UNRESOLVED", "unknown_value")),
+                problems.stream().map(SqlSemanticInspection.Finding::issue).toList());
+        equal(List.of("id", "missing", "unknown_value"),
+                problems.stream().map(result -> ambiguous.substring(result.start(), result.end())).toList());
+        equal(List.of(), SqlSemanticInspection.inspect(join + "SELECT id FROM l JOIN r USING (id);", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(join + "SELECT id FROM l NATURAL JOIN r;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "id")), SqlSemanticInspection.inspect(
+                join + "SELECT id FROM l NATURAL JOIN r JOIN (SELECT 3 AS id) z ON z.id=l.id;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "one.typo")), SqlSemanticInspection.inspect(
+                "WITH one(known) AS (SELECT 1) SELECT one.typo FROM one;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT d.num, d.id FROM (SELECT 1, id FROM things) d(num);", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(join + "SELECT id FROM l UNION ALL SELECT id FROM r ORDER BY id;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "SET_WIDTH", "UNION · 1 / 2")), SqlSemanticInspection.inspect(
+                "SELECT 1 UNION ALL SELECT 2, 3;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect("SELECT * FROM items UNION SELECT 2, 3;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "id")), SqlSemanticInspection.inspect(
+                join + "SELECT id FROM l id JOIN r ON id.id=r.id;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT l.id AS sort_key FROM (SELECT 1 id) l ORDER BY sort_key;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT l.id FROM (SELECT DISTINCT ON (id) id FROM things) l;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "d.id")), SqlSemanticInspection.inspect(
+                "SELECT d.id FROM (SELECT 1 AS id, 2 AS id) d;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT (SELECT id FROM (SELECT 2 AS local_id) y) FROM (SELECT 1 AS id) x;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "x.missing")), SqlSemanticInspection.inspect(
+                "SELECT (SELECT x.missing FROM (SELECT 2 AS local_id) y) FROM (SELECT 1 AS id) x;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT (SELECT x.local_id FROM (SELECT 2 local_id) x) FROM (SELECT 1 id) x;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "x.missing")), SqlSemanticInspection.inspect(
+                "SELECT d.id FROM (SELECT 1 AS id) x CROSS JOIN LATERAL (SELECT x.missing AS id) d;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT x.id FROM (SELECT 1 AS id) x CROSS JOIN (SELECT x.missing AS id) d;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "WITH a AS (SELECT t.*, 1 AS n FROM t) SELECT undocumented FROM a WHERE n = :parameter;", pg, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT id FROM (SELECT 1 AS id) d WHERE id = $1 OR id = :value ORDER BY id;", pg, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "d.missing")), SqlSemanticInspection.inspect(
+                "SELECT d.missing FROM (SELECT TOP (1) id FROM things) d;", DatabaseType.SQLSERVER, 1));
+
+        String correlated = "SELECT p.id FROM people p WHERE EXISTS (SELECT p. FROM db2.items i)";
+        equal(List.of("id", "full name"),
+                provider.columns(correlated, "p", "db1", List.of())); // Without a caret only the outer block is returned.
+        equal(List.of("id", "full name"), provider.suggestions(correlated, correlated.lastIndexOf("p.") + 2, "p", "db1", List.of())
+                .stream().map(SqlColumnCompletion.Suggestion::column).toList());
+        equal(List.of(), provider.suggestions("SELECT people. FROM people p", 14, "people", "db1", List.of("people")));
+        String order = "SELECT id AS sort_key FROM people ORDER BY ";
+        equal("sort_key", provider.suggestions(order, order.length(), "", "db1", List.of()).get(0).insertion());
     }
 
     private static void verifyInspection(JdbcSession session) throws Exception {

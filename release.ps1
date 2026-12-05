@@ -28,17 +28,7 @@ if ($updateService -match $dynamicVersionPattern) {
 }
 [IO.File]::WriteAllText($updateServicePath, $updatedService, [Text.UTF8Encoding]::new($false))
 
-$readmePath = Join-Path $root 'README.md'
-$readme = [IO.File]::ReadAllText($readmePath)
-$readme = [regex]::new('(?m)^(.+?escritorio es )\*\*\d+\.\d+\.\d+\*\*').Replace($readme, ('$1**' + $desktopVersion + '**'), 1)
-if (-not $DesktopOnly) {
-    $readme = [regex]::new('(Android mantiene[^\r\n]*?)\*\*\d+\.\d+\.\d+\*\*').Replace($readme, ('$1**' + $androidVersion + '**'), 1)
-}
-if ($readme -notmatch ('escritorio es \*\*' + [regex]::Escape($desktopVersion) + '\*\*')) {
-    throw 'No se pudo sincronizar la versión de escritorio en README.md.'
-}
-[IO.File]::WriteAllText($readmePath, $readme, [Text.UTF8Encoding]::new($false))
-
+# VERSION drives the candidate. README describes the independently published channels.
 $installerArguments = @{
     DownloadBaseUrl = $DownloadBaseUrl
     CertificateThumbprint = $CertificateThumbprint

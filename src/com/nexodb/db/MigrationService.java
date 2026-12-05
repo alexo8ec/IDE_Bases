@@ -172,14 +172,50 @@ public final class MigrationService {
         List<Migration> pending=plan.stream().filter(item->item.status()==Status.PENDING).map(Plan::migration).toList();
         int rank=history(connection,type).stream().mapToInt(History::rank).max().orElse(0);List<String> applied=new ArrayList<>();long totalStart=System.nanoTime();
         for(Migration migration:pending){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada antes de "+migration.script());long start=System.nanoTime();boolean transactional=transactionalDdl(type);boolean original=connection.getAutoCommit();
-            if(transactional)connection.setAutoCommit(false);
-            try(Reader input=Files.newBufferedReader(migration.file(),StandardCharsets.UTF_8);SqlScriptReader reader=new SqlScriptReader(input,type)){
-                SqlScriptReader.Statement item;while((item=reader.next())!=null){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada en la línea "+item.line());try(Statement statement=connection.createStatement()){statement.execute(item.sql());consume(statement,cancelled);}}
+            if (transactional) connection.setAutoCommit(false);
+            boolean resolved = !transactional;
+            Exception failure = null;
+            try (Reader input = Files.newBufferedReader(migration.file(), StandardCharsets.UTF_8);
+                 SqlScriptReader reader = new SqlScriptReader(input, type)) {
+                SqlScriptReader.Statement item;
+                while ((item = reader.next()) != null) {
+                    if (cancelled.getAsBoolean()) throw new CancellationException("Migración cancelada en la línea " + item.line());
+                    try (Statement statement = connection.createStatement()) {
+                        statement.execute(item.sql());
+                        consume(statement, cancelled);
+                    }
+                }
                 if (verify) MigrationSandboxService.verifyAssertions(connection, type,
                         migration.file().resolveSibling("verify.sql"), cancelled);
-                long elapsed=millis(start);insertHistory(connection,type,++rank,migration,elapsed,true);if(transactional)connection.commit();applied.add(migration.version());
-            }catch(Exception error){if(transactional)try{connection.rollback();}catch(SQLException rollback){error.addSuppressed(rollback);}try{insertHistory(connection,type,++rank,migration,millis(start),false);}catch(SQLException record){error.addSuppressed(record);}throw error;
-            }finally{if(transactional)connection.setAutoCommit(original);}
+                insertHistory(connection, type, ++rank, migration, millis(start), true);
+                if (transactional) connection.commit();
+                resolved = true;
+                applied.add(migration.version());
+            } catch (Exception error) {
+                failure = error;
+                if (transactional) {
+                    try {
+                        connection.rollback();
+                        resolved = true;
+                    } catch (SQLException rollback) {
+                        error.addSuppressed(rollback);
+                        ManagedConnection.requireReconnect(connection);
+                    }
+                }
+                if (resolved) {
+                    try { insertHistory(connection, type, ++rank, migration, millis(start), false); }
+                    catch (SQLException record) { error.addSuppressed(record); }
+                }
+                throw error;
+            } finally {
+                if (transactional && resolved) {
+                    try { connection.setAutoCommit(original); }
+                    catch (SQLException reset) {
+                        if (failure == null) throw reset;
+                        failure.addSuppressed(reset);
+                    }
+                }
+            }
         }
         return new Result(applied.size(),millis(totalStart),List.copyOf(applied));
     }

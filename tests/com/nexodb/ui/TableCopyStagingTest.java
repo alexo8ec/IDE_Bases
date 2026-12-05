@@ -26,6 +26,10 @@ public final class TableCopyStagingTest {
             verifyMariaDb(Integer.parseInt(args[1]), Path.of(args[2]).toRealPath());
             return;
         }
+        if (args.length == 3 && "--mysql".equals(args[0])) {
+            verifyMysql(Integer.parseInt(args[1]), Path.of(args[2]).toRealPath());
+            return;
+        }
         ConnectionProfile sourceProfile = profile("stage-source");
         ConnectionProfile targetProfile = profile("stage-target");
         try (JdbcSession source = JdbcSession.open(sourceProfile, new char[0]);
@@ -451,6 +455,7 @@ public final class TableCopyStagingTest {
                     try (var rows = copied.executeQuery("SELECT a,b FROM migration_child WHERE id=42")) {
                         if (!rows.next() || rows.getInt(1) != 3 || rows.getInt(2) != 7) throw new AssertionError("Faltan datos migrados.");
                     }
+                    verifyTemporalCopy(source, target, from, to);
                 } finally {
                     sql.execute("DROP DATABASE " + to);
                 }
@@ -465,6 +470,99 @@ public final class TableCopyStagingTest {
         return new ConnectionProfile("lab-" + database, "MariaDB de prueba", DatabaseType.MARIADB, "127.0.0.1",
                 port, database, "root", DatabaseType.MARIADB.buildUrl("127.0.0.1", port, database),
                 "org.mariadb.jdbc.Driver", Path.of("build/drivers/mariadb-java-client-4.0.0.jar").toAbsolutePath().toString(), false);
+    }
+
+    private static void verifyMysql(int port, Path expectedDirectory) throws Exception {
+        if (port <= 1024 || port == 3306) throw new IllegalArgumentException("Usa el puerto aislado de pruebas");
+        String password = System.getenv("ADISDB_QA_MYSQL_PASSWORD");
+        if (password == null || password.isBlank()) throw new IllegalArgumentException("Falta la contraseña del laboratorio temporal.");
+        try (JdbcSession admin = JdbcSession.open(mysql(port, ""), password.toCharArray());
+             var sql = admin.connection().createStatement()) {
+            if (!Path.of(scalar(sql, "SELECT @@datadir")).toRealPath().equals(expectedDirectory)
+                    || scalar(sql, "SELECT VERSION()").contains("MariaDB")) {
+                throw new IllegalStateException("Se requiere una instancia aislada de MySQL Community.");
+            }
+            System.out.println("MySQL aislado " + scalar(sql, "SELECT VERSION()"));
+            sql.execute("CREATE DATABASE adisdb_from");
+            sql.execute("CREATE DATABASE adisdb_to");
+            try (JdbcSession source = JdbcSession.open(mysql(port, "adisdb_from"), password.toCharArray());
+                 JdbcSession target = JdbcSession.open(mysql(port, "adisdb_to"), password.toCharArray())) {
+                verifyTemporalCopy(source, target, "adisdb_from", "adisdb_to");
+            } finally {
+                sql.execute("DROP DATABASE adisdb_to");
+                sql.execute("DROP DATABASE adisdb_from");
+            }
+        }
+    }
+
+    private static ConnectionProfile mysql(int port, String database) {
+        String url = DatabaseType.MYSQL.buildUrl("127.0.0.1", port, database) + "?sslMode=REQUIRED";
+        return new ConnectionProfile("mysql-lab-" + database, "MySQL de prueba", DatabaseType.MYSQL, "127.0.0.1",
+                port, database, "adisdb_fixture", url, "com.mysql.cj.jdbc.Driver",
+                Path.of("build/drivers/mysql-connector-j-26.10.0.jar").toAbsolutePath().toString(), false);
+    }
+
+    private static void verifyTemporalCopy(JdbcSession source, JdbcSession target, String from, String to) throws Exception {
+        try (var original = source.connection().createStatement(); var copied = target.connection().createStatement()) {
+            original.execute("SET SESSION time_zone='+05:00'");
+            copied.execute("SET SESSION time_zone='+05:00'");
+            original.execute("CREATE TABLE audit_times (id INT PRIMARY KEY, label VARCHAR(10),"
+                    + " created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),"
+                    + " updated_at DATETIME(6) NOT NULL DEFAULT '2200-01-02 10:00:00.123456' ON UPDATE CURRENT_TIMESTAMP(6),"
+                    + " reviewed_at TIMESTAMP(6) NULL DEFAULT NULL)");
+            original.execute("INSERT INTO audit_times (id,label) VALUES(1,'original')");
+            original.execute("INSERT INTO audit_times (id,label,reviewed_at) VALUES(2,'original','2025-09-18 04:03:02.654321')");
+            var item = new SchemaItem(SchemaItem.Kind.TABLE, from, null, "audit_times", "");
+            // The desktop passes the same session when both databases belong to the selected connection.
+            var report = TableCopyService.copyTable(source, item, source, to, "audit_times", true, true,
+                    false, true, TransferCompatibilityPolicy.Mode.STRICT);
+            if (report.inserted() != 2 || !report.warnings().isEmpty()) throw new AssertionError(report);
+            String ddl = com.nexodb.db.MysqlTableDesign.ddl(target.connection(), to, "audit_times")
+                    .toLowerCase(java.util.Locale.ROOT);
+            if (!ddl.contains("`updated_at` datetime(6) not null default '2200-01-02 10:00:00.123456' on update current_timestamp(6)")
+                    || !ddl.contains("`reviewed_at` timestamp(6) null default null")) throw new AssertionError(ddl);
+            try (var rows = copied.executeQuery("SELECT CAST(updated_at AS CHAR), reviewed_at FROM audit_times WHERE id=1")) {
+                if (!rows.next() || !"2200-01-02 10:00:00.123456".equals(rows.getString(1)) || rows.getString(2) != null) {
+                    throw new AssertionError("Se perdió la fecha, la precisión o el valor NULL.");
+                }
+            }
+            String instant = "SELECT UNIX_TIMESTAMP(reviewed_at) FROM audit_times WHERE id=2";
+            if (!scalar(original, instant).equals(scalar(copied, instant))) {
+                throw new AssertionError("La sesión auxiliar cambió el instante de TIMESTAMP.");
+            }
+            copied.execute("UPDATE audit_times SET label='edited' WHERE id=1");
+            try (var rows = copied.executeQuery("SELECT updated_at > '2000-01-01' AND updated_at < '2200-01-02' FROM audit_times WHERE id=1")) {
+                if (!rows.next() || !rows.getBoolean(1)) throw new AssertionError("Se perdió ON UPDATE CURRENT_TIMESTAMP.");
+            }
+
+            original.execute("SET SESSION sql_mode='STRICT_TRANS_TABLES'");
+            original.execute("CREATE TABLE legacy_times(id INT PRIMARY KEY,"
+                    + " updated_at DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00')");
+            original.execute("INSERT INTO legacy_times(id) VALUES(1)");
+            copied.execute("SET SESSION sql_mode='TRADITIONAL'");
+            String mode = scalar(copied, "SELECT @@SESSION.sql_mode");
+            expectSqlError(() -> copied.execute("CREATE TABLE legacy_baseline("
+                    + " updated_at DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00')"), "updated_at");
+            var legacy = new SchemaItem(SchemaItem.Kind.TABLE, from, null, "legacy_times", "");
+            var preserved = TableCopyService.copyTable(source, legacy, target, to, "legacy_times", true, true,
+                    false, true, TransferCompatibilityPolicy.Mode.STRICT);
+            if (preserved.inserted() != 1 || preserved.warnings().isEmpty()
+                    || !mode.equals(scalar(copied, "SELECT @@SESSION.sql_mode"))
+                    || !"0000-00-00 00:00:00".equals(scalar(copied, "SELECT CAST(updated_at AS CHAR) FROM legacy_times"))) {
+                throw new AssertionError("Se perdió la fecha cero o se modificó el modo SQL de la sesión de destino.");
+            }
+            if (!com.nexodb.db.MysqlTableDesign.ddl(target.connection(), to, "legacy_times")
+                    .contains("DEFAULT '0000-00-00 00:00:00'")) throw new AssertionError("Se perdió el DEFAULT de fecha cero.");
+            expectSqlError(() -> copied.execute("INSERT INTO legacy_times VALUES(2,'0000-00-00 00:00:00')"), "updated_at");
+        }
+        System.out.println("TableCopyStagingTest: OK (DATETIME(6), ON UPDATE, NULL, fecha cero y modo SQL aislado)");
+    }
+
+    private static String scalar(java.sql.Statement statement, String query) throws Exception {
+        try (var rows = statement.executeQuery(query)) {
+            if (!rows.next()) throw new AssertionError(query);
+            return rows.getString(1);
+        }
     }
 
     private static void expectSqlError(ThrowingSql action, String message) throws Exception {

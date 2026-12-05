@@ -1,8 +1,24 @@
 # Matriz de paridad profesional
 
-El corte 0.19.132 se documenta en la [comparativa de 17 productos](COMPARATIVA_IDES_0.19.132.md) y el [scorecard ponderado](../ADISDB_EXCELLENCE_SCORECARD.md). La tabla siguiente conserva el corte 0.19.118 y sus avances históricos.
+La [comparativa 0.19.134](COMPARATIVA_IDES_0.19.134.md) revisa cinco flujos para cada uno de siete IDE y cita la documentación oficial. El mapa histórico de 17 referencias, incluidas las herramientas especializadas por motor, sigue disponible en la [comparativa 0.19.132](COMPARATIVA_IDES_0.19.132.md). La [evaluación ponderada](../ADISDB_EXCELLENCE_SCORECARD.md) registra por separado la madurez interna de AdisDB.
 
-La comparación describe alcance funcional observable, no una medición de rendimiento. No se atribuyen capacidades a otros productos sin una prueba reproducible con el mismo servidor, dataset y hardware.
+## Comparación de datos en el candidato 0.19.134
+
+| Flujo de referencia | Avance comprobado | Brecha abierta |
+|---|---|---|
+| Informe de datos de dbForge | Informe HTML con resumen por tabla, límite de lectura y cobertura parcial. | Informes por columna y ejecución por CLI. [Documentación de dbForge](https://docs.devart.com/studio-for-mysql/comparing-and-synchronizing-data-in-databases/datacompare-arguments.html) |
+| Comparación de DBeaver Enterprise | Mapeo de columnas y clave. El SQL de sincronización queda limitado a tablas comparadas completamente. | Comparación de tablas arbitrarias, resultados SQL y tareas de comparación reutilizables fuera de las recetas de migración. [Documentación de DBeaver](https://dbeaver.com/docs/dbeaver/Data-compare/) |
+
+## Cambios de paridad en el candidato local de 0.19.133
+
+| Área | Alcance actual de AdisDB | Siguiente brecha comprobable |
+|---|---|---|
+| Protección de escrituras | El mantenimiento masivo y el de una tabla exigen confirmar el destino exacto. El editor y la cuadrícula revisan el destino y la promoción CLI mantiene su bloqueo en la conexión física aprobada. | Completar la cobertura de objetos almacenados, administración y tareas. TablePlus documenta la revisión del SQL pendiente de la cuadrícula antes de confirmar o descartar. [TablePlus Safe Mode](https://tableplus.com/docs/gui-tools/code-review-and-safemode) |
+| Editor SQL | Inspecciones por ámbito con alias, columnas ambiguas y referencias correlacionadas verificadas en PostgreSQL y MariaDB. | Incorporar índice de proyecto, usos de símbolos, sobrecargas y refactorización. DataGrip documenta estas familias de funciones sobre su análisis de proyecto. [DataGrip Project Analysis](https://www.jetbrains.com/help/datagrip/project-analysis.html) |
+| Transferencias | Migración de tablas relacionadas y comparación por clave con recetas programables. | Extender la comparación a pares arbitrarios de tablas y resultados, claves elegidas y generación de scripts revisables. [DBeaver Enterprise y Ultimate Data Compare](https://dbeaver.com/docs/dbeaver/Data-compare/) |
+| Recuperación y distribución | Cinco combinaciones de escritorio verificadas en CI sobre 0.19.133. El respaldo nativo de SQL Server pasó. La restauración local consume una copia con SHA-256 verificado. Oracle mantiene pendiente su ensayo nativo. | Verificar Oracle con el candidato nuevo, actualización restringida y autenticidad del canal. [Estado de implementación](../IMPLEMENTATION_STATUS.md) |
+
+La comparación recoge capacidades descritas en la documentación de cada producto y evidencia reproducible de AdisDB. Una comparación de rendimiento requiere el mismo servidor, datos y hardware.
 
 **Corte histórico:** AdisDB 0.19.118 · 3 de diciembre de 2026. La referencia a AdisDB 0.19.99 queda conservada como historial y no debe usarse para decidir si una capacidad ya está implementada.
 
@@ -30,7 +46,7 @@ El [estado de implementación](../IMPLEMENTATION_STATUS.md) registra las pruebas
 | IA de bases de datos | Vicky y proveedores configurables | Varía por edición | Asistente integrado | Varía por producto | EVOLUCIÓN; debe incluir evidencias y permisos |
 | CLI/MCP | Contratos en diseño | No comparable directamente | No comparable directamente | No comparable directamente | MISSING como producto estable |
 | CI/CD | Plantillas y validaciones iniciales | Integraciones externas | Integraciones externas | Integraciones externas | PARTIAL; falta despliegue controlado |
-| Protección de producción | Confirmaciones, modo lectura observado, auditoría local | Depende de configuración | Depende de configuración | Depende de configuración | PARTIAL; Guardian central pendiente |
+| Protección de producción | Confirmaciones ligadas al destino en el Explorador, el editor y la cuadrícula. Auditoría local y bloqueo de sesión en la promoción CLI | Depende de configuración | Depende de configuración | Depende de configuración | PARTIAL. Quedan escrituras de objetos, administración y tareas |
 
 ## Conclusión
 

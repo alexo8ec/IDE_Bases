@@ -72,6 +72,7 @@ public final class SqlTransferIntegrationTest {
                 Path error=artifacts.resolve("sql-transfer-error.sql");Files.writeString(error,"INSERT INTO audit VALUES(500);\nINVALID SQL;\nDELETE FROM item;");
                 try{SqlImportService.restore(connection,SqlImportService.analyze(error,new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_target",false,false,true),new SqlTransferControl(),p->{});throw new AssertionError("Invalid SQL accepted");}catch(SqlImportService.ImportFailure expected){equal(1L,expected.completed());equal(2,expected.line());}
                 connection.setAutoCommit(true);equal(1206L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_target.item"));equal(1L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_target.audit"));
+                verifyReviewedSnapshot(connection, artifacts);
                 // Interoperability with an independent native SQL dump, including DELIMITER and version comments.
                 Path nativeDump=artifacts.resolve("sql-transfer-native.sql").toAbsolutePath();
                 String dumpProgram=Path.of(System.getProperty("nexodb.test.mariaDbBin","C:/Program Files/MariaDB 12.3/bin"),"mariadb-dump.exe").toString();
@@ -91,6 +92,32 @@ public final class SqlTransferIntegrationTest {
         }
         System.out.println("SqlTransferIntegrationTest: OK (MariaDB native round trips, 1205 rows, Unicode, blobs/bits, decimal precision, zero dates, TIMESTAMP, generated columns, geometry, views, routines, triggers, events, modes, remapping, cancellation, changed files and stop/rollback on error)");
     }
+    private static void verifyReviewedSnapshot(Connection connection, Path artifacts) throws Exception {
+        connection.setCatalog("nexodb_transfer_target");
+        exec(connection, "CREATE TABLE restore_snapshot_probe(id INT PRIMARY KEY)");
+        Path script = artifacts.resolve("sql-transfer-reviewed-snapshot.sql");
+        String original = "INSERT INTO restore_snapshot_probe VALUES(42);\n"
+                + "-- Padded comment for the next statement\n".repeat(6000)
+                + "INSERT INTO restore_snapshot_probe VALUES(43);\n";
+        Files.writeString(script, original);
+        var reviewed = SqlImportService.analyze(script, new SqlTransferControl());
+        try {
+            SqlImportService.restore(connection, reviewed,
+                    new SqlImportService.Options("nexodb_transfer_target", false, false, false),
+                    new SqlTransferControl(), progress -> {
+                        if (progress.completed() != 1) return;
+                        try { Files.writeString(script, original.replace("VALUES(43)", "VALUES(99)")); }
+                        catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+                    });
+            equal(2L, number(connection, "SELECT COUNT(*) FROM restore_snapshot_probe"));
+            equal(43L, number(connection, "SELECT MAX(id) FROM restore_snapshot_probe"));
+        } finally {
+            connection.setAutoCommit(true);
+            Files.deleteIfExists(script);
+        }
+        System.out.println("MariaDB reviewed snapshot: OK (original changed during import)");
+    }
+
     private static void verify(Connection c,String database,String text,byte[] bytes)throws Exception{
         c.setCatalog(database);equal(1205L,number(c,"SELECT COUNT(*) FROM item"));
         equal(0L,number(c,"SELECT id FROM zero_id"));

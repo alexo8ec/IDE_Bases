@@ -123,9 +123,54 @@ public final class QueryGridIntegrationTest {
             reloadCurrentResult(session);
             completion(session);
             joinTargetSelector(session);
+            rejectChangedTransaction(session);
         }
         System.out.println("QueryGridIntegrationTest: OK (auto-save, JOIN target selector, staging, filters, copy, themes and completion)");
     }
+    private static void rejectChangedTransaction(JdbcSession session) throws Exception {
+        String sql = "SELECT id, name FROM people WHERE id=2";
+        QueryResult result = session.execute(sql, 10);
+        var busy = new AtomicBoolean();
+        var panelRef = new AtomicReference<QueryResultPanel>();
+        var connection = session.connection();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                var model = new ResultTableModel();
+                model.setResult(result);
+                var panel = new QueryResultPanel(session, result, model, new JTable(model), sql, 10,
+                        busy::set, text -> {}, table -> {});
+                panelRef.set(panel);
+                try {
+                    Field confirm = QueryResultPanel.class.getDeclaredField("confirm");
+                    confirm.setAccessible(true);
+                    confirm.set(panel, (java.util.function.BiPredicate<String, String>) (title, text) -> {
+                        if (title.equals("Guardar cambios en la base")) {
+                            try { connection.setAutoCommit(false); }
+                            catch (java.sql.SQLException error) { throw new AssertionError(error); }
+                        }
+                        return true;
+                    });
+                } catch (Exception error) { throw new AssertionError(error); }
+                button(panel, "query-edit").doClick();
+                model.setValueAt("draft stays", 0, 1);
+                button(panel, "query-save").doClick();
+            });
+            await(() -> !busy.get());
+            SwingUtilities.invokeAndWait(() -> {
+                var panel = panelRef.get();
+                equal(false, button(panel, "query-edit").isSelected());
+                equal(1, field(panel, "model", ResultTableModel.class).changeCount());
+                if (!field(panel, "status", JLabel.class).getText().contains("transacción")) {
+                    throw new AssertionError("The blocked save did not explain the transaction change");
+                }
+                panel.disposePanel();
+            });
+            equal(result.rows().get(0).get(1), session.execute(sql, 10).rows().get(0).get(1));
+        } finally {
+            if (!connection.getAutoCommit()) { connection.rollback(); connection.setAutoCommit(true); }
+        }
+    }
+
     private static void reloadCurrentResult(JdbcSession session)throws Exception{
         String sql="SELECT COUNT(*) AS total FROM people";QueryResult initial=session.executeEditable(sql,10);int before=((Number)initial.rows().get(0).get(0)).intValue();
         AtomicBoolean busy=new AtomicBoolean();AtomicReference<QueryResultPanel> panelRef=new AtomicReference<>();AtomicReference<JFrame> windowRef=new AtomicReference<>();

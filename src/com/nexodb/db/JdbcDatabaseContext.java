@@ -36,6 +36,17 @@ public final class JdbcDatabaseContext {
         }
     }
 
+    static String oracleSchema(Connection connection) throws SQLException {
+        try (var query = connection.createStatement()) {
+            query.setQueryTimeout(5);
+            try (var rows = query.executeQuery("SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL")) {
+                String schema = rows.next() ? rows.getString(1) : null;
+                if (schema != null && !schema.isBlank()) return schema;
+            }
+        }
+        throw new SQLException("No se pudo identificar el esquema activo de Oracle.");
+    }
+
     public static boolean supportsUse(DatabaseType type) {
         return type == DatabaseType.MYSQL || type == DatabaseType.MARIADB || type == DatabaseType.SQLSERVER;
     }

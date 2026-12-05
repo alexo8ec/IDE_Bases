@@ -1,6 +1,7 @@
 package com.nexodb.tools;
 
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.ManagedConnection;
 import com.nexodb.db.MigrationApprovalService;
 import com.nexodb.db.MigrationEnvironmentPolicy;
 import com.nexodb.db.MigrationService;
@@ -41,43 +42,51 @@ final class MigrationPromotion {
         Path snapshot = Files.createTempDirectory("adisdb-promotion-");
         var audit = AuditLog.configured();
         String fingerprint = AuditLog.fingerprint(expectedTarget);
+        String attempt = java.util.UUID.randomUUID().toString();
         String phase = "validación de artefactos";
         try {
             List<String> digests = snapshotApproved(folder, snapshot, engine);
-            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "INICIADA", String.join(",", digests));
+            attempt += ":" + AuditLog.fingerprint(String.join(",", digests));
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "INICIADA", attempt);
             phase = "conexión y bloqueo de promoción";
             char[] password = Objects.toString(variables.get(PREFIX + "PASSWORD"), "").toCharArray();
             try (var session = JdbcSession.open(profile, password, new char[0], null);
-                 var lock = lock(session)) {
+                 var pin = ManagedConnection.pin(session.connection())) {
                 if (engine != session.effectiveType()) {
                     throw new IllegalArgumentException("El motor de la sesión difiere del motor aprobado.");
                 }
-                if (engine != DatabaseType.SQLITE && !profile.database().equalsIgnoreCase(session.connection().getCatalog())) {
+                if (engine != DatabaseType.SQLITE && !profile.database().equals(session.connection().getCatalog())) {
                     throw new IllegalArgumentException("El catálogo de la sesión difiere del destino confirmado.");
                 }
                 if (profile.readOnly() || session.getReadOnly()) throw new IllegalArgumentException("El destino está en modo solo lectura.");
-                phase = "aplicación";
-                var result = MigrationService.promote(session.connection(), engine, snapshot, Thread.currentThread()::isInterrupted);
-                audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "CORRECTA", String.join(",", digests));
-                return Map.of("success", true, "environment", rule.environment(), "engine", engine.name(),
-                        "targetFingerprint", fingerprint, "applied", result.applied(), "versions", result.versions(),
-                        "artifacts", digests, "completedAt", Instant.now().toString());
+                try (var lock = lock(session)) {
+                    phase = "aplicación";
+                    var result = MigrationService.promote(session.connection(), engine, snapshot, Thread.currentThread()::isInterrupted);
+                    audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "CORRECTA", attempt);
+                    return Map.of("success", true, "environment", rule.environment(), "engine", engine.name(),
+                            "targetFingerprint", fingerprint, "applied", result.applied(), "versions", result.versions(),
+                            "artifacts", digests, "completedAt", Instant.now().toString());
+                }
             } finally {
                 Arrays.fill(password, '\0');
             }
         } catch (SQLException error) {
-            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "ERROR", phase);
+            String state = Objects.toString(error.getSQLState(), "");
+            boolean uncertain = phase.equals("aplicación") && (state.startsWith("08") || error.getSuppressed().length > 0);
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(),
+                    uncertain ? "RESULTADO_INCIERTO" : "ERROR", attempt);
             throw new IllegalStateException("Promoción interrumpida durante " + phase + " (SQLSTATE "
-                    + Objects.toString(error.getSQLState(), "sin código") + ", código " + error.getErrorCode() + ").");
+                    + Objects.toString(error.getSQLState(), "sin código") + ", código " + error.getErrorCode() + ")."
+                    + (uncertain ? " Verifica la base y el historial antes de reintentar." : ""));
         } catch (Exception error) {
-            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "ERROR", phase);
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "ERROR", attempt);
             if (phase.equals("validación de artefactos")) throw error;
             throw new IllegalStateException("Promoción interrumpida durante " + phase + ".");
         } finally {
             try (var paths = Files.walk(snapshot)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             } catch (IOException cleanup) {
-                audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "LIMPIEZA_PENDIENTE", phase);
+                audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "LIMPIEZA_PENDIENTE", attempt);
             }
         }
     }

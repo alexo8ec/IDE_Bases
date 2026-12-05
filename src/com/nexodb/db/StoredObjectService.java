@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
+import static com.nexodb.util.I18n.tr;
 
 /** DDL seguro para objetos programables de MySQL/MariaDB y SQL Server. */
 public final class StoredObjectService {
@@ -26,7 +27,9 @@ public final class StoredObjectService {
         requireEngine(session);String ddl="",mode="",charset="",collation="";
         synchronized(session.connection()){
             if(session.profile().type()==DatabaseType.SQLSERVER){
-                try(PreparedStatement statement=session.connection().prepareStatement("SELECT OBJECT_DEFINITION(OBJECT_ID(?))")){
+                String query = "SELECT OBJECT_DEFINITION(OBJECT_ID(@object_name))";
+                String scoped = catalogExecutor(item) + " N'" + query + "', N'@object_name nvarchar(517)', ?";
+                try(PreparedStatement statement=session.connection().prepareStatement(scoped)){
                     statement.setString(1,qualified(item));try(ResultSet rows=statement.executeQuery()){if(rows.next())ddl=Objects.toString(rows.getString(1),"");}
                 }
                 if(ddl.isBlank())throw new SQLException("SQL Server no devolvió la definición. Revisa VIEW DEFINITION y los permisos del esquema.");
@@ -96,23 +99,50 @@ public final class StoredObjectService {
     }
     private static String replaceCreatePrefix(String sql,String replacement){String changed=sql.replaceFirst("(?is)^\\s*CREATE(?:\\s+OR\\s+(?:REPLACE|ALTER))?\\s+",replacement+" ");if(changed.equals(sql))throw new IllegalArgumentException("La definición debe comenzar con CREATE.");return changed;}
 
-    public static void save(JdbcSession session,SchemaItem item,String edited,Definition original)throws SQLException {
-        requireEngine(session);Header header=header(edited,item.kind());if(!header.name().equals(item.name()))throw new IllegalArgumentException("Usa Renombrar para cambiar el nombre del objeto.");String proposed=withName(edited,item.kind(),qualified(item));
-        synchronized(session.connection()){
-            requireWritable(session);String catalog=session.connection().getCatalog(),mode=session.profile().type()==DatabaseType.SQLSERVER?"":scalar(session.connection(),"SELECT @@SESSION.sql_mode");boolean readOnly=session.getReadOnly();
-            try{
-                session.setReadOnly(false);if(item.catalog()!=null&&!item.catalog().isBlank()&&!item.catalog().equalsIgnoreCase(catalog))session.connection().setCatalog(item.catalog());
-                if(original!=null&&!read(session,item).hash().equals(original.hash()))throw new SQLException("El objeto cambió en el servidor. Vuelve a abrirlo para evitar sobrescribir cambios ajenos.");
-                if(original!=null&&session.profile().type()!=DatabaseType.SQLSERVER&&item.kind()!=SchemaItem.Kind.VIEW)setMode(session.connection(),original.sqlMode());
-                if(original==null)exec(session.connection(),proposed);
-                else if(session.profile().type()==DatabaseType.SQLSERVER)exec(session.connection(),replacementDdl(session.profile().type(),item.kind(),proposed));
-                else if(item.kind()==SchemaItem.Kind.VIEW||item.kind()==SchemaItem.Kind.EVENT)exec(session.connection(),replacementDdl(session.profile().type(),item.kind(),proposed));
-                else{
-                    preflight(session.connection(),item,proposed);if(!read(session,item).hash().equals(original.hash()))throw new SQLException("El objeto cambió durante la validación. Vuelve a abrirlo.");
-                    if(item.kind()==SchemaItem.Kind.TRIGGER)proposed=preserveTriggerOrder(session.connection(),item,proposed);exec(session.connection(),"DROP "+item.kind()+" "+qualified(item));
-                    try{exec(session.connection(),proposed);}catch(SQLException error){try{exec(session.connection(),original.sql());}catch(SQLException restore){error.addSuppressed(restore);throw new SQLException("Falló CREATE y no se pudo restaurar la definición original. Usa la copia del editor para recuperarla. "+error.getMessage(),error);}throw new SQLException("Falló CREATE; se restauró la definición original. Revisa también los permisos de rutina. "+error.getMessage(),error);}
-                }
-            }finally{try{if(session.profile().type()!=DatabaseType.SQLSERVER)setMode(session.connection(),mode);}finally{try{session.connection().setCatalog(catalog);}finally{session.setReadOnly(readOnly);}}}
+    public static void save(JdbcSession session, SchemaItem item, String edited, Definition original) throws SQLException {
+        Header header = header(edited, item.kind());
+        if (!header.name().equals(item.name())) throw new IllegalArgumentException(tr("Usa Renombrar para cambiar el nombre del objeto."));
+        String proposed = withName(edited, item.kind(), qualified(item));
+        DatabaseType type = session.profile().type();
+        String mode = original != null && type != DatabaseType.SQLSERVER && item.kind() != SchemaItem.Kind.VIEW
+                ? original.sqlMode() : null;
+        withWriteSession(session, item.catalog(), mode, () -> {
+            if (original != null && !read(session, item).hash().equals(original.hash())) {
+                throw new SQLException(tr("El objeto cambió en el servidor. Vuelve a abrirlo para evitar sobrescribir cambios ajenos."));
+            }
+            var connection = session.connection();
+            if (original == null) {
+                exec(connection, proposed);
+            } else if (type == DatabaseType.SQLSERVER || item.kind() == SchemaItem.Kind.VIEW || item.kind() == SchemaItem.Kind.EVENT) {
+                exec(connection, replacementDdl(type, item.kind(), proposed));
+            } else {
+                replaceProgram(session, item, proposed, original);
+            }
+        });
+    }
+
+    private static void replaceProgram(JdbcSession session, SchemaItem item, String proposed, Definition original)
+            throws SQLException {
+        var connection = session.connection();
+        preflight(connection, item, proposed);
+        if (!read(session, item).hash().equals(original.hash())) {
+            throw new SQLException(tr("El objeto cambió durante la validación. Vuelve a abrirlo."));
+        }
+        String replacement = item.kind() == SchemaItem.Kind.TRIGGER ? preserveTriggerOrder(connection, item, proposed) : proposed;
+        exec(connection, dropSql(item));
+        try {
+            exec(connection, replacement);
+        } catch (SQLException error) {
+            try {
+                exec(connection, original.sql());
+            } catch (SQLException restore) {
+                error.addSuppressed(restore);
+                throw new RecoveryFailure("RESTORE_FAILED",
+                        tr("Falló CREATE y no se pudo restaurar la definición original. Usa la copia del editor para recuperarla.") + " "
+                                + error.getMessage(), error);
+            }
+            throw new SQLException(tr("Falló CREATE y se restauró la definición original. Revisa los permisos de rutina.") + " "
+                    + error.getMessage(), error.getSQLState(), error.getErrorCode(), error);
         }
     }
     private static void preflight(Connection connection,SchemaItem item,String proposed)throws SQLException {
@@ -121,9 +151,100 @@ public final class StoredObjectService {
     }
     private static String preserveTriggerOrder(Connection connection,SchemaItem item,String sql)throws SQLException {var tokens=SqlScriptTools.tokens(sql);int insertion=-1;for(int i=0;i+2<tokens.size();i++)if(tokens.get(i).is("FOR")&&tokens.get(i+1).is("EACH")&&tokens.get(i+2).is("ROW")){insertion=tokens.get(i+2).end();if(i+3<tokens.size()&&(tokens.get(i+3).is("FOLLOWS")||tokens.get(i+3).is("PRECEDES")))return sql;break;}if(insertion<0)return sql;String table,timing,event;int order;try(PreparedStatement s=connection.prepareStatement("SELECT EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION,ACTION_ORDER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=? AND TRIGGER_NAME=?")){s.setString(1,namespace(item));s.setString(2,item.name());try(ResultSet r=s.executeQuery()){if(!r.next())throw new SQLException("El trigger ya no existe.");table=r.getString(1);timing=r.getString(2);event=r.getString(3);order=r.getInt(4);}}Header header=header(sql,item.kind());String targetTable="",targetTiming="",targetEvent="";for(int i=0;i<tokens.size();i++)if(tokens.get(i).start()>=header.end()&&tokens.get(i).end()<insertion){if(tokens.get(i).is("BEFORE")||tokens.get(i).is("AFTER")){targetTiming=tokens.get(i).text();if(i+1<tokens.size())targetEvent=tokens.get(i+1).text();}if(tokens.get(i).is("ON")&&i+1<tokens.size()){targetTable=tokens.get(i+1).text();if(i+3<tokens.size()&&tokens.get(i+2).is("."))targetTable=tokens.get(i+3).text();}}if(!table.equals(targetTable)||!timing.equalsIgnoreCase(targetTiming)||!event.equalsIgnoreCase(targetEvent))return sql;String before=null,after=null;try(PreparedStatement s=connection.prepareStatement("SELECT TRIGGER_NAME,ACTION_ORDER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=? AND EVENT_OBJECT_TABLE=? AND ACTION_TIMING=? AND EVENT_MANIPULATION=? AND TRIGGER_NAME<>? ORDER BY ACTION_ORDER")){s.setString(1,namespace(item));s.setString(2,table);s.setString(3,timing);s.setString(4,event);s.setString(5,item.name());try(ResultSet r=s.executeQuery()){while(r.next()){if(r.getInt(2)<order)before=r.getString(1);else if(after==null)after=r.getString(1);}}}String clause=before!=null?" FOLLOWS "+quote(before):after!=null?" PRECEDES "+quote(after):"";return sql.substring(0,insertion)+clause+sql.substring(insertion);}
     public static String dropSql(SchemaItem item){return "DROP "+item.kind()+" "+qualified(item);}
-    public static String renameSql(SchemaItem item,String name){if(sqlServer(item))return "EXEC sys.sp_rename N'"+qualified(item).replace("'","''")+"', N'"+name.replace("'","''")+"', N'OBJECT';";String target=quote(namespace(item))+"."+quote(name);return switch(item.kind()){case VIEW->"RENAME TABLE "+qualified(item)+" TO "+target;case EVENT->"ALTER EVENT "+qualified(item)+" RENAME TO "+target;default->throw new IllegalArgumentException("El motor no permite renombrar este tipo de objeto directamente.");};}
-    public static void apply(JdbcSession session,String sql)throws SQLException{synchronized(session.connection()){requireEngine(session);requireWritable(session);boolean readOnly=session.getReadOnly();try{session.setReadOnly(false);exec(session.connection(),sql);}finally{session.setReadOnly(readOnly);}}}
-    public static void requireWritable(JdbcSession session)throws SQLException{if(session.profile().readOnly())throw new SQLException("La conexión está protegida como Solo lectura.");if(!session.getAutoCommit())throw new SQLException("Finaliza la transacción y activa Auto-commit antes de modificar objetos.");}
+    public static String renameSql(SchemaItem item,String name){if(sqlServer(item)){quoteSqlServer(name);return "EXEC sys.sp_rename N'"+qualified(item).replace("'","''")+"', N'"+name.replace("'","''")+"', N'OBJECT';";}String target=quote(namespace(item))+"."+quote(name);return switch(item.kind()){case VIEW->"RENAME TABLE "+qualified(item)+" TO "+target;case EVENT->"ALTER EVENT "+qualified(item)+" RENAME TO "+target;default->throw new IllegalArgumentException("El motor no permite renombrar este tipo de objeto directamente.");};}
+
+    private static String catalogExecutor(SchemaItem item) {
+        return "EXEC " + quoteSqlServer(item.catalog()) + ".sys.sp_executesql";
+    }
+
+    static String inCatalog(DatabaseType type, SchemaItem item, String sql) {
+        return type == DatabaseType.SQLSERVER
+                ? catalogExecutor(item) + " N'" + sql.replace("'", "''") + "';" : sql;
+    }
+
+    public static void apply(JdbcSession session, String sql) throws SQLException {
+        withWriteSession(session, null, null, () -> exec(session.connection(), sql));
+    }
+
+    @FunctionalInterface
+    private interface WriteWork { void run() throws SQLException; }
+
+    static final class RecoveryFailure extends SQLException {
+        private final String outcome;
+
+        RecoveryFailure(String outcome, String message, SQLException cause) {
+            super(message, cause.getSQLState(), cause.getErrorCode(), cause);
+            this.outcome = outcome;
+        }
+
+        String outcome() { return outcome; }
+    }
+
+    private static void withWriteSession(JdbcSession session, String requestedCatalog, String requestedMode, WriteWork work)
+            throws SQLException {
+        var connection = session.connection();
+        synchronized (connection) {
+            requireEngine(session);
+            requireWritable(session);
+            try (var pin = ManagedConnection.pin(connection)) {
+                String catalog = connection.getCatalog();
+                boolean changeCatalog = requestedCatalog != null && !requestedCatalog.isBlank() && !requestedCatalog.equals(catalog);
+                String mode = requestedMode == null ? null : scalar(connection, "SELECT @@SESSION.sql_mode");
+                boolean readOnly = session.getReadOnly();
+                SQLException failure = null;
+                boolean applied = false;
+                try {
+                    if (readOnly) session.setReadOnly(false);
+                    if (changeCatalog) {
+                        connection.setCatalog(requestedCatalog);
+                        if (!requestedCatalog.equals(connection.getCatalog())) {
+                            throw new SQLException(tr("No se pudo seleccionar la base de datos del objeto."));
+                        }
+                    }
+                    if (mode != null) setMode(connection, requestedMode);
+                    work.run();
+                    applied = true;
+                } catch (SQLException error) {
+                    failure = error;
+                    throw error;
+                } finally {
+                    SQLException reset = null;
+                    if (mode != null) reset = restore(reset, () -> setMode(connection, mode));
+                    if (changeCatalog) reset = restore(reset, () -> connection.setCatalog(catalog));
+                    if (readOnly) reset = restore(reset, () -> session.setReadOnly(true));
+                    if (reset != null) {
+                        ManagedConnection.requireReconnect(connection);
+                        if (failure != null) failure.addSuppressed(reset);
+                        if (failure == null) failure = reset;
+                        if (!(failure instanceof RecoveryFailure)) {
+                            boolean indeterminate = !applied && failure.getSQLState() != null && failure.getSQLState().startsWith("08");
+                            throw new RecoveryFailure(applied ? "APPLIED_SESSION_RESET_FAILED" : indeterminate
+                                    ? "INDETERMINATE" : "SESSION_RESET_FAILED",
+                                    applied ? tr("El objeto se guardó. Reconecta para restablecer la sesión.")
+                                    : tr("No se pudo restablecer la sesión. Reconecta y revisa la definición del objeto."), failure);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static SQLException restore(SQLException previous, WriteWork step) {
+        try {
+            step.run();
+        } catch (SQLException error) {
+            if (previous == null) return error;
+            previous.addSuppressed(error);
+        }
+        return previous;
+    }
+
+    public static void requireWritable(JdbcSession session) throws SQLException {
+        if (!session.isOpen() || session.profile().readOnly()) throw new SQLException(tr("La conexión está cerrada o es de solo lectura."));
+        if (ManagedConnection.hasActiveTransaction(session.connection())) {
+            throw new SQLException(tr("Finaliza la transacción y activa Auto-commit antes de modificar objetos."));
+        }
+    }
     private static void requireEngine(JdbcSession session){if(!supported(session.profile().type()))throw new IllegalArgumentException("Este editor admite MySQL, MariaDB y SQL Server.");}
     public static String scalar(Connection connection,String sql)throws SQLException{try(Statement s=connection.createStatement();ResultSet r=s.executeQuery(sql)){return r.next()?r.getString(1):"";}}
     public static void exec(Connection connection,String sql)throws SQLException{try(Statement s=connection.createStatement()){s.execute(sql);}}

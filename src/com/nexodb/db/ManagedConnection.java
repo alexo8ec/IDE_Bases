@@ -19,8 +19,14 @@ public final class ManagedConnection implements InvocationHandler {
     private final Opener opener;private final Runnable cleanup;
     private final IdentityHashMap<Object,Handle> handles=new IdentityHashMap<>();
     private Connection physical,proxy;private ScheduledFuture<?> heartbeat;
-    private boolean closed,broken,autoCommit,readOnly,sqlTransaction;private String catalog,schema;private Integer isolation;
+    private volatile boolean closed, autoCommit, readOnly;
+    private volatile String catalog, schema;
+    private boolean broken, sqlTransaction, reconnectRequired;
+    private Integer isolation;
     private long lastActivity=System.nanoTime();
+    private long generation;
+    private long transactionVersion;
+    private int pins;
 
     private ManagedConnection(Connection first,Opener opener,Runnable cleanup)throws SQLException{
         physical=first;this.opener=opener;this.cleanup=cleanup;autoCommit=first.getAutoCommit();readOnly=first.isReadOnly();
@@ -57,9 +63,61 @@ public final class ManagedConnection implements InvocationHandler {
             return !connection.getAutoCommit();
         }
     }
+    static long generation(Connection connection) {
+        synchronized (connection) {
+            return Proxy.isProxyClass(connection.getClass())
+                    && Proxy.getInvocationHandler(connection) instanceof ManagedConnection managed ? managed.generation : 0;
+        }
+    }
+
+    static long transactionVersion(Connection connection) {
+        synchronized (connection) {
+            return Proxy.isProxyClass(connection.getClass())
+                    && Proxy.getInvocationHandler(connection) instanceof ManagedConnection managed ? managed.transactionVersion : 0;
+        }
+    }
+
+    /** An unresolved write requires an explicit reconnect before issuing more SQL. */
+    static void requireReconnect(Connection connection) {
+        synchronized (connection) {
+            if (Proxy.isProxyClass(connection.getClass())
+                    && Proxy.getInvocationHandler(connection) instanceof ManagedConnection managed) {
+                managed.reconnectRequired = true;
+            }
+        }
+    }
+
+    /** Keeps connection-scoped state alive for the entire guarded operation. */
+    public static Pin pin(Connection connection) throws SQLException {
+        synchronized (connection) {
+            if (connection.isClosed()) throw new SQLException("La conexión está cerrada.", "08003");
+            if (Proxy.isProxyClass(connection.getClass())
+                    && Proxy.getInvocationHandler(connection) instanceof ManagedConnection managed) {
+                managed.pins++;
+                return new Pin(managed);
+            }
+            return new Pin(null);
+        }
+    }
+
+    public static final class Pin implements AutoCloseable {
+        private final ManagedConnection owner;
+        private boolean closed;
+
+        private Pin(ManagedConnection owner) { this.owner = owner; }
+
+        @Override public void close() {
+            if (owner == null) return;
+            synchronized (owner.proxy) {
+                if (!closed) owner.pins--;
+                closed = true;
+            }
+        }
+    }
+
     private void keepAlive(){synchronized(proxy){if(System.nanoTime()-lastActivity<IDLE_NANOS)return;keepAliveNow();}}
     private void keepAliveNow(){synchronized(proxy){
-        if(closed||inTransaction()||resourcesOpen())return;
+        if(closed||reconnectRequired||pins>0||inTransaction()||resourcesOpen())return;
         try{validateAndRecover();}catch(Exception ignored){broken=true;}
     }}
     private boolean resourcesOpen(){return handles.values().stream().anyMatch(h->h.resource&&!h.closed);}
@@ -71,11 +129,18 @@ public final class ManagedConnection implements InvocationHandler {
     }
     private void ready()throws SQLException{
         if(closed)throw new SQLException("La conexión está cerrada.","08003");
+        checkReconnectRequired();
         try{if(physical.isClosed())broken=true;}catch(SQLException e){broken=true;}
         if(broken){recover();return;}
         if(!inTransaction()&&!resourcesOpen()&&System.nanoTime()-lastActivity>=IDLE_NANOS)validateAndRecover();
     }
+    private void checkReconnectRequired() throws SQLException {
+        if (reconnectRequired) {
+            throw new SQLException("Reconecta la sesión para resolver el estado de la operación anterior.", "08007");
+        }
+    }
     private void recover()throws SQLException{
+        if(pins>0)throw new SQLException("La conexión física se perdió durante una operación protegida.", "08007");
         if(inTransaction())throw new SQLException("La conexión se interrumpió durante una transacción. No se reconectó ni se repitieron sentencias. Desconecta y vuelve a conectar para iniciar una sesión nueva.","08007");
         if(resourcesOpen())throw new SQLException("La conexión se interrumpió. Cierra la operación actual y vuelve a intentarlo.","08006");
         RECOVERY_LISTENER.recovering(proxy);Connection replacement=null;
@@ -85,6 +150,7 @@ public final class ManagedConnection implements InvocationHandler {
             if(schema!=null)writeSchema(replacement,schema);
             if(isolation!=null&&isolation!=Connection.TRANSACTION_NONE&&replacement.getTransactionIsolation()!=isolation)replacement.setTransactionIsolation(isolation);
             Connection previous=physical;physical=replacement;replacement=null;broken=false;handles.clear();lastActivity=System.nanoTime();
+            generation++;
             try{previous.close();}catch(SQLException ignored){}
             RECOVERY_LISTENER.recovered(proxy);
         }catch(Exception error){broken=true;RECOVERY_LISTENER.failed(proxy);throw new SQLException("No se pudo recuperar la conexión. Comprueba la red o el servidor y vuelve a intentarlo. No se ejecutó ninguna sentencia.","08001",error);}
@@ -99,23 +165,33 @@ public final class ManagedConnection implements InvocationHandler {
             return wrap(first,opener,()->{});
         }catch(Exception error){if(first!=null)try{first.close();}catch(SQLException ignored){}throw error instanceof SQLException sql?sql:new SQLException("No se pudo abrir una conexión auxiliar.","08001",error);}
     }}
-    @Override public Object invoke(Object ignored,Method method,Object[] args)throws Throwable{synchronized(proxy){
+    @Override public Object invoke(Object ignored,Method method,Object[] args)throws Throwable{
         String name=method.getName();
+        // Cached state keeps toolbar refresh and cancel responsive while a batch owns the session.
         if(method.getDeclaringClass()==Object.class)return identity(proxy,name,args);
         if(name.equals("isClosed"))return closed;
-        if(name.equals("close")){close();return null;}
         if(name.equals("getAutoCommit"))return autoCommit;
         if(name.equals("isReadOnly"))return readOnly;
         if(name.equals("getCatalog"))return catalog;
         if(name.equals("getSchema"))return schema;
+        synchronized(proxy){
+        if(name.equals("close")){close();return null;}
         ready();
         if(name.equals("setSchema")){writeSchema(physical,(String)args[0]);schema=(String)args[0];lastActivity=System.nanoTime();return null;}
         if(name.equals("unwrap")&&((Class<?>)args[0]).isInstance(proxy))return proxy;
         if(name.equals("isWrapperFor")&&((Class<?>)args[0]).isInstance(proxy))return true;
         try{
             Object value=method.invoke(physical,args);
-            if(name.equals("setAutoCommit")){autoCommit=(Boolean)args[0];if(autoCommit)sqlTransaction=false;}
-            if(name.equals("commit")||name.equals("rollback"))sqlTransaction=false;
+            if (name.equals("setAutoCommit")) {
+                boolean enabled = (Boolean) args[0];
+                if (autoCommit != enabled || enabled && sqlTransaction) transactionVersion++;
+                autoCommit = enabled;
+                if (autoCommit) sqlTransaction = false;
+            }
+            if (name.equals("commit") || name.equals("rollback")) {
+                transactionVersion++;
+                sqlTransaction = false;
+            }
             if(name.equals("setReadOnly"))readOnly=(Boolean)args[0];
             if(name.equals("setCatalog"))catalog=physical.getCatalog();
             if(name.equals("setTransactionIsolation"))isolation=(Integer)args[0];
@@ -153,12 +229,17 @@ public final class ManagedConnection implements InvocationHandler {
                 if(name.equals("close")&&closed)return null;
                 if(closed)throw new SQLException("El resultado o la sentencia ya se cerró.");
                 if(!resource)ready();
+                if(name.startsWith("execute"))checkReconnectRequired();
                 try{
                     String sql=name.startsWith("execute")?(args!=null&&args.length>0&&args[0] instanceof String text?text:preparedSql):null;
                     String control=sql==null?"":sql.replaceFirst("(?s)\\A(?:\\s+|--[^\\r\\n]*(?:\\r?\\n|$)|#[^\\r\\n]*(?:\\r?\\n|$)|/\\*.*?\\*/)*","");
-                    if(control.matches("(?is)^(BEGIN\\b|START\\s+TRANSACTION\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*0\\b).*"))sqlTransaction=true;
+                    boolean begins = control.matches("(?is)^(BEGIN\\b|START\\s+TRANSACTION\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*0\\b).*");
+                    if (begins) sqlTransaction = true;
                     Object result=method.invoke(resource?target:physical.getMetaData(),args);
-                    if(control.matches("(?is)^(COMMIT\\b|ROLLBACK\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*1\\b).*" )&&!control.matches("(?is)^ROLLBACK\\b.*\\bTO\\b.*"))sqlTransaction=false;
+                    boolean finishes = control.matches("(?is)^(COMMIT\\b|ROLLBACK\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*1\\b).*")
+                            && !control.matches("(?is)^ROLLBACK\\b.*\\bTO\\b.*");
+                    if (finishes) sqlTransaction = false;
+                    if (begins || finishes) transactionVersion++;
                     if(control.matches("(?is)^(SET|USE)\\b.*")){try{catalog=physical.getCatalog();schema=readSchema(physical);}catch(SQLException stateUnavailable){}}
                     lastActivity=System.nanoTime();return wrapValue(result,this,method.getReturnType());
                 }catch(InvocationTargetException e){throw failure(e.getCause());}

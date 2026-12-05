@@ -10,6 +10,7 @@ import com.nexodb.db.SqlColumnCompletion;
 import com.nexodb.db.SqlJoinCompletion;
 import com.nexodb.db.SqlTableAliases;
 import com.nexodb.db.SqlExecutionPolicy;
+import com.nexodb.db.SqlWriteReview;
 import com.nexodb.db.SqlSemanticInspection;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.reporting.ui.ReportDesignerPanel;
@@ -152,6 +153,7 @@ public final class QueryPanel extends JPanel {
     private JdbcSession session;
     private QueryResult currentResult;
     private SwingWorker<List<StatementOutcome>, Void> worker;
+    private SwingWorker<SqlWriteReview, Void> writeReviewWorker;
     private BackgroundOperations.Operation queryOperation;
     private boolean savingResult;
     private boolean queryRunning;
@@ -159,7 +161,7 @@ public final class QueryPanel extends JPanel {
     private SqlColumnCompletion columnCompletion;
     private SqlJoinCompletion joinCompletion;
     private final java.util.Map<String,String> joinInsertions=new java.util.LinkedHashMap<>();
-    private final java.util.Map<String,String> columnInsertions=new java.util.LinkedHashMap<>();
+    private final java.util.Map<String,SqlColumnCompletion.Suggestion> columnInsertions=new java.util.LinkedHashMap<>();
     private SwingWorker<List<SqlColumnCompletion.Suggestion>,Void> columnWorker;
     private final Set<String> columnWords = new LinkedHashSet<>();
     private long completionGeneration, completionCatalogGeneration;
@@ -546,7 +548,10 @@ public final class QueryPanel extends JPanel {
                         case "CTE" -> "CTE duplicada";
                         case "COLUMN" -> "Columna ausente en el catálogo";
                         case "PROJECTION" -> "Columna ausente en la proyección";
-                        case "TYPE" -> "Comparación de tipo numérico con texto";
+                        case "TYPE" -> "Tipos incompatibles en la comparación";
+                        case "AMBIGUOUS" -> "Columna ambigua. Indica la tabla o el alias";
+                        case "UNRESOLVED" -> "Columna ausente en el ámbito visible";
+                        case "SET_WIDTH" -> "Cantidad de columnas distinta entre consultas";
                         default -> "Alias duplicado";
                     });
                     default -> issue.identifier();
@@ -945,25 +950,86 @@ public final class QueryPanel extends JPanel {
         boolean hasUse = statements.stream().anyMatch(JdbcDatabaseContext::isUseStatement);
         boolean readsOnly = statements.stream().allMatch(statement -> SqlExecutionPolicy.readOnly(statement, effectiveType));
         if(!readsOnly&&(readOnly.isSelected()||session.profile().readOnly())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("La consulta está en modo Solo lectura. Habilita cambios de forma explícita antes de ejecutar instrucciones de escritura."),tr("Solo lectura"),JOptionPane.INFORMATION_MESSAGE);return;}
-        if(!readsOnly&&!confirm.test("Ejecutar cambios SQL",session.profile().name()+" · "+activeDatabase()+"\n"+tr("Se ejecutarán %s sentencias. Pueden modificar datos o estructura. ¿Continuar?",statements.size())+"\n\n"+sql.substring(0,Math.min(sql.length(),3000))))return;
-        int limit = rowLimit();boolean executeReadOnly=readOnly.isSelected() || session.profile().readOnly();
+        var run = new EditorExecution(session, executedEditor, executedDocument, sql, List.copyOf(statements),
+                List.copyOf(statementOffsets), effectiveType, hasUse, readsOnly, activeDatabase(), rowLimit(),
+                readOnly.isSelected() || session.profile().readOnly());
+        if (readsOnly) {
+            startSqlExecution(run, null);
+        } else {
+            setRunning(true);
+            writeReviewWorker = new SwingWorker<>() {
+                @Override protected SqlWriteReview doInBackground() throws SQLException {
+                    DatabaseType dialect = run.type() == DatabaseType.GENERIC ? run.session().effectiveType() : run.type();
+                    return SqlWriteReview.prepare(run.session(), dialect, run.database(), run.statements());
+                }
+
+                @Override protected void done() {
+                    boolean launched = false;
+                    try {
+                        SqlWriteReview review = get();
+                        if (!reviewCurrent(run) || !confirm.test("Ejecutar cambios SQL",
+                                run.session().profile().name() + " · " + review.target() + "\n"
+                                        + tr("Se ejecutarán %s sentencias. Pueden modificar datos o estructura. ¿Continuar?",
+                                                run.statements().size()) + "\n\n" + review.preview())) return;
+                        if (!reviewCurrent(run)) return;
+                        startSqlExecution(run, review);
+                        launched = true;
+                    } catch (java.util.concurrent.CancellationException cancelled) {
+                        return;
+                    } catch (Exception error) {
+                        appendMessage(tr("Error"), rootCause(error).getMessage());
+                        outputTabs.setSelectedComponent(messagesScroll);
+                        return;
+                    } finally {
+                        writeReviewWorker = null;
+                        if (!launched) setRunning(false);
+                    }
+                }
+            };
+            writeReviewWorker.execute();
+        }
+    }
+
+    private boolean reviewCurrent(EditorExecution run) {
+        if (session == run.session() && editor == run.editor() && !readOnly.isSelected()
+                && run.database().equals(activeDatabase()) && run.document().equals(editor.documentText())) return true;
+        statusConsumer.accept(tr("Cambió la sesión, la transacción o el destino. Vuelve a revisar el script SQL."));
+        return false;
+    }
+
+    private void startSqlExecution(EditorExecution run, SqlWriteReview review) {
+        var executingSession = run.session();
+        var executedEditor = run.editor();
+        var executedDocument = run.document();
+        var statements = run.statements();
+        var statementOffsets = run.offsets();
+        var effectiveType = run.type();
+        boolean hasUse = run.hasUse();
+        boolean readsOnly = run.readsOnly();
+        int limit = run.limit();
+        String executionDatabase = run.database();
         documents.get(executedEditor).output.clearResults();
-        appendMessage(tr("Ejecutando ") + statements.size() + (statements.size() == 1 ? tr(" sentencia") : tr(" sentencias")), preview(sql));
-        JdbcSession executingSession = session;
-        String executionDatabase=activeDatabase();
+        appendMessage(tr("Ejecutando ") + statements.size() + (statements.size() == 1 ? tr(" sentencia") : tr(" sentencias")), preview(run.sql()));
         BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.QUERY,tr("Consulta SQL"),executingSession.profile().name(),()->{try{executingSession.cancel();}catch(SQLException ignored){}SwingWorker<?,?> active=worker;if(active!=null)active.cancel(true);},null);queryOperation=operation;
         worker = new SwingWorker<>() {
             @Override protected List<StatementOutcome> doInBackground() throws Exception {
                 operation.awaitTurn();
+                if (review == null) return executeStatements().value();
+                return review.execute(executingSession, this::executeStatements);
+            }
+
+            private SqlWriteReview.Result<List<StatementOutcome>> executeStatements() throws SQLException {
                 // The combo box is only a view. Re-assert the catalog on the
                 // same JDBC connection immediately before executing so a
                 // previous tab/operation cannot leak another database context.
                 var connection = executingSession.connection();
                 DatabaseType catalogType = effectiveType == DatabaseType.GENERIC && hasUse ? executingSession.effectiveType() : effectiveType;
                 JdbcDatabaseContext.ensure(connection, catalogType, executionDatabase);
-                executingSession.setReadOnly(executeReadOnly);
+                executingSession.setReadOnly(run.executeReadOnly());
                 String startingCatalog = JdbcDatabaseContext.Namespace.capture(connection).catalog();
                 List<StatementOutcome> outcomes = new ArrayList<>();
+                int completed = 0;
+                boolean failed = false;
                 try {
                     for (int i = 0; i < statements.size() && !isCancelled(); i++) {
                         int index = i + 1;
@@ -978,13 +1044,16 @@ public final class QueryPanel extends JPanel {
                             if (use && JdbcDatabaseContext.applyUse(connection, catalogType, statement)) {
                                 results = List.of(QueryResult.update(0, (System.nanoTime()-started)/1_000_000));
                             } else {
-                                results = executingSession.executeAllEditable(statement, statementLimit);
+                                results = review == null ? executingSession.executeAllEditable(statement, statementLimit)
+                                        : executingSession.executeAllEditable(statement, statementLimit, review, i);
                             }
+                            completed++;
                             if (use) namespace = JdbcDatabaseContext.Namespace.capture(connection);
                             for (QueryResult result : results) outcomes.add(new StatementOutcome(index, statement, result, null, namespace, catalogType));
                             long rows = results.stream().mapToLong(result -> result.hasRows() ? result.rows().size() : Math.max(0, result.updateCount())).sum();
                             recordHistory(executingSession, historyDatabase(namespace, executionDatabase), statement, (System.nanoTime()-started)/1_000_000, rows, "");
                         } catch (Exception error) {
+                            failed = true;
                             if (error instanceof JdbcSession.ExecutionException partial) {
                                 for (QueryResult result : partial.results()) outcomes.add(new StatementOutcome(index, statement, result, null, namespace, catalogType));
                             }
@@ -999,7 +1068,7 @@ public final class QueryPanel extends JPanel {
                         JdbcDatabaseContext.ensure(connection, catalogType, startingCatalog);
                     }
                 }
-                return outcomes;
+                return new SqlWriteReview.Result<>(outcomes, completed, failed, isCancelled());
             }
 
             @Override protected void done() {
@@ -1055,7 +1124,7 @@ public final class QueryPanel extends JPanel {
                 }finally{queryOperation=null;setRunning(false);}
             }
         };
-        setRunning(true);
+        if (!queryRunning) setRunning(true);
         worker.execute();
     }
     private static String historyDatabase(JdbcDatabaseContext.Namespace namespace, String selected) {
@@ -1082,6 +1151,10 @@ public final class QueryPanel extends JPanel {
     }
 
     private void cancelSql() {
+        if (writeReviewWorker != null && !writeReviewWorker.isDone()) {
+            writeReviewWorker.cancel(true);
+            return;
+        }
         if(outputTabs.getSelectedComponent() instanceof QueryResultPanel panel&&panel.canCancel()){panel.cancelOperation();return;}
         if (worker == null || worker.isDone() || session == null) return;
         if(queryOperation!=null){queryOperation.requestCancel();return;}
@@ -1486,19 +1559,23 @@ public final class QueryPanel extends JPanel {
     private void showCompletions(boolean forced) {
         if (!editor.isFocusOwner()) return;
         String token = completionToken();
-        String prefix = token.contains(".") ? token.substring(token.lastIndexOf('.') + 1) : token;
+        int tail = completionTail(token);
+        String prefix = token.substring(tail);
         final String filterPrefix = prefix.replace("`", "").replace("\"", "").replace("[", "").toLowerCase(Locale.ROOT);
         int caret=editor.getCaretPosition();String text=completionText();
         boolean joinPosition=SqlJoinCompletion.atJoin(text.substring(0,caret));
-        if (!SqlColumnCompletion.inCode(text.substring(0,caret)) || !forced && !joinPosition && filterPrefix.length() < 2 && !token.contains(".")) { completionPopup.setVisible(false);completionGeneration++;return; }
+        if (!SqlColumnCompletion.inCode(text.substring(0,caret)) || !forced && !joinPosition && filterPrefix.length() < 2 && tail == 0) { completionPopup.setVisible(false);completionGeneration++;return; }
         boolean tablePosition=Pattern.compile("(?is)\\b(?:FROM|JOIN|UPDATE|INTO)\\s+[^\\s,()]*$").matcher(text.substring(0,caret)).find();
-        boolean qualified=token.contains(".")&&!tablePosition;
+        boolean qualified=tail>0&&!tablePosition;
         columnWords.clear();columnInsertions.clear();joinInsertions.clear();renderCompletions(filterPrefix,List.of(),qualified,tablePosition);
-        var slice = SqlText.statementSlice(text, caret, session == null ? DatabaseType.GENERIC : session.profile().type());
+        var dialect = session == null ? DatabaseType.GENERIC : session.profile().type();
+        var slice = SqlText.statementSlice(text, caret, dialect);
         if (tablePosition) {
-            for (String cte : SqlColumnCompletion.cteNames(slice.text(), slice.caret())) {
-                if (cte.toLowerCase(Locale.ROOT).startsWith(filterPrefix) && !completionModel.contains(cte)) {
+            for (String cte : SqlColumnCompletion.cteNames(slice.text(), slice.caret(), dialect)) {
+                if (cte.toLowerCase(Locale.ROOT).startsWith(filterPrefix)) {
+                    completionModel.removeElement(cte);
                     completionModel.add(0, cte);
+                    columnInsertions.put(cte, new SqlColumnCompletion.Suggestion(cte, cte, cte, "", ""));
                 }
             }
             if (completionModel.isEmpty()) completionPopup.setVisible(false); else showCompletionList();
@@ -1512,13 +1589,13 @@ public final class QueryPanel extends JPanel {
         if(columnWorker!=null)columnWorker.cancel(true);
         JdbcSession target=session;SqlColumnCompletion provider=columnCompletion;
         String db=activeDatabase();
-        String qualifier=qualified?token.substring(0,token.lastIndexOf('.')):"";
+        String qualifier=qualified?token.substring(0,tail-1):"";
         List<String> known=List.copyOf(completionWords);
         columnWorker=new SwingWorker<>(){
             protected List<SqlColumnCompletion.Suggestion> doInBackground()throws Exception{return provider.suggestions(slice.text(),slice.caret(),qualifier,db,known);}
             protected void done(){
                 if(isCancelled()||request!=completionGeneration||session!=target||caret!=editor.getCaretPosition()||!text.equals(completionText())||!editor.isFocusOwner())return;
-                try{List<SqlColumnCompletion.Suggestion> suggestions=get();List<String> labels=suggestions.stream().map(SqlColumnCompletion.Suggestion::label).toList();columnWords.clear();columnWords.addAll(labels);columnInsertions.clear();for(var suggestion:suggestions)columnInsertions.put(suggestion.label(),suggestion.insertion());renderCompletions(filterPrefix,labels,qualified,false);}catch(Exception ignored){}
+                try{List<SqlColumnCompletion.Suggestion> suggestions=get();List<String> labels=suggestions.stream().map(SqlColumnCompletion.Suggestion::label).toList();columnWords.clear();columnWords.addAll(labels);columnInsertions.clear();for(var suggestion:suggestions)columnInsertions.put(suggestion.label(),suggestion);renderCompletions(filterPrefix,labels,qualified,false);}catch(Exception ignored){}
             }
         };
         columnWorker.execute();
@@ -1618,10 +1695,43 @@ public final class QueryPanel extends JPanel {
         int start = caret;
         while (start > 0) {
             char c = text.charAt(start - 1);
-            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '$' || c == '.' || c == '`' || c == '"' || c == '[' || c == ']')) break;
+            if ((c == '"' || c == '`' || c == ']') && (start == caret || text.charAt(start) == '.')) {
+                int open = openingIdentifierQuote(text, start - 1, c);
+                if (open >= 0) {
+                    start = open;
+                    continue;
+                }
+            }
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '$' || c == '.' || c == '`'
+                    || c == '"' || c == '[' || c == ']')) break;
             start--;
         }
         return text.substring(start, caret);
+    }
+
+    private static int openingIdentifierQuote(String text, int end, char closer) {
+        char opener = closer == ']' ? '[' : closer;
+        for (int i = end - 1, limit = Math.max(0, end - 512); i >= limit; i--) {
+            if (text.charAt(i) == '\n' || text.charAt(i) == '\r') break;
+            if (i > limit && text.charAt(i) == closer && text.charAt(i - 1) == closer) {
+                i--;
+            } else if (text.charAt(i) == opener) return i;
+        }
+        return -1;
+    }
+
+    private static int completionTail(String token) {
+        int tail = 0;
+        char closer = 0;
+        for (int i = 0; i < token.length(); i++) {
+            char c = token.charAt(i);
+            if (closer != 0) {
+                if (c == closer && i + 1 < token.length() && token.charAt(i + 1) == closer) i++;
+                else if (c == closer) closer = 0;
+            } else if (c == '.') tail = i + 1;
+            else if (c == '"' || c == '`' || c == '[') closer = c == '[' ? ']' : c;
+        }
+        return tail;
     }
 
     private void completionMove(int direction, String defaultAction) {
@@ -1652,17 +1762,25 @@ public final class QueryPanel extends JPanel {
         int caret = editor.getCaretPosition();
         String token = completionToken();
         if(joinInsertions.containsKey(selected)){replaceCompletion(caret-token.length(),caret,joinInsertions.get(selected));return;}
-        if(tableWords.contains(selected)){
+        if(tableWords.contains(selected) && !columnInsertions.containsKey(selected)){
             String quote=session!=null&&(session.profile().type()==com.nexodb.model.DatabaseType.MYSQL||session.profile().type()==com.nexodb.model.DatabaseType.MARIADB)?"`":"\"";
             var edit=SqlTableAliases.complete(completionText(),caret,selected,quote);
             if(edit!=null){replaceCompletion(edit.start(),edit.end(),edit.insertion());return;}
         }
-        int tail = token.lastIndexOf('.') + 1;
+        int tail = completionTail(token);
         int replaceLength = token.length() - tail;
-        boolean column=columnWords.contains(selected);
-        String insertion = column?columnInsertions.getOrDefault(selected,selected):!column && selected.contains(".") && token.contains(".") ? selected.substring(selected.lastIndexOf('.') + 1) : selected;
-        String typed=token.substring(tail);
-        if(column&&columnCompletion!=null){int dot=insertion.lastIndexOf('.');String prefix=dot<0?"":insertion.substring(0,dot+1),field=dot<0?insertion:insertion.substring(dot+1);if(!field.matches("[\\p{L}_$][\\p{L}\\p{N}_$]*")||sqlKeywords.contains(field.toUpperCase(Locale.ROOT))||typed.startsWith("`")||typed.startsWith("\"")||typed.startsWith("["))insertion=prefix+columnCompletion.identifier(field);}
+        var column = columnInsertions.get(selected);
+        String insertion = column != null ? column.insertion()
+                : selected.contains(".") && tail > 0 ? selected.substring(selected.lastIndexOf('.') + 1) : selected;
+        String typed = token.substring(tail);
+        if (column != null) {
+            String field = column.column();
+            if (!field.matches("[\\p{L}_$][\\p{L}\\p{N}_$]*") || sqlKeywords.contains(field.toUpperCase(Locale.ROOT))
+                    || columnCompletion != null && columnCompletion.needsCaseQuoting(field) || typed.startsWith("`") || typed.startsWith("\"") || typed.startsWith("[")) {
+                String identifier = columnCompletion == null ? "\"" + field.replace("\"", "\"\"") + "\"" : columnCompletion.identifier(field);
+                insertion = insertion.substring(0, insertion.length() - field.length()) + identifier;
+            }
+        }
         replaceCompletion(caret-replaceLength,caret,insertion);
     }
 
@@ -1681,6 +1799,10 @@ public final class QueryPanel extends JPanel {
     }
 
     private boolean isKeyword(String value) { return value != null && sqlKeywords.contains(value.toUpperCase(Locale.ROOT)); }
+
+    private record EditorExecution(JdbcSession session, SqlEditorPane editor, String document, String sql,
+                                   List<String> statements, List<Integer> offsets, DatabaseType type, boolean hasUse,
+                                   boolean readsOnly, String database, int limit, boolean executeReadOnly) {}
 
     private record StatementOutcome(int index, String sql, QueryResult result, Throwable error,
                                     JdbcDatabaseContext.Namespace namespace, DatabaseType catalogType) {}

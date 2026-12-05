@@ -21,9 +21,52 @@ public final class PortableBackupServiceTest {
             try(var rows=target.createStatement().executeQuery("SELECT NOMBRE,PRECIO,ACTIVO FROM PRODUCTOS")){equal(true,rows.next());equal("Café niño",rows.getString(1));equal("12.50",rows.getBigDecimal(2).toPlainString());equal(true,rows.getBoolean(3));equal(false,rows.next());}
         }finally{Files.deleteIfExists(file);}
         verifySchemaScope();
+        verifyReviewedSnapshot(false);
+        verifyReviewedSnapshot(true);
         if (!System.getProperty("adisdb.sqlite.driver", "").isBlank()) verifySqlite();
-        System.out.println("PortableBackupServiceTest: OK (streamed structure, data, binary and restore)");
+        System.out.println("PortableBackupServiceTest: OK (streamed structure, data, binary, restore and immutable reviewed snapshots)");
     }
+    private static void verifyReviewedSnapshot(boolean portable) throws Exception {
+        var file = Files.createTempFile("adisdb-backup-race-", ".sql");
+        try (var connection = DriverManager.getConnection("jdbc:h2:mem:restore_snapshot");
+             var setup = connection.createStatement()) {
+            setup.execute("CREATE TABLE restore_probe(id INT PRIMARY KEY)");
+            String script = "INSERT INTO restore_probe VALUES(1);\n"
+                    + ("-- Buffer padding for the second statement\n").repeat(6000)
+                    + "INSERT INTO restore_probe VALUES(2);\n";
+            Files.writeString(file, script);
+            var reviewed = SqlImportService.analyze(file, DatabaseType.H2, new SqlTransferControl());
+            java.util.function.Consumer<SqlImportService.Progress> changeSource = progress -> {
+                if (progress.completed() == 1) {
+                    try { Files.writeString(file, script.replace("VALUES(2)", "VALUES(9)")); }
+                    catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+                }
+            };
+            var control = new SqlTransferControl();
+            if (portable) PortableBackupService.restore(connection, DatabaseType.H2, reviewed, control, changeSource);
+            else SqlImportService.restore(connection, reviewed, new SqlImportService.Options("", false, true, false),
+                    control, changeSource);
+            try (var rows = setup.executeQuery("SELECT id FROM restore_probe ORDER BY id")) {
+                equal(true, rows.next());
+                equal(1, rows.getInt(1));
+                equal(true, rows.next());
+                equal(2, rows.getInt(1));
+                equal(false, rows.next());
+            }
+            connection.setAutoCommit(true);
+            try {
+                if (portable) PortableBackupService.restore(connection, DatabaseType.H2, reviewed, new SqlTransferControl(), ignored -> {});
+                else SqlImportService.restore(connection, reviewed, new SqlImportService.Options("", false, true, false),
+                        new SqlTransferControl(), ignored -> {});
+                throw new AssertionError("A changed source was accepted on replay");
+            } catch (java.io.IOException expected) {
+                contains(expected.getMessage(), "cambió después de revisarlo");
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
     private static void verifySchemaScope() throws Exception {
         var file = Files.createTempFile("adisdb-backup-schema-", ".sql");
         try (var source = DriverManager.getConnection("jdbc:h2:mem:portable_scope");

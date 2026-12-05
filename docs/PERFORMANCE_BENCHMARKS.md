@@ -4,6 +4,22 @@ No se inventan cifras. Cada benchmark debe registrar hardware, motor, versión, 
 
 El repositorio ya dispone de mediciones de consultas y operaciones en segundo plano. Los catálogos de 100/500/1.000/5.000 tablas y las transferencias de 10.000+ filas requieren laboratorios con motores reales disponibles.
 
+## Primera línea base nativa · candidato local 0.19.134
+
+Windows 11 build 26300, AMD Ryzen 7 5700U, 16 procesadores lógicos visibles, Java 17.0.20.1 con `-Xmx512m`, PostgreSQL 16.9 y JDBC 42.7.14 sobre TLS de loopback. Se usó un clúster temporal y una JVM sin la batería de pruebas en paralelo. Cada escenario usó tres ejecuciones de calentamiento y 20 muestras. La mediana y el p95 se calculan por rango más próximo. El heap de Java se muestreó cada 25 ms dentro de la serie.
+
+| Escenario verificado | p50 | p95 | Pico de heap muestreado |
+|---|---:|---:|---:|
+| Catálogo FAST, 100 tablas con 3 columnas | 38,72 ms | 69,41 ms | 144,2 MiB |
+| Catálogo FAST, 500 tablas con 3 columnas | 143,61 ms | 152,40 ms | 146,1 MiB |
+| Copia de 10 000 filas a una tabla existente | 682,84 ms | 699,62 ms | 150,8 MiB |
+
+El catálogo verifica número de tablas y columnas en cada lectura. FAST mide objetos y columnas con el alcance rápido. En la copia se mide la llamada de transferencia, incluido el commit. La preparación del destino y la comprobación por `EXCEPT` quedan fuera del cronómetro. Las 20 muestras de cada tamaño quedaron registradas en `build/qa-mantenimiento-019134/postgres-benchmark.log`.
+
+Para repetir, compila `tests/com/nexodb/db/NativePostgresPerformanceProbe.java` con el JAR del candidato en el classpath y ejecuta `com.nexodb.db.NativePostgresPerformanceProbe <puerto> <raíz-temporal> <jdbc-jar>` con `-Xmx512m` y la contraseña efímera en `ADISDB_NATIVE_QA_PASSWORD`. El programa verifica el directorio de datos del servidor antes de crear los escenarios.
+
+Quedan pendientes la comparación entre builds en un entorno equivalente, catálogos de 1 000 y 5 000 tablas, transferencias de 100 000 filas, pruebas de concurrencia y comparaciones con otros IDE.
+
 ## Primer corte Project Excellence
 
 **0.19.132 · medición antes/después `NOT_RUN`.** Las pruebas de integración con 25 005 filas y 901 tarjetas ER verifican resultados y límites del escenario. Sus registros actuales carecen de series comparables de latencia y memoria.

@@ -489,6 +489,10 @@ public final class JdbcSession implements AutoCloseable {
     }
     public List<QueryResult> executeAllEditable(String sql,int maxRows)throws SQLException{return executeResults(sql,maxRows,true,true);}
 
+    public List<QueryResult> executeAllEditable(String sql, int maxRows, SqlWriteReview review, int index) throws SQLException {
+        return executeResults(sql, maxRows, true, true, java.util.Objects.requireNonNull(review), index);
+    }
+
     /** Forward-only JDBC fallback keeps SQL dialect, explicit LIMIT/TOP and scope intact. */
     public QueryResult executePage(String sql,int pageSize,long offset)throws SQLException {
       return executePage(sql,List.of(),pageSize,offset);
@@ -601,6 +605,11 @@ public final class JdbcSession implements AutoCloseable {
     }
 
     private List<QueryResult> executeResults(String sql, int maxRows, boolean all,boolean enrichKeys) throws SQLException {
+        return executeResults(sql, maxRows, all, enrichKeys, null, -1);
+    }
+
+    private List<QueryResult> executeResults(String sql, int maxRows, boolean all, boolean enrichKeys,
+                                              SqlWriteReview review, int index) throws SQLException {
       synchronized(connection) {
         long started = System.nanoTime();
         List<QueryResult> results = new ArrayList<>();
@@ -612,6 +621,7 @@ public final class JdbcSession implements AutoCloseable {
             activeStatement = statement;
             configureRowLimit(statement,maxRows);
             if(invalidatesMetadata(sql))editMetadata.clear();
+            if (review != null) review.beforeStatement(this, index, sql);
             long serverStarted=System.nanoTime();boolean hasResult = statement.execute(sql);long serverMillis=elapsedMillis(serverStarted);
             do {
                 if (hasResult) {
@@ -622,7 +632,7 @@ public final class JdbcSession implements AutoCloseable {
                         result = QueryResult.from(resultSet, maxRows);
                         long fetchMillis=elapsedMillis(fetchStarted);long metadataStarted=System.nanoTime();
                         eligibility = QueryEditSupport.describe(connection, profile.type(), sql, resultSet.getMetaData(),editMetadata);
-                        enrichment=enrichKeys&&eligibility.target()==null?QueryEditSupport.enrichMissingPrimaryKeys(connection,profile.type(),sql,resultSet.getMetaData(),editMetadata):null;
+                        enrichment=enrichKeys&&!audited&&eligibility.target()==null?QueryEditSupport.enrichMissingPrimaryKeys(connection,profile.type(),sql,resultSet.getMetaData(),editMetadata):null;
                         long metadataMillis=elapsedMillis(metadataStarted);
                         if(enrichment!=null)results.add(executeEnriched(statement,enrichment,maxRows,started,serverMillis,fetchMillis,metadataMillis));
                         else results.add(result.withEditing(eligibility).withTiming(timing(started,serverMillis,fetchMillis,metadataMillis)));

@@ -32,20 +32,44 @@ public final class TableCopyService {
         }
         List<ColumnDef> columns = columns(source, table);
         if (columns.isEmpty()) throw new SQLException(tr("La tabla de origen no tiene columnas visibles."));
+        Map<String, MysqlCopyTemporal> temporal = MysqlCopyTemporal.read(source, table, target, columns);
+        if (temporal.values().stream().anyMatch(MysqlCopyTemporal::legacyDate)) {
+            if (!target.connection().getAutoCommit() || ManagedConnection.hasActiveTransaction(target.connection())) {
+                throw new SQLException(tr("Finaliza la transacción del destino antes de copiar fechas cero de MySQL."));
+            }
+            try (JdbcSession writer = target.openAuxiliary(false)) {
+                MysqlCopyTemporal.matchTimeZone(target.connection(), writer.connection());
+                MysqlCopyTemporal.allowLegacyDates(target.connection(), writer.connection());
+                CopyReport result = copyTo(source, table, writer, targetDatabase, targetName, structure, data, replace,
+                        missingOnly, compatibilityMode, columns, temporal);
+                List<String> warnings = new ArrayList<>(result.warnings());
+                warnings.add(tr("La copia admitió las fechas cero de MySQL en una sesión aislada. Las nuevas escrituras se rigen por el modo SQL de cada sesión."));
+                return new CopyReport(result.destination(), result.inserted(), result.skipped(), warnings);
+            }
+        }
+        return copyTo(source, table, target, targetDatabase, targetName, structure, data, replace,
+                missingOnly, compatibilityMode, columns, temporal);
+    }
+
+    private static CopyReport copyTo(JdbcSession source, SchemaItem table, JdbcSession target, String targetDatabase,
+                                     String targetName, boolean structure, boolean data, boolean replace, boolean missingOnly,
+                                     TransferCompatibilityPolicy.Mode compatibilityMode, List<ColumnDef> columns,
+                                     Map<String, MysqlCopyTemporal> temporal) throws Exception {
         String destination = qualified(target, targetDatabase, targetName);
         boolean exists = tableExists(target, targetDatabase, targetName);
         List<String> resultWarnings = new ArrayList<>();
         if (structure) {
             if (exists && !replace && !missingOnly) throw new SQLException(tr("La tabla de destino ya existe. Activa “Reemplazar” o usa “Solo filas faltantes”."));
             if (exists && replace) {
-                return copyReplacingWithStaging(source, table, target, targetDatabase, targetName, columns, data, compatibilityMode);
+                return copyReplacingWithStaging(source, table, target, targetDatabase, targetName, columns, data, compatibilityMode, temporal);
             }
             if (!exists) {
-                CreatedTable created = createTableWithFallback(source, table, target, targetDatabase, targetName, columns, compatibilityMode);
+                CreatedTable created = createTableWithFallback(source, table, target, targetDatabase, targetName, columns, compatibilityMode, temporal);
                 resultWarnings.addAll(created.warnings());
                 try {
                     resultWarnings.addAll(copyIndexes(source, table, target, targetDatabase, targetName, columns, compatibilityMode));
-                    CopyData result = data ? copyRows(source, table, target, destination, targetDatabase, targetName, columns, missingOnly) : new CopyData(0, 0);
+                    CopyData result = data ? copyRows(source, table, target, destination, targetDatabase, targetName, columns, missingOnly,
+                            () -> false, temporal) : new CopyData(0, 0);
                     resultWarnings.addAll(com.nexodb.db.TableReferenceTransfer.create(source, table, target,
                             targetDatabase, targetName, compatibilityMode));
                     return new CopyReport(destination, result.inserted(), result.skipped(), resultWarnings);
@@ -57,7 +81,8 @@ public final class TableCopyService {
         } else if (!exists) {
             throw new SQLException(tr("La tabla de destino no existe. Activa “Copiar estructura”."));
         }
-        CopyData result = data ? copyRows(source, table, target, destination, targetDatabase, targetName, columns, missingOnly) : new CopyData(0, 0);
+        CopyData result = data ? copyRows(source, table, target, destination, targetDatabase, targetName, columns, missingOnly,
+                () -> false, temporal) : new CopyData(0, 0);
         return new CopyReport(destination, result.inserted(), result.skipped(), resultWarnings);
     }
 
@@ -68,7 +93,8 @@ public final class TableCopyService {
      */
     private static CopyReport copyReplacingWithStaging(JdbcSession source, SchemaItem table, JdbcSession target,
                                                        String database, String targetName, List<ColumnDef> columns,
-                                                       boolean data, TransferCompatibilityPolicy.Mode compatibilityMode) throws Exception {
+                                                       boolean data, TransferCompatibilityPolicy.Mode compatibilityMode,
+                                                       Map<String, MysqlCopyTemporal> temporal) throws Exception {
         if (!supportsStagingSwap(target.profile().type())) {
             throw new SQLException("El motor " + target.profile().type().displayName()
                     + " no ofrece un intercambio seguro de tablas en esta versión; no se reemplazó el destino.");
@@ -79,10 +105,11 @@ public final class TableCopyService {
         String staging = qualified(target, database, stageName);
         List<String> warnings = new ArrayList<>();
         try {
-            CreatedTable created = createTableWithFallback(source, table, target, database, stageName, columns, compatibilityMode);
+            CreatedTable created = createTableWithFallback(source, table, target, database, stageName, columns, compatibilityMode, temporal);
             warnings.addAll(created.warnings());
             warnings.addAll(copyIndexes(source, table, target, database, stageName, columns, compatibilityMode));
-            CopyData copied = data ? copyRows(source, table, target, staging, database, stageName, columns, false) : new CopyData(0, 0);
+            CopyData copied = data ? copyRows(source, table, target, staging, database, stageName, columns, false,
+                    () -> false, temporal) : new CopyData(0, 0);
             warnings.addAll(com.nexodb.db.TableReferenceTransfer.create(source, table, target,
                     database, stageName, compatibilityMode));
             swapTables(target, database, targetName, stageName);
@@ -103,23 +130,26 @@ public final class TableCopyService {
 
     private static CreatedTable createTableWithFallback(JdbcSession source, SchemaItem table, JdbcSession target,
                                                         String database, String name, List<ColumnDef> columns,
-                                                        TransferCompatibilityPolicy.Mode compatibilityMode) throws SQLException {
+                                                        TransferCompatibilityPolicy.Mode compatibilityMode,
+                                                        Map<String, MysqlCopyTemporal> temporal) throws SQLException {
         String destination = qualified(target, database, name);
         List<String> warnings = new ArrayList<>();
         try (Statement statement = target.connection().createStatement()) {
-            CreatePlan plan = createSql(source, table, target, database, name, columns, Set.of(), compatibilityMode);
+            CreatePlan plan = createSql(source, table, target, database, name, columns, Set.of(), compatibilityMode, List.of(), temporal);
             try {
                 statement.executeUpdate(plan.sql());
                 warnings.addAll(plan.warnings());
                 return new CreatedTable(destination, warnings);
             } catch (SQLException error) {
-                if (!isDefaultDefinitionError(error) || (compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT
-                        && error.getMessage() != null && error.getMessage().contains("modo estricto"))) throw error;
+                if (!isDefaultDefinitionError(error)) throw error;
                 String invalidColumn = invalidDefaultColumn(error.getMessage());
+                if (compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT) {
+                    throw new SQLException(tr("El destino rechazó un valor predeterminado al crear la tabla %s. %s",
+                            destination, error.getMessage()), error.getSQLState(), error.getErrorCode(), error);
+                }
                 Set<String> omitted = invalidColumn == null ? allDefaultColumns(columns) : Set.of(invalidColumn);
                 CreatePlan fallback = createSql(source, table, target, database, name, columns, omitted,
-                        compatibilityMode == TransferCompatibilityPolicy.Mode.STRICT
-                                ? TransferCompatibilityPolicy.Mode.BEST_EFFORT : compatibilityMode);
+                        compatibilityMode, List.of(), temporal);
                 try {
                     statement.executeUpdate(fallback.sql());
                     warnings.addAll(fallback.warnings());
@@ -130,7 +160,7 @@ public final class TableCopyService {
                 } catch (SQLException retryError) {
                     if (invalidColumn == null || !isDefaultDefinitionError(retryError)) throw retryError;
                     CreatePlan safe = createSql(source, table, target, database, name, columns,
-                            allDefaultColumns(columns), TransferCompatibilityPolicy.Mode.BEST_EFFORT);
+                            allDefaultColumns(columns), TransferCompatibilityPolicy.Mode.BEST_EFFORT, List.of(), temporal);
                     statement.executeUpdate(safe.sql());
                     warnings.addAll(safe.warnings());
                     warnings.add("Se omitieron los valores predeterminados no portables después de dos rechazos del destino: " + retryError.getMessage());
@@ -143,7 +173,7 @@ public final class TableCopyService {
     static List<String> createMigrationTable(JdbcSession source, SchemaItem table, JdbcSession target,
                                               String database, List<ColumnDef> columns, List<String> references) throws SQLException {
         CreatePlan plan = createSql(source, table, target, database, table.name(), columns, Set.of(),
-                TransferCompatibilityPolicy.Mode.COMPATIBLE, references);
+                TransferCompatibilityPolicy.Mode.COMPATIBLE, references, Map.of());
         DatabaseType type = target.profile().type();
         String engine = type == DatabaseType.MYSQL || type == DatabaseType.MARIADB ? " ENGINE=InnoDB" : "";
         try (Statement statement = target.connection().createStatement()) {
@@ -215,6 +245,25 @@ public final class TableCopyService {
     static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
                              String catalog, String targetName, List<ColumnDef> columns, boolean missingOnly,
                              java.util.function.BooleanSupplier cancelled) throws SQLException {
+        return copyRows(source, table, target, destination, catalog, targetName, columns, missingOnly, cancelled, Map.of());
+    }
+
+    private static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
+                                     String catalog, String targetName, List<ColumnDef> columns, boolean missingOnly,
+                                     java.util.function.BooleanSupplier cancelled, Map<String, MysqlCopyTemporal> temporal) throws SQLException {
+        boolean sharedMysqlSession = source.connection() == target.connection()
+                && MysqlCopyTemporal.supports(source.profile().type());
+        if (sharedMysqlSession && source.connection().getAutoCommit()
+                && !ManagedConnection.hasActiveTransaction(source.connection())) {
+            try (JdbcSession reader = source.openAuxiliary(true)) {
+                MysqlCopyTemporal.matchTimeZone(source.connection(), reader.connection());
+                return copyRows(reader, table, target, destination, catalog, targetName, columns, missingOnly, cancelled, temporal);
+            } catch (SQLException error) {
+                throw error;
+            } catch (Exception error) {
+                throw new SQLException(tr("Falló la sesión auxiliar de la copia de MySQL."), error);
+            }
+        }
         StringBuilder insert = new StringBuilder("INSERT INTO ").append(destination).append(" (");
         String quote = identifierQuote(target);
         for (int i = 0; i < columns.size(); i++) {
@@ -233,9 +282,14 @@ public final class TableCopyService {
             if (originalAutoCommit) target.connection().setAutoCommit(false);
             else savepoint = target.connection().setSavepoint("nexodb_copy_table");
             String sourceQuote = identifierQuote(source);
-            String projections = String.join(", ", columns.stream().map(column -> quote(column.name(), sourceQuote)).toList());
+            String projections = String.join(", ", columns.stream().map(column -> {
+                String name = quote(column.name(), sourceQuote);
+                MysqlCopyTemporal definition = temporal.get(column.name());
+                return definition != null && definition.legacyDate() ? "CAST(" + name + " AS CHAR)" : name;
+            }).toList());
             try (IdentityInsert identity = identityInsert(target, catalog, targetName, destination);
-                 Statement select = rowReader(source);
+                 Statement select = sharedMysqlSession
+                         ? source.connection().createStatement() : rowReader(source);
                  ResultSet rows = select.executeQuery("SELECT " + projections + " FROM " + sourceQualified(source, table));
                  PreparedStatement write = target.connection().prepareStatement(insert.toString())) {
                 while (rows.next()) {
@@ -304,36 +358,39 @@ public final class TableCopyService {
 
     private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
                                          String name, List<ColumnDef> columns, Set<String> omittedDefaults,
-                                         TransferCompatibilityPolicy.Mode compatibilityMode) throws SQLException {
-        return createSql(source, table, target, database, name, columns, omittedDefaults, compatibilityMode, List.of());
-    }
-
-    private static CreatePlan createSql(JdbcSession source, SchemaItem table, JdbcSession target, String database,
-                                         String name, List<ColumnDef> columns, Set<String> omittedDefaults,
-                                         TransferCompatibilityPolicy.Mode compatibilityMode, List<String> references) throws SQLException {
+                                         TransferCompatibilityPolicy.Mode compatibilityMode, List<String> references,
+                                         Map<String, MysqlCopyTemporal> temporal) throws SQLException {
         String quote = identifierQuote(target);
         List<String> primary = primaryKeys(source, table);
         List<String> warnings = new ArrayList<>();
         StringBuilder sql = new StringBuilder("CREATE TABLE ").append(qualified(target, database, name)).append(" (\n");
         for (int i = 0; i < columns.size(); i++) {
             ColumnDef col = columns.get(i);
+            MysqlCopyTemporal nativeTemporal = temporal.get(col.name());
             if (i > 0) sql.append(",\n");
             boolean sqliteIdentity = target.profile().type() == DatabaseType.SQLITE && col.autoIncrement();
             if (sqliteIdentity && !primary.equals(List.of(col.name()))) {
                 throw new SQLException(tr("SQLite requiere una clave primaria entera de una columna para conservar la identidad de ") + col.name());
             }
             sql.append("  ").append(quote(col.name(), quote)).append(' ')
-                    .append(sqliteIdentity ? "INTEGER" : typeFor(col, target.profile().type()));
+                    .append(sqliteIdentity ? "INTEGER" :
+                            nativeTemporal == null ? typeFor(col, target.profile().type()) : nativeTemporal.type());
             if (!col.nullable()) sql.append(" NOT NULL");
+            else if (nativeTemporal != null) sql.append(" NULL");
             boolean forcedOmit = omittedDefaults.stream().anyMatch(omittedName -> omittedName.equalsIgnoreCase(col.name()));
-            String translated = forcedOmit ? null : portableDefault(col, target.profile().type());
+            String original = nativeTemporal == null ? col.defaultValue() : nativeTemporal.defaultSql();
+            String translated = forcedOmit ? null : nativeTemporal == null
+                    ? portableDefault(col, target.profile().type()) : nativeTemporal.portableDefault();
             TransferCompatibilityPolicy.Decision decision = TransferCompatibilityPolicy.defaultDecision(
-                    compatibilityMode, col.name(), col.defaultValue(), translated);
+                    compatibilityMode, col.name(), original, translated);
             if (!decision.safe()) throw new SQLException("El modo estricto rechazó el DEFAULT de " + col.name() + ": " + decision.detail());
             if (!col.autoIncrement() && decision.action() != TransferCompatibilityPolicy.Action.OMIT && !decision.translated().isBlank()) {
                 sql.append(" DEFAULT ").append(decision.translated());
             } else if (!col.autoIncrement() && !decision.original().isBlank()) {
                 warnings.add(col.name() + ": valor predeterminado omitido (" + decision.original() + ") — " + decision.detail());
+            }
+            if (nativeTemporal != null && !nativeTemporal.onUpdate().isBlank()) {
+                sql.append(" ON UPDATE ").append(nativeTemporal.onUpdate());
             }
             if (col.autoIncrement()) {
                 if (sqliteIdentity) sql.append(" PRIMARY KEY AUTOINCREMENT");

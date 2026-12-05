@@ -9,6 +9,7 @@ import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.AWTEvent;
@@ -49,7 +50,7 @@ public final class DialogPositionTest {
         } finally {
             Files.deleteIfExists(folder);
         }
-        System.out.println("DialogPositionTest: OK (export, cell editors, custom dialog, nested owner and screen fallback)");
+        System.out.println("DialogPositionTest: OK (export, cell editors, typed target, nested owner and screen fallback)");
     }
 
     private static void verifyDialogs(Path destination) {
@@ -77,6 +78,24 @@ public final class DialogPositionTest {
             });
             assertCentered(export.get(0), frame, screen, "Export file chooser");
             assertCentered(export.get(1), frame, screen, "Export confirmation");
+
+            String target = "inventario.Área de pruebas";
+            Opened maintenance = observe(1, () -> check(target.equals(
+                    Confirmations.requestTarget(gridAnchor, "Vaciar datos", "Dos tablas", target)),
+                    "The confirmation should return the reviewed destination."), (dialog, index) -> {
+                var field = find(dialog, JTextField.class);
+                var pane = find(dialog, JOptionPane.class);
+                var confirm = (JButton) pane.getOptions()[0];
+                var cancel = (JButton) pane.getOptions()[1];
+                check(dialog.getRootPane().getDefaultButton() == cancel, "The dialog must default to Cancel.");
+                check(!confirm.isEnabled(), "An empty field must not allow execution.");
+                field.setText("inventario.Otra área");
+                check(!confirm.isEnabled(), "A different destination must not allow execution.");
+                field.setText(target);
+                check(confirm.isEnabled(), "The exact destination should enable confirmation.");
+                confirm.doClick();
+            }).get(0);
+            assertCentered(maintenance, frame, screen, "Typed maintenance confirmation");
 
             assertCentered(cancelCellEditor(gridAnchor, Types.LONGVARCHAR, "Texto largo de prueba"),
                     frame, screen, "Text cell editor");
