@@ -1,35 +1,35 @@
 {
-  "version": "0.19.133",
+  "version": "0.19.134",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "36709300791005125e73cf05a15d5383b334153de3106eea49d97ebb2aab7e12",
-  "notes": "AdisDB 0.19.133: El sandbox Oracle calcula las huellas de migración y reversión en el esquema inicial del laboratorio. Los objetos visibles de otros propietarios quedan fuera de la comprobación. El respaldo portátil limita tablas y columnas al esquema seleccionado, incluso si su nombre contiene guiones bajos. La restauración de prueba comprueba Unicode, datos binarios, clave primaria y valores predeterminados. Se mejoró la validación del actualizador de Windows para comprobar la recuperación cuando falla el relanzamiento. La entrega de escritorio reutiliza los nombres de archivo de cada plataforma. GitHub Actions verifica los paquetes antes de publicar y sincroniza el enlace histórico.",
+  "sha256": "99d0cebd9064b0e40b63d545c87e7377d47ce25886f3b78931b2ea92e0e34d93",
+  "notes": "AdisDB 0.19.134: La copia entre bases MySQL y MariaDB conserva los tipos de fecha y hora, su precisión, sus valores predeterminados y la actualización automática de columnas como updated_at. La copia conserva la zona horaria al abrir sesiones auxiliares. Los valores predeterminados de fecha cero y los datos de esas columnas se conservan con un ajuste temporal del modo SQL. La cuadrícula liga el guardado a la tabla y a la sesión revisadas. Si la sesión cambia, conserva el borrador. La promoción CLI se detiene si pierde la conexión que tiene el bloqueo. La restauración ejecuta los bytes revisados. El editor amplía la inspección de ámbitos SQL y la descarga de controladores reintenta errores temporales.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "36709300791005125e73cf05a15d5383b334153de3106eea49d97ebb2aab7e12",
-      "sizeBytes": 40078672
+      "sha256": "99d0cebd9064b0e40b63d545c87e7377d47ce25886f3b78931b2ea92e0e34d93",
+      "sizeBytes": 40518187
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "8bd603f8d99eaf2e409920715b4d5d44f7dae9d390ce9aca2cab2f6465044410",
-      "sizeBytes": 61534324
+      "sha256": "eef0b42e7ee9c2881a42f2a8619eb1efa473807cd0bfe6ddcb11125c31d4d192",
+      "sizeBytes": 61614022
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "2462e6b993bc2f4b21c2d1ab27825fa08098761d83b08524ebbe672d3501b860",
-      "sizeBytes": 60918512
+      "sha256": "850ab46be9cb20c4d3cfd9701acc7fc8e359e8db37e4628191da5aa3a075e1b7",
+      "sizeBytes": 60989192
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "dee18cd413ee0e39536acb3a176f022634d69ed349911b768cd9d827c7499c37",
-      "sizeBytes": 53054881
+      "sha256": "9053c9e0151474df6695b1f4d422036a4ddc452fd094aa8284c38a126026133c",
+      "sizeBytes": 53132521
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "f5ebbd95c333b92dfe7e51836300d038d837b11b1f1e05cb8a197331d8076e56",
-      "sizeBytes": 58213192
+      "sha256": "48d302bc688f272d3e02b70d5ea9f9da866d7e6a9795da4d889be759a273f187",
+      "sizeBytes": 58291107
     }
   },
-  "sizeBytes": 40078672
+  "sizeBytes": 40518187
 }
