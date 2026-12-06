@@ -2,7 +2,10 @@ package com.nexodb.db;
 
 import com.nexodb.db.RelatedTablePlan.Table;
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.Json;
+import com.nexodb.util.SqlFiles;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -26,12 +29,22 @@ public final class RelatedRowTransfer {
                       List<RowDifference> examples) {
         public Comparison { examples = List.copyOf(examples); }
     }
+    public record CheckpointReport(Path file, List<Comparison> tables) {
+        public CheckpointReport { tables = List.copyOf(tables); }
+    }
+
+    @FunctionalInterface
+    private interface BatchCommit { void commit(int rows) throws SQLException; }
+
     private record Pair(ColumnDef source, ColumnDef target) {}
     private record Mapping(Table table, List<Pair> columns, List<Integer> keyColumns, List<ColumnDef> destinationColumns) {}
 
     static List<Object> reviewedColumns(JdbcSession source, JdbcSession target, String namespace,
                                         RelatedTablePlan plan, List<ColumnMapping> requested) throws SQLException {
-        var mappings = mappings(source, target, namespace, plan, requested);
+        return mappingFacts(mappings(source, target, namespace, plan, requested));
+    }
+
+    private static List<Object> mappingFacts(List<Mapping> mappings) {
         var result = new ArrayList<Object>();
         for (var mapping : mappings) {
             var pairs = mapping.columns().stream()
@@ -48,6 +61,10 @@ public final class RelatedRowTransfer {
     }
 
     private RelatedRowTransfer() {}
+
+    public static boolean supportsCheckpoints(DatabaseType type) {
+        return type == DatabaseType.H2 || type == DatabaseType.POSTGRESQL || SqlBackupService.supported(type);
+    }
 
     public static List<ColumnMapping> columnsToReview(JdbcSession source, JdbcSession target, String namespace,
                                                 RelatedTablePlan plan, List<ColumnMapping> saved) throws SQLException {
@@ -98,7 +115,7 @@ public final class RelatedRowTransfer {
             for (Mapping mapping : mappings) {
                 check(cancelled);
                 progress.accept(tr("Comparando filas de ") + mapping.table().label());
-                results.add(transfer(source, target, namespace, mapping, insertMissing, cancelled, control));
+                results.add(transfer(source, target, namespace, mapping, insertMissing, cancelled, control, null));
             }
             check(cancelled);
             if (insertMissing) destination.commit();
@@ -107,6 +124,114 @@ public final class RelatedRowTransfer {
         } catch (SQLException | RuntimeException failure) {
             try { destination.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
             throw failure;
+        }
+    }
+
+    /** Opt-in partial commits. A new attempt rechecks live keys, including an unacknowledged batch. */
+    public static CheckpointReport runCheckpointed(JdbcSession source, JdbcSession target, String namespace,
+                                                  RelatedTablePlan plan, List<ColumnMapping> requested, Path folder,
+                                                  BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
+        Connection destination = target.connection();
+        if (target.profile().readOnly() || target.getReadOnly())
+            throw new SQLException(tr("La conexión de destino es de solo lectura."));
+        if (!destination.getAutoCommit()) throw new SQLException(tr("Se necesita una conexión de destino independiente."));
+        try (var sourcePin = ManagedConnection.pin(source.connection()); var targetPin = ManagedConnection.pin(destination)) {
+            if (source.connection().getAutoCommit()) RelatedTableMigration.startSourceSnapshot(source);
+            List<Object> dependencies = batchDependencies(source, target, namespace, plan);
+            List<Mapping> mappings = mappings(source, target, namespace, plan, requested);
+            String route = SqlFiles.hash(Json.stringify(List.of(target.profile().id(), namespace)));
+            String scope = SqlFiles.hash(Json.stringify(List.of(route, ScheduledTasks.signature(source.endpointProfile()),
+                    ScheduledTasks.signature(target.endpointProfile()), source.profile().type().name(), target.profile().type().name(),
+                    Objects.toString(source.connection().getCatalog(), ""),
+                    Objects.toString(destination.getCatalog(), ""), mappingFacts(mappings), dependencies)));
+            try (var journal = RelatedTransferJournal.open(folder, route, scope,
+                    mappings.stream().map(mapping -> mapping.table().label()).toList())) {
+                try {
+                    if (SqlBackupService.supported(target.profile().type())) execute(destination, "SET SESSION foreign_key_checks = 1");
+                    destination.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+                    destination.setAutoCommit(false);
+                    var copies = new ArrayList<Comparison>();
+                    for (int i = 0; i < mappings.size(); i++) {
+                        int table = i;
+                        Mapping mapping = mappings.get(i);
+                        check(cancelled);
+                        journal.processing(i, "COPY");
+                        progress.accept(tr("Comprobando claves de ") + mapping.table().label());
+                        copies.add(transfer(source, target, namespace, mapping, true, cancelled, null, rows -> {
+                            check(cancelled);
+                            journal.pending(table, rows);
+                            destination.commit();
+                            journal.confirmed(table, rows);
+                            progress.accept(tr("Lote confirmado") + " · " + mapping.table().label() + " · " + rows);
+                        }));
+                    }
+                    var verified = new ArrayList<Comparison>();
+                    for (int i = 0; i < mappings.size(); i++) {
+                        check(cancelled);
+                        Mapping mapping = mappings.get(i);
+                        journal.processing(i, "VERIFY");
+                        var actual = transfer(source, target, namespace, mapping, false, cancelled, null, null);
+                        journal.reconciled(i, actual);
+                        verified.add(new Comparison(actual.table(), actual.matching(), actual.missing(), actual.different(),
+                                actual.extra(), copies.get(i).inserted(), actual.examples()));
+                    }
+                    destination.rollback(); // Final verification is read-only.
+                    journal.complete();
+                    return new CheckpointReport(journal.report(), verified);
+                } catch (SQLException | RuntimeException problem) {
+                    SQLException failure = new SQLException(tr("La migración por lotes se detuvo. Puedes volver a abrir la receta.")
+                            + "\n" + tr("Registro de avance") + " · " + journal.report()
+                            + "\n" + Objects.toString(problem.getMessage(), ""), problem instanceof SQLException sql ? sql.getSQLState() : null, problem);
+                    try { destination.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                    journal.stopped(cancelled.getAsBoolean() ? "CANCELLED" : "FAILED", failure);
+                    throw failure;
+                }
+            }
+        }
+    }
+
+    private static List<Object> batchDependencies(JdbcSession source, JdbcSession target, String namespace,
+                                                  RelatedTablePlan plan) throws SQLException {
+        for (JdbcSession session : List.of(source, target)) {
+            DatabaseType type = session.profile().type();
+            if (!supportsCheckpoints(type))
+                throw new SQLException(tr("La copia por lotes admite H2, PostgreSQL, MySQL y MariaDB."));
+        }
+        var order = new LinkedHashMap<String, Integer>();
+        for (int i = 0; i < plan.tables().size(); i++) {
+            Table table = plan.tables().get(i);
+            if (order.put(table.name(), i) != null) throw error("Dos tablas de origen tienen el mismo nombre en el destino", table);
+            requireTransactionalTable(source, table.catalog(), table.name());
+            requireTransactionalTable(target, namespace, table.name());
+        }
+        for (var key : plan.keys()) {
+            if (order.get(key.parent().name()) >= order.get(key.child().name()))
+                throw error("La copia por lotes requiere relaciones sin ciclos", key.child());
+        }
+        var facts = new ArrayList<Object>();
+        for (Table table : plan.tables()) {
+            var keys = ForeignKeyDefinition.read(target.connection(), target.profile().type(), namespace, table.name());
+            for (var key : keys) {
+                Integer parent = namespace.equals(key.parentDatabase()) ? order.get(key.parentTable()) : null;
+                if (parent != null && parent >= order.get(table.name()))
+                    throw error("El destino tiene una relación que impide confirmar los lotes en este orden", table);
+            }
+            facts.add(List.of(table.label(), plan.keys().stream().filter(key -> key.child().equals(table)).map(Object::toString).sorted().toList(),
+                    keys.stream().map(Object::toString).sorted().toList()));
+        }
+        return facts;
+    }
+
+    private static void requireTransactionalTable(JdbcSession session, String catalog, String table) throws SQLException {
+        if (!SqlBackupService.supported(session.profile().type())) return;
+        try (var query = session.connection().prepareStatement(
+                "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?")) {
+            query.setString(1, catalog);
+            query.setString(2, table);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next() || !"InnoDB".equalsIgnoreCase(rows.getString(1)))
+                    throw new SQLException(tr("La copia por lotes requiere tablas InnoDB en MySQL o MariaDB.") + " · " + table);
+            }
         }
     }
 
@@ -160,7 +285,8 @@ public final class RelatedRowTransfer {
     }
 
     private static Comparison transfer(JdbcSession source, JdbcSession target, String namespace, Mapping map,
-                                       boolean insertMissing, BooleanSupplier cancelled, SqlTransferControl control) throws SQLException {
+                                       boolean insertMissing, BooleanSupplier cancelled, SqlTransferControl control,
+                                       BatchCommit batchCommit) throws SQLException {
         String destination = qualified(target, namespace, map.table().name());
         String sourceQuote = identifierQuote(source);
         String targetQuote = identifierQuote(target);
@@ -222,7 +348,7 @@ public final class RelatedRowTransfer {
                         write.addBatch();
                         if (++pending == 250) {
                             active(control, write);
-                            write.executeBatch();
+                            flush(write, pending, cancelled, batchCommit);
                             pending = 0;
                         }
                     }
@@ -235,7 +361,7 @@ public final class RelatedRowTransfer {
             }
             if (pending > 0) {
                 active(control, write);
-                write.executeBatch();
+                flush(write, pending, cancelled, batchCommit);
             }
         } finally {
             active(control, null);
@@ -243,6 +369,19 @@ public final class RelatedRowTransfer {
         long extra = originalCount - matching - different;
         if (extra < 0) throw error("Las claves de origen colisionan con la comparación del destino", map.table());
         return new Comparison(map.table(), matching, missing, different, extra, insertMissing ? missing : 0, examples);
+    }
+
+    private static void flush(PreparedStatement write, int pending, BooleanSupplier cancelled,
+                              BatchCommit batchCommit) throws SQLException {
+        if (batchCommit == null) {
+            write.executeBatch();
+            return;
+        }
+        check(cancelled);
+        int[] counts = write.executeBatch();
+        if (counts.length != pending || Arrays.stream(counts).anyMatch(count -> count != 1 && count != java.sql.Statement.SUCCESS_NO_INFO))
+            throw new SQLException(tr("El destino no confirmó todas las filas del lote."));
+        batchCommit.commit(pending);
     }
 
     private static java.sql.ResultSet scan(SqlTransferControl control, java.sql.Statement statement, String sql)

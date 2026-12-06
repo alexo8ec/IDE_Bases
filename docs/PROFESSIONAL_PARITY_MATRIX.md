@@ -13,7 +13,7 @@ La [comparativa 0.19.134](COMPARATIVA_IDES_0.19.134.md) revisa cinco flujos para
 
 | Área | Alcance actual de AdisDB | Siguiente brecha comprobable |
 |---|---|---|
-| Protección de escrituras | El mantenimiento masivo y el de una tabla exigen confirmar el destino exacto. El editor y la cuadrícula revisan el destino y la promoción CLI mantiene su bloqueo en la conexión física aprobada. | Completar la cobertura de objetos almacenados, administración y tareas. TablePlus documenta la revisión del SQL pendiente de la cuadrícula antes de confirmar o descartar. [TablePlus Safe Mode](https://tableplus.com/docs/gui-tools/code-review-and-safemode) |
+| Protección de escrituras | El mantenimiento masivo y el de una tabla exigen confirmar el destino exacto. El editor y la cuadrícula revisan el destino y la promoción CLI mantiene su bloqueo en la conexión física aprobada. | El Explorador y el editor revisan los cambios a objetos almacenados. El administrador de usuarios conserva la sesión de la revisión y pide el destino exacto al eliminar cuentas o cambiar permisos. El ejecutor comprueba el destino de los scripts y pausa las tareas con escrituras si se interrumpen durante la ejecución. El bloqueo tras un commit se verificó en H2 y PostgreSQL. Quedan verificaciones en más motores y otras rutas de administración. TablePlus documenta la revisión del SQL pendiente de la cuadrícula antes de confirmar o descartar. [TablePlus Safe Mode](https://tableplus.com/docs/gui-tools/code-review-and-safemode) |
 | Editor SQL | Inspecciones por ámbito con alias, columnas ambiguas y referencias correlacionadas verificadas en PostgreSQL y MariaDB. | Incorporar índice de proyecto, usos de símbolos, sobrecargas y refactorización. DataGrip documenta estas familias de funciones sobre su análisis de proyecto. [DataGrip Project Analysis](https://www.jetbrains.com/help/datagrip/project-analysis.html) |
 | Transferencias | Migración de tablas relacionadas y comparación por clave con recetas programables. | Extender la comparación a pares arbitrarios de tablas y resultados, claves elegidas y generación de scripts revisables. [DBeaver Enterprise y Ultimate Data Compare](https://dbeaver.com/docs/dbeaver/Data-compare/) |
 | Recuperación y distribución | Cinco combinaciones de escritorio verificadas en CI sobre 0.19.133. El respaldo nativo de SQL Server pasó. La restauración local consume una copia con SHA-256 verificado. Oracle mantiene pendiente su ensayo nativo. | Verificar Oracle con el candidato nuevo, actualización restringida y autenticidad del canal. [Estado de implementación](../IMPLEMENTATION_STATUS.md) |
@@ -46,7 +46,7 @@ El [estado de implementación](../IMPLEMENTATION_STATUS.md) registra las pruebas
 | IA de bases de datos | Vicky y proveedores configurables | Varía por edición | Asistente integrado | Varía por producto | EVOLUCIÓN; debe incluir evidencias y permisos |
 | CLI/MCP | Contratos en diseño | No comparable directamente | No comparable directamente | No comparable directamente | MISSING como producto estable |
 | CI/CD | Plantillas y validaciones iniciales | Integraciones externas | Integraciones externas | Integraciones externas | PARTIAL; falta despliegue controlado |
-| Protección de producción | Confirmaciones ligadas al destino en el Explorador, el editor y la cuadrícula. Auditoría local y bloqueo de sesión en la promoción CLI | Depende de configuración | Depende de configuración | Depende de configuración | PARTIAL. Quedan escrituras de objetos, administración y tareas |
+| Protección de producción | Confirmaciones ligadas al destino en el Explorador, el editor y la cuadrícula. Auditoría local y bloqueo de sesión en la promoción CLI | Depende de configuración | Depende de configuración | Depende de configuración | PARTIAL. Objetos almacenados con pruebas específicas. Quedan rutas de administración y tareas |
 
 ## Conclusión
 
@@ -68,5 +68,5 @@ Las etiquetas `DBeaver`, `DataGrip` y `Navicat/dbForge` de la tabla superior son
 ## Tres siguientes entregas
 
 1. **P0 — Laboratorio real multimotor.** Criterio: PostgreSQL, MySQL/MariaDB, SQL Server y Oracle ejecutan `up.sql`, rechazan un `verify.sql` fallido, invalidan una aprobación modificada y limpian contenedor/volumen con roles de lectura, DML y DDL documentados.
-2. **P0 — Distribución confiable.** Criterio: manifiesto firmado verificablemente, downgrade rechazado, actualización restringida probada y evidencia independiente para escritorio/Android.
+2. **Distribución.** Verificar rechazo de downgrade e instalación con cuenta restringida. Dejar firma del manifiesto y cadena de confianza de escritorio y Android para la última etapa.
 3. **P1 — Automatización gobernada.** Criterio: CLI/MCP expone introspección y prevalidación usando los mismos servicios, exige destino/aprobación/permisos y deja auditoría sin secretos antes de ejecutar cualquier SQL.

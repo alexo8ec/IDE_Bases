@@ -21,6 +21,9 @@ final class ScheduledMigration {
     record Inspection(RelatedTablePlan plan, String scope) {}
     record Result(String status, Map<String, Object> report) {}
 
+    @FunctionalInterface
+    interface WriteStart { void persist() throws IOException; }
+
     private ScheduledMigration() {}
 
     static RelatedMigrationRecipe recipe(ScheduledTasks.Task task) throws IOException {
@@ -74,13 +77,15 @@ final class ScheduledMigration {
     }
 
     static Result run(RelatedMigrationRecipe recipe, JdbcSession reader, JdbcSession writer,
-                      String approvedScope, SqlTransferControl control) throws SQLException {
+                      String approvedScope, SqlTransferControl control, WriteStart writeStart)
+            throws SQLException, IOException {
         control.check();
         RelatedTableMigration.startSourceSnapshot(reader);
         var inspection = inspect(recipe, reader, writer);
         if (!inspection.scope().equals(approvedScope))
             throw new SQLException("Las tablas, columnas o relaciones cambiaron. Revisa la tarea antes de ejecutarla.");
         control.check();
+        if (recipe.mode() != Mode.COMPARE) writeStart.persist();
         var report = new LinkedHashMap<String, Object>();
         report.put("operation", recipe.mode().name());
         report.put("namespace", recipe.namespace());

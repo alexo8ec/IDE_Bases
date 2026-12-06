@@ -64,7 +64,9 @@ public final class StoredObjectWriteReview {
                                                 StoredObjectService.Definition original) throws SQLException {
         synchronized (session.connection()) {
             validateTarget(session, item);
-            StoredObjectService.header(sql, item.kind());
+            if (!StoredObjectService.header(sql, item.kind()).name().equals(item.name())) {
+                throw new SQLException(tr("Usa Renombrar para cambiar el nombre del objeto."));
+            }
             return new StoredObjectWriteReview(session, item, Operation.SAVE, sql, original);
         }
     }

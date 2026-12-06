@@ -43,6 +43,7 @@ public final class JdbcSession implements AutoCloseable {
     }
 
     private final ConnectionProfile profile;
+    private final ConnectionProfile endpointProfile;
     private final Connection connection;
     private final URLClassLoader driverLoader;
     private final SshTunnel sshTunnel;
@@ -52,13 +53,12 @@ public final class JdbcSession implements AutoCloseable {
     private volatile Statement activeStatement;
 
     private JdbcSession(ConnectionProfile profile, Connection connection, URLClassLoader driverLoader) {
-        this(profile,connection,driverLoader,null,true);
+        this(profile,profile,connection,driverLoader,null,true);
     }
-    private JdbcSession(ConnectionProfile profile, Connection connection, URLClassLoader driverLoader,SshTunnel sshTunnel) {
-        this(profile,connection,driverLoader,sshTunnel,true);
-    }
-    private JdbcSession(ConnectionProfile profile,Connection connection,URLClassLoader driverLoader,SshTunnel sshTunnel,boolean ownsReaders) {
+    private JdbcSession(ConnectionProfile profile,ConnectionProfile endpointProfile,Connection connection,
+                        URLClassLoader driverLoader,SshTunnel sshTunnel,boolean ownsReaders) {
         this.profile = profile;
+        this.endpointProfile = endpointProfile;
         this.connection = connection;
         this.driverLoader = driverLoader;
         this.sshTunnel=sshTunnel;
@@ -94,7 +94,7 @@ public final class JdbcSession implements AutoCloseable {
                 }
             }
             JdbcSession created;
-            try{Connection sibling=ManagedConnection.openReadOnlySibling(owner.connection);created=new JdbcSession(readOnlyProfile(owner.profile),sibling,null,null,false);}
+            try{Connection sibling=ManagedConnection.openReadOnlySibling(owner.connection);created=new JdbcSession(readOnlyProfile(owner.profile),owner.endpointProfile,sibling,null,null,false);}
             catch(Exception error){synchronized(this){opening--;notifyAll();}throw error;}
             boolean rejected;synchronized(this){opening--;rejected=closed;if(!rejected)all.add(created);notifyAll();}
             if(rejected){closeQuietly(created);throw new SQLException("La conexión principal está cerrada.","08003");}
@@ -125,6 +125,7 @@ public final class JdbcSession implements AutoCloseable {
             throw new IllegalArgumentException("La autenticación integrada de Windows requiere Windows. Edita el perfil y elige usuario y contraseña.");
         }
         profile = PostgresSupport.initialProfile(profile);
+        ConnectionProfile endpoint = profile;
         ensureKnownDriver(profile, driverProgress);
         SshTunnel tunnel=null;
         try{
@@ -133,7 +134,7 @@ public final class JdbcSession implements AutoCloseable {
                 profile=tunnel.forward(profile);
             }
             JdbcSession opened=openDatabase(profile,password);
-            return tunnel==null?opened:new JdbcSession(opened.profile,opened.connection,opened.driverLoader,tunnel);
+            return tunnel==null?opened:new JdbcSession(opened.profile,endpoint,opened.connection,opened.driverLoader,tunnel,true);
         }catch(Exception error){if(tunnel!=null)tunnel.close();throw error;}
     }
 
@@ -451,6 +452,7 @@ public final class JdbcSession implements AutoCloseable {
     }
 
     public ConnectionProfile profile() { return profile; }
+    ConnectionProfile endpointProfile() { return endpointProfile; }
     public DatabaseType effectiveType() {
         DatabaseType type = effectiveType;
         if (type == null) {
@@ -465,7 +467,7 @@ public final class JdbcSession implements AutoCloseable {
             throw new SQLException("La conexión es de solo lectura.");
         }
         return new JdbcSession(readOnly ? readOnlyProfile(profile) : profile,
-                ManagedConnection.openSibling(connection, readOnly), null, null, false);
+                endpointProfile, ManagedConnection.openSibling(connection, readOnly), null, null, false);
     }
     public ReadLease borrowReadOnly()throws Exception{return borrowReadOnly(30_000);}
     public ReadLease borrowReadOnly(long timeoutMillis)throws Exception{if(readPool==null)throw new SQLException("Una sesión auxiliar no puede crear más conexiones auxiliares.");return readPool.borrow(timeoutMillis);}

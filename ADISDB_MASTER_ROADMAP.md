@@ -13,7 +13,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 | Etapa | Estado del corte | Entregable verificable |
 |---|---|---|
 | 0. Correcciones críticas | En curso | Cinco combinaciones de escritorio aprobadas en CI. Repetir Oracle con resolución nativa del esquema y PostgreSQL Docker con descarga JDBC resiliente. |
-| 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva su bloqueo en la misma conexión física. Extender las comprobaciones a las escrituras restantes y exigir autenticidad, caducidad y rotación para el manifiesto de actualización. |
+| 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva el bloqueo en la misma conexión física. Completar administración y tareas. La firma y la cadena de confianza de distribución quedan para la última etapa. |
 | 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
 | 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
 | 4. Ingeniería de datos | Parcial | Añadir reanudación persistente, reconciliación y restauración con evidencia por ruta. |
@@ -51,10 +51,10 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 ## Orden siguiente obligatorio
 
 1. Repetir Oracle y PostgreSQL Docker con las correcciones locales. El criterio de Oracle incluye huellas antes y después y restauración con los datos y restricciones del ensayo.
-2. Extender Production Guardian desde el mantenimiento de tablas individuales y masivas, el editor, la cuadrícula y la promoción CLI hacia los objetos almacenados, la administración y las tareas. Comprobar privilegios efectivos y resultados inciertos en los motores restantes.
-3. Completar seguridad de distribución con firma verificable, caducidad, estado de confianza persistente y pruebas de actualización restringida. Ya se comprueban tamaño, SHA-256 y versión mínima instalada. [Evaluación del modelo de TUF](docs/signing.md#autenticidad-del-manifiesto).
-4. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Añadir reanudación persistente y validar el despliegue por ambiente. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
-5. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing.
+2. Extender Production Guardian desde el mantenimiento, los objetos almacenados, el editor, la cuadrícula, la promoción CLI y el administrador de usuarios hacia las demás rutas de administración y tareas. Los scripts programados comprueban la base o el esquema de ejecución. Los scripts y las migraciones que escriben requieren revisión si el ejecutor se interrumpe antes de registrar el resultado. Comprobar privilegios efectivos y pérdidas de sesión en los motores restantes.
+3. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Añadir reanudación persistente y validar el despliegue por ambiente. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
+4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing. Avanzar también en análisis semántico, recuperación y regresiones de rendimiento.
+5. Cerrar al final la firma verificable, la caducidad y la cadena de confianza de distribución cuando esté disponible la autoridad de firma. Las pruebas de instalación y actualización que se puedan ejecutar sin esa autoridad continúan en paralelo. [Evaluación del modelo de TUF](docs/signing.md#autenticidad-del-manifiesto).
 
 ## Reglas de continuidad
 

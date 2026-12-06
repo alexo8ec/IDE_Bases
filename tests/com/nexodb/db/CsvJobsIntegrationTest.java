@@ -51,9 +51,74 @@ public final class CsvJobsIntegrationTest {
                 restoreProperty("nexodb.settingsFile", previousSettings);
                 restoreProperty("nexodb.disableDraftPersistence", previousPersistence);
             }
+            verifyScheduledTarget(root, session, profile);
         }
         System.out.println("CsvJobsIntegrationTest: OK (1205 UTF-8/multiline CSV rows, mapping, NULL vs empty, decimal precision, all-batch rollback/cancel, changed-file guard, real scheduled reports and SQL, persisted jobs, duplicate prevention and connection-change isolation)");
     }
+
+    private static void verifyScheduledTarget(Path folder, JdbcSession session, ConnectionProfile profile) throws Exception {
+        session.execute("CREATE SCHEMA \"QA Target\"", 1);
+        session.execute("CREATE TABLE PUBLIC.events(id INT, label VARCHAR(30))", 1);
+        session.execute("CREATE TABLE \"QA Target\".events(id INT, label VARCHAR(30))", 1);
+        session.execute("INSERT INTO PUBLIC.events VALUES (1, 'default-schema')", 1);
+        Path script = folder.resolve("schema-write.sql");
+        Path output = folder.resolve("schema-output");
+        try (var scheduler = new ScheduledTasks(null, id -> profile, id -> new char[0], ignored -> {}, false)) {
+            Files.writeString(script, "INSERT INTO events VALUES (7, 'reviewed-schema'); CREATE SCHEMA QA_CREATED;");
+            runTargetTask(scheduler, profile, "selected-schema", "QA Target", ScheduledTasks.Kind.SQL, script, output);
+            equal("Script completado: 2 sentencias", scheduler.state("selected-schema").status());
+            equal("7", StoredObjectService.scalar(session.connection(), "SELECT id FROM \"QA Target\".events"));
+            equal("1", StoredObjectService.scalar(session.connection(), "SELECT id FROM PUBLIC.events"));
+            equal("1", StoredObjectService.scalar(session.connection(),
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME='QA_CREATED'"));
+
+            Files.writeString(script, "INSERT INTO events VALUES (9, 'wrong-schema');");
+            runTargetTask(scheduler, profile, "unknown-schema", "NO_SUCH_SCHEMA", ScheduledTasks.Kind.SQL, script, output);
+            equal(true, scheduler.state("unknown-schema").status().contains("NO_SUCH_SCHEMA"));
+            equal(false, scheduler.requiresReview("unknown-schema"));
+            equal("1", StoredObjectService.scalar(session.connection(), "SELECT COUNT(*) FROM PUBLIC.events"));
+            equal("1", StoredObjectService.scalar(session.connection(), "SELECT COUNT(*) FROM \"QA Target\".events"));
+
+            Files.writeString(script, "SELECT label FROM events;");
+            runTargetTask(scheduler, profile, "schema-report", "QA Target", ScheduledTasks.Kind.REPORT, script, output);
+            equal("Reporte completo: 1 filas", scheduler.state("schema-report").status());
+            try (var files = Files.list(output)) {
+                Path report = files.filter(path -> path.getFileName().toString().endsWith(".csv")).findFirst().orElseThrow();
+                equal(true, Files.readString(report).contains("reviewed-schema"));
+            }
+
+            Files.writeString(script, "INSERT INTO \"QA Target\".events VALUES (8, 'explicit-schema');");
+            runTargetTask(scheduler, profile, "qualified-schema", "PUBLIC", ScheduledTasks.Kind.SQL, script, output);
+            equal("Script completado: 1 sentencias", scheduler.state("qualified-schema").status());
+            equal("2", StoredObjectService.scalar(session.connection(), "SELECT COUNT(*) FROM \"QA Target\".events"));
+        }
+
+        Path sqliteDriver = Path.of("build/sqlite-test.jar").toAbsolutePath();
+        if (Files.isRegularFile(sqliteDriver)) {
+            Path sqlite = Files.createFile(folder.resolve("scheduled-target.sqlite")).toAbsolutePath();
+            var sqliteProfile = new ConnectionProfile("sqlite-jobs", "SQLite test", DatabaseType.SQLITE, "", 0,
+                    sqlite.toString(), "", "jdbc:sqlite:" + sqlite, "org.sqlite.JDBC", sqliteDriver.toString(), false);
+            try (var file = JdbcSession.open(sqliteProfile, new char[0])) {
+                JdbcDatabaseContext.selectTaskTarget(file, "main");
+                JdbcDatabaseContext.selectTaskTarget(file, sqlite.toString());
+                try {
+                    JdbcDatabaseContext.selectTaskTarget(file, "other");
+                    throw new AssertionError("SQLite accepted a target outside its open file");
+                } catch (SQLException expected) {
+                    equal(true, expected.getMessage().contains("base principal"));
+                }
+            }
+        }
+    }
+
+    private static void runTargetTask(ScheduledTasks scheduler, ConnectionProfile profile, String id, String target,
+                                      ScheduledTasks.Kind kind, Path script, Path output) throws Exception {
+        scheduler.put(new ScheduledTasks.Task(id, id, profile.id(), target, kind, script.toString(),
+                SqlFiles.diskHash(script), output.toString(), 0, Instant.now(), false));
+        equal(true, scheduler.runNow(id));
+        await(scheduler, id);
+    }
+
     private static void restoreProperty(String key, String previous) {
         if (previous == null) System.clearProperty(key);
         else System.setProperty(key, previous);

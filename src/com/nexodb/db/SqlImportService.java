@@ -15,6 +15,8 @@ public final class SqlImportService {
     public record Options(String target,boolean createDatabase,boolean preserveDatabaseNames,boolean omitDefiner) {}
     public record Progress(long completed,long total,int line) {}
     public record Report(long executed,long skipped) {}
+    @FunctionalInterface
+    interface Preparation { void run() throws Exception; }
     public static final class ImportFailure extends Exception {
         private final long completed;private final int line;
         ImportFailure(long completed,int line,Throwable cause){super(cause.getMessage(),cause);this.completed=completed;this.line=line;}
@@ -75,16 +77,37 @@ public final class SqlImportService {
     }
 
     public static Report restore(Connection connection,Analysis analysis,Options options,SqlTransferControl control,Consumer<Progress> progress)throws Exception {
+        return restore(connection, analysis, options, control, progress, null, () -> {
+            if (options.createDatabase())
+                execute(connection, "CREATE DATABASE IF NOT EXISTS " + SqlBackupService.quote(options.target())
+                        + " CHARACTER SET utf8mb4", control);
+            if (!options.target().isBlank()) connection.setCatalog(options.target());
+        });
+    }
+
+    static Report restoreScheduled(JdbcSession session, Analysis analysis, String target,
+                                   SqlTransferControl control, Preparation beforeWrite) throws Exception {
+        DatabaseType type = session.profile().type();
+        // Database-name remapping is specific to MySQL-compatible imports.
+        var options = new Options(target, false, !SqlBackupService.supported(type), false);
+        return restore(session.connection(), analysis, options, control, progress -> {}, type, () -> {
+            JdbcDatabaseContext.selectTaskTarget(session, target);
+            beforeWrite.run();
+        });
+    }
+
+    private static Report restore(Connection connection, Analysis analysis, Options options,
+                                  SqlTransferControl control, Consumer<Progress> progress,
+                                  DatabaseType type, Preparation prepare) throws Exception {
         if(!connection.getAutoCommit())throw new SQLException("La importación requiere una conexión independiente sin transacciones pendientes.");
         if(!options.preserveDatabaseNames()&&analysis.databases().size()>1)throw new IllegalArgumentException("El archivo contiene varias bases. Impórtalas respetando sus nombres originales o usa un archivo de una sola base.");
         if(!options.preserveDatabaseNames())SqlBackupService.quote(options.target());
         long completed=0,skipped=0;int line=1;
         // Materialize the exact reviewed bytes before executing the first statement.
         try(var channel = openReviewedFile(analysis, control)){
-            if(options.createDatabase())execute(connection,"CREATE DATABASE IF NOT EXISTS "+SqlBackupService.quote(options.target())+" CHARACTER SET utf8mb4",control);
-            if(!options.target().isBlank())connection.setCatalog(options.target());
+            prepare.run();
             connection.setAutoCommit(false);
-            try(SqlScriptReader reader=new SqlScriptReader(java.nio.channels.Channels.newReader(channel,StandardCharsets.UTF_8))){
+            try(SqlScriptReader reader=new SqlScriptReader(java.nio.channels.Channels.newReader(channel,StandardCharsets.UTF_8), type)){
                 SqlScriptReader.Statement statement;while((statement=reader.next())!=null){
                     control.check();line=statement.line();String sql=statement.sql();
                     if(!options.preserveDatabaseNames()&&SqlScriptTools.databaseDirective(sql)!=null){skipped++;continue;}

@@ -1,19 +1,147 @@
 package com.nexodb.db;
 
 import com.nexodb.model.*;
+import com.nexodb.util.SqlFiles;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.channels.*;
 import java.nio.file.*;
+import java.sql.*;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 public final class ScheduledTaskProcessLockTest {
     public static void main(String[] args)throws Exception{
+        if (args.length == 1) {
+            runInterruptedProcess(Path.of(args[0]));
+            return;
+        }
         Path folder=Files.createTempDirectory("adisdb-task-lock-"),store=folder.resolve("scheduled-tasks.properties");ConnectionProfile profile=new ConnectionProfile("h2","H2",DatabaseType.H2,"",0,"PUBLIC","sa","jdbc:h2:mem:lock","org.h2.Driver","",false);ScheduledTasks.Task task=new ScheduledTasks.Task("one","Respaldo",profile.id(),"PUBLIC",ScheduledTasks.Kind.BACKUP,"","",folder.toString(),5,Instant.now().minusSeconds(1),true,3);
         try(ScheduledTasks tasks=new ScheduledTasks(store,id->profile,id->new char[0],message->{},false)){tasks.put(task);require(tasks.state(task.id()).status().contains("credencial verificadas"),tasks.state(task.id()).status());Path lock=store.resolveSibling(store.getFileName()+".runner.lock");try(FileChannel channel=FileChannel.open(lock,StandardOpenOption.CREATE,StandardOpenOption.WRITE);FileLock held=channel.lock()){equal(0,tasks.runDue());equal(true,tasks.runNow(task.id()));require(tasks.awaitIdle(Duration.ofSeconds(5)),"Locked task did not finish");require(tasks.state(task.id()).status().contains("Otra instancia"),tasks.state(task.id()).status());try{tasks.enable(task.id(),false);throw new AssertionError("Store mutation accepted while external runner holds lock");}catch(java.io.IOException expected){}}}
         try(ScheduledTasks reopened=new ScheduledTasks(store,id->profile,id->new char[0],message->{},false)){equal(3,reopened.list().get(0).retention());}
         equal(SqlBackupService.Mode.STRUCTURE_AND_DATA,ScheduledTasks.backupOptions().mode());equal(true,ScheduledTasks.backupOptions().drop());equal(true,ScheduledTasks.backupOptions().disableForeignKeys());
         Instant now=Instant.parse("2026-11-19T20:00:00Z");ScheduledTasks.Task anchored=new ScheduledTasks.Task(task.id(),task.name(),task.profile(),task.database(),task.kind(),task.script(),task.hash(),task.output(),5,now,true,task.retention());ScheduledTasks.Task handoff=ScheduledTasks.afterRun(anchored,false,true,now);equal(true,handoff.enabled());equal(now.plusSeconds(60),handoff.next());ScheduledTasks.Task cancelled=ScheduledTasks.afterRun(anchored,false,false,now);equal(false,cancelled.enabled());ScheduledTasks.Task completed=ScheduledTasks.afterRun(anchored,true,false,now);equal(true,completed.enabled());equal(now.plusSeconds(300),completed.next());ScheduledTasks.Task daily=new ScheduledTasks.Task(task.id(),task.name(),task.profile(),task.database(),task.kind(),task.script(),task.hash(),task.output(),1440,Instant.parse("2026-11-19T15:30:00Z"),true,task.retention());equal(Instant.parse("2026-11-20T15:30:00Z"),ScheduledTasks.nextScheduled(daily,Instant.parse("2026-11-19T16:45:00Z")));
-        System.out.println("ScheduledTaskProcessLockTest: OK (cross-process exclusion, close handoff, persisted retention and restorable DROP IF EXISTS backups)");
+        if (Files.isRegularFile(Path.of("build/h2-test.jar"))) {
+            verifyInterruptedWrite(folder);
+            System.out.println("ScheduledTaskProcessLockTest: real commit before process exit, review persisted, stale runner isolation OK");
+        } else {
+            System.out.println("ScheduledTaskProcessLockTest: interrupted SQL fixture skipped (H2 test driver unavailable)");
+        }
+        System.out.println("ScheduledTaskProcessLockTest: OK (cross-process exclusion, read-only handoff and retention)");
+    }
+
+    private static void verifyInterruptedWrite(Path directory) throws Exception {
+        var profile = writeProfile(directory);
+        Path store = directory.resolve("write-tasks.properties");
+        Path script = directory.resolve("write.sql");
+        try (var session = JdbcSession.open(profile, new char[0])) {
+            session.execute("CREATE TABLE EVENTS(ID INT)", 1);
+        }
+        Files.writeString(script, "INSERT INTO EVENTS VALUES (1);");
+        var writing = writeTask(directory, profile, script);
+        try (var writer = scheduler(store, profile)) {
+            writer.put(writing);
+        }
+        try (var stale = scheduler(store, profile)) {
+            String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            Process child = new ProcessBuilder(java, "-Dnexodb.disableDraftPersistence=true",
+                    "-Dadisdb.test.interruptWrite=true", "-cp", System.getProperty("java.class.path"),
+                    ScheduledTaskProcessLockTest.class.getName(), directory.toString()).inheritIO().start();
+            try {
+                require(child.waitFor(25, TimeUnit.SECONDS), "The interrupted scheduler did not exit");
+                equal(73, child.exitValue());
+            } finally {
+                if (child.isAlive()) child.destroyForcibly();
+            }
+            require(stale.runNow(writing.id()) && stale.awaitIdle(Duration.ofSeconds(5)), "Stale scheduler timeout");
+            require(stale.state(writing.id()).status().contains("planificación cambió"), stale.state(writing.id()).status());
+            var backup = new ScheduledTasks.Task("other", "Other task", profile.id(), "PUBLIC",
+                    ScheduledTasks.Kind.BACKUP, "", "", directory.toString(), 0, Instant.now(), false);
+            stale.put(backup);
+        }
+        try (var reopened = scheduler(store, profile)) {
+            require(reopened.requiresReview(writing.id()), "The committed write requires review after restart");
+            require(reopened.state(writing.id()).status().startsWith(ScheduledTasks.WRITE_REVIEW_REQUIRED),
+                    reopened.state(writing.id()).status());
+            equal(false, reopened.runNow(writing.id()));
+            equal(0, reopened.runDue());
+            require(!reopened.list().stream().filter(task -> task.id().equals(writing.id())).findFirst().orElseThrow().enabled(),
+                    "The pending task was left enabled");
+            try {
+                reopened.enable(writing.id(), true);
+                throw new AssertionError("Activation ignored the pending write");
+            } catch (java.io.IOException expected) {
+                require(expected.getMessage().startsWith(ScheduledTasks.WRITE_REVIEW_REQUIRED), expected.getMessage());
+            }
+            equal(1, countWrites(profile));
+
+            Files.writeString(script, "INSERT INTO EVENTS VALUES (2);");
+            reopened.put(writeTask(directory, profile, script));
+            equal(false, reopened.requiresReview(writing.id()));
+            require(reopened.runNow(writing.id()) && reopened.awaitIdle(Duration.ofSeconds(10)), "Reviewed task timed out");
+            equal(false, reopened.requiresReview(writing.id()));
+            equal(2, countWrites(profile));
+        }
+    }
+
+    private static ScheduledTasks scheduler(Path store, ConnectionProfile profile) {
+        return new ScheduledTasks(store, id -> profile, id -> new char[0], message -> {}, false);
+    }
+
+    private static ConnectionProfile writeProfile(Path directory) {
+        return new ConnectionProfile("writes", "Disposable H2", DatabaseType.H2, "", 0, "PUBLIC", "sa",
+                "jdbc:h2:file:" + directory.resolve("scheduled-qa").toAbsolutePath() + ";WRITE_DELAY=0",
+                CrashAfterCommitDriver.class.getName(), Path.of("build/h2-test.jar").toAbsolutePath().toString(), false);
+    }
+
+    private static ScheduledTasks.Task writeTask(Path directory, ConnectionProfile profile, Path script) throws Exception {
+        return new ScheduledTasks.Task("write", "SQL write", profile.id(), "PUBLIC", ScheduledTasks.Kind.SQL,
+                script.toString(), SqlFiles.diskHash(script), directory.toString(), 1, Instant.now().minusSeconds(1), true);
+    }
+
+    private static int countWrites(ConnectionProfile profile) throws Exception {
+        try (var session = JdbcSession.open(profile, new char[0])) {
+            return session.execute("SELECT ID FROM EVENTS", 10).rows().size();
+        }
+    }
+
+    private static void runInterruptedProcess(Path directory) throws Exception {
+        try (var scheduler = scheduler(directory.resolve("write-tasks.properties"), writeProfile(directory))) {
+            require(scheduler.runDue() == 1, "No write was queued");
+            scheduler.awaitIdle(Duration.ofSeconds(15));
+            throw new AssertionError(scheduler.state("write").status());
+        }
+    }
+
+    public static final class CrashAfterCommitDriver implements Driver {
+        private final Driver delegate = new CsvJobsIntegrationTest.SharedH2Driver();
+
+        @Override public Connection connect(String url, Properties properties) throws SQLException {
+            Connection actual = delegate.connect(url, properties);
+            if (!Boolean.getBoolean("adisdb.test.interruptWrite")) return actual;
+            return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Connection.class},
+                    (proxy, method, args) -> {
+                        try {
+                            Object result = method.invoke(actual, args);
+                            if (method.getName().equals("commit")) Runtime.getRuntime().halt(73);
+                            return result;
+                        } catch (InvocationTargetException error) {
+                            throw error.getCause();
+                        }
+                    });
+        }
+
+        @Override public boolean acceptsURL(String url) throws SQLException { return delegate.acceptsURL(url); }
+        @Override public DriverPropertyInfo[] getPropertyInfo(String url, Properties properties) throws SQLException {
+            return delegate.getPropertyInfo(url, properties);
+        }
+        @Override public int getMajorVersion() { return delegate.getMajorVersion(); }
+        @Override public int getMinorVersion() { return delegate.getMinorVersion(); }
+        @Override public boolean jdbcCompliant() { return delegate.jdbcCompliant(); }
+        @Override public java.util.logging.Logger getParentLogger() throws SQLFeatureNotSupportedException {
+            return delegate.getParentLogger();
+        }
     }
     private static void require(boolean value,String message){if(!value)throw new AssertionError(message);}
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError("Expected ["+expected+"] got ["+actual+"]");}

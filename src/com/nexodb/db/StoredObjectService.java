@@ -23,25 +23,72 @@ public final class StoredObjectService {
     public static String namespace(SchemaItem item){if(item.catalog()!=null&&!item.catalog().isBlank())return item.catalog();if(item.schema()!=null&&!item.schema().isBlank())return item.schema();if(item.kind()==SchemaItem.Kind.SCHEMA)return item.name();throw new IllegalArgumentException("Selecciona una base de datos.");}
     public static String qualified(SchemaItem item){return sqlServer(item)?quoteSqlServer(sqlServerSchema(item))+"."+quoteSqlServer(item.name()):quote(namespace(item))+"."+quote(item.name());}
 
-    public static Definition read(JdbcSession session,SchemaItem item)throws SQLException {
-        requireEngine(session);String ddl="",mode="",charset="",collation="";
-        synchronized(session.connection()){
+    public static Definition read(JdbcSession session, SchemaItem item) throws SQLException {
+        requireEngine(session);
+        var connection = session.connection();
+        synchronized (connection) {
             if(session.profile().type()==DatabaseType.SQLSERVER){
+                String ddl = "";
                 String query = "SELECT OBJECT_DEFINITION(OBJECT_ID(@object_name))";
                 String scoped = catalogExecutor(item) + " N'" + query + "', N'@object_name nvarchar(517)', ?";
                 try(PreparedStatement statement=session.connection().prepareStatement(scoped)){
                     statement.setString(1,qualified(item));try(ResultSet rows=statement.executeQuery()){if(rows.next())ddl=Objects.toString(rows.getString(1),"");}
                 }
                 if(ddl.isBlank())throw new SQLException("SQL Server no devolvió la definición. Revisa VIEW DEFINITION y los permisos del esquema.");
-                return new Definition(ddl,mode,charset,collation);
+                return new Definition(ddl, "", "", "");
             }
-            try(Statement statement=session.connection().createStatement();ResultSet rows=statement.executeQuery("SHOW CREATE "+item.kind().name()+" "+qualified(item))){
-                if(!rows.next())throw new SQLException("El objeto no existe o no tienes acceso a su definición.");var meta=rows.getMetaData();
-                for(int i=1;i<=meta.getColumnCount();i++){String name=meta.getColumnLabel(i).toLowerCase(Locale.ROOT),value=Objects.toString(rows.getString(i),"");if(name.startsWith("create ")||name.equals("sql original statement"))ddl=value;else if(name.equals("sql_mode"))mode=value;else if(name.equals("character_set_client"))charset=value;else if(name.equals("collation_connection"))collation=value;}
+            String catalog = namespace(item);
+            String previous = connection.getCatalog();
+            if (catalog.equals(previous)) return readMysql(connection, item);
+            // SHOW CREATE can qualify names differently depending on the default database.
+            if (previous == null || previous.isBlank()) {
+                try (var reader = session.openAuxiliary(true)) {
+                    reader.connection().setCatalog(catalog);
+                    return readMysql(reader.connection(), item);
+                } catch (SQLException error) {
+                    throw error;
+                } catch (Exception error) {
+                    throw new SQLException(tr("No se pudo cerrar la sesión de lectura de la definición."), error);
+                }
             }
-            if(ddl.isBlank())throw new SQLException("El servidor no devolvió la definición completa. Revisa los permisos SHOW CREATE.");
-            return new Definition(ddl,mode,charset,collation);
+            try (var pin = ManagedConnection.pin(connection)) {
+                SQLException failure = null;
+                try {
+                    connection.setCatalog(catalog);
+                    return readMysql(connection, item);
+                } catch (SQLException error) {
+                    failure = error;
+                    throw error;
+                } finally {
+                    try {
+                        connection.setCatalog(previous);
+                    } catch (SQLException reset) {
+                        ManagedConnection.requireReconnect(connection);
+                        if (failure == null) throw reset;
+                        failure.addSuppressed(reset);
+                    }
+                }
+            }
         }
+    }
+
+    private static Definition readMysql(Connection connection, SchemaItem item) throws SQLException {
+        String ddl = "", mode = "", charset = "", collation = "";
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SHOW CREATE " + item.kind().name() + " " + qualified(item))) {
+            if (!rows.next()) throw new SQLException(tr("El objeto no existe o no tienes acceso a su definición."));
+            var meta = rows.getMetaData();
+            for (int i = 1; i <= meta.getColumnCount(); i++) {
+                String name = meta.getColumnLabel(i).toLowerCase(Locale.ROOT);
+                String value = Objects.toString(rows.getString(i), "");
+                if (name.startsWith("create ") || name.equals("sql original statement")) ddl = value;
+                else if (name.equals("sql_mode")) mode = value;
+                else if (name.equals("character_set_client")) charset = value;
+                else if (name.equals("collation_connection")) collation = value;
+            }
+        }
+        if (ddl.isBlank()) throw new SQLException(tr("El servidor no devolvió la definición completa. Revisa los permisos SHOW CREATE."));
+        return new Definition(ddl, mode, charset, collation);
     }
 
     public static Header header(String sql,SchemaItem.Kind kind){
@@ -210,7 +257,9 @@ public final class StoredObjectService {
                 } finally {
                     SQLException reset = null;
                     if (mode != null) reset = restore(reset, () -> setMode(connection, mode));
-                    if (changeCatalog) reset = restore(reset, () -> connection.setCatalog(catalog));
+                    if (changeCatalog && catalog != null && !catalog.isBlank()) {
+                        reset = restore(reset, () -> connection.setCatalog(catalog));
+                    }
                     if (readOnly) reset = restore(reset, () -> session.setReadOnly(true));
                     if (reset != null) {
                         ManagedConnection.requireReconnect(connection);

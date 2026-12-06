@@ -1,7 +1,10 @@
 package com.nexodb.db;
 
 import com.nexodb.model.*;
+import com.nexodb.util.AuditLog;
+import com.nexodb.util.I18n;
 import java.lang.reflect.*;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.*;
 import java.util.*;
@@ -29,6 +32,7 @@ public final class UserAdministrationTest {
         testMysqlPrivilegeEditor();
         Path driver=Path.of("build/h2-test.jar").toAbsolutePath();
         if(java.nio.file.Files.exists(driver)) {
+            verifyWriteReview(driver);
             ConnectionProfile profile=new ConnectionProfile("users-test","Users test",DatabaseType.H2,"",0,"mem:users","sa","jdbc:h2:mem:users;DB_CLOSE_DELAY=-1","org.h2.Driver",driver.toString(),false);
             try(java.net.URLClassLoader loader=new java.net.URLClassLoader(new java.net.URL[]{driver.toUri().toURL()})) {
                 Driver h2=(Driver)Class.forName("org.h2.Driver",true,loader).getDeclaredConstructor().newInstance();
@@ -57,7 +61,83 @@ public final class UserAdministrationTest {
                 }
             }
         }
-        System.out.println("UserAdministrationTest: OK (six dialects, quoting, current MySQL grants, exact GRANT/REVOKE reconciliation, H2 lifecycle and transaction guard)");
+        System.out.println("UserAdministrationTest: OK (six dialects, grant reconciliation, H2 account lifecycle, reviewed scope, read-only session, partial failure and private audit)");
+    }
+
+    private static void verifyWriteReview(Path driver) throws Exception {
+        I18n.initialize("es");
+        Path audit = Files.createTempDirectory("adisdb-users-audit-");
+        String settings = System.setProperty("nexodb.settingsFile", audit.resolve("settings.properties").toString());
+        String disabled = System.clearProperty("nexodb.disableDraftPersistence");
+        var profile = new ConnectionProfile("account-review", "Account review QA", DatabaseType.H2, "", 0,
+                "mem:account_review", "sa", "jdbc:h2:mem:account_review", "org.h2.Driver", driver.toString(), false);
+        var account = new UserAdministration.Account("QA_USER", "USER", "");
+        String name = account.name(), secret = "temporary-secret-for-review-135";
+        try (var session = JdbcSession.open(profile, new char[0])) {
+            var connection = session.connection();
+            var admin = new UserAdministration(connection, DatabaseType.H2);
+            execute(connection, "CREATE SCHEMA SECONDARY");
+            var scope = UserAdministrationWriteReview.capture(session, admin);
+            var create = scope.review(name, true, () -> List.of(admin.createSql(account, secret)));
+            reject(() -> create.execute("OTHER_USER"), "contexto");
+            connection.setSchema("SECONDARY");
+            reject(() -> create.execute(name), "contexto");
+            connection.setSchema("PUBLIC");
+            session.setReadOnly(true);
+            reject(() -> create.execute(name), "solo lectura");
+            if (!session.getReadOnly() || admin.accounts().stream().anyMatch(a -> a.name().equals(name))) {
+                throw new AssertionError("Account review bypassed read-only mode");
+            }
+            session.setReadOnly(false);
+            create.execute(name);
+            reject(() -> create.execute(name), "contexto");
+            if (admin.accounts().stream().noneMatch(a -> a.name().equals(name))) throw new AssertionError("Account not created");
+
+            var stale = UserAdministrationWriteReview.capture(session, admin)
+                    .review(name, false, () -> List.of(admin.dropSql(account)));
+            session.setAutoCommit(false);
+            session.rollback();
+            session.setAutoCommit(true);
+            reject(() -> stale.execute(name), "contexto");
+
+            var partial = UserAdministrationWriteReview.capture(session, admin)
+                    .review(name, false, () -> List.of(admin.dropSql(account), "INVALID ACCOUNT SQL"));
+            reject(() -> partial.execute(name), "Sentencias aplicadas: 1");
+            if (admin.accounts().stream().anyMatch(a -> a.name().equals(name))) throw new AssertionError("DDL was rolled back unexpectedly");
+            var rejectedSecret = UserAdministrationWriteReview.capture(session, admin)
+                    .review(name, true, () -> List.of("INVALID SECRET " + secret));
+            SQLException error = reject(() -> rejectedSecret.execute(name), "El servidor rechazó");
+            if (error.getCause() != null || error.getMessage().contains(secret)) throw new AssertionError("Incorrect credential redaction");
+
+            var entries = AuditLog.configured().entries();
+            if (entries.stream().noneMatch(entry -> entry.action().equals("USER_ADMIN") && entry.outcome().equals("PARTIAL"))
+                    || Files.readString(audit.resolve("audit-log.properties")).contains(secret)) {
+                throw new AssertionError("Missing partial result or credential disclosed in audit");
+            }
+        } finally {
+            restore("nexodb.settingsFile", settings);
+            restore("nexodb.disableDraftPersistence", disabled);
+            Files.deleteIfExists(audit.resolve("audit-log.properties"));
+            Files.deleteIfExists(audit);
+        }
+    }
+
+    @FunctionalInterface
+    private interface AccountChange { void execute() throws SQLException; }
+
+    private static SQLException reject(AccountChange operation, String expected) throws SQLException {
+        try {
+            operation.execute();
+        } catch (SQLException error) {
+            if (!error.getMessage().contains(expected)) throw error;
+            return error;
+        }
+        throw new AssertionError("Unblocked administration review");
+    }
+
+    private static void restore(String key, String previous) {
+        if (previous == null) System.clearProperty(key);
+        else System.setProperty(key, previous);
     }
     private static void testMysqlPrivilegeEditor()throws Exception{
         Connection c=mysqlMock(List.of(

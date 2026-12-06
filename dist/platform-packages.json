@@ -2,7 +2,7 @@
   {
     "platform": "linux-x64",
     "file": "AdisDB-linux-x64.deb",
-    "sha256": "8bd603f8d99eaf2e409920715b4d5d44f7dae9d390ce9aca2cab2f6465044410",
+    "sha256": "b05450699520e1d0f11321410a8e46b85c7fbfa92fa2184f7b13bbce3de4773e",
     "runtime": {
       "platform": "linux-x64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_x64_linux_hotspot_17.0.21_9.tar.gz",
@@ -14,7 +14,7 @@
   {
     "platform": "linux-arm64",
     "file": "AdisDB-linux-arm64.deb",
-    "sha256": "2462e6b993bc2f4b21c2d1ab27825fa08098761d83b08524ebbe672d3501b860",
+    "sha256": "a24464f0c1a066b3b0679a37019f3974b1088d9a3868331159fa892f8d185494",
     "runtime": {
       "platform": "linux-arm64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_aarch64_linux_hotspot_17.0.21_9.tar.gz",
@@ -26,7 +26,7 @@
   {
     "platform": "macos-x64",
     "file": "AdisDB-macos-x64.zip",
-    "sha256": "dee18cd413ee0e39536acb3a176f022634d69ed349911b768cd9d827c7499c37",
+    "sha256": "316036be9530abcf4a2f1474eb9872636452f1c5f2444583596f6418a4a91adc",
     "runtime": {
       "platform": "macos-x64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_x64_mac_hotspot_17.0.21_9.tar.gz",
@@ -38,7 +38,7 @@
   {
     "platform": "macos-arm64",
     "file": "AdisDB-macos-arm64.zip",
-    "sha256": "f5ebbd95c333b92dfe7e51836300d038d837b11b1f1e05cb8a197331d8076e56",
+    "sha256": "b9cd40e59707640d2bd1802495f861e450fac30f8a324abbb5ab8b95d7abfb78",
     "runtime": {
       "platform": "macos-arm64",
       "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_aarch64_mac_hotspot_17.0.21_9.tar.gz",

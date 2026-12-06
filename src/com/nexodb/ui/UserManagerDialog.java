@@ -2,8 +2,8 @@ package com.nexodb.ui;
 
 import static com.nexodb.util.I18n.tr;
 import com.nexodb.db.JdbcSession;
-import com.nexodb.db.ManagedConnection;
 import com.nexodb.db.UserAdministration;
+import com.nexodb.db.UserAdministrationWriteReview;
 import com.nexodb.db.UserAdministration.Account;
 import com.nexodb.db.UserAdministration.AccountCapabilities;
 import com.nexodb.db.UserAdministration.PermissionSnapshot;
@@ -25,6 +25,7 @@ import java.util.concurrent.Callable;
 public final class UserManagerDialog extends CenteredDialog {
     private final JdbcSession session;
     private UserAdministration admin;
+    private UserAdministrationWriteReview.Scope reviewScope;
     private final List<Account> accounts = new ArrayList<>();
     private final DefaultTableModel model = new DefaultTableModel(new Object[]{tr("Usuario"), tr("Ámbito / estado"), tr("Autenticación / detalle")}, 0) {
         @Override public boolean isCellEditable(int row, int column) { return false; }
@@ -86,10 +87,11 @@ public final class UserManagerDialog extends CenteredDialog {
         run(tr("Leyendo usuarios…"), () -> {
             synchronized (session.connection()) {
                 UserAdministration service = new UserAdministration(session.connection(), session.profile().type());
-                return new Snapshot(service, service.accounts());
+                List<Account> list = service.accounts();
+                return new Snapshot(service, list, service.supported() ? UserAdministrationWriteReview.capture(session, service) : null);
             }
         }, snapshot -> {
-            admin = snapshot.admin(); accounts.clear(); accounts.addAll(snapshot.accounts()); model.setRowCount(0);
+            admin = snapshot.admin(); reviewScope = snapshot.scope(); accounts.clear(); accounts.addAll(snapshot.accounts()); model.setRowCount(0);
             title.setText(tr("Administrar usuarios") + " · " + admin.type().displayName());
             explanation.setText("<html>" + escape(admin.explanation()) + "<br>" + escape(session.profile().name()) + (session.profile().readOnly() ? " · " + tr("Solo lectura") : "") + "</html>");
             if (admin.usesHost()) model.setColumnIdentifiers(new Object[]{tr("Usuario"), "Host", "Plugin"});
@@ -129,7 +131,9 @@ public final class UserManagerDialog extends CenteredDialog {
                 passwordChars = secret.password.getPassword();
                 Account account = existing == null ? admin.newAccount(user, userHost) : existing;
                 char[] retained = passwordChars;
-                boolean started = change((existing == null ? tr("Crear usuario") : tr("Cambiar contraseña")) + ": " + admin.display(account), true, () -> {
+                boolean started = change(admin.display(account),
+                        (existing == null ? tr("Crear usuario") : tr("Cambiar contraseña")) + " · " + admin.display(account),
+                        true, false, () -> {
                     try { return List.of(existing == null ? admin.createSql(account, new String(retained)) : admin.passwordSql(account, new String(retained))); }
                     finally { Arrays.fill(retained, '\0'); }
                 }, () -> Arrays.fill(retained, '\0'));
@@ -217,9 +221,17 @@ public final class UserManagerDialog extends CenteredDialog {
         try { sql = administratorPreset[0] ? admin.administratorSql(account) : admin.updatePrivilegeSql(account, selectedScope, selected, delegate, before); }
         catch (Exception error) { JOptionPane.showMessageDialog(DialogPosition.owner(this), error.getMessage(), tr("Revisa los datos"), JOptionPane.WARNING_MESSAGE); return; }
         if (sql.isEmpty()) { JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("No hay cambios de permisos para aplicar.")); return; }
-        String detail = tr("Editar permisos de ") + admin.display(account) + "\n" + selectedScope.label() + "\n"
-                + tr("El programa aplicará únicamente los GRANT y REVOKE necesarios.");
-        change(detail, false, () -> sql, () -> {});
+        String detail = tr("Editar permisos de ") + admin.display(account) + "\n" + selectedScope.label() + "\n\n"
+                + String.join("\n", sql);
+        String target = admin.display(account) + " · " + selectedScope.label();
+        change(target, detail, false, true, () -> {
+            PermissionSnapshot current = admin.permissionSnapshot(account);
+            if (!Objects.equals(before, current.states().get(selectedScope))
+                    || !snapshot.operatorCapabilities().equals(current.operatorCapabilities())) {
+                throw new SQLException(tr("Los permisos cambiaron mientras los revisabas. Vuelve a abrir los permisos de la cuenta."));
+            }
+            return sql;
+        }, () -> {});
     }
     private String capabilityText(AccountCapabilities capabilities) { return capabilityText(capabilities, capabilities); }
     private String capabilityText(AccountCapabilities capabilities, AccountCapabilities operator) {
@@ -246,7 +258,7 @@ public final class UserManagerDialog extends CenteredDialog {
             if (chosen.isEmpty() || scope.getSelectedItem() == null) { JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Selecciona al menos un permiso y un ámbito.")); return; }
             String target = scope.getSelectedItem().toString();
             boolean delegate=admin.usesHost() && grantOption.isSelected();
-            change(tr("Asignar permisos a ") + admin.display(a) + "\n" + target + "\n" + String.join(", ", chosen) + (delegate ? "\nWITH GRANT OPTION" : ""), false,
+            change(admin.display(a) + " · " + target, tr("Asignar permisos a ") + admin.display(a) + "\n" + target + "\n" + String.join(", ", chosen) + (delegate ? "\nWITH GRANT OPTION" : ""), false, true,
                     () -> admin.grantSql(a, target, chosen).stream().map(sql->sql+(delegate ? " WITH GRANT OPTION" : "")).toList(), () -> {});
         });
     }
@@ -259,25 +271,21 @@ public final class UserManagerDialog extends CenteredDialog {
     }
     private void deleteUser() {
         Account a = selected(); if (a == null) return;
-        change(tr("Eliminar usuario") + ": " + admin.display(a) + "\n" + tr("Se eliminará la cuenta. No se eliminarán sus tablas ni objetos en cascada."), false, () -> List.of(admin.dropSql(a)), () -> {});
+        change(admin.display(a), tr("Eliminar usuario") + " · " + admin.display(a) + "\n" + tr("Se eliminará la cuenta. No se eliminarán sus tablas ni objetos en cascada."),
+                false, true, () -> List.of(admin.dropSql(a)), () -> {});
     }
-    private boolean change(String detail, boolean sensitive, Callable<List<String>> statements, Runnable cleanup) {
-        if (busy || session.profile().readOnly() || !LicenseGate.ensure(this)) return false;
-        if (!Confirmations.ask(this, "Modificar usuarios o permisos", session.profile().name() + "\n" + detail + "\n" + tr("¿Aplicar esta operación de administración?"))) return false;
+    private boolean change(String target, String detail, boolean sensitive, boolean typed,
+                           UserAdministrationWriteReview.StatementPlan statements, Runnable cleanup) {
+        if (busy || reviewScope == null || session.profile().readOnly() || !LicenseGate.ensure(this)) return false;
+        var review = reviewScope.review(target, sensitive, statements);
+        String context = session.profile().name() + (reviewScope.database().isBlank() ? "" : " · " + reviewScope.database());
+        String message = context + "\n" + detail + "\n" + tr("¿Aplicar esta operación de administración?");
+        String confirmation = typed ? Confirmations.requestTarget(this, "Modificar usuarios o permisos", message, target)
+                : Confirmations.ask(this, "Modificar usuarios o permisos", message) ? target : null;
+        if (confirmation == null) return false;
         run(tr("Aplicando cambios…"), () -> {
             try {
-                synchronized (session.connection()) {
-                    Connection c = session.connection();
-                    if (ManagedConnection.hasActiveTransaction(c)) throw new SQLException(tr("Finaliza la transacción con Commit o Rollback y activa Auto-commit antes de administrar usuarios."));
-                    boolean original = c.isReadOnly(); int applied = 0;
-                    try {
-                        c.setReadOnly(false);
-                        for (String sql : statements.call()) { try (Statement s = c.createStatement()) { s.execute(sql); applied++; } }
-                    } catch (SQLException error) {
-                        if (sensitive) throw new SQLException(tr("El servidor rechazó el cambio. Comprueba permisos, nombre de cuenta y política de contraseñas.") + " SQLState=" + error.getSQLState() + " · " + error.getErrorCode());
-                        throw new SQLException(tr("Sentencias aplicadas: ") + applied + ". " + tr("Revisa los permisos antes de reintentar.") + "\n" + error.getMessage());
-                    } finally { c.setReadOnly(original); }
-                }
+                review.execute(confirmation);
                 return true;
             } finally { cleanup.run(); }
         }, ignored -> { loadUsers(); JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Cambios aplicados correctamente."), tr("Administrar usuarios"), JOptionPane.INFORMATION_MESSAGE); });
@@ -299,5 +307,5 @@ public final class UserManagerDialog extends CenteredDialog {
     }
     private Account selected() { int row = users.getSelectedRow(); if (row < 0) return null; int index = users.convertRowIndexToModel(row); return index < accounts.size() ? accounts.get(index) : null; }
     private static String escape(String text) { return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"); }
-    private record Snapshot(UserAdministration admin, List<Account> accounts) {}
+    private record Snapshot(UserAdministration admin, List<Account> accounts, UserAdministrationWriteReview.Scope scope) {}
 }

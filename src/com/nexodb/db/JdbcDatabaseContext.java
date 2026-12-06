@@ -2,11 +2,15 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Objects;
 import java.util.regex.Pattern;
+
+import static com.nexodb.util.I18n.tr;
 
 /** Keeps the database selected in the UI and the catalog used by JDBC in sync. */
 public final class JdbcDatabaseContext {
@@ -112,6 +116,103 @@ public final class JdbcDatabaseContext {
                         + selected + "' (base actual: '" + (current.isBlank() ? "sin seleccionar" : current) + "').");
             }
         }
+    }
+
+    /** Confirms the starting namespace of a scheduled operation on its dedicated session. */
+    public static void selectTaskTarget(JdbcSession session, String selected) throws SQLException {
+        if (selected == null || selected.isBlank() || selected.indexOf('\0') >= 0)
+            throw new SQLException(tr("Indica una base o esquema para la tarea."));
+        Connection connection = session.connection();
+        DatabaseType type = session.profile().type();
+        switch (type) {
+            case MYSQL, MARIADB -> {
+                if (!selected.equals(queryName(connection, "SELECT DATABASE()"))) {
+                    changeContext(connection, "USE " + quote(selected, type));
+                }
+                verifyTaskTarget(selected, queryName(connection, "SELECT DATABASE()"));
+            }
+            case SQLSERVER -> {
+                if (!selected.equals(queryName(connection, "SELECT DB_NAME()"))) {
+                    connection.setCatalog(selected);
+                }
+                verifyTaskTarget(selected, queryName(connection, "SELECT DB_NAME()"));
+            }
+            case POSTGRESQL -> verifyTaskTarget(selected, queryName(connection, "SELECT current_database()"));
+            case ORACLE -> {
+                if (!selected.equals(oracleSchema(connection)))
+                    changeContext(connection, "ALTER SESSION SET CURRENT_SCHEMA = " + quote(selected, type));
+                verifyTaskTarget(selected, oracleSchema(connection));
+            }
+            case H2 -> selectH2TaskSchema(connection, selected);
+            case SQLITE -> verifySqliteTaskFile(connection, selected);
+            default -> ensure(connection, type, selected);
+        }
+    }
+
+    private static void selectH2TaskSchema(Connection connection, String selected) throws SQLException {
+        String requested = selected;
+        if (selected.length() >= 2 && selected.startsWith("\"") && selected.endsWith("\"")) {
+            requested = selected.substring(1, selected.length() - 1).replace("\"\"", "\"");
+            if (requested.isBlank() || !selected.equals(quote(requested, DatabaseType.H2)))
+                throw new SQLException(tr("Indica una base o esquema para la tarea."));
+        }
+        String current = queryName(connection, "SELECT CURRENT_SCHEMA");
+        if (requested.equals(current)) return;
+        if (selected.equals(connection.getCatalog()) && !current.isBlank()) {
+            // Older task pickers saved the H2 catalog name for work in the login schema.
+            try (var schemas = connection.getMetaData().getSchemas()) {
+                while (schemas.next()) {
+                    if (selected.equals(schemas.getString("TABLE_SCHEM"))) {
+                        throw new SQLException(tr("El catálogo y un esquema de H2 tienen el mismo nombre. Selecciona el esquema entre comillas."));
+                    }
+                }
+            }
+            return;
+        }
+        connection.setSchema(requested);
+        verifyTaskTarget(requested, queryName(connection, "SELECT CURRENT_SCHEMA"));
+    }
+
+    private static void verifySqliteTaskFile(Connection connection, String selected) throws SQLException {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA database_list")) {
+            while (rows.next()) {
+                if (!"main".equals(rows.getString("name"))) continue;
+                if ("main".equalsIgnoreCase(selected) || sameLocalFile(selected, rows.getString("file"))) return;
+                break;
+            }
+        }
+        throw new SQLException(tr("El destino de SQLite no coincide con la base principal del archivo abierto."));
+    }
+
+    private static boolean sameLocalFile(String requested, String actual) {
+        if (actual == null || actual.isBlank()) return false;
+        try {
+            return Path.of(requested).toAbsolutePath().normalize().equals(Path.of(actual).toAbsolutePath().normalize());
+        } catch (InvalidPathException ignored) {
+            return false;
+        }
+    }
+
+    private static void changeContext(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.setQueryTimeout(5);
+            statement.execute(sql);
+        }
+    }
+
+    private static String queryName(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.setQueryTimeout(5);
+            try (var rows = statement.executeQuery(sql)) {
+                return rows.next() ? Objects.toString(rows.getString(1), "") : "";
+            }
+        }
+    }
+
+    private static void verifyTaskTarget(String expected, String actual) throws SQLException {
+        if (!expected.equals(actual))
+            throw new SQLException(String.format(tr("El destino de la tarea no coincide con el de la sesión. Esperado: %s. Activo: %s."),
+                    expected, actual.isBlank() ? tr("sin seleccionar") : actual));
     }
 
     private static boolean matches(String requested, String current, DatabaseType type) {

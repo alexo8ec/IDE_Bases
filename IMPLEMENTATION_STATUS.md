@@ -2,6 +2,40 @@
 
 **Estado al 4 de diciembre de 2026.** El manifiesto web en `main/dist` anuncia **0.19.133**. El enlace histórico de GitHub Releases sigue en **0.19.132**. El candidato local de esta revisión agrega protección de escrituras, correcciones de restauración y el ajuste de Oracle. [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
 
+## 0.19.137 · destino verificado para tareas programadas
+
+- La revisión de la tarea y el ejecutor comprueban el destino en la conexión dedicada. H2 selecciona el esquema indicado, PostgreSQL exige la base que abrió el perfil y SQLite valida `main` o la ruta del archivo abierto. Los reportes consultan el contexto comprobado. Si falla la comprobación, el script se bloquea antes de registrar que inició una escritura.
+- Las tareas leen el SQL con el dialecto de la conexión. MySQL y MariaDB mantienen la reasignación de bases de un volcado. Los demás motores ejecutan las referencias explícitas tal como aparecen en el archivo.
+- En Windows, H2 verificó escritura y reportes con dos esquemas que tienen una tabla del mismo nombre. SQLite verificó `main`, la ruta compatible y el rechazo de otro nombre. PostgreSQL 16.9 con JDBC 42.7.14 y TLS verificó referencias a otro esquema de la base actual, un bloque con comillas de dólar y el rechazo de otra base. MariaDB 12.3.3 con JDBC 4.0.0 verificó la escritura en el destino elegido y que la base de origen quedó intacta. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- Pasó la batería completa de Windows con Java 17. El compilado local está en `build/qa-destinos-019137/nexodb-studio.jar` y su CLI informó 0.19.137. Los componentes del programador ensayados en los laboratorios coinciden byte por byte con el JAR final. El registro general está en `build/qa-destinos-019137-tests.log`.
+
+## 0.19.136 · candidato de desarrollo de tareas programadas
+
+- Antes de ejecutar un script SQL o una migración que escribe, el programador registra que el resultado está pendiente y desactiva la tarea en disco. Si el ejecutor termina o pierde la respuesta antes de confirmar el resultado, requiere revisar la base y guardar de nuevo la tarea. Ejecutar ahora y Activar respetan el bloqueo. Los respaldos, reportes y comparaciones conservan el reintento tras el cierre.
+- El programador actualiza un registro por vez bajo el bloqueo compartido con el ejecutor externo. Una instancia con una copia anterior del listado puede guardar otra tarea sin borrar el estado de una escritura en revisión.
+- En H2 con datos desechables, el ejecutor terminó justo después de un commit real. Tras reiniciar, la fila seguía presente una sola vez y la tarea rechazaba el reintento automático y manual. Se comprobó que una revisión posterior permite ejecutar un plan nuevo. La misma interrupción se ensayó en PostgreSQL 16.9 con JDBC 42.7.14 y TLS verificado en Windows, con la fila confirmada una sola vez y el bloqueo conservado tras reiniciar.
+- La batería completa de Windows pasó antes del cambio de número de versión. El JAR final 0.19.136 coincide en 1 136 entradas con el de la batería y difiere solo en el manifiesto, la versión y el historial. Pasaron de nuevo las pruebas de tareas, versionado y arranque CLI. El compilado de desarrollo está en `build/qa-tareas-019136/nexodb-studio.jar`. [Matriz de pruebas](docs/TEST_MATRIX.md)
+
+## 0.19.135 · candidato local del 5 de diciembre de 2026
+
+- La entrega local de escritorio actualiza los nombres fijos de `dist` para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon. Sus manifiestos STABLE incluyen las novedades, los tamaños y las sumas SHA-256. Los 18 archivos de esta entrega están rastreados por Git y quedan fuera de `.gitignore`. Los paquetes conservan los 1 137 archivos internos del JAR probado.
+- `test.ps1` pasó en Windows con Java 17. El ZIP estable informó la versión 0.19.135 al arrancar con Java incluido. La verificación de Linux y macOS comprobó la arquitectura, los permisos y el contenido del paquete. Queda el arranque nativo en esos sistemas. La publicación remota sigue pendiente y las firmas quedan en la última etapa. [Reporte local de artefactos](dist/publication-report.json) · [Matriz de pruebas](docs/TEST_MATRIX.md)
+
+## 0.19.135 · administración de usuarios y permisos
+
+- Crear una cuenta, cambiar su contraseña, eliminarla o modificar permisos queda ligado a la sesión, la base y la transacción del listado revisado. Eliminar cuentas o modificar permisos exige escribir el destino. La operación mantiene la misma conexión física y respeta el modo de solo lectura.
+- MySQL y MariaDB muestran los GRANT y REVOKE y vuelven a leer el estado del ámbito y la capacidad del operador antes de ejecutar. Si el motor aplicó solo parte de un lote, la interfaz indica cuántas sentencias completó. Si se pierde la conexión durante una escritura, requiere reconectar y comprobar el resultado. La auditoría omite SQL y contraseñas.
+- H2 verificó el cambio de esquema y de transacción, la sesión de solo lectura, el resultado parcial y la redacción de contraseñas. MariaDB 12.3.3 con Connector/J 4.0.0 verificó en Windows la creación y eliminación revisadas, el cambio de catálogo y los permisos de un usuario de lectura. [Matriz de pruebas](docs/TEST_MATRIX.md)
+
+## 0.19.134 · revisión de objetos almacenados
+
+- Eliminar y renombrar desde el Explorador exigen escribir el destino exacto. Guardar en el editor vincula el borrador y la definición original a la sesión revisada. La revisión se usa una sola vez y la escritura se detiene si cambia el objeto, se reemplaza la conexión o cambia la transacción.
+- SQL Server ejecuta las operaciones directas y consulta las definiciones en el catálogo del objeto. AdisDB conserva la base activa del editor en esos flujos, incluso si existe un objeto homónimo en esa base. [Alcance de OBJECT_DEFINITION](https://learn.microsoft.com/en-us/sql/t-sql/functions/object-definition-transact-sql?view=sql-server-ver17) · [Alcance de sp_rename](https://learn.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-rename-transact-sql?view=sql-server-ver17)
+- La auditoría correlaciona el resultado de guardar, renombrar o eliminar con su aprobación. Un cambio ya aplicado se distingue de un estado incierto o de una restauración incompleta. Si falla la relectura después de guardar, el editor informa que el cambio se aplicó y pide volver a abrir el objeto.
+- MySQL Community 8.4.13 y MariaDB 12.3.3 pasaron la prueba JDBC con dos bases temporales, vistas homónimas y un rol sin permiso de eliminación. SQL Server LocalDB 17.0.4025.3 validó el alcance de las sentencias con `sqlcmd`. Queda probar el flujo completo con el controlador JDBC de SQL Server.
+- `test.ps1` pasó en Windows con Java 17 al repetir la batería. El primer intento agotó la espera al abrir el menú de relaciones. Los 1 134 archivos internos del JAR de prueba coinciden byte por byte con la compilación de la batería. Candidato en `build/qa-objetos-final-019134/nexodb-studio.jar` y registro en `build/qa-objetos-final-019134-tests.log`. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- Las firmas y la cadena de confianza quedan en la última etapa. [Hoja de ruta](ADISDB_MASTER_ROADMAP.md)
+
 ## 0.19.134 · protección de mantenimiento
 
 - **Vaciar, truncar y eliminar una tabla** usan la misma revisión que las operaciones masivas. Se muestra la sentencia y se exige escribir el destino exacto. La revisión se consume una vez y se invalida al cambiar la sesión física, el catálogo, el esquema o la transacción.

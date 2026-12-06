@@ -11,6 +11,7 @@ import com.nexodb.db.RelatedMigrationRecipe;
 import com.nexodb.db.RelatedMigrationRecipe.Mode;
 import com.nexodb.db.RelatedRowTransfer;
 import com.nexodb.db.RelatedTableMigration;
+import com.nexodb.util.AppSettings;
 import static com.nexodb.db.TableCopyService.*;
 
 import javax.swing.*;
@@ -339,10 +340,16 @@ public final class TableCopyDialog extends CenteredDialog {
                         mapping.add(scroll, BorderLayout.CENTER);
                         panel.add(mapping, BorderLayout.CENTER);
                     }
-                    Object[] buttons = { mode.toString(), tr("Guardar tarea…"), tr("Volver") };
+                    boolean supportsBatches = mode == Mode.RESUME
+                            && RelatedRowTransfer.supportsCheckpoints(source.profile().type())
+                            && RelatedRowTransfer.supportsCheckpoints(target.profile().type());
+                    Object[] buttons = supportsBatches
+                            ? new Object[]{mode.toString(), tr("Guardar tarea…"), tr("Copiar por lotes y reanudar…"), tr("Volver")}
+                            : new Object[]{mode.toString(), tr("Guardar tarea…"), tr("Volver")};
                     int action = JOptionPane.showOptionDialog(TableCopyDialog.this, panel, tr("Revisar migración"),
-                            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[2]);
-                    if (action != 0 && action != 1) return;
+                            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[buttons.length - 1]);
+                    boolean checkpointed = supportsBatches && action == 2;
+                    if (action != 0 && action != 1 && !checkpointed) return;
                     if (table.isEditing() && !table.getCellEditor().stopCellEditing()) return;
                     List<RelatedRowTransfer.ColumnMapping> mappings = new ArrayList<>();
                     for (int i = 0; i < review.columns().size(); i++) {
@@ -354,7 +361,10 @@ public final class TableCopyDialog extends CenteredDialog {
                             target.profile().id(), namespace, dependents, mode, mappings);
                     if (action == 1) saveMigrationRecipe(recipe);
                     else if (mode == Mode.CREATE) runMigration(target, namespace, dependents, plan);
-                    else runRowComparison(target, recipe, plan);
+                    else if (!checkpointed || Confirmations.ask(TableCopyDialog.this, "Copiar por lotes y reanudar…",
+                            tr("Los lotes confirmados permanecen en la base si la copia se detiene. Para reanudar, abre la misma receta o repite la misma selección."))) {
+                        runRowComparison(target, recipe, plan, checkpointed);
+                    }
                 } catch (Exception error) {
                     migrationError(error);
                 }
@@ -362,18 +372,27 @@ public final class TableCopyDialog extends CenteredDialog {
         }.execute();
     }
 
-    private void runRowComparison(JdbcSession target, RelatedMigrationRecipe recipe, RelatedTablePlan reviewed) {
+    private void runRowComparison(JdbcSession target, RelatedMigrationRecipe recipe, RelatedTablePlan reviewed, boolean checkpointed) {
         boolean write = recipe.mode() == Mode.RESUME;
+        if (checkpointed) activeRecipe = recipe;
         migrationCancelled.set(false);
         cancel.setVisible(true);
         cancel.setEnabled(true);
         setRunning(true, tr("Comprobando las claves de las tablas…"));
         new SwingWorker<List<RelatedRowTransfer.Comparison>, String>() {
+            private java.nio.file.Path report;
+
             @Override protected List<RelatedRowTransfer.Comparison> doInBackground() throws Exception {
                 try (JdbcSession reader = source.openAuxiliary(true); JdbcSession destination = target.openAuxiliary(!write)) {
                     RelatedTableMigration.startSourceSnapshot(reader);
                     RelatedTablePlan plan = RelatedTablePlan.read(reader, sourceTable, recipe.includeDependents());
                     if (!reviewed.equals(plan)) throw new SQLException(tr("Las relaciones de origen cambiaron. Vuelve a revisar el plan."));
+                    if (checkpointed) {
+                        var result = RelatedRowTransfer.runCheckpointed(reader, destination, recipe.namespace(), plan, recipe.mappings(),
+                                AppSettings.file().resolveSibling("migration-checkpoints"), migrationCancelled::get, this::publish);
+                        report = result.file();
+                        return result.tables();
+                    }
                     return RelatedRowTransfer.run(reader, destination, recipe.namespace(), plan,
                             recipe.mappings(), write, migrationCancelled::get, message -> publish(message));
                 }
@@ -402,10 +421,13 @@ public final class TableCopyDialog extends CenteredDialog {
                             details.append("  ").append(example.type()).append(" · ").append(String.join(" | ", example.key())).append('\n');
                         details.append('\n');
                     }
+                    if (report != null) details.append(tr("Registro de avance")).append(" · ").append(report);
                     JTextArea summary = new JTextArea(details.toString(), 16, 62);
                     summary.setEditable(false);
                     summary.setCaretPosition(0);
-                    state.setText(tr(write ? "Copia de filas faltantes completada." : "Comparación completada."));
+                    boolean differences = checkpointed && results.stream().anyMatch(item -> item.missing() > 0 || item.different() > 0);
+                    state.setText(tr(differences ? "Copia por lotes terminada con diferencias."
+                            : write ? "Copia de filas faltantes completada." : "Comparación completada."));
                     JOptionPane.showMessageDialog(TableCopyDialog.this, new JScrollPane(summary),
                             state.getText(), JOptionPane.INFORMATION_MESSAGE);
                 } catch (Exception error) {

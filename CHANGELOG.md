@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.19.138 — reanudación de migraciones relacionadas
+
+- El modo «Copiar por lotes y reanudar» confirma grupos de hasta 250 filas en tablas existentes de H2, PostgreSQL y MySQL o MariaDB con InnoDB.
+- Una copia interrumpida conserva un registro por tabla. Al abrir la misma receta, AdisDB contrasta las claves con el destino para recuperar lo pendiente sin duplicar filas, incluso cuando el servidor confirmó un lote y se perdió la respuesta.
+- Al terminar, la verificación muestra las filas iguales, faltantes, distintas y presentes solo en el destino. El registro persistente incluye conteos y estado, sin valores de fila ni contraseñas.
+
+## 0.19.137 — destino de tareas SQL
+
+- Las tareas verifican la base o el esquema en la sesión que va a ejecutar el archivo. H2 aplica el esquema elegido y PostgreSQL rechaza una base distinta de la que abrió la conexión.
+- Los scripts programados usan el dialecto de la conexión. La conversión de nombres de base de MySQL y MariaDB se conserva. PostgreSQL y los demás motores conservan las referencias explícitas a sus esquemas.
+- Los reportes programados consultan el destino verificado. El selector distingue los esquemas de H2 y la base principal del archivo SQLite.
+
+## 0.19.136 — recuperación de tareas programadas
+
+- Si un script SQL o una migración con escrituras se interrumpe, la tarea queda pausada hasta revisar el resultado en la base. El bloqueo se conserva al reiniciar AdisDB y se aplica tanto al ejecutor externo como a la ejecución manual.
+- El programador conserva las revisiones y los resultados de otras tareas al guardar un cambio desde otra instancia. Los respaldos, reportes y comparaciones conservan su reintento tras el cierre.
+
+## 0.19.135 — revisión de usuarios y objetos almacenados
+
+- Los cambios de usuarios conservan la conexión y la base revisadas. Eliminar cuentas y modificar permisos exige escribir el destino. AdisDB rechaza acciones pendientes si cambia la conexión o transacción y respeta las sesiones de solo lectura.
+- MySQL y MariaDB muestran los GRANT y REVOKE antes de aplicarlos y revisan de nuevo los permisos efectivos. La auditoría registra el resultado sin guardar las contraseñas ni el SQL.
+- El Explorador exige confirmar el nombre completo al renombrar o eliminar objetos almacenados. El editor verifica que la definición sigue vigente antes de guardarla. En SQL Server, las operaciones de objetos se dirigen a la base correspondiente aunque exista un objeto homónimo en la base activa.
+
 ## 0.19.134 — copia MySQL y sesiones protegidas
 
 - La copia entre bases MySQL y MariaDB conserva los tipos de fecha y hora, su precisión, sus valores predeterminados y la actualización automática de columnas como `updated_at`. La copia conserva la zona horaria al abrir sesiones auxiliares. Los valores predeterminados de fecha cero y los datos de esas columnas se conservan con un ajuste temporal del modo SQL.
