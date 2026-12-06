@@ -31,6 +31,10 @@ public final class RelatedRowTransfer {
     }
     public record CheckpointReport(Path file, List<Comparison> tables) {
         public CheckpointReport { tables = List.copyOf(tables); }
+
+        public boolean incomplete() {
+            return tables.stream().anyMatch(table -> table.missing() > 0);
+        }
     }
 
     @FunctionalInterface
@@ -190,8 +194,9 @@ public final class RelatedRowTransfer {
                                 actual.extra(), copies.get(i).inserted(), actual.examples()));
                     }
                     destination.rollback(); // Final verification is read-only.
-                    journal.complete();
-                    return new CheckpointReport(journal.report(), verified);
+                    var report = new CheckpointReport(journal.report(), verified);
+                    journal.finish(report.incomplete());
+                    return report;
                 } catch (SQLException | java.io.IOException | RuntimeException problem) {
                     SQLException failure = new SQLException(tr("La migración por lotes se detuvo. Puedes volver a abrir la receta.")
                             + "\n" + tr("Registro de avance") + " · " + journal.report()

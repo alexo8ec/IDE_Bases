@@ -429,8 +429,10 @@ public final class TableCopyDialog extends CenteredDialog {
                     JTextArea summary = new JTextArea(details.toString(), 16, 62);
                     summary.setEditable(false);
                     summary.setCaretPosition(0);
-                    boolean differences = checkpointed && results.stream().anyMatch(item -> item.missing() > 0 || item.different() > 0);
-                    state.setText(tr(differences ? "Copia por lotes terminada con diferencias."
+                    boolean missing = checkpointed && results.stream().anyMatch(item -> item.missing() > 0);
+                    boolean differences = checkpointed && results.stream().anyMatch(item -> item.different() > 0);
+                    state.setText(tr(missing ? "Copia por lotes incompleta. Revisa las filas faltantes."
+                            : differences ? "Copia por lotes terminada con diferencias."
                             : write ? "Copia de filas faltantes completada." : "Comparación completada."));
                     JOptionPane.showMessageDialog(TableCopyDialog.this, new JScrollPane(summary),
                             state.getText(), JOptionPane.INFORMATION_MESSAGE);

@@ -19,7 +19,7 @@ import java.util.Objects;
 /** Reviews a saved migration against the live catalog before the scheduler can execute it. */
 final class ScheduledMigration {
     record Inspection(RelatedTablePlan plan, String scope) {}
-    record Result(String status, Map<String, Object> report) {}
+    record Result(String status, Map<String, Object> report, boolean incomplete) {}
 
     @FunctionalInterface
     interface WriteStart { void persist(Path checkpoint) throws IOException; }
@@ -98,15 +98,18 @@ final class ScheduledMigration {
             report.put("foreignKeys", result.keys());
             report.put("inserted", result.rows());
             report.put("warnings", result.warnings());
-            return new Result("Migración completada: " + result.rows() + " filas en " + result.tables() + " tablas.", report);
+            return new Result("Migración completada: " + result.rows() + " filas en " + result.tables() + " tablas.", report, false);
         }
         boolean resume = recipe.mode() != Mode.COMPARE;
+        boolean incomplete = false;
         List<RelatedRowTransfer.Comparison> result;
         if (recipe.mode() == Mode.CHECKPOINTED) {
             var checkpoint = RelatedRowTransfer.runCheckpointed(reader, writer, recipe.namespace(), inspection.plan(),
                     recipe.mappings(), checkpointFolder, control::cancelled, message -> {}, control, writeStart::persist);
             result = checkpoint.tables();
+            incomplete = checkpoint.incomplete();
             report.put("checkpoint", checkpoint.file().toString());
+            report.put("outcome", incomplete ? "INCOMPLETE" : "COMPLETE");
         } else {
             result = RelatedRowTransfer.run(reader, writer, recipe.namespace(), inspection.plan(), recipe.mappings(),
                     resume, control::cancelled, message -> {}, control);
@@ -121,11 +124,15 @@ final class ScheduledMigration {
         long inserted = result.stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum();
         long missing = result.stream().mapToLong(RelatedRowTransfer.Comparison::missing).sum();
         long different = result.stream().mapToLong(RelatedRowTransfer.Comparison::different).sum();
-        String status = recipe.mode() == Mode.CHECKPOINTED && (missing > 0 || different > 0)
-                ? "Migración por lotes con diferencias: " + inserted + " filas insertadas, " + missing + " faltantes"
+        if (incomplete) {
+            return new Result("Migración por lotes incompleta: " + missing
+                    + " filas faltantes tras verificar el destino. Revisa la tarea para reanudarla.", report, true);
+        }
+        String status = recipe.mode() == Mode.CHECKPOINTED && different > 0
+                ? "Migración por lotes con diferencias: " + inserted + " filas insertadas"
                 : resume ? "Migración completada: " + inserted + " filas insertadas"
                 : "Comparación completada: " + missing + " filas faltantes";
-        return new Result(status + " · " + different + " distintas en " + result.size() + " tablas.", report);
+        return new Result(status + " · " + different + " distintas en " + result.size() + " tablas.", report, false);
     }
 
     private static List<String> tableFacts(Table table) {

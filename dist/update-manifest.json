@@ -1,35 +1,35 @@
 {
-  "version": "0.19.139",
+  "version": "0.19.140",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "17e90eaac42bba3333a8f2e2c9c93376ad4671b69f1d66e94c0b6f9e39f67bd0",
-  "notes": "AdisDB 0.19.139: Las recetas de tablas relacionadas pueden guardar el modo «Copiar por lotes y reanudar» para ejecutarlo manualmente o desde Tareas programadas. Ante una interrupción, la tarea conserva el registro de avance y queda pendiente de revisión antes de reanudarse. Al volver a ejecutarla, se comprueban la receta, el destino y las relaciones, y se recuperan las filas faltantes por clave primaria.",
+  "sha256": "180d84333727a74e04e6f6ea44cbe9abb0d0a86e84cca301efd4c92cb2c3e9c6",
+  "notes": "AdisDB 0.19.140: Si al terminar una migración por lotes la verificación encuentra filas faltantes, AdisDB conserva el avance y muestra la copia como incompleta. Las tareas programadas quedan pendientes de revisión antes de volver a escribir. Al reanudar, se comprueban las claves del destino. Las filas modificadas o añadidas por otra conexión se conservan y aparecen en el informe.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "17e90eaac42bba3333a8f2e2c9c93376ad4671b69f1d66e94c0b6f9e39f67bd0",
-      "sizeBytes": 40169154
+      "sha256": "180d84333727a74e04e6f6ea44cbe9abb0d0a86e84cca301efd4c92cb2c3e9c6",
+      "sizeBytes": 40169950
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "13a594f2f94922e4924892fbd87d6119c6a9429c171f33c86887a17295032bf2",
-      "sizeBytes": 61625620
+      "sha256": "107bb0dbe26a6673e863311aee19e45cb07e2c74c33314bd35247d0d0b09b7ab",
+      "sizeBytes": 61626882
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "fc6c1c0908d092b7b6895c490548d7bb3d97479c5ddd0a26ade048a038fbffca",
-      "sizeBytes": 61007806
+      "sha256": "5ef5143675b39581e993f5238a1f6cd0d6b0ba6020365c9c83d44583bf3c3a86",
+      "sizeBytes": 61008634
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "df80627ea6cce3deb6a05089c985993860e25b804ea528cf0d93c095bd89c0a5",
-      "sizeBytes": 53145881
+      "sha256": "eb3a064ad223c003a62448e765fd1b3da45a4c150db924498faf0a5e6a1d481c",
+      "sizeBytes": 53146711
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "6f2e5e7daf3d9e0c1124617d164498b59a1e31b52768134726c02256ef0bdedd",
-      "sizeBytes": 58304192
+      "sha256": "c477f989431abe722bff0db5de916624af6c81d083228ef0911f2000f39cd530",
+      "sizeBytes": 58305021
     }
   },
-  "sizeBytes": 40169154
+  "sizeBytes": 40169950
 }

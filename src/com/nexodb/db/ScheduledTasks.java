@@ -518,6 +518,7 @@ public final class ScheduledTasks implements AutoCloseable {
             String status = "", output = "";
             String auditConnection = task.profile();
             boolean success = false;
+            boolean incomplete = false;
             try {
                 if (!licenseCheck.getAsBoolean())
                     throw new IllegalStateException("Activa una licencia vigente antes de ejecutar tareas.");
@@ -605,6 +606,8 @@ public final class ScheduledTasks implements AutoCloseable {
                             var result = executeMigration(task, session, control);
                             Path path = folder.resolve(prefix + "-migracion.json");
                             status = result.status();
+                            incomplete = result.incomplete();
+                            output = state(task.id()).output();
                             try {
                                 SqlFiles.write(path, Json.stringify(result.report()) + "\n");
                                 output = path.toString();
@@ -614,7 +617,7 @@ public final class ScheduledTasks implements AutoCloseable {
                         }
                     }
                 }
-                success = true;
+                success = !incomplete;
             } catch (Exception error) {
                 if (task.kind() == Kind.SQL) {
                     auditScript(task, auditConnection, requiresReview(task.id()) ? "REVIEW_REQUIRED" : "BLOCKED");

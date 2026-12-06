@@ -1,13 +1,21 @@
 # AdisDB — estado de implementación
 
-**Estado al 6 de diciembre de 2026.** AdisDB **0.19.138** pasó la matriz nativa y se publicó en `main/dist`. GitHub Actions sincronizó también el canal histórico. [Publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
+**Estado al 6 de diciembre de 2026.** AdisDB **0.19.139** pasó la matriz nativa y se publicó en `main/dist`. GitHub Actions sincronizó también el canal histórico. La 0.19.140 es el candidato local. [Publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/47703400077) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
+
+## 0.19.140 · Copias incompletas y escrituras concurrentes
+
+- Si la verificación final encuentra filas faltantes, el registro queda en `INCOMPLETE` y mantiene el total de escrituras confirmadas. Una tarea programada en ese estado conserva el informe y queda en revisión. Al aprobarla de nuevo, comprueba las claves y repone lo que falta. Las filas modificadas por otra sesión se registran como distintas y las adicionales se conservan.
+- El ensayo inicial entre PostgreSQL 16.9 y MySQL Community 8.4.13 reprodujo el problema con 50 002 filas. Otra conexión modificó una fila, borró otra e insertó una adicional entre lotes. La 0.19.139 detectó las tres diferencias y registró la copia como completa. `RelatedTransferCheckpointTest` comprueba el estado incompleto y la conservación del avance después de reanudar en H2. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- La repetición marcó la copia como incompleta, repuso una fila al reanudar y conservó las otras dos escrituras concurrentes. Validó 25 001 relaciones. El ensayo tardó 179 segundos en Windows con ambas bases locales. En otra tarea, MySQL redirigió una clave durante el INSERT. El programador detectó la ausencia en la verificación final, pausó la tarea y solo reanudó tras aprobarla de nuevo. La recuperación manual en ambos sentidos y la recuperación programada PostgreSQL → MySQL también pasaron.
+- Los informes existentes que indican `COMPLETE` y conservan un conteo de filas faltantes siguen siendo reanudables. Una regresión H2 comprobó que el avance anterior se conserva en ese caso.
+- Pasó la batería de Windows. El JAR del ZIP estable coincide con el que aprobó la regresión de registros anteriores. El paquete arrancó como 0.19.140 en Windows. También se validaron las arquitecturas, el contenido y las sumas SHA-256 de los paquetes de Linux y macOS. Los 18 archivos del candidato quedaron preparados en `dist`. [Manifiesto local](dist/update-manifest.json)
 
 ## 0.19.139 · Recuperación de migraciones programadas
 
 - En **Migrar tablas relacionadas**, elige **Copiar por lotes y reanudar**, guarda la receta y ábrela desde **Tareas programadas → Migración de tablas**. El programador revisa el perfil, la huella del archivo y las relaciones del destino. Guarda el registro de avance antes de escribir.
 - Si la ejecución se interrumpe después de confirmar filas, la tarea conserva el registro y queda pausada para revisión. Al aprobarla de nuevo, vuelve a comprobar el destino por clave primaria. El informe registra los conteos y la ruta del avance. [Matriz de pruebas](docs/TEST_MATRIX.md)
 - PostgreSQL 16.9 y MariaDB 12.3.3 completaron una copia interrumpida en ambas direcciones con 602 filas y 301 relaciones por destino. Una tarea PostgreSQL → MariaDB quedó pausada tras fallar la copia de la tabla hija. Al reabrir el programador y aprobar la tarea, se restauraron las 301 filas hijas sin duplicar las filas padre ya confirmadas.
-- La batería completa de Windows pasó con Java 17. Los cinco paquetes de escritorio y el instalador de Windows se generaron con nombres fijos en `dist`. El paquete de Windows arrancó como 0.19.139, pasaron la verificación de contenido y arquitectura de Linux y macOS y se validaron las sumas SHA-256. Git detecta los 18 archivos de la entrega. Quedan la publicación y las pruebas de arranque nativo en Linux y macOS. [Manifiesto local del candidato](dist/update-manifest.json)
+- La batería completa de Windows pasó con Java 17. El commit `62473b9` completó la publicación estable después de aprobar la matriz de escritorio y los laboratorios nativos. [Publicación 0.19.139](https://github.com/alexo8ec/IDE_Bases/actions/runs/47703400077)
 
 ## 0.19.138 · Fase 3 validada y reanudación de migraciones
 

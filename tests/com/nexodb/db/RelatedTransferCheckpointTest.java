@@ -67,12 +67,63 @@ public final class RelatedTransferCheckpointTest {
                 equal("301", scalar(target, "SELECT COUNT(*) FROM CHILD JOIN PARENT ON CHILD.PARENT_ID=PARENT.ID"));
                 equal("0", scalar(target, "SELECT COUNT(*) FROM CHILD WHERE ID <> PARENT_ID"));
             }
-            System.out.println("RelatedTransferCheckpointTest: OK (real H2 commit lost, restart reconciliation, no duplicates, foreign keys and durable counts)");
+            verifyConcurrentDelete(Files.createDirectory(root.resolve("concurrent")), false);
+            verifyConcurrentDelete(Files.createDirectory(root.resolve("legacy")), true);
+            System.out.println("RelatedTransferCheckpointTest: OK (lost commit, concurrent deletion and durable counts, including legacy reports)");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
+    }
+
+    private static void verifyConcurrentDelete(Path root, boolean legacyReport) throws Exception {
+        var origin = profile(root, "origin-concurrent");
+        var destination = profile(root, "target-concurrent");
+        prepare(origin, true);
+        prepare(destination, false);
+        Path journal = root.resolve("concurrent");
+        Path checkpoint;
+        try (var source = JdbcSession.open(origin, new char[0]);
+             var target = JdbcSession.open(destination, new char[0]);
+             var concurrent = target.openAuxiliary(false)) {
+            var plan = parentPlan(source);
+            var result = RelatedRowTransfer.runCheckpointed(source, target, "PUBLIC", plan, List.of(), journal,
+                    () -> false, message -> {
+                        if (!message.startsWith("Lote confirmado") || !message.endsWith(" · 51")) return;
+                        try {
+                            StoredObjectService.exec(concurrent.connection(), "DELETE FROM PARENT WHERE ID=301");
+                        } catch (SQLException failure) {
+                            throw new IllegalStateException(failure);
+                        }
+                    });
+            equal(true, result.incomplete());
+            equal(1L, result.tables().get(0).missing());
+            checkpoint = result.file();
+        }
+        var incomplete = AtomicProperties.read(checkpoint);
+        equal("INCOMPLETE", incomplete.getProperty("result"));
+        equal("301", incomplete.getProperty("0.confirmed"));
+        if (legacyReport) {
+            incomplete.setProperty("result", "COMPLETE");
+            AtomicProperties.write(checkpoint, incomplete);
+        }
+        try (var source = JdbcSession.open(origin, new char[0]); var target = JdbcSession.open(destination, new char[0])) {
+            var result = RelatedRowTransfer.runCheckpointed(source, target, "PUBLIC", parentPlan(source), List.of(),
+                    journal, () -> false, message -> {});
+            equal(checkpoint, result.file());
+            equal(false, result.incomplete());
+            equal(1L, result.tables().get(0).inserted());
+            equal("301", scalar(target, "SELECT COUNT(*) FROM PARENT"));
+        }
+        var completed = AtomicProperties.read(checkpoint);
+        equal("COMPLETE", completed.getProperty("result"));
+        equal("302", completed.getProperty("0.confirmed"));
+    }
+
+    private static RelatedTablePlan parentPlan(JdbcSession source) throws SQLException {
+        var table = new SchemaItem(SchemaItem.Kind.TABLE, source.connection().getCatalog(), "PUBLIC", "PARENT", "");
+        return RelatedTablePlan.read(source, table, false);
     }
 
     private static ConnectionProfile profile(Path root, String id) {

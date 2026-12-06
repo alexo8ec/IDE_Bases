@@ -11,6 +11,7 @@ import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Properties;
+import java.util.stream.IntStream;
 
 import static com.nexodb.util.I18n.tr;
 
@@ -37,7 +38,11 @@ final class RelatedTransferJournal implements AutoCloseable {
             if (lock == null) throw new OverlappingFileLockException();
             Path report = folder.resolve(scope + ".properties");
             Properties state = AtomicProperties.read(report);
-            if ("COMPLETE".equals(state.getProperty("result"))) state.clear();
+            // Older reports used COMPLETE even when final verification found missing keys.
+            if ("COMPLETE".equals(state.getProperty("result"))
+                    && IntStream.range(0, tables.size()).noneMatch(table -> count(state, table + ".missing") > 0)) {
+                state.clear();
+            }
             state.setProperty("format", "adisdb-related-transfer-1");
             state.setProperty("result", "RUNNING");
             state.remove("activeTable");
@@ -112,8 +117,8 @@ final class RelatedTransferJournal implements AutoCloseable {
         }
     }
 
-    void complete() throws SQLException {
-        state.setProperty("result", "COMPLETE");
+    void finish(boolean incomplete) throws SQLException {
+        state.setProperty("result", incomplete ? "INCOMPLETE" : "COMPLETE");
         state.remove("activeTable");
         state.remove("phase");
         state.remove("sqlState");

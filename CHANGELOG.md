@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.140 — verificación de la copia por lotes
+
+- Si al terminar una migración por lotes la verificación encuentra filas faltantes, AdisDB conserva el avance y muestra la copia como incompleta. Las tareas programadas quedan pendientes de revisión antes de volver a escribir.
+- Al reanudar, se comprueban las claves del destino. Las filas modificadas o añadidas por otra conexión se conservan y aparecen en el informe.
+
 ## 0.19.139 — migraciones programadas reanudables
 
 - Las recetas de tablas relacionadas pueden guardar el modo «Copiar por lotes y reanudar» para ejecutarlo manualmente o desde Tareas programadas.
