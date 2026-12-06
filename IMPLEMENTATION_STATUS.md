@@ -1,13 +1,20 @@
 # AdisDB — estado de implementación
 
-**Estado al 6 de diciembre de 2026.** AdisDB **0.19.140** pasó la matriz nativa y se publicó en el commit `87ba185`. La 0.19.141 amplía la reanudación por lotes y conserva sus pruebas locales en la matriz. [Publicación 0.19.140](https://github.com/alexo8ec/IDE_Bases/actions/runs/47705285688) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json)
+**Estado al 6 de diciembre de 2026.** AdisDB **0.19.140** pasó la matriz nativa y se publicó en el commit `87ba185`. La 0.19.141 está integrada al repositorio y amplía la reanudación por lotes. La 0.19.142 es el candidato de esta entrega. [Publicación 0.19.140](https://github.com/alexo8ec/IDE_Bases/actions/runs/47705285688) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json)
+
+## 0.19.142 · Menos consultas en la copia reanudable
+
+- PostgreSQL y H2 agrupan hasta 50 claves por consulta durante la copia y la verificación. El lote de escritura sigue confirmando hasta 250 filas. Los tipos de tamaño variable grande y los demás destinos mantienen la búsqueda individual.
+- PostgreSQL 16.9 con JDBC 42.7.14 verificó 7 002 filas de origen y 3 501 relaciones por clave compuesta. Conservó una fila que ya difería en el destino y detectó una adicional. Con 1 ms de espera añadida por consulta, la 0.19.141 ejecutó 14 004 búsquedas en 31,5 s y la 0.19.142 ejecutó 284 en 3,5 s. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- El programador se ensayó con dos procesos en H2. El primero terminó tras confirmar 250 filas y antes de registrar la confirmación. Al reabrir, el programador exigió una nueva revisión, recuperó el registro y completó las 352 filas restantes. Permanecieron 301 relaciones compuestas válidas. El mismo ensayo en PostgreSQL conservó las 250 filas confirmadas, incorporó 1 252 más tras la revisión y verificó 751 relaciones. [Prueba](tests/com/nexodb/db/ScheduledTaskProcessLockTest.java)
+- La versión 0.19.142 pasó la batería de Windows y arrancó desde el ZIP estable. Las cinco variantes de escritorio y el instalador de Windows pasaron la verificación de paquetes y SHA-256. Queda el arranque nativo del candidato en Linux y macOS. [Manifiesto local](dist/update-manifest.json)
 
 ## 0.19.141 · Reanudación por lotes en SQLite, SQL Server y Oracle
 
 - SQLite comprueba que el origen y el destino sean archivos distintos y activa las claves foráneas antes de abrir la transacción de destino. SQL Server comprueba el catálogo seleccionado y consulta las relaciones de las tablas `dbo`. Oracle revisa el propietario, las restricciones deshabilitadas y las identidades mapeadas que solo permiten generación automática.
 - SQLite 3.51.0 y SQL Server LocalDB 17.0.4025.3 recuperaron 602 filas en cada sentido con una referencia compuesta. Conservaron las 250 primeras filas confirmadas y recuperaron las restantes tras abrir sesiones nuevas. La prueba hacia SQL Server conservó los valores `IDENTITY`, rechazó una clave foránea deshabilitada y detectó una fila sin padre.
 - El caso de Oracle Free 23.5 queda incorporado a la matriz Docker de CI. Comprueba una identidad `BY DEFAULT`, el rechazo de una clave foránea deshabilitada y la reanudación de una copia con clave compuesta. Su ejecución nativa queda pendiente. [Matriz de pruebas](docs/TEST_MATRIX.md)
-- Pasó la batería de Windows y arrancó el ZIP estable como 0.19.141. Los cinco paquetes de escritorio y el instalador de Windows pasaron las comprobaciones de formato, arquitectura y SHA-256. Los 18 archivos del candidato quedaron listos en `dist`. [Manifiesto local](dist/update-manifest.json)
+- Pasó la batería de Windows y arrancó el ZIP estable como 0.19.141. Los cinco paquetes de escritorio y el instalador de Windows pasaron las comprobaciones de formato, arquitectura y SHA-256. Los 18 archivos del candidato quedaron listos en `dist`.
 
 ## 0.19.140 · Copias incompletas y escrituras concurrentes
 

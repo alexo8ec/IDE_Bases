@@ -1,6 +1,7 @@
 package com.nexodb.db;
 
 import com.nexodb.model.*;
+import com.nexodb.util.AtomicProperties;
 import com.nexodb.util.SqlFiles;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -13,6 +14,13 @@ import java.util.concurrent.TimeUnit;
 
 public final class ScheduledTaskProcessLockTest {
     public static void main(String[] args)throws Exception{
+        if (args.length == 2 && args[0].equals("--migration")) {
+            try (var scheduler = migrationScheduler(Path.of(args[1]))) {
+                require(scheduler.runNow("migration"), "No migration was queued");
+                scheduler.awaitIdle(Duration.ofSeconds(15));
+                throw new AssertionError(scheduler.state("migration").status());
+            }
+        }
         if (args.length == 1) {
             runInterruptedProcess(Path.of(args[0]));
             return;
@@ -24,7 +32,8 @@ public final class ScheduledTaskProcessLockTest {
         Instant now=Instant.parse("2026-11-19T20:00:00Z");ScheduledTasks.Task anchored=new ScheduledTasks.Task(task.id(),task.name(),task.profile(),task.database(),task.kind(),task.script(),task.hash(),task.output(),5,now,true,task.retention());ScheduledTasks.Task handoff=ScheduledTasks.afterRun(anchored,false,true,now);equal(true,handoff.enabled());equal(now.plusSeconds(60),handoff.next());ScheduledTasks.Task cancelled=ScheduledTasks.afterRun(anchored,false,false,now);equal(false,cancelled.enabled());ScheduledTasks.Task completed=ScheduledTasks.afterRun(anchored,true,false,now);equal(true,completed.enabled());equal(now.plusSeconds(300),completed.next());ScheduledTasks.Task daily=new ScheduledTasks.Task(task.id(),task.name(),task.profile(),task.database(),task.kind(),task.script(),task.hash(),task.output(),1440,Instant.parse("2026-11-19T15:30:00Z"),true,task.retention());equal(Instant.parse("2026-11-20T15:30:00Z"),ScheduledTasks.nextScheduled(daily,Instant.parse("2026-11-19T16:45:00Z")));
         if (Files.isRegularFile(Path.of("build/h2-test.jar"))) {
             verifyInterruptedWrite(folder);
-            System.out.println("ScheduledTaskProcessLockTest: real commit before process exit, review persisted, stale runner isolation OK");
+            verifyInterruptedMigration(Files.createDirectory(folder.resolve("migration")));
+            System.out.println("ScheduledTaskProcessLockTest: real commit before process exit, review persisted, stale runner isolation and migration recovery OK");
         } else {
             System.out.println("ScheduledTaskProcessLockTest: interrupted SQL fixture skipped (H2 test driver unavailable)");
         }
@@ -44,16 +53,7 @@ public final class ScheduledTaskProcessLockTest {
             writer.put(writing);
         }
         try (var stale = scheduler(store, profile)) {
-            String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-            Process child = new ProcessBuilder(java, "-Dnexodb.disableDraftPersistence=true",
-                    "-Dadisdb.test.interruptWrite=true", "-cp", System.getProperty("java.class.path"),
-                    ScheduledTaskProcessLockTest.class.getName(), directory.toString()).inheritIO().start();
-            try {
-                require(child.waitFor(25, TimeUnit.SECONDS), "The interrupted scheduler did not exit");
-                equal(73, child.exitValue());
-            } finally {
-                if (child.isAlive()) child.destroyForcibly();
-            }
+            interruptChild(directory.toString());
             require(stale.runNow(writing.id()) && stale.awaitIdle(Duration.ofSeconds(5)), "Stale scheduler timeout");
             require(stale.state(writing.id()).status().contains("planificación cambió"), stale.state(writing.id()).status());
             var backup = new ScheduledTasks.Task("other", "Other task", profile.id(), "PUBLIC",
@@ -82,6 +82,91 @@ public final class ScheduledTaskProcessLockTest {
             require(reopened.runNow(writing.id()) && reopened.awaitIdle(Duration.ofSeconds(10)), "Reviewed task timed out");
             equal(false, reopened.requiresReview(writing.id()));
             equal(2, countWrites(profile));
+        }
+    }
+
+    private static void verifyInterruptedMigration(Path directory) throws Exception {
+        var source = migrationProfile(directory, "source");
+        var destination = migrationProfile(directory, "destination");
+        try (var origin = JdbcSession.open(source, new char[0]);
+             var target = JdbcSession.open(destination, new char[0])) {
+            for (var session : List.of(origin, target)) {
+                session.execute("CREATE TABLE PARENT (TENANT INT, ID INT, PRIMARY KEY (TENANT, ID))", 1);
+                session.execute("CREATE TABLE CHILD (TENANT INT, ID INT, PARENT_ID INT, PRIMARY KEY (TENANT, ID), "
+                        + "FOREIGN KEY (TENANT, PARENT_ID) REFERENCES PARENT(TENANT, ID))", 1);
+            }
+            origin.execute("INSERT INTO PARENT SELECT MOD(X, 3), X FROM SYSTEM_RANGE(1, 301)", 1);
+            origin.execute("INSERT INTO CHILD SELECT MOD(X, 3), X, X FROM SYSTEM_RANGE(1, 301)", 1);
+        }
+        Path recipe = directory.resolve("migration.json");
+        new RelatedMigrationRecipe(source.id(), new RelatedTablePlan.Table(null, "PUBLIC", "CHILD"), destination.id(),
+                "PUBLIC", false, RelatedMigrationRecipe.Mode.CHECKPOINTED, List.of()).save(recipe);
+        var task = new ScheduledTasks.Task("migration", "Related tables", source.id(), "PUBLIC",
+                ScheduledTasks.Kind.MIGRATION, recipe.toString(), SqlFiles.diskHash(recipe),
+                directory.toString(), 5, Instant.now().minusSeconds(1), true);
+        try (var scheduler = migrationScheduler(directory)) {
+            scheduler.putMigration(task, scheduler.reviewMigration(task, new char[0], new char[0]));
+        }
+        interruptChild("--migration", directory.toString());
+
+        try (var reopened = migrationScheduler(directory)) {
+            require(reopened.requiresReview(task.id()), reopened.state(task.id()).status());
+            equal(false, reopened.runNow(task.id()));
+            equal(0, reopened.runDue());
+            Path checkpoint = Path.of(reopened.state(task.id()).output());
+            var interrupted = AtomicProperties.read(checkpoint);
+            equal("RUNNING", interrupted.getProperty("result"));
+            equal("250", interrupted.getProperty("0.pendingCommit"));
+            try (var target = JdbcSession.open(destination, new char[0])) {
+                equal("250", StoredObjectService.scalar(target.connection(), "SELECT COUNT(*) FROM PARENT"));
+                equal("0", StoredObjectService.scalar(target.connection(), "SELECT COUNT(*) FROM CHILD"));
+            }
+
+            reopened.putMigration(task, reopened.reviewMigration(task, new char[0], new char[0]));
+            require(reopened.runNow(task.id()) && reopened.awaitIdle(Duration.ofSeconds(15)),
+                    "Checkpointed migration timed out");
+            require(!reopened.requiresReview(task.id()), reopened.state(task.id()).status());
+            require(reopened.state(task.id()).status().contains("352 filas insertadas"), reopened.state(task.id()).status());
+            var recovered = AtomicProperties.read(checkpoint);
+            equal("COMPLETE", recovered.getProperty("result"));
+            equal("250", recovered.getProperty("0.unacknowledged"));
+            equal("51", recovered.getProperty("0.confirmed"));
+            equal("301", recovered.getProperty("1.confirmed"));
+            equal(null, recovered.getProperty("0.pendingCommit"));
+            try (var target = JdbcSession.open(destination, new char[0])) {
+                equal("301", StoredObjectService.scalar(target.connection(), "SELECT COUNT(*) FROM PARENT"));
+                equal("301", StoredObjectService.scalar(target.connection(),
+                        "SELECT COUNT(*) FROM CHILD C JOIN PARENT P ON C.TENANT=P.TENANT AND C.PARENT_ID=P.ID"));
+            }
+        }
+    }
+
+    private static ScheduledTasks migrationScheduler(Path directory) {
+        var source = migrationProfile(directory, "source");
+        var destination = migrationProfile(directory, "destination");
+        var profiles = Map.of(source.id(), source, destination.id(), destination);
+        return new ScheduledTasks(directory.resolve("tasks.properties"), profiles::get, id -> new char[0], message -> {}, false);
+    }
+
+    private static ConnectionProfile migrationProfile(Path directory, String id) {
+        String driver = id.equals("source") ? "org.h2.Driver" : CrashAfterCommitDriver.class.getName();
+        return new ConnectionProfile(id, id, DatabaseType.H2, "", 0, "PUBLIC", "sa",
+                "jdbc:h2:file:" + directory.resolve(id).toAbsolutePath() + ";WRITE_DELAY=0",
+                driver, Path.of("build/h2-test.jar").toAbsolutePath().toString(), false);
+    }
+
+    private static void interruptChild(String... arguments) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        var command = new ArrayList<>(List.of(java, "-Dnexodb.disableDraftPersistence=true",
+                "-Dadisdb.test.interruptWrite=true", "-cp", System.getProperty("java.class.path"),
+                ScheduledTaskProcessLockTest.class.getName()));
+        command.addAll(List.of(arguments));
+        Process child = new ProcessBuilder(command).inheritIO().start();
+        try {
+            require(child.waitFor(25, TimeUnit.SECONDS), "The interrupted scheduler did not exit");
+            equal(73, child.exitValue());
+        } finally {
+            if (child.isAlive()) child.destroyForcibly();
         }
     }
 

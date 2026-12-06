@@ -38,7 +38,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
-**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes. Los laboratorios PostgreSQL ↔ MariaDB y PostgreSQL ↔ MySQL aprobaron la reanudación manual y programada con PostgreSQL de origen. La 0.19.140 comprobó 50 002 filas con escrituras concurrentes. La 0.19.141 comprobó las claves compuestas en SQLite y SQL Server LocalDB e incorpora el escenario de Oracle al laboratorio Docker. Quedan Oracle nativo, la repetición del ensayo en otras ediciones de SQL Server, los tipos propietarios y el aumento de volumen con latencia y pérdida de proceso.
+**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes. Los laboratorios PostgreSQL ↔ MariaDB y PostgreSQL ↔ MySQL aprobaron la reanudación manual y programada con PostgreSQL de origen. La 0.19.140 comprobó 50 002 filas con escrituras concurrentes. La 0.19.141 comprobó las claves compuestas en SQLite y SQL Server LocalDB e incorpora el escenario de Oracle al laboratorio Docker. La 0.19.142 reduce las consultas de lectura por clave en PostgreSQL y H2 y confirma que el programador recupera la tarea después de un cierre abrupto en H2 y PostgreSQL. Quedan Oracle nativo, la repetición del ensayo en otras ediciones de SQL Server, los tipos propietarios y más pruebas de volumen con latencia y pérdida de proceso.
 
 ### Fase 5 — Automatización
 
@@ -50,7 +50,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Ejecutar el caso de reanudación de Oracle Free en CI y repetir SQL Server en el contenedor. Medir el costo de las lecturas por clave con latencia y más volumen. Terminar el ejecutor después de confirmar un lote y comprobar la recuperación en motores de servidor.
+1. Ejecutar el caso de reanudación de Oracle Free en CI y repetir SQL Server en el contenedor. Ampliar la medición de las búsquedas por clave a concurrencia, mayor volumen y enlaces con latencia variable. Repetir el cierre abrupto del ejecutor después de un commit en MySQL, SQL Server y otros motores nativos.
 2. Extender Production Guardian desde el mantenimiento, los objetos almacenados, el editor, la cuadrícula, la promoción CLI y el administrador de usuarios hacia las demás rutas de administración y tareas. Los scripts programados comprueban la base o el esquema de ejecución. Los scripts y las migraciones que escriben requieren revisión si el ejecutor se interrumpe antes de registrar el resultado. Comprobar privilegios efectivos y pérdidas de sesión en los motores restantes.
 3. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Validar el despliegue por ambiente con roles efectivos. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
 4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing. Avanzar también en análisis semántico, recuperación y regresiones de rendimiento.

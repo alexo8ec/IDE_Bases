@@ -9,7 +9,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -25,6 +27,10 @@ import static com.nexodb.util.I18n.tr;
 
 /** Compares full mapped rows and optionally inserts missing keys in one destination transaction. */
 public final class RelatedRowTransfer {
+    private static final int WRITE_BATCH_SIZE = 250;
+    private static final int LOOKUP_BATCH_SIZE = 50;
+
+    private enum Match { MISSING, EQUAL, DIFFERENT }
     public record ColumnMapping(Table table, String source, String target) {}
     public record RowDifference(String type, List<String> key) {}
     public record Comparison(Table table, long matching, long missing, long different, long extra, long inserted,
@@ -124,7 +130,7 @@ public final class RelatedRowTransfer {
             for (Mapping mapping : mappings) {
                 check(cancelled);
                 progress.accept(tr("Comparando filas de ") + mapping.table().label());
-                results.add(transfer(source, target, namespace, mapping, insertMissing, cancelled, control, null));
+                results.add(transfer(source, target, namespace, mapping, insertMissing, cancelled, control, 1, null));
             }
             check(cancelled);
             if (insertMissing) destination.commit();
@@ -187,7 +193,7 @@ public final class RelatedRowTransfer {
                         check(cancelled);
                         journal.processing(i, "COPY");
                         progress.accept(tr("Comprobando claves de ") + mapping.table().label());
-                        copies.add(transfer(source, target, namespace, mapping, true, cancelled, control, rows -> {
+                        copies.add(transfer(source, target, namespace, mapping, true, cancelled, control, lookupBatchSize(target, mapping), rows -> {
                             check(cancelled);
                             journal.pending(table, rows);
                             destination.commit();
@@ -200,7 +206,7 @@ public final class RelatedRowTransfer {
                         check(cancelled);
                         Mapping mapping = mappings.get(i);
                         journal.processing(i, "VERIFY");
-                        var actual = transfer(source, target, namespace, mapping, false, cancelled, control, null);
+                        var actual = transfer(source, target, namespace, mapping, false, cancelled, control, lookupBatchSize(target, mapping), null);
                         journal.reconciled(i, actual);
                         verified.add(new Comparison(actual.table(), actual.matching(), actual.missing(), actual.different(),
                                 actual.extra(), copies.get(i).inserted(), actual.examples()));
@@ -405,7 +411,7 @@ public final class RelatedRowTransfer {
 
     private static Comparison transfer(JdbcSession source, JdbcSession target, String namespace, Mapping map,
                                        boolean insertMissing, BooleanSupplier cancelled, SqlTransferControl control,
-                                       BatchCommit batchCommit) throws SQLException {
+                                       int lookupBatchSize, BatchCommit batchCommit) throws SQLException {
         String destination = qualified(target, namespace, map.table().name());
         String sourceQuote = identifierQuote(source);
         String targetQuote = identifierQuote(target);
@@ -413,6 +419,7 @@ public final class RelatedRowTransfer {
         String to = String.join(", ", map.columns().stream().map(pair -> quote(pair.target().name(), targetQuote)).toList());
         String predicate = String.join(" AND ", map.keyColumns().stream()
                 .map(index -> quote(map.columns().get(index).target().name(), targetQuote) + "=?").toList());
+        String lookupFrom = " FROM " + destination + " WHERE " + predicate;
         String parameters = String.join(",", java.util.Collections.nCopies(map.columns().size(), "?"));
         long originalCount;
         try (var statement = target.connection().createStatement()) {
@@ -430,53 +437,51 @@ public final class RelatedRowTransfer {
         boolean hasMappedIdentity = map.columns().stream().anyMatch(pair -> pair.target().autoIncrement());
         try (IdentityInsert identity = insertMissing && hasMappedIdentity
                     ? identityInsert(target, namespace, map.table().name(), destination) : () -> {};
-             var lookup = target.connection().prepareStatement("SELECT " + to + " FROM " + destination + " WHERE " + predicate);
+             var lookup = target.connection().prepareStatement("SELECT " + to + lookupFrom);
+             var groupedLookup = lookupBatchSize > 1
+                    ? target.connection().prepareStatement(groupedLookupSql(lookupBatchSize, to, lookupFrom)) : null;
              var write = insertMissing
                     ? target.connection().prepareStatement("INSERT INTO " + destination + " (" + to + ") VALUES (" + parameters + ")")
                     : null;
              var scan = rowReader(source);
              var rows = scan(control, scan, "SELECT " + from + " FROM " + sourceQualified(source, map.table().item()))) {
-            while (scanNext(control, scan, rows)) {
-                check(cancelled);
-                var values = new Object[map.columns().size()];
-                for (int i = 0; i < values.length; i++)
-                    values[i] = transferValue(rows, i + 1, map.columns().get(i).source().jdbcType());
-                for (int i = 0; i < map.keyColumns().size(); i++) {
-                    int key = map.keyColumns().get(i);
-                    bind(lookup, i + 1, values[key], map.columns().get(key), target);
-                }
-                boolean found;
-                boolean same = true;
-                active(control, lookup);
-                try (var present = lookup.executeQuery()) {
-                    found = present.next();
-                    if (found) {
-                        for (int i = 0; i < values.length; i++) {
-                            Pair pair = map.columns().get(i);
-                            if (sameValue(values[i], transferValue(present, i + 1, pair.target().jdbcType()))) continue;
-                            if (map.keyColumns().contains(i))
-                                throw error("El destino iguala dos valores de clave distintos. Revisa los tipos y la intercalación", map.table());
-                            same = false;
+            boolean hasRow = scanNext(control, scan, rows);
+            while (hasRow) {
+                // Keep lookup observations in the same transaction until this entire group is processed.
+                int limit = write == null ? lookupBatchSize : Math.min(lookupBatchSize, WRITE_BATCH_SIZE - pending);
+                var window = new ArrayList<Object[]>(limit);
+                do {
+                    check(cancelled);
+                    var values = new Object[map.columns().size()];
+                    for (int i = 0; i < values.length; i++)
+                        values[i] = transferValue(rows, i + 1, map.columns().get(i).source().jdbcType());
+                    window.add(values);
+                } while (window.size() < limit && scanNext(control, scan, rows));
+
+                Match[] matches = lookupMatches(lookup, groupedLookup, lookupBatchSize, target, map, window, control, cancelled);
+                for (int slot = 0; slot < window.size(); slot++) {
+                    check(cancelled);
+                    Object[] values = window.get(slot);
+                    Match match = matches[slot];
+                    if (match == Match.MISSING) {
+                        missing++;
+                        if (write != null) {
+                            for (int i = 0; i < values.length; i++) bind(write, i + 1, values[i], map.columns().get(i), target);
+                            write.addBatch();
+                            if (++pending == WRITE_BATCH_SIZE) {
+                                active(control, write);
+                                flush(write, pending, cancelled, batchCommit);
+                                pending = 0;
+                            }
                         }
+                    } else if (match == Match.EQUAL) matching++;
+                    else different++;
+                    if (match != Match.EQUAL && examples.size() < 25) {
+                        List<String> key = map.keyColumns().stream().map(i -> display(values[i])).toList();
+                        examples.add(new RowDifference(match == Match.MISSING ? tr("Faltante") : tr("Distinta"), key));
                     }
                 }
-                if (!found) {
-                    missing++;
-                    if (write != null) {
-                        for (int i = 0; i < values.length; i++) bind(write, i + 1, values[i], map.columns().get(i), target);
-                        write.addBatch();
-                        if (++pending == 250) {
-                            active(control, write);
-                            flush(write, pending, cancelled, batchCommit);
-                            pending = 0;
-                        }
-                    }
-                } else if (same) matching++;
-                else different++;
-                if ((!found || !same) && examples.size() < 25) {
-                    List<String> key = map.keyColumns().stream().map(i -> display(values[i])).toList();
-                    examples.add(new RowDifference(found ? tr("Distinta") : tr("Faltante"), key));
-                }
+                hasRow = window.size() == limit && scanNext(control, scan, rows);
             }
             if (pending > 0) {
                 active(control, write);
@@ -488,6 +493,79 @@ public final class RelatedRowTransfer {
         long extra = originalCount - matching - different;
         if (extra < 0) throw error("Las claves de origen colisionan con la comparación del destino", map.table());
         return new Comparison(map.table(), matching, missing, different, extra, insertMissing ? missing : 0, examples);
+    }
+
+    private static int lookupBatchSize(JdbcSession target, Mapping mapping) {
+        DatabaseType engine = target.profile().type();
+        if (engine != DatabaseType.POSTGRESQL && engine != DatabaseType.H2) return 1;
+        int width = 0;
+        for (Pair pair : mapping.columns()) {
+            int sourceWidth = lookupWidth(pair.source());
+            int targetWidth = lookupWidth(pair.target());
+            if (sourceWidth == 0 || targetWidth == 0) return 1;
+            width += Math.max(sourceWidth, targetWidth);
+            if (width > 2048) return 1;
+        }
+        return Math.max(1, Math.min(LOOKUP_BATCH_SIZE, 1000 / mapping.keyColumns().size()));
+    }
+
+    private static int lookupWidth(ColumnDef column) {
+        return switch (column.jdbcType()) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.BOOLEAN,
+                 Types.REAL, Types.FLOAT, Types.DOUBLE, Types.DATE, Types.TIME, Types.TIMESTAMP,
+                 Types.TIME_WITH_TIMEZONE, Types.TIMESTAMP_WITH_TIMEZONE -> 32;
+            case Types.NUMERIC, Types.DECIMAL, Types.CHAR, Types.VARCHAR, Types.NCHAR, Types.NVARCHAR ->
+                    column.size() > 0 && column.size() <= 512 ? column.size() : 0;
+            default -> 0;
+        };
+    }
+
+    private static String groupedLookupSql(int size, String columns, String from) {
+        var sql = new ArrayList<String>(size);
+        for (int slot = 0; slot < size; slot++) sql.add("SELECT " + slot + ", " + columns + from);
+        return String.join(" UNION ALL ", sql);
+    }
+
+    private static Match[] lookupMatches(PreparedStatement single, PreparedStatement grouped, int batchSize,
+                                         JdbcSession target, Mapping map, List<Object[]> window,
+                                         SqlTransferControl control, BooleanSupplier cancelled) throws SQLException {
+        boolean batch = window.size() > 1;
+        var lookup = batch ? grouped : single;
+        int parameter = 1;
+        for (int slot = 0; slot < (batch ? batchSize : 1); slot++) {
+            // Pad the last group with NULLs, which cannot match a primary key using equality.
+            Object[] values = slot < window.size() ? window.get(slot) : null;
+            for (int key : map.keyColumns()) {
+                bind(lookup, parameter++, values == null ? null : values[key], map.columns().get(key), target);
+            }
+        }
+        check(cancelled);
+        var matches = new Match[window.size()];
+        Arrays.fill(matches, Match.MISSING);
+        active(control, lookup);
+        try (var present = lookup.executeQuery()) {
+            while (present.next()) {
+                check(cancelled);
+                int slot = batch ? present.getInt(1) : 0;
+                if (slot < 0 || slot >= matches.length || matches[slot] != Match.MISSING)
+                    throw error("El destino devolvió varias filas o una clave inesperada", map.table());
+                matches[slot] = compareValues(present, batch ? 2 : 1, window.get(slot), map);
+            }
+        }
+        return matches;
+    }
+
+    private static Match compareValues(ResultSet present, int firstColumn, Object[] values, Mapping map)
+            throws SQLException {
+        Match match = Match.EQUAL;
+        for (int i = 0; i < values.length; i++) {
+            Pair pair = map.columns().get(i);
+            if (sameValue(values[i], transferValue(present, i + firstColumn, pair.target().jdbcType()))) continue;
+            if (map.keyColumns().contains(i))
+                throw error("El destino iguala dos valores de clave distintos. Revisa los tipos y la intercalación", map.table());
+            match = Match.DIFFERENT;
+        }
+        return match;
     }
 
     private static void flush(PreparedStatement write, int pending, BooleanSupplier cancelled,

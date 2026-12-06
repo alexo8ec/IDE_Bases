@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.142 — consultas agrupadas en migraciones reanudables
+
+- PostgreSQL y H2 consultan hasta 50 claves por solicitud durante la copia reanudable y su verificación. Los lotes de escritura siguen confirmando hasta 250 filas.
+- Las búsquedas agrupadas conservan la comparación por clave compuesta y la distinción entre filas coincidentes, distintas, faltantes y adicionales.
+- Verificación del programador tras un cierre abrupto: conserva el progreso y solicita revisar la tarea antes de reanudarla.
+
 ## 0.19.141 — copia reanudable en más motores
 
 - La copia por lotes de tablas relacionadas admite SQLite, SQL Server y Oracle. Conserva el orden de las relaciones y comprueba las claves al recuperar una copia interrumpida.
