@@ -13,6 +13,21 @@ import java.lang.reflect.*;
 /** Opens existing local SQLite files in place. A misspelled path never creates a database. */
 public final class SQLiteSupport {
     private SQLiteSupport() {}
+
+    static Path checkpointFile(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("PRAGMA database_list")) {
+            while (rows.next()) {
+                String file = rows.getString("file");
+                if ("main".equals(rows.getString("name")) && file != null && !file.isBlank()) {
+                    return Path.of(file).toRealPath();
+                }
+            }
+        } catch (java.io.IOException | InvalidPathException error) {
+            throw new SQLException(tr("No se pudo comprobar la ruta del archivo SQLite."), error);
+        }
+        throw new SQLException(tr("La copia por lotes requiere un archivo SQLite existente."));
+    }
     /** Xerial cannot switch JDBC read-only after a SELECT. Enforce it with SQLite's
      * connection-local query_only pragma, while preserving the file opening mode. */
     static Connection wrap(Connection nativeConnection, boolean fileReadOnly) throws SQLException {

@@ -1,6 +1,6 @@
 # AdisDB — evaluación de excelencia
 
-**Corte 0.19.140.** La evaluación incorpora la matriz de escritorio y laboratorios de 0.19.138, la restauración nativa de Oracle y la reanudación con H2, PostgreSQL, MariaDB y MySQL. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
+**Corte 0.19.141.** La evaluación incorpora la matriz nativa de distribución, la restauración de Oracle y las pruebas de reanudación en H2, PostgreSQL, MariaDB, MySQL, SQLite y SQL Server LocalDB. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## Método
 
@@ -25,7 +25,7 @@ La escala va de 0 (inexistente) a 10 (alcance completo y verificado). De 1 a 2 i
 | Respaldos y recuperación | 5 % | 8 | **2** Restauraciones lógicas H2 y SQLite. **2** Restauraciones PostgreSQL y MariaDB con datos y restricciones. **2** SQL Server con Unicode, binarios, identidad, CHECK e índice filtrado. **2** Oracle Free 23.5 restauró Unicode, RAW(16), valor predeterminado y clave primaria en un segundo contenedor. **0** Recuperación a un instante y ejercicios de restauración por versión, edición, fallo y permisos. |
 | Distribución, pruebas y documentación | 5 % | 6 | **2** Cinco paquetes y hash/versión comprobados. **2** Arranque nativo en cinco combinaciones de sistema y CPU en CI 0.19.138 y pruebas dirigidas de actualizador. **1** Publicación estable completada en CI; queda probar instalación interactiva con una cuenta restringida. **0** Firma y caducidad de los metadatos de actualización y validación pública de firma/notarización. **1** Estado y bitácora de evidencia disponibles con protocolos de aceptación pendientes. |
 
-**Resultado ponderado · 6,12 / 10.** La evidencia de 0.19.140 amplía la comprobación de la reanudación a MySQL y a escrituras concurrentes. Quedan la reanudación en otros motores, los permisos por rol, la instalación restringida y las mediciones de rendimiento entre compilaciones. La firma de la distribución continúa en la última etapa. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Mediciones y método](docs/PERFORMANCE_BENCHMARKS.md)
+**Resultado ponderado · 6,12 / 10.** Se mantiene la puntuación mientras se completa la reanudación en Oracle y se repiten los ensayos bajo latencia, mayor volumen y pérdida del proceso. También quedan los permisos por rol y la instalación restringida. La firma de la distribución continúa en la última etapa. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Mediciones y método](docs/PERFORMANCE_BENCHMARKS.md)
 
 ![Radar base de madurez de AdisDB 0.19.132](docs/images/excellence-0.19.132.svg)
 

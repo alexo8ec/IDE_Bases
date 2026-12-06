@@ -72,7 +72,7 @@ final class ScheduledMigration {
             RelatedTableMigration.verifyDestination(writer, recipe.namespace(), plan);
         else
             facts.add(RelatedRowTransfer.reviewedColumns(reader, writer, recipe.namespace(),
-                    new RelatedTablePlan(ordered, plan.keys()), recipe.mappings()));
+                    new RelatedTablePlan(ordered, plan.keys()), recipe.mappings(), recipe.mode() == Mode.CHECKPOINTED));
         if (recipe.mode() == Mode.CHECKPOINTED)
             facts.add(RelatedRowTransfer.batchDependencies(reader, writer, recipe.namespace(), plan));
         return new Inspection(plan, SqlFiles.hash(Json.stringify(facts)));

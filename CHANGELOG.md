@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.141 — copia reanudable en más motores
+
+- La copia por lotes de tablas relacionadas admite SQLite, SQL Server y Oracle. Conserva el orden de las relaciones y comprueba las claves al recuperar una copia interrumpida.
+- SQLite exige archivos distintos y confirma la activación de las claves foráneas. En SQL Server se verifica el catálogo elegido. En Oracle, las columnas de identidad incluidas en el mapeo deben admitir valores explícitos.
+
 ## 0.19.140 — verificación de la copia por lotes
 
 - Si al terminar una migración por lotes la verificación encuentra filas faltantes, AdisDB conserva el avance y muestra la copia como incompleta. Las tareas programadas quedan pendientes de revisión antes de volver a escribir.

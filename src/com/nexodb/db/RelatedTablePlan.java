@@ -114,6 +114,16 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
         return tables;
     }
 
+    static List<ForeignKey> checkpointTargetKeys(JdbcSession target, String namespace, String name) throws SQLException {
+        Connection connection = target.connection();
+        if (target.profile().type() == DatabaseType.SQLSERVER) {
+            return imported(connection.getMetaData(), new Table(namespace, "dbo", name));
+        }
+        var names = sqliteTables(connection);
+        String actual = names.getOrDefault(name.toLowerCase(Locale.ROOT), name);
+        return sqliteImported(connection, new Table(null, null, actual), names, true);
+    }
+
     private static Map<String, String> sqliteTables(Connection connection) throws SQLException {
         var tables = new LinkedHashMap<String, String>();
         try (var statement = connection.createStatement();

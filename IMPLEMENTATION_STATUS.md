@@ -1,6 +1,13 @@
 # AdisDB — estado de implementación
 
-**Estado al 6 de diciembre de 2026.** AdisDB **0.19.139** pasó la matriz nativa y se publicó en `main/dist`. GitHub Actions sincronizó también el canal histórico. La 0.19.140 es el candidato local. [Publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/47703400077) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
+**Estado al 6 de diciembre de 2026.** AdisDB **0.19.140** pasó la matriz nativa y se publicó en el commit `87ba185`. La 0.19.141 amplía la reanudación por lotes y conserva sus pruebas locales en la matriz. [Publicación 0.19.140](https://github.com/alexo8ec/IDE_Bases/actions/runs/47705285688) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json)
+
+## 0.19.141 · Reanudación por lotes en SQLite, SQL Server y Oracle
+
+- SQLite comprueba que el origen y el destino sean archivos distintos y activa las claves foráneas antes de abrir la transacción de destino. SQL Server comprueba el catálogo seleccionado y consulta las relaciones de las tablas `dbo`. Oracle revisa el propietario, las restricciones deshabilitadas y las identidades mapeadas que solo permiten generación automática.
+- SQLite 3.51.0 y SQL Server LocalDB 17.0.4025.3 recuperaron 602 filas en cada sentido con una referencia compuesta. Conservaron las 250 primeras filas confirmadas y recuperaron las restantes tras abrir sesiones nuevas. La prueba hacia SQL Server conservó los valores `IDENTITY`, rechazó una clave foránea deshabilitada y detectó una fila sin padre.
+- El caso de Oracle Free 23.5 queda incorporado a la matriz Docker de CI. Comprueba una identidad `BY DEFAULT`, el rechazo de una clave foránea deshabilitada y la reanudación de una copia con clave compuesta. Su ejecución nativa queda pendiente. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- Pasó la batería de Windows y arrancó el ZIP estable como 0.19.141. Los cinco paquetes de escritorio y el instalador de Windows pasaron las comprobaciones de formato, arquitectura y SHA-256. Los 18 archivos del candidato quedaron listos en `dist`. [Manifiesto local](dist/update-manifest.json)
 
 ## 0.19.140 · Copias incompletas y escrituras concurrentes
 

@@ -5,6 +5,7 @@ import com.nexodb.model.DatabaseType;
 import com.nexodb.util.Json;
 import com.nexodb.util.SqlFiles;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -14,6 +15,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -44,8 +46,11 @@ public final class RelatedRowTransfer {
     private record Mapping(Table table, List<Pair> columns, List<Integer> keyColumns, List<ColumnDef> destinationColumns) {}
 
     static List<Object> reviewedColumns(JdbcSession source, JdbcSession target, String namespace,
-                                        RelatedTablePlan plan, List<ColumnMapping> requested) throws SQLException {
-        return mappingFacts(mappings(source, target, namespace, plan, requested));
+                                        RelatedTablePlan plan, List<ColumnMapping> requested,
+                                        boolean checkpointed) throws SQLException {
+        var reviewed = mappings(source, target, namespace, plan, requested);
+        if (checkpointed) verifyCheckpointIdentities(target, namespace, reviewed);
+        return mappingFacts(reviewed);
     }
 
     private static List<Object> mappingFacts(List<Mapping> mappings) {
@@ -67,7 +72,7 @@ public final class RelatedRowTransfer {
     private RelatedRowTransfer() {}
 
     public static boolean supportsCheckpoints(DatabaseType type) {
-        return type == DatabaseType.H2 || type == DatabaseType.POSTGRESQL || SqlBackupService.supported(type);
+        return RelatedTableMigration.supports(type);
     }
 
     public static List<ColumnMapping> columnsToReview(JdbcSession source, JdbcSession target, String namespace,
@@ -152,9 +157,11 @@ public final class RelatedRowTransfer {
             throw new SQLException(tr("La conexión de destino es de solo lectura."));
         if (!destination.getAutoCommit()) throw new SQLException(tr("Se necesita una conexión de destino independiente."));
         try (var sourcePin = ManagedConnection.pin(source.connection()); var targetPin = ManagedConnection.pin(destination)) {
+            if (target.profile().type() == DatabaseType.SQLSERVER) JdbcDatabaseContext.selectTaskTarget(target, namespace);
             if (source.connection().getAutoCommit()) RelatedTableMigration.startSourceSnapshot(source);
             List<Object> dependencies = batchDependencies(source, target, namespace, plan);
             List<Mapping> mappings = mappings(source, target, namespace, plan, requested);
+            verifyCheckpointIdentities(target, namespace, mappings);
             String route = SqlFiles.hash(Json.stringify(List.of(target.profile().id(), namespace)));
             String scope = SqlFiles.hash(Json.stringify(List.of(route, ScheduledTasks.signature(source.endpointProfile()),
                     ScheduledTasks.signature(target.endpointProfile()), source.profile().type().name(), target.profile().type().name(),
@@ -164,6 +171,11 @@ public final class RelatedRowTransfer {
                     mappings.stream().map(mapping -> mapping.table().label()).toList())) {
                 try {
                     check(cancelled);
+                    if (target.profile().type() == DatabaseType.SQLITE) {
+                        execute(destination, "PRAGMA foreign_keys = ON");
+                        if (!"1".equals(StoredObjectService.scalar(destination, "PRAGMA foreign_keys")))
+                            throw new SQLException(tr("SQLite no confirmó la activación de las claves foráneas."));
+                    }
                     beforeWrite.ready(journal.report());
                     if (SqlBackupService.supported(target.profile().type())) execute(destination, "SET SESSION foreign_key_checks = 1");
                     destination.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
@@ -216,34 +228,117 @@ public final class RelatedRowTransfer {
 
     static List<Object> batchDependencies(JdbcSession source, JdbcSession target, String namespace,
                                           RelatedTablePlan plan) throws SQLException {
-        for (JdbcSession session : List.of(source, target)) {
-            DatabaseType type = session.profile().type();
-            if (!supportsCheckpoints(type))
-                throw new SQLException(tr("La copia por lotes admite H2, PostgreSQL, MySQL y MariaDB."));
-        }
+        DatabaseType engine = target.profile().type();
+        if (!supportsCheckpoints(source.profile().type()) || !supportsCheckpoints(engine))
+            throw new SQLException(tr("Uno de los motores no admite la copia por lotes."));
+        verifySqliteFiles(source, target, namespace);
         var order = new LinkedHashMap<String, Integer>();
         for (int i = 0; i < plan.tables().size(); i++) {
             Table table = plan.tables().get(i);
-            if (order.put(table.name(), i) != null) throw error("Dos tablas de origen tienen el mismo nombre en el destino", table);
+            if (order.put(batchName(engine, table.name()), i) != null)
+                throw error("Dos tablas de origen tienen el mismo nombre en el destino", table);
             requireTransactionalTable(source, table.catalog(), table.name());
             requireTransactionalTable(target, namespace, table.name());
         }
         for (var key : plan.keys()) {
-            if (order.get(key.parent().name()) >= order.get(key.child().name()))
+            if (order.get(batchName(engine, key.parent().name())) >= order.get(batchName(engine, key.child().name())))
                 throw error("La copia por lotes requiere relaciones sin ciclos", key.child());
         }
         var facts = new ArrayList<Object>();
         for (Table table : plan.tables()) {
-            var keys = ForeignKeyDefinition.read(target.connection(), target.profile().type(), namespace, table.name());
-            for (var key : keys) {
-                Integer parent = namespace.equals(key.parentDatabase()) ? order.get(key.parentTable()) : null;
-                if (parent != null && parent >= order.get(table.name()))
-                    throw error("El destino tiene una relación que impide confirmar los lotes en este orden", table);
-            }
+            var keys = reviewedTargetKeys(target, namespace, table, order);
             facts.add(List.of(table.label(), plan.keys().stream().filter(key -> key.child().equals(table)).map(Object::toString).sorted().toList(),
-                    keys.stream().map(Object::toString).sorted().toList()));
+                    keys));
         }
         return facts;
+    }
+
+    private static void verifySqliteFiles(JdbcSession source, JdbcSession target, String namespace) throws SQLException {
+        Path origin = source.profile().type() == DatabaseType.SQLITE ? SQLiteSupport.checkpointFile(source.connection()) : null;
+        if (target.profile().type() != DatabaseType.SQLITE) return;
+        if (!"main".equalsIgnoreCase(namespace))
+            throw new SQLException(tr("Selecciona la base principal de SQLite como destino."));
+        Path destination = SQLiteSupport.checkpointFile(target.connection());
+        try {
+            if (origin != null && Files.isSameFile(origin, destination))
+                throw new SQLException(tr("Selecciona archivos SQLite distintos para copiar por lotes."));
+        } catch (java.io.IOException error) {
+            throw new SQLException(tr("No se pudo comprobar que los archivos SQLite sean distintos."), error);
+        }
+    }
+
+    private static String batchName(DatabaseType engine, String name) {
+        return engine == DatabaseType.SQLITE || engine == DatabaseType.SQLSERVER ? name.toLowerCase(Locale.ROOT) : name;
+    }
+
+    private static List<String> reviewedTargetKeys(JdbcSession target, String namespace, Table table,
+                                                    Map<String, Integer> order) throws SQLException {
+        DatabaseType type = target.profile().type();
+        verifyTargetConstraints(target, namespace, table);
+        int child = order.get(batchName(type, table.name()));
+        if (type == DatabaseType.SQLITE || type == DatabaseType.SQLSERVER) {
+            var keys = RelatedTablePlan.checkpointTargetKeys(target, namespace, table.name());
+            for (var key : keys) {
+                var parent = key.parent();
+                boolean sameScope = type == DatabaseType.SQLITE
+                        || (namespace.equalsIgnoreCase(parent.catalog()) && "dbo".equalsIgnoreCase(parent.schema()));
+                if (sameScope) verifyBatchOrder(order.get(batchName(type, parent.name())), child, table);
+            }
+            return keys.stream().map(Object::toString).sorted().toList();
+        }
+        var keys = ForeignKeyDefinition.read(target.connection(), type, namespace, table.name());
+        for (var key : keys) {
+            if (namespace.equals(key.parentDatabase())) verifyBatchOrder(order.get(key.parentTable()), child, table);
+        }
+        return keys.stream().map(Object::toString).sorted().toList();
+    }
+
+    private static void verifyBatchOrder(Integer parent, int child, Table table) throws SQLException {
+        if (parent != null && parent >= child)
+            throw error("El destino tiene una relación que impide confirmar los lotes en este orden", table);
+    }
+
+    private static void verifyTargetConstraints(JdbcSession target, String namespace, Table table) throws SQLException {
+        var connection = target.connection();
+        if (target.profile().type() == DatabaseType.SQLSERVER) {
+            String catalog = quote(namespace, "[") + ".sys.";
+            try (var query = connection.prepareStatement("SELECT 1 FROM " + catalog + "foreign_keys fk JOIN "
+                    + catalog + "tables t ON t.object_id=fk.parent_object_id JOIN " + catalog
+                    + "schemas s ON s.schema_id=t.schema_id WHERE s.name='dbo' AND t.name=? AND fk.is_disabled=1")) {
+                query.setString(1, table.name());
+                try (var rows = query.executeQuery()) {
+                    if (rows.next()) throw error("El destino tiene claves foráneas deshabilitadas", table);
+                }
+            }
+        } else if (target.profile().type() == DatabaseType.ORACLE) {
+            try (var query = connection.prepareStatement("SELECT constraint_type FROM all_constraints "
+                    + "WHERE owner=? AND table_name=? AND constraint_type IN ('P','R') AND status='DISABLED'")) {
+                query.setString(1, namespace);
+                query.setString(2, table.name());
+                try (var rows = query.executeQuery()) {
+                    if (rows.next()) throw error("El destino tiene claves deshabilitadas", table);
+                }
+            }
+        }
+    }
+
+    private static void verifyCheckpointIdentities(JdbcSession target, String namespace, List<Mapping> mappings)
+            throws SQLException {
+        if (target.profile().type() != DatabaseType.ORACLE) return;
+        try (var query = target.connection().prepareStatement("SELECT column_name FROM all_tab_identity_cols "
+                + "WHERE owner=? AND table_name=? AND generation_type='ALWAYS'")) {
+            for (Mapping mapping : mappings) {
+                query.setString(1, namespace);
+                query.setString(2, mapping.table().name());
+                try (var rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        String identity = rows.getString(1);
+                        if (mapping.columns().stream().anyMatch(pair -> pair.target().name().equals(identity)))
+                            throw error("La identidad de destino debe admitir valores explícitos en Oracle", mapping.table());
+                    }
+                }
+            }
+        }
     }
 
     private static void requireTransactionalTable(JdbcSession session, String catalog, String table) throws SQLException {

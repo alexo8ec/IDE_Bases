@@ -1,15 +1,15 @@
 # AdisDB — Matriz real de capacidades por motor
 
-**Corte de verificación · 0.19.132 · 4 de diciembre de 2026.** Las filas técnicas conservan los alcances por versión y permisos. La tabla de evidencia siguiente prevalece para los escenarios que llegaron a un servidor real. [Matriz remota](https://github.com/alexo8ec/IDE_Bases/actions/runs/47424698752)
+**Corte de verificación 0.19.141.** Los escenarios y sus versiones se registran en la matriz de pruebas. [Matriz de pruebas](TEST_MATRIX.md)
 
 | Motor | Evidencia observada | Alcance pendiente |
 |---|---|---|
-| MySQL 8.4.3 | Aplicación, verificación y compensación en Docker | Variantes de rutinas, permisos, respaldos y recuperación por versión |
+| MySQL 8.4.3 y 8.4.13 | Aplicación, verificación y compensación en Docker. Reanudación con 50 002 filas y escrituras concurrentes en MySQL Community 8.4.13. | Variantes de rutinas, permisos, respaldos y recuperación por versión |
 | MariaDB 11.4.3 y 12.3.3 | Docker y laboratorio temporal de transferencia, respaldo y restauración | Cobertura de ediciones, roles y operaciones programadas en distintas versiones |
 | PostgreSQL 16.4 y 16.9 | Docker, índices funcionales con filtro y columnas incluidas, CHECK, JDBC, reconexión, respaldo y restauración | RLS, publicaciones, perfiles TLS/SSH por instalación y matriz completa de permisos |
-| SQL Server 16.00.4145 | Docker, índices de filas filtrados con columnas incluidas, CHECK, respaldo y restauración | Agent, Query Store, índices especializados y roles restringidos |
-| Oracle Free 23.5 | Sesión JDBC y sentencias de migración y compensación ejecutadas. Falló la comprobación de huellas por una tabla interna. | Ejecutar la corrección local del alcance y el ensayo de restauración |
-| H2 / SQLite | Laboratorios locales, respaldo y restauración verificados con datos desechables | Variantes de almacenamiento, permisos y cobertura de SQLite WAL/FTS |
+| SQL Server 16.00.4145 y 17.0.4025.3 | Docker, índices filtrados con columnas incluidas, CHECK, respaldo y restauración. LocalDB verificó la reanudación con identidad y clave foránea compuesta. | Repetir la reanudación en Docker, Agent, Query Store, índices especializados y roles restringidos. |
+| Oracle Free 23.5 | Migración, compensación con huella y restauración en Docker verificadas en 0.19.138. La 0.19.141 implementa la reanudación por lotes. | Ejecutar el ensayo de reanudación en Docker y ampliar la matriz de privilegios. |
+| H2 / SQLite | Laboratorios locales, respaldo y restauración con datos desechables. SQLite 3.51.0 completó la reanudación entre dos archivos con una clave foránea compuesta. | Variantes de almacenamiento, permisos y cobertura de SQLite WAL/FTS. |
 
 [Detalle de los laboratorios](REAL_ENGINE_LABS.md)
 

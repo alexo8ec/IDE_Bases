@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte del 6 de diciembre de 2026.** La revisión 0.19.138 aprobó los cinco laboratorios SQL nativos y las cinco combinaciones de escritorio. [Ejecución CI](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566)
+**Corte del 6 de diciembre de 2026.** La versión publicada 0.19.140 aprobó los cinco laboratorios SQL nativos y las cinco combinaciones de escritorio. [Ejecución CI](https://github.com/alexo8ec/IDE_Bases/actions/runs/47705285688)
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -12,11 +12,11 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 | Etapa | Estado del corte | Entregable verificable |
 |---|---|---|
-| 0. Correcciones críticas | Verificado para 0.19.138 | Cinco combinaciones de escritorio y cinco motores en Docker aprobados. Oracle restauró un respaldo en un segundo contenedor y PostgreSQL completó el ensayo con su controlador fijado. |
+| 0. Correcciones críticas | Verificado para 0.19.140 | Cinco combinaciones de escritorio y cinco motores en Docker aprobados. Oracle restauró un respaldo en un segundo contenedor y PostgreSQL completó el ensayo con su controlador fijado. |
 | 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva el bloqueo en la misma conexión física. Completar administración y tareas. La firma y la cadena de confianza de distribución quedan para la última etapa. |
 | 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
 | 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
-| 4. Ingeniería de datos | Parcial | Reanudación programada comprobada hacia MariaDB y MySQL. El caso de 50 002 filas conserva el avance y detecta escrituras concurrentes. Quedan otros motores, tipos propietarios, más volumen y pérdida abrupta del proceso en servidor. |
+| 4. Ingeniería de datos | Parcial | Reanudación por lotes verificada en SQLite y SQL Server LocalDB. Oracle está implementado y espera el ensayo nativo. Quedan mayor volumen, latencia y pérdida abrupta del proceso. |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
 | 6. Automatización | Parcial | Completar CLI y gobernanza MCP sobre servicios compartidos. |
 
@@ -38,7 +38,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
-**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes. Los laboratorios PostgreSQL ↔ MariaDB y PostgreSQL ↔ MySQL aprobaron la reanudación manual en ambas direcciones y la programada con PostgreSQL de origen. La 0.19.140 comprobó 50 002 filas con escrituras concurrentes y pausa la tarea si quedan claves faltantes. Falta ampliar la reanudación por lotes a SQL Server, Oracle y SQLite, y probar claves compuestas, tipos propietarios y mayor volumen con pérdida de proceso y latencia de red.
+**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes. Los laboratorios PostgreSQL ↔ MariaDB y PostgreSQL ↔ MySQL aprobaron la reanudación manual y programada con PostgreSQL de origen. La 0.19.140 comprobó 50 002 filas con escrituras concurrentes. La 0.19.141 comprobó las claves compuestas en SQLite y SQL Server LocalDB e incorpora el escenario de Oracle al laboratorio Docker. Quedan Oracle nativo, la repetición del ensayo en otras ediciones de SQL Server, los tipos propietarios y el aumento de volumen con latencia y pérdida de proceso.
 
 ### Fase 5 — Automatización
 
@@ -50,7 +50,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Extender la reanudación por lotes a SQL Server, Oracle y SQLite. En PostgreSQL y MySQL/MariaDB, medir el costo de las lecturas por clave con latencia, más volumen y claves compuestas. Terminar un proceso después de confirmar un lote y comprobar la recuperación en ambos motores.
+1. Ejecutar el caso de reanudación de Oracle Free en CI y repetir SQL Server en el contenedor. Medir el costo de las lecturas por clave con latencia y más volumen. Terminar el ejecutor después de confirmar un lote y comprobar la recuperación en motores de servidor.
 2. Extender Production Guardian desde el mantenimiento, los objetos almacenados, el editor, la cuadrícula, la promoción CLI y el administrador de usuarios hacia las demás rutas de administración y tareas. Los scripts programados comprueban la base o el esquema de ejecución. Los scripts y las migraciones que escriben requieren revisión si el ejecutor se interrumpe antes de registrar el resultado. Comprobar privilegios efectivos y pérdidas de sesión en los motores restantes.
 3. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Validar el despliegue por ambiente con roles efectivos. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
 4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing. Avanzar también en análisis semántico, recuperación y regresiones de rendimiento.
