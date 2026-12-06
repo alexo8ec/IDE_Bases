@@ -6,7 +6,24 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto asignado en `127.0.0.1` y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
-## Corte 0.19.132 · matriz nativa remota
+## Corte 0.19.138 · cierre de la fase 3
+
+La revisión `37335ac` aprobó los cinco proveedores Docker en GitHub Actions.
+Cada proveedor creó un destino aislado, ejecutó `up.sql`, comprobó `verify.sql`,
+rechazó una verificación vacía y recuperó la huella estructural inicial con
+`down.sql`. SQLite y H2 conservan sus pruebas con destinos temporales.
+
+| Motor | Evidencia adicional |
+|---|---|
+| MySQL y MariaDB | Aplicación, verificación y compensación aprobadas en sus contenedores independientes. |
+| PostgreSQL 16.4 | El laboratorio abrió el motor con el controlador fijado. También probó una función traducida, un índice funcional filtrado con columna incluida y una restricción CHECK. [Registro PostgreSQL](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566/job/146220289663) |
+| SQL Server 2022 | Índice filtrado, restricción CHECK y restauración lógica con comprobación de datos. |
+| Oracle Free 23.5 | Huellas del esquema con igualdad tras la compensación. Se exportó una fila de prueba y se restauró en un segundo contenedor. El ensayo confirmó Unicode, RAW(16), valor predeterminado y rechazo de clave primaria duplicada. [Registro Oracle](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566/job/146220289635) |
+
+La matriz de permisos por motor y la promoción por ambiente permanecen en sus fases de
+seguridad y DevOps. [Ejecución completa](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566)
+
+## Corte histórico 0.19.132 · matriz nativa remota
 
 | Motor y versión | Evidencia |
 |---|---|

@@ -1,6 +1,12 @@
 # AdisDB — estado de implementación
 
-**Estado al 4 de diciembre de 2026.** El manifiesto web en `main/dist` anuncia **0.19.133**. El enlace histórico de GitHub Releases sigue en **0.19.132**. El candidato local de esta revisión agrega protección de escrituras, correcciones de restauración y el ajuste de Oracle. [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
+**Estado al 6 de diciembre de 2026.** AdisDB **0.19.138** pasó la matriz nativa y se publicó en `main/dist`. GitHub Actions sincronizó también el canal histórico. [Publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
+
+## 0.19.138 · Fase 3 validada y reanudación de migraciones
+
+- Los cinco laboratorios Docker pasaron sobre `37335ac`. PostgreSQL 16.4 abrió con el controlador fijado y completó la migración y la compensación. Oracle Free 23.5 recuperó la huella inicial y restauró Unicode, RAW(16), el valor predeterminado y la clave primaria en otro contenedor. [Laboratorios y evidencia](docs/REAL_ENGINE_LABS.md)
+- Pasó la matriz de escritorio para Windows x64, Linux x64 y ARM64 y macOS Intel y Apple Silicon. El commit de publicación `1f97b42` contiene los paquetes, el instalador Windows y los manifiestos con nombres fijos en `dist`. [Commit de publicación](https://github.com/alexo8ec/IDE_Bases/commit/1f97b42e215d24b5acc58d635aa16aa3f2ff4718)
+- La reanudación manual por lotes verificó en H2 un commit sin respuesta y recuperó la copia por clave primaria. Las pruebas entre motores y la conexión con el programador quedan en la fase 4. [Matriz de pruebas](docs/TEST_MATRIX.md)
 
 ## 0.19.137 · destino verificado para tareas programadas
 
