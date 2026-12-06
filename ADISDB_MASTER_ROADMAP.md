@@ -16,7 +16,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 | 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva el bloqueo en la misma conexión física. Completar administración y tareas. La firma y la cadena de confianza de distribución quedan para la última etapa. |
 | 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
 | 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
-| 4. Ingeniería de datos | Parcial | Verificar la reanudación persistente de 0.19.138 entre PostgreSQL y MySQL/MariaDB e integrarla al programador. |
+| 4. Ingeniería de datos | Parcial | Reanudación programada comprobada en PostgreSQL → MariaDB. Ampliar la matriz a MySQL nativo y validar transferencias grandes, tipos propietarios y recuperación bajo concurrencia. |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
 | 6. Automatización | Parcial | Completar CLI y gobernanza MCP sobre servicios compartidos. |
 
@@ -38,7 +38,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 4 — Núcleo multimotor y transferencias
 
-**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes en una transacción. Desde 0.19.138, el modo manual por lotes conserva el avance y reconcilia filas por clave tras un corte. H2 verificó la recuperación de un commit cuya respuesta se perdió. Quedan pendientes las pruebas de esa reanudación entre motores, su integración al programador y la ampliación de tipos y objetos propietarios.
+**Estado: PARTIAL.** **Migrar tablas relacionadas** revisa tablas padre, dependientes y claves foráneas. Las tareas guardadas permiten mapear columnas, comparar por clave primaria y copiar filas faltantes hacia tablas existentes. La 0.19.139 integra el modo por lotes al programador. El laboratorio PostgreSQL ↔ MariaDB comprobó la reanudación manual en ambas direcciones y la programada de PostgreSQL a MariaDB. Quedan la verificación nativa equivalente en MySQL, las cargas grandes y concurrentes y la ampliación de tipos y objetos propietarios.
 
 ### Fase 5 — Automatización
 
@@ -50,7 +50,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Verificar la reanudación persistente de migraciones relacionadas entre PostgreSQL y MySQL/MariaDB. Interrumpir la copia tras un lote confirmado, recuperar por clave primaria y comprobar datos y claves foráneas. Incorporar esa recuperación al programador.
+1. Ampliar a MySQL la prueba de reanudación por lotes del programador ya realizada en PostgreSQL y MariaDB. Medir la recuperación con transferencias grandes y con escrituras concurrentes en el destino.
 2. Extender Production Guardian desde el mantenimiento, los objetos almacenados, el editor, la cuadrícula, la promoción CLI y el administrador de usuarios hacia las demás rutas de administración y tareas. Los scripts programados comprueban la base o el esquema de ejecución. Los scripts y las migraciones que escriben requieren revisión si el ejecutor se interrumpe antes de registrar el resultado. Comprobar privilegios efectivos y pérdidas de sesión en los motores restantes.
 3. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Validar el despliegue por ambiente con roles efectivos. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
 4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing. Avanzar también en análisis semántico, recuperación y regresiones de rendimiento.

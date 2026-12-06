@@ -4,6 +4,7 @@ import com.nexodb.db.RelatedMigrationRecipe.Mode;
 import com.nexodb.db.RelatedTablePlan.Table;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.AtomicProperties;
 import com.nexodb.util.SqlFiles;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,12 +18,13 @@ public final class ScheduledMigrationTest {
         Path root = Files.createTempDirectory("adisdb-scheduled-migration-");
         try {
             run(root);
+            verifyCheckpointRecovery(Files.createDirectory(root.resolve("batch")));
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
-        System.out.println("ScheduledMigrationTest: OK (persisted runner, separate credentials, scheduled compare/create/resume, drift and stale execution)");
+        System.out.println("ScheduledMigrationTest: OK (persisted runner, scheduled compare/create/resume, drift and checkpoint recovery after restart)");
     }
 
     private static void run(Path root) throws Exception {
@@ -111,6 +113,65 @@ public final class ScheduledMigrationTest {
             java.util.Arrays.fill(sourceSecret, '\0');
             java.util.Arrays.fill(destinationSecret, '\0');
             for (char[] value : secrets.values()) java.util.Arrays.fill(value, '\0');
+        }
+    }
+
+    private static void verifyCheckpointRecovery(Path root) throws Exception {
+        ConnectionProfile source = profile(root, "source-batch");
+        ConnectionProfile target = profile(root, "target-batch");
+        char[] secret = "batch-fixture".toCharArray();
+        var byId = Map.of(source.id(), source, target.id(), target);
+        Map<String, char[]> secrets = new java.util.HashMap<>();
+        Path schedule = root.resolve("tasks.properties");
+        Path file = root.resolve("batch.json");
+        new RelatedMigrationRecipe(source.id(), new Table(null, "PUBLIC", "INVOICE"), target.id(), "PUBLIC",
+                false, Mode.CHECKPOINTED, java.util.List.of()).save(file);
+        var task = task(root, file, "batch", source, 60);
+        try {
+            try (var origin = JdbcSession.open(source, secret.clone());
+                 var destination = JdbcSession.open(target, secret.clone());
+                 var left = origin.connection().createStatement();
+                 var right = destination.connection().createStatement()) {
+                for (var sql : java.util.List.of(left, right)) {
+                    sql.execute("CREATE TABLE CUSTOMER(ID INT PRIMARY KEY)");
+                    sql.execute("CREATE TABLE INVOICE(ID INT PRIMARY KEY, CUSTOMER_ID INT REFERENCES CUSTOMER(ID))");
+                }
+                left.execute("INSERT INTO CUSTOMER SELECT X FROM SYSTEM_RANGE(1,301)");
+                left.execute("INSERT INTO INVOICE SELECT X, X FROM SYSTEM_RANGE(1,301)");
+                right.execute("ALTER TABLE INVOICE ADD CONSTRAINT REJECT_BATCH CHECK (ID < 0)");
+            }
+            Path checkpoint;
+            try (var scheduler = new ScheduledTasks(schedule, byId::get, id -> cloned(secrets.get(id)), ignored -> {}, false)) {
+                approve(scheduler, task, secrets, secret, secret);
+                require(scheduler.runDue() == 1 && scheduler.awaitIdle(Duration.ofSeconds(15)), "Batch task did not stop");
+                require(scheduler.requiresReview(task.id()), scheduler.state(task.id()).status());
+                checkpoint = Path.of(scheduler.state(task.id()).output());
+                var pending = AtomicProperties.read(checkpoint);
+                require("FAILED".equals(pending.getProperty("result")) && "301".equals(pending.getProperty("0.confirmed"))
+                        && "0".equals(pending.getProperty("1.confirmed")), "Unexpected batch checkpoint: " + pending);
+                require(count(target, secret) == 0, "Failed child batch wrote data");
+            }
+            try (var scheduler = new ScheduledTasks(schedule, byId::get, id -> cloned(secrets.get(id)), ignored -> {}, false)) {
+                require(scheduler.requiresReview(task.id()) && !scheduler.runNow(task.id()) && scheduler.runDue() == 0,
+                        "Restart retried an interrupted write without approval");
+                require(checkpoint.toString().equals(scheduler.state(task.id()).output()), "Restart lost the checkpoint");
+                try (var destination = JdbcSession.open(target, secret.clone());
+                     var sql = destination.connection().createStatement()) {
+                    sql.execute("ALTER TABLE INVOICE DROP CONSTRAINT REJECT_BATCH");
+                }
+                approve(scheduler, task, secrets, secret, secret);
+                require(scheduler.runDue() == 1 && scheduler.awaitIdle(Duration.ofSeconds(15)), "Batch resume timed out");
+                var state = scheduler.state(task.id());
+                require(state.status().contains("301 filas insertadas") && !scheduler.requiresReview(task.id()), state.status());
+                require(count(target, secret) == 301, "Reconciliation lost child rows");
+                require(Files.readString(Path.of(state.output())).contains("\"checkpoint\""), "Checkpoint missing from report");
+                var completed = AtomicProperties.read(checkpoint);
+                require("COMPLETE".equals(completed.getProperty("result")) && "301".equals(completed.getProperty("0.confirmed"))
+                        && "301".equals(completed.getProperty("1.confirmed")), "Recovery replaced or duplicated committed batches");
+            }
+        } finally {
+            java.util.Arrays.fill(secret, '\0');
+            for (var value : secrets.values()) java.util.Arrays.fill(value, '\0');
         }
     }
 

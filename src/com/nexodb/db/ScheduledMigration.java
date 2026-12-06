@@ -22,7 +22,7 @@ final class ScheduledMigration {
     record Result(String status, Map<String, Object> report) {}
 
     @FunctionalInterface
-    interface WriteStart { void persist() throws IOException; }
+    interface WriteStart { void persist(Path checkpoint) throws IOException; }
 
     private ScheduledMigration() {}
 
@@ -73,11 +73,13 @@ final class ScheduledMigration {
         else
             facts.add(RelatedRowTransfer.reviewedColumns(reader, writer, recipe.namespace(),
                     new RelatedTablePlan(ordered, plan.keys()), recipe.mappings()));
+        if (recipe.mode() == Mode.CHECKPOINTED)
+            facts.add(RelatedRowTransfer.batchDependencies(reader, writer, recipe.namespace(), plan));
         return new Inspection(plan, SqlFiles.hash(Json.stringify(facts)));
     }
 
     static Result run(RelatedMigrationRecipe recipe, JdbcSession reader, JdbcSession writer,
-                      String approvedScope, SqlTransferControl control, WriteStart writeStart)
+                      String approvedScope, Path checkpointFolder, SqlTransferControl control, WriteStart writeStart)
             throws SQLException, IOException {
         control.check();
         RelatedTableMigration.startSourceSnapshot(reader);
@@ -85,7 +87,7 @@ final class ScheduledMigration {
         if (!inspection.scope().equals(approvedScope))
             throw new SQLException("Las tablas, columnas o relaciones cambiaron. Revisa la tarea antes de ejecutarla.");
         control.check();
-        if (recipe.mode() != Mode.COMPARE) writeStart.persist();
+        if (recipe.mode() != Mode.COMPARE && recipe.mode() != Mode.CHECKPOINTED) writeStart.persist(null);
         var report = new LinkedHashMap<String, Object>();
         report.put("operation", recipe.mode().name());
         report.put("namespace", recipe.namespace());
@@ -98,9 +100,17 @@ final class ScheduledMigration {
             report.put("warnings", result.warnings());
             return new Result("Migración completada: " + result.rows() + " filas en " + result.tables() + " tablas.", report);
         }
-        boolean resume = recipe.mode() == Mode.RESUME;
-        var result = RelatedRowTransfer.run(reader, writer, recipe.namespace(), inspection.plan(), recipe.mappings(),
-                resume, control::cancelled, message -> {}, control);
+        boolean resume = recipe.mode() != Mode.COMPARE;
+        List<RelatedRowTransfer.Comparison> result;
+        if (recipe.mode() == Mode.CHECKPOINTED) {
+            var checkpoint = RelatedRowTransfer.runCheckpointed(reader, writer, recipe.namespace(), inspection.plan(),
+                    recipe.mappings(), checkpointFolder, control::cancelled, message -> {}, control, writeStart::persist);
+            result = checkpoint.tables();
+            report.put("checkpoint", checkpoint.file().toString());
+        } else {
+            result = RelatedRowTransfer.run(reader, writer, recipe.namespace(), inspection.plan(), recipe.mappings(),
+                    resume, control::cancelled, message -> {}, control);
+        }
         var tables = new ArrayList<Map<String, Object>>();
         for (var comparison : result) {
             tables.add(Map.of("table", comparison.table().label(), "matching", comparison.matching(),
@@ -111,7 +121,9 @@ final class ScheduledMigration {
         long inserted = result.stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum();
         long missing = result.stream().mapToLong(RelatedRowTransfer.Comparison::missing).sum();
         long different = result.stream().mapToLong(RelatedRowTransfer.Comparison::different).sum();
-        String status = resume ? "Migración completada: " + inserted + " filas insertadas"
+        String status = recipe.mode() == Mode.CHECKPOINTED && (missing > 0 || different > 0)
+                ? "Migración por lotes con diferencias: " + inserted + " filas insertadas, " + missing + " faltantes"
+                : resume ? "Migración completada: " + inserted + " filas insertadas"
                 : "Comparación completada: " + missing + " filas faltantes";
         return new Result(status + " · " + different + " distintas en " + result.size() + " tablas.", report);
     }

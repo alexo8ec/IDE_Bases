@@ -303,6 +303,8 @@ public final class TableCopyDialog extends CenteredDialog {
                         RelatedTableMigration.verifyDestination(writer, namespace, plan);
                         return new MigrationReview(plan, List.of());
                     }
+                    if (mode == Mode.CHECKPOINTED)
+                        RelatedRowTransfer.validateCheckpoints(reader, writer, namespace, plan);
                     return new MigrationReview(plan, RelatedRowTransfer.columnsToReview(reader, writer, namespace, plan, saved));
                 }
             }
@@ -348,8 +350,8 @@ public final class TableCopyDialog extends CenteredDialog {
                             : new Object[]{mode.toString(), tr("Guardar tarea…"), tr("Volver")};
                     int action = JOptionPane.showOptionDialog(TableCopyDialog.this, panel, tr("Revisar migración"),
                             JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[buttons.length - 1]);
-                    boolean checkpointed = supportsBatches && action == 2;
-                    if (action != 0 && action != 1 && !checkpointed) return;
+                    boolean batchShortcut = supportsBatches && action == 2;
+                    if (action != 0 && action != 1 && !batchShortcut) return;
                     if (table.isEditing() && !table.getCellEditor().stopCellEditing()) return;
                     List<RelatedRowTransfer.ColumnMapping> mappings = new ArrayList<>();
                     for (int i = 0; i < review.columns().size(); i++) {
@@ -357,13 +359,14 @@ public final class TableCopyDialog extends CenteredDialog {
                         mappings.add(new RelatedRowTransfer.ColumnMapping(previous.table(), previous.source(),
                                 java.util.Objects.toString(columns.getValueAt(i, 2), "")));
                     }
+                    Mode reviewedMode = batchShortcut ? Mode.CHECKPOINTED : mode;
                     var recipe = new RelatedMigrationRecipe(source.profile().id(), RelatedMigrationRecipe.asTable(sourceTable),
-                            target.profile().id(), namespace, dependents, mode, mappings);
+                            target.profile().id(), namespace, dependents, reviewedMode, mappings);
                     if (action == 1) saveMigrationRecipe(recipe);
                     else if (mode == Mode.CREATE) runMigration(target, namespace, dependents, plan);
-                    else if (!checkpointed || Confirmations.ask(TableCopyDialog.this, "Copiar por lotes y reanudar…",
+                    else if (reviewedMode != Mode.CHECKPOINTED || Confirmations.ask(TableCopyDialog.this, "Copiar por lotes y reanudar…",
                             tr("Los lotes confirmados permanecen en la base si la copia se detiene. Para reanudar, abre la misma receta o repite la misma selección."))) {
-                        runRowComparison(target, recipe, plan, checkpointed);
+                        runRowComparison(target, recipe, plan);
                     }
                 } catch (Exception error) {
                     migrationError(error);
@@ -372,8 +375,9 @@ public final class TableCopyDialog extends CenteredDialog {
         }.execute();
     }
 
-    private void runRowComparison(JdbcSession target, RelatedMigrationRecipe recipe, RelatedTablePlan reviewed, boolean checkpointed) {
-        boolean write = recipe.mode() == Mode.RESUME;
+    private void runRowComparison(JdbcSession target, RelatedMigrationRecipe recipe, RelatedTablePlan reviewed) {
+        boolean checkpointed = recipe.mode() == Mode.CHECKPOINTED;
+        boolean write = recipe.mode() != Mode.COMPARE;
         if (checkpointed) activeRecipe = recipe;
         migrationCancelled.set(false);
         cancel.setVisible(true);

@@ -178,9 +178,12 @@ public final class ScheduledTasksPanel extends JPanel {
             @Override protected void done() {
                 try {
                     var review = get();
+                    String recovery = review.mode() == RelatedMigrationRecipe.Mode.CHECKPOINTED
+                            ? tr("Los lotes confirmados permanecen en el destino. Si hay una interrupción, revisa la tarea antes de reanudarla.") + "\n\n"
+                            : "";
                     var details = new JTextArea(review.mode() + "\n"
                             + source.name() + " → " + target.name() + " · " + recipe.namespace() + "\n"
-                            + date.atZone(ZoneId.systemDefault()) + "\n\n" + String.join("\n", review.tables()), 12, 58);
+                            + date.atZone(ZoneId.systemDefault()) + "\n\n" + recovery + String.join("\n", review.tables()), 12, 58);
                     details.setEditable(false);
                     details.setCaretPosition(0);
                     if (!LicenseGate.ensure(dialogOwner()) || JOptionPane.showConfirmDialog(dialogOwner(),

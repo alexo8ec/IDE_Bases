@@ -585,7 +585,7 @@ public final class ScheduledTasks implements AutoCloseable {
                             try (var pin = ManagedConnection.pin(session.connection())) {
                                 var result = SqlImportService.restoreScheduled(session, analyzed, task.database(), control, () -> {
                                     control.check();
-                                    beginWrite(task);
+                                    beginWrite(task, null);
                                     auditScript(task, original.name(), "APPROVED");
                                 });
                                 status = "Script completado: " + result.executed() + " sentencias";
@@ -624,6 +624,7 @@ public final class ScheduledTasks implements AutoCloseable {
                     cause = cause.getCause();
                 if (requiresReview(task.id())) {
                     status = WRITE_REVIEW_REQUIRED;
+                    output = state(task.id()).output();
                     if (error instanceof SqlImportService.ImportFailure failure)
                         status += " Sentencias completadas antes del error: " + failure.completed()
                                 + " · línea " + failure.line() + ".";
@@ -659,14 +660,15 @@ public final class ScheduledTasks implements AutoCloseable {
         }
     }
 
-    private synchronized void beginWrite(Task task) throws IOException {
+    private synchronized void beginWrite(Task task, Path checkpoint) throws IOException {
         String id = task.id();
         var paused = new Task(id, task.name(), task.profile(), task.database(), task.kind(), task.script(),
                 task.hash(), task.output(), task.minutes(), task.next(), false, task.retention());
         State active = state(id);
-        persist(id, new StoredTask(paused, new State(false, WRITE_REVIEW_REQUIRED, "", active.lastRun()),
+        String output = checkpoint == null ? "" : checkpoint.toString();
+        persist(id, new StoredTask(paused, new State(false, WRITE_REVIEW_REQUIRED, output, active.lastRun()),
                 signatures.get(id), migrations.get(id), true));
-        states.put(id, active);
+        states.put(id, new State(true, active.status(), output, active.lastRun()));
     }
 
     private static void auditScript(Task task, String connection, String outcome) {
@@ -688,7 +690,9 @@ public final class ScheduledTasks implements AutoCloseable {
         try (JdbcSession writer = open(ScheduledMigration.access(destination,
                 recipe.mode() == RelatedMigrationRecipe.Mode.COMPARE), secret);
              var pin = ManagedConnection.pin(writer.connection())) {
-            return ScheduledMigration.run(recipe, reader, writer, approval.scope(), control, () -> beginWrite(task));
+            Path checkpointFolder = (file == null ? AppSettings.file() : file).toAbsolutePath().resolveSibling("migration-checkpoints");
+            return ScheduledMigration.run(recipe, reader, writer, approval.scope(), checkpointFolder, control,
+                    checkpoint -> beginWrite(task, checkpoint));
         }
     }
 

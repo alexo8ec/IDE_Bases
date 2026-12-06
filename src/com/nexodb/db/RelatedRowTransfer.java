@@ -131,6 +131,18 @@ public final class RelatedRowTransfer {
     public static CheckpointReport runCheckpointed(JdbcSession source, JdbcSession target, String namespace,
                                                   RelatedTablePlan plan, List<ColumnMapping> requested, Path folder,
                                                   BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
+        return runCheckpointed(source, target, namespace, plan, requested, folder, cancelled, progress, null, report -> {});
+    }
+
+    @FunctionalInterface
+    interface CheckpointStart {
+        void ready(Path report) throws java.io.IOException;
+    }
+
+    static CheckpointReport runCheckpointed(JdbcSession source, JdbcSession target, String namespace,
+                                             RelatedTablePlan plan, List<ColumnMapping> requested, Path folder,
+                                             BooleanSupplier cancelled, Consumer<String> progress, SqlTransferControl control,
+                                             CheckpointStart beforeWrite) throws SQLException {
         Connection destination = target.connection();
         if (target.profile().readOnly() || target.getReadOnly())
             throw new SQLException(tr("La conexión de destino es de solo lectura."));
@@ -147,6 +159,8 @@ public final class RelatedRowTransfer {
             try (var journal = RelatedTransferJournal.open(folder, route, scope,
                     mappings.stream().map(mapping -> mapping.table().label()).toList())) {
                 try {
+                    check(cancelled);
+                    beforeWrite.ready(journal.report());
                     if (SqlBackupService.supported(target.profile().type())) execute(destination, "SET SESSION foreign_key_checks = 1");
                     destination.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
                     destination.setAutoCommit(false);
@@ -157,7 +171,7 @@ public final class RelatedRowTransfer {
                         check(cancelled);
                         journal.processing(i, "COPY");
                         progress.accept(tr("Comprobando claves de ") + mapping.table().label());
-                        copies.add(transfer(source, target, namespace, mapping, true, cancelled, null, rows -> {
+                        copies.add(transfer(source, target, namespace, mapping, true, cancelled, control, rows -> {
                             check(cancelled);
                             journal.pending(table, rows);
                             destination.commit();
@@ -170,7 +184,7 @@ public final class RelatedRowTransfer {
                         check(cancelled);
                         Mapping mapping = mappings.get(i);
                         journal.processing(i, "VERIFY");
-                        var actual = transfer(source, target, namespace, mapping, false, cancelled, null, null);
+                        var actual = transfer(source, target, namespace, mapping, false, cancelled, control, null);
                         journal.reconciled(i, actual);
                         verified.add(new Comparison(actual.table(), actual.matching(), actual.missing(), actual.different(),
                                 actual.extra(), copies.get(i).inserted(), actual.examples()));
@@ -178,7 +192,7 @@ public final class RelatedRowTransfer {
                     destination.rollback(); // Final verification is read-only.
                     journal.complete();
                     return new CheckpointReport(journal.report(), verified);
-                } catch (SQLException | RuntimeException problem) {
+                } catch (SQLException | java.io.IOException | RuntimeException problem) {
                     SQLException failure = new SQLException(tr("La migración por lotes se detuvo. Puedes volver a abrir la receta.")
                             + "\n" + tr("Registro de avance") + " · " + journal.report()
                             + "\n" + Objects.toString(problem.getMessage(), ""), problem instanceof SQLException sql ? sql.getSQLState() : null, problem);
@@ -190,8 +204,13 @@ public final class RelatedRowTransfer {
         }
     }
 
-    private static List<Object> batchDependencies(JdbcSession source, JdbcSession target, String namespace,
-                                                  RelatedTablePlan plan) throws SQLException {
+    public static void validateCheckpoints(JdbcSession source, JdbcSession target, String namespace,
+                                           RelatedTablePlan plan) throws SQLException {
+        batchDependencies(source, target, namespace, plan);
+    }
+
+    static List<Object> batchDependencies(JdbcSession source, JdbcSession target, String namespace,
+                                          RelatedTablePlan plan) throws SQLException {
         for (JdbcSession session : List.of(source, target)) {
             DatabaseType type = session.profile().type();
             if (!supportsCheckpoints(type))

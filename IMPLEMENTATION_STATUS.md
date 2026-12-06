@@ -2,6 +2,13 @@
 
 **Estado al 6 de diciembre de 2026.** AdisDB **0.19.138** pasó la matriz nativa y se publicó en `main/dist`. GitHub Actions sincronizó también el canal histórico. [Publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/47692548566) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json) · [Canal histórico](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
 
+## 0.19.139 · Recuperación de migraciones programadas
+
+- En **Migrar tablas relacionadas**, elige **Copiar por lotes y reanudar**, guarda la receta y ábrela desde **Tareas programadas → Migración de tablas**. El programador revisa el perfil, la huella del archivo y las relaciones del destino. Guarda el registro de avance antes de escribir.
+- Si la ejecución se interrumpe después de confirmar filas, la tarea conserva el registro y queda pausada para revisión. Al aprobarla de nuevo, vuelve a comprobar el destino por clave primaria. El informe registra los conteos y la ruta del avance. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- PostgreSQL 16.9 y MariaDB 12.3.3 completaron una copia interrumpida en ambas direcciones con 602 filas y 301 relaciones por destino. Una tarea PostgreSQL → MariaDB quedó pausada tras fallar la copia de la tabla hija. Al reabrir el programador y aprobar la tarea, se restauraron las 301 filas hijas sin duplicar las filas padre ya confirmadas.
+- La batería completa de Windows pasó con Java 17. Los cinco paquetes de escritorio y el instalador de Windows se generaron con nombres fijos en `dist`. El paquete de Windows arrancó como 0.19.139, pasaron la verificación de contenido y arquitectura de Linux y macOS y se validaron las sumas SHA-256. Git detecta los 18 archivos de la entrega. Quedan la publicación y las pruebas de arranque nativo en Linux y macOS. [Manifiesto local del candidato](dist/update-manifest.json)
+
 ## 0.19.138 · Fase 3 validada y reanudación de migraciones
 
 - Los cinco laboratorios Docker pasaron sobre `37335ac`. PostgreSQL 16.4 abrió con el controlador fijado y completó la migración y la compensación. Oracle Free 23.5 recuperó la huella inicial y restauró Unicode, RAW(16), el valor predeterminado y la clave primaria en otro contenedor. [Laboratorios y evidencia](docs/REAL_ENGINE_LABS.md)

@@ -21,7 +21,8 @@ public record RelatedMigrationRecipe(String origin, Table seed, String destinati
     public enum Mode {
         CREATE("Crear tablas y copiar"),
         COMPARE("Comparar filas"),
-        RESUME("Copiar filas faltantes");
+        RESUME("Copiar filas faltantes"),
+        CHECKPOINTED("Copiar por lotes y reanudar");
 
         private final String label;
         Mode(String label) { this.label = label; }

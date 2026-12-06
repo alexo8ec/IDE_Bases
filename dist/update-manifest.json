@@ -1,35 +1,35 @@
 {
-  "version": "0.19.138",
+  "version": "0.19.139",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "e96db73d835e0371ec7a77a7fc60f9eb7b34240a8487bdb2d1eb2d3667ac42c7",
-  "notes": "AdisDB 0.19.138: El modo «Copiar por lotes y reanudar» confirma grupos de hasta 250 filas en tablas existentes de H2, PostgreSQL y MySQL o MariaDB con InnoDB. Una copia interrumpida conserva un registro por tabla. Al abrir la misma receta, AdisDB contrasta las claves con el destino para recuperar lo pendiente sin duplicar filas, incluso cuando el servidor confirmó un lote y se perdió la respuesta. Al terminar, la verificación muestra las filas iguales, faltantes, distintas y presentes solo en el destino. El registro persistente incluye conteos y estado, sin valores de fila ni contraseñas.",
+  "sha256": "17e90eaac42bba3333a8f2e2c9c93376ad4671b69f1d66e94c0b6f9e39f67bd0",
+  "notes": "AdisDB 0.19.139: Las recetas de tablas relacionadas pueden guardar el modo «Copiar por lotes y reanudar» para ejecutarlo manualmente o desde Tareas programadas. Ante una interrupción, la tarea conserva el registro de avance y queda pendiente de revisión antes de reanudarse. Al volver a ejecutarla, se comprueban la receta, el destino y las relaciones, y se recuperan las filas faltantes por clave primaria.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "e96db73d835e0371ec7a77a7fc60f9eb7b34240a8487bdb2d1eb2d3667ac42c7",
-      "sizeBytes": 40541053
+      "sha256": "17e90eaac42bba3333a8f2e2c9c93376ad4671b69f1d66e94c0b6f9e39f67bd0",
+      "sizeBytes": 40169154
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "46d03da9f30f1a76834384fac191afb400347769f8c0f38189b1ff3e1593a772",
-      "sizeBytes": 61636972
+      "sha256": "13a594f2f94922e4924892fbd87d6119c6a9429c171f33c86887a17295032bf2",
+      "sizeBytes": 61625620
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "60ad449a87c2a77b540195fd99c32fa6ee808274ef146f28d70bb9f0400e7600",
-      "sizeBytes": 61012892
+      "sha256": "fc6c1c0908d092b7b6895c490548d7bb3d97479c5ddd0a26ade048a038fbffca",
+      "sizeBytes": 61007806
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "4f26a57194297dcbc56e17f65057d54799cba9a9cb7f3c75261d73bdea1d6f22",
-      "sizeBytes": 53155709
+      "sha256": "df80627ea6cce3deb6a05089c985993860e25b804ea528cf0d93c095bd89c0a5",
+      "sizeBytes": 53145881
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "177b1967999a11b2d9c564eac3484035e6eb158f912e347b488afbea68b1c4e1",
-      "sizeBytes": 58314294
+      "sha256": "6f2e5e7daf3d9e0c1124617d164498b59a1e31b52768134726c02256ef0bdedd",
+      "sizeBytes": 58304192
     }
   },
-  "sizeBytes": 40541053
+  "sizeBytes": 40169154
 }

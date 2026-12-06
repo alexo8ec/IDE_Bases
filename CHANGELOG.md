@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.139 — migraciones programadas reanudables
+
+- Las recetas de tablas relacionadas pueden guardar el modo «Copiar por lotes y reanudar» para ejecutarlo manualmente o desde Tareas programadas.
+- Ante una interrupción, la tarea conserva el registro de avance y queda pendiente de revisión antes de reanudarse. Al volver a ejecutarla, se comprueban la receta, el destino y las relaciones, y se recuperan las filas faltantes por clave primaria.
+
 ## 0.19.138 — reanudación de migraciones relacionadas
 
 - El modo «Copiar por lotes y reanudar» confirma grupos de hasta 250 filas en tablas existentes de H2, PostgreSQL y MySQL o MariaDB con InnoDB.
