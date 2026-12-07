@@ -1,8 +1,35 @@
 {
   "version": "0.19.176",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.176-win64.zip",
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
   "sha256": "1f139b00801c429d91448ccf14a265d04693a79acc5d03e486336753575cf489",
-  "sizeBytes": 40527017,
-  "notes": "AdisDB 0.19.176: El asistente revisa el SQL propuesto mientras lo editas. Señala cambios de sesión, operaciones que requieren revisión e incidencias de la consulta. La configuración del proveedor ocupa una pestaña propia. El administrador de PostgreSQL muestra el PID en espera, el PID que bloquea, el evento y la edad de la consulta activa. Indica cuándo los permisos limitan la muestra y conserva las sesiones del servidor. Los paquetes Debian permiten verificar la instalación en un directorio temporal con una cuenta sin privilegios. Java conserva sus archivos y avisos de licencia."
+  "notes": "AdisDB 0.19.176: El asistente revisa el SQL propuesto mientras lo editas. Señala cambios de sesión, operaciones que requieren revisión e incidencias de la consulta. La configuración del proveedor ocupa una pestaña propia. El administrador de PostgreSQL muestra el PID en espera, el PID que bloquea, el evento y la edad de la consulta activa. Indica cuándo los permisos limitan la muestra y conserva las sesiones del servidor. Los paquetes Debian permiten verificar la instalación en un directorio temporal con una cuenta sin privilegios. Java conserva sus archivos y avisos de licencia.",
+  "platforms": {
+    "windows-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
+      "sha256": "1f139b00801c429d91448ccf14a265d04693a79acc5d03e486336753575cf489",
+      "sizeBytes": 40527017
+    },
+    "linux-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
+      "sha256": "76dc54507519ac65076f2105c61c1aad63dd3357544f91ab25b03320f45473f7",
+      "sizeBytes": 61981854
+    },
+    "linux-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
+      "sha256": "5692d92ba3b3037e8bd1865c5edcc38e9737c78ad8f6d2124340222ee604f647",
+      "sizeBytes": 61363976
+    },
+    "macos-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
+      "sha256": "fdd12a2532f7b9e623c58af094b8c93ffc6f5d2921b261fa2637a196b92162f3",
+      "sizeBytes": 53503358
+    },
+    "macos-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
+      "sha256": "cc0620622f954acf2b07a83a858b27b89f7a3f049fab3122f174b970075036e6",
+      "sizeBytes": 58661668
+    }
+  },
+  "sizeBytes": 40527017
 }
