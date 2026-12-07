@@ -102,6 +102,11 @@ public final class SandboxProvidersTest {
             if (type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER) {
                 try (var target = factory.open()) {
                     verifyNativeTransfer(type, target.connection());
+                    if (type == DatabaseType.POSTGRESQL) {
+                        require(target.isolated() && target.isolationEvidence().validFor(target.identity()),
+                                "PostgreSQL diagram tests require a disposable target");
+                        NativePostgresDiagramForeignKeysTest.verify(target.connection());
+                    }
                     if (type == DatabaseType.SQLSERVER) {
                         verifySqlServerRestore(target.connection(), root);
                         verifyCheckpointCopy(target, root.resolve("sqlserver-checkpoints"));

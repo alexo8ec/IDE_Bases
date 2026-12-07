@@ -240,7 +240,7 @@ public final class ManagedConnection implements InvocationHandler {
                             && !control.matches("(?is)^ROLLBACK\\b.*\\bTO\\b.*");
                     if (finishes) sqlTransaction = false;
                     if (begins || finishes) transactionVersion++;
-                    if(control.matches("(?is)^(SET|USE)\\b.*")){try{catalog=physical.getCatalog();schema=readSchema(physical);}catch(SQLException stateUnavailable){}}
+                    if(control.matches("(?is)^(SET|USE|RESET)\\b.*")){try{catalog=physical.getCatalog();schema=readSchema(physical);}catch(SQLException stateUnavailable){}}
                     lastActivity=System.nanoTime();return wrapValue(result,this,method.getReturnType());
                 }catch(InvocationTargetException e){throw failure(e.getCause());}
                 finally{if(name.equals("close")){closed=true;handles.remove(target);for(Handle handle:new ArrayList<>(handles.values()))if(handle.parent==this){handle.closed=true;handles.remove(handle.target);}}}

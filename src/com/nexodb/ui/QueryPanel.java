@@ -2,6 +2,7 @@ package com.nexodb.ui;
 
 import static com.nexodb.util.I18n.tr;
 
+import com.formdev.flatlaf.util.UIScale;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.JdbcDatabaseContext;
 import com.nexodb.db.QueryResult;
@@ -12,6 +13,7 @@ import com.nexodb.db.SqlTableAliases;
 import com.nexodb.db.SqlExecutionPolicy;
 import com.nexodb.db.SqlWriteReview;
 import com.nexodb.db.SqlSemanticInspection;
+import com.nexodb.db.SqlRoutineSignatures;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.reporting.ui.ReportDesignerPanel;
 import com.nexodb.reporting.ui.WrapLayout;
@@ -64,10 +66,12 @@ public final class QueryPanel extends JPanel {
             "(?is)\\b(?:FROM|UPDATE|INTO|TABLE)\\s+((?:[`\"\\w$-]+\\.)?[`\"\\w$-]+)");
     private SqlEditorPane editor;
     private SwingWorker<List<SqlSemanticInspection.Finding>, Void> sqlInspectionWorker;
+    private SwingWorker<SqlRoutineSignatures.Resolution, Void> routineSignatureWorker;
     private final JTabbedPane queryTabs = new SafeTabbedPane();
     private final List<SqlEditorPane> queryEditors = new ArrayList<>();
     private static final class DocumentState {
         JdbcSession requiredSession;
+        String requiredDatabase;
         Path path;
         String savedHash="",diskHash="",title="";
         int number;
@@ -157,6 +161,7 @@ public final class QueryPanel extends JPanel {
     private SwingWorker<List<StatementOutcome>, Void> worker;
     private SwingWorker<SqlWriteReview, Void> writeReviewWorker;
     private BackgroundOperations.Operation queryOperation;
+    private JdbcSession.QueryCancellation queryCancellation;
     private boolean savingResult;
     private boolean queryRunning;
     private int externalBusy;
@@ -237,9 +242,10 @@ public final class QueryPanel extends JPanel {
         disposed = true;
         completionTimer.stop();
         draftTimer.stop();
+        if (routineSignatureWorker != null) routineSignatureWorker.cancel(true);
         if (columnWorker != null && !columnWorker.isDone()) columnWorker.cancel(true);
-        if (worker != null && !worker.isDone()) worker.cancel(true);
         if (queryOperation != null) queryOperation.requestCancel();
+        else if (worker != null && !worker.isDone()) worker.cancel(true);
         resultPanels().toList().forEach(QueryResultPanel::disposePanel);
         if (draftWriter != null) draftWriter.shutdownNow();
     }
@@ -370,8 +376,14 @@ public final class QueryPanel extends JPanel {
     }
 
     boolean openScopedQuery(String sql, JdbcSession origin) {
+        return openScopedQuery(sql, origin, null);
+    }
+
+    boolean openScopedQuery(String sql, JdbcSession origin, String requiredDatabase) {
         if (!openNewQuery(sql)) return false;
-        documents.get(editor).requiredSession = origin;
+        DocumentState document = documents.get(editor);
+        document.requiredSession = origin;
+        document.requiredDatabase = requiredDatabase;
         return true;
     }
 
@@ -504,40 +516,120 @@ public final class QueryPanel extends JPanel {
             statusConsumer.accept(tr("Conecta una base de datos para leer firmas."));
             return;
         }
-        String sql = pane.getText();
+        String sql = pane.documentText();
         if (sql.length() > 128_000) {
             statusConsumer.accept(tr("El documento supera el límite de análisis de firmas."));
             return;
         }
         int caret = pane.getCaretPosition();
         String database = activeDatabase();
-        new SwingWorker<com.nexodb.db.SqlRoutineSignatures.Resolution, Void>() {
-            @Override protected com.nexodb.db.SqlRoutineSignatures.Resolution doInBackground() throws Exception {
+        if (routineSignatureWorker != null) routineSignatureWorker.cancel(true);
+        statusConsumer.accept(tr("Leyendo firmas del catálogo…"));
+        routineSignatureWorker = new SwingWorker<>() {
+            @Override protected SqlRoutineSignatures.Resolution doInBackground() throws Exception {
                 try (var reader = origin.openAuxiliary(true)) {
-                    if (!database.isBlank()) com.nexodb.db.JdbcDatabaseContext.selectTaskTarget(reader, database);
-                    return com.nexodb.db.SqlRoutineSignatures.resolve(reader, sql, caret);
+                    if (!database.isBlank()) JdbcDatabaseContext.selectTaskTarget(reader, database);
+                    return SqlRoutineSignatures.resolve(origin, reader, sql, caret);
                 }
             }
 
             @Override protected void done() {
-                if (session != origin || editor != pane || !sql.equals(pane.getText())) return;
+                if (routineSignatureWorker != this || isCancelled() || disposed) return;
+                routineSignatureWorker = null;
+                if (session != origin || editor != pane || !database.equals(activeDatabase())
+                        || !sql.equals(pane.documentText()) || caret != pane.getCaretPosition()) {
+                    statusConsumer.accept(tr("Cambió la consulta. Vuelve a buscar la firma."));
+                    return;
+                }
                 try {
                     var answer = get();
-                    String inferred = tr("Tipos inferidos") + " · " + String.join(", ", answer.arguments());
-                    String signatures = answer.signatures().stream().map(value -> (value.equals(answer.exact()) ? "✓ " : "")
-                            + value.label()).collect(java.util.stream.Collectors.joining("\n"));
-                    if (signatures.isEmpty()) signatures = tr("El catálogo no devolvió firmas de esta función.");
-                    JTextArea summary = new JTextArea(answer.function() + "\n" + inferred + "\n\n" + signatures, 12, 68);
-                    summary.setEditable(false);
-                    summary.setCaretPosition(0);
-                    JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this), new JScrollPane(summary),
-                            tr("Firmas del catálogo"), JOptionPane.INFORMATION_MESSAGE);
-                } catch (Exception failure) {
-                    var cause = failure.getCause() == null ? failure : failure.getCause();
-                    statusConsumer.accept(java.util.Objects.toString(cause.getMessage(), tr("No se pudo consultar la firma.")));
+                    statusConsumer.accept(tr("Lectura de firmas terminada."));
+                    showRoutineSignatures(answer);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException failure) {
+                    statusConsumer.accept(java.util.Objects.toString(failure.getCause().getMessage(),
+                            tr("No se pudo consultar la firma.")));
                 }
             }
-        }.execute();
+        };
+        routineSignatureWorker.execute();
+    }
+
+    private void showRoutineSignatures(SqlRoutineSignatures.Resolution answer) {
+        String title = tr("Firmas del catálogo");
+        if (answer.signatures().isEmpty()) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("El catálogo no devolvió firmas de esta función."),
+                    title, JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        String[] headings = {tr("Firma"), tr("Tipo de retorno"), tr("Resolución")};
+        var signatures = answer.signatures();
+        var exact = answer.exact();
+        var table = new JTable(new javax.swing.table.AbstractTableModel() {
+            @Override public int getRowCount() { return signatures.size(); }
+            @Override public int getColumnCount() { return headings.length; }
+            @Override public String getColumnName(int column) { return headings[column]; }
+            @Override public Object getValueAt(int row, int column) {
+                var signature = signatures.get(row);
+                return switch (column) {
+                    case 0 -> signature.declaration();
+                    case 1 -> signature.result();
+                    default -> signature.equals(exact) ? tr("Coincidencia exacta") : tr("Candidata");
+                };
+            }
+        });
+        table.getAccessibleContext().setAccessibleName(title);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        GraphicsConfiguration display = getGraphicsConfiguration();
+        int width = UIScale.scale(490);
+        if (display != null) {
+            Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(display);
+            width = Math.min(width, Math.max(120, display.getBounds().width - insets.left - insets.right - UIScale.scale(84)));
+        }
+        int outcomeWidth = table.getFontMetrics(table.getFont()).stringWidth(tr("Coincidencia exacta")) + UIScale.scale(16);
+        int returnWidth = UIScale.scale(104);
+        table.getColumnModel().getColumn(0).setPreferredWidth(Math.max(UIScale.scale(126),
+                width - outcomeWidth - returnWidth - UIScale.scale(16)));
+        table.getColumnModel().getColumn(1).setPreferredWidth(returnWidth);
+        table.getColumnModel().getColumn(2).setPreferredWidth(outcomeWidth);
+        table.setPreferredScrollableViewportSize(new Dimension(width,
+                Math.max(UIScale.scale(54), Math.min(UIScale.scale(128), table.getRowHeight() * signatures.size()))));
+        var details = new JTextArea(4, 0);
+        details.getAccessibleContext().setAccessibleName(tr("Detalles de la firma"));
+        details.setEditable(false);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        table.getSelectionModel().addListSelectionListener(event -> {
+            int row = table.getSelectedRow();
+            if (event.getValueIsAdjusting() || row < 0) return;
+            var signature = signatures.get(row);
+            var text = new StringBuilder(signature.label());
+            for (var parameter : signature.parameters()) {
+                if (!parameter.optional() && !parameter.variadic()) continue;
+                text.append('\n').append(parameter.name().isBlank() ? parameter.position() : parameter.name());
+                text.append(" · ").append(tr(parameter.variadic() ? "Variádico" : "Valor predeterminado"));
+            }
+            details.setText(text.toString());
+            details.setCaretPosition(0);
+        });
+        int selection = exact == null ? 0 : signatures.indexOf(exact);
+        table.setRowSelectionInterval(selection, selection);
+        table.scrollRectToVisible(table.getCellRect(selection, 0, true));
+
+        String inferred = answer.arguments().isEmpty() ? tr("Sin argumentos") : String.join(", ", answer.arguments());
+        String heading = tr("Tipos inferidos") + " · " + inferred;
+        if (exact == null) heading += " · " + tr("Sin coincidencia inequívoca");
+        var label = new JLabel(heading);
+        label.setPreferredSize(new Dimension(width, label.getPreferredSize().height));
+        label.setToolTipText(heading);
+        label.getAccessibleContext().setAccessibleDescription(heading);
+        var content = new JPanel(new BorderLayout(6, 8));
+        content.add(label, BorderLayout.NORTH);
+        content.add(new JScrollPane(table));
+        content.add(new JScrollPane(details), BorderLayout.SOUTH);
+        JOptionPane.showMessageDialog(DialogPosition.owner(this), content, title, JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void inspectSql(SqlEditorPane pane) {
@@ -612,16 +704,7 @@ public final class QueryPanel extends JPanel {
                 return switch (column) {
                     case 0 -> issue.line();
                     case 1 -> offset - document.getElement(document.getElementIndex(offset)).getStartOffset() + 1;
-                    case 2 -> tr(switch (issue.kind()) {
-                        case "CTE" -> "CTE duplicada";
-                        case "COLUMN" -> "Columna ausente en el catálogo";
-                        case "PROJECTION" -> "Columna ausente en la proyección";
-                        case "TYPE" -> "Tipos incompatibles en la comparación";
-                        case "AMBIGUOUS" -> "Columna ambigua. Indica la tabla o el alias";
-                        case "UNRESOLVED" -> "Columna ausente en el ámbito visible";
-                        case "SET_WIDTH" -> "Cantidad de columnas distinta entre consultas";
-                        default -> "Alias duplicado";
-                    });
+                    case 2 -> tr(SqlSemanticInspection.label(issue));
                     default -> issue.identifier();
                 };
             }
@@ -1050,6 +1133,13 @@ public final class QueryPanel extends JPanel {
                     tr("Consulta SQL"), JOptionPane.WARNING_MESSAGE);
             return;
         }
+        String requiredDatabase = documents.get(editor).requiredDatabase;
+        if (requiredDatabase != null && !requiredDatabase.equals(activeDatabase())) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),
+                    tr("Selecciona la base %s para ejecutar el SQL de este diseñador.", requiredDatabase),
+                    tr("Consulta SQL"), JOptionPane.WARNING_MESSAGE);
+            return;
+        }
         SqlEditorPane executedEditor = editor;
         String executedDocument = editor.documentText();
         int start = editor.getSelectionStart(), end = editor.getSelectionEnd();
@@ -1133,12 +1223,27 @@ public final class QueryPanel extends JPanel {
         String executionDatabase = run.database();
         documents.get(executedEditor).output.clearResults();
         appendMessage(tr("Ejecutando ") + statements.size() + (statements.size() == 1 ? tr(" sentencia") : tr(" sentencias")), preview(run.sql()));
-        BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.QUERY,tr("Consulta SQL"),executingSession.profile().name(),()->{try{executingSession.cancel();}catch(SQLException ignored){}SwingWorker<?,?> active=worker;if(active!=null)active.cancel(true);},null);queryOperation=operation;
+        var cancellation = new JdbcSession.QueryCancellation();
+        queryCancellation = cancellation;
+        BackgroundOperations.Operation operation = BackgroundOperations.create(BackgroundOperations.Kind.QUERY,
+                tr("Consulta SQL"), executingSession.profile().name(), () -> {
+                    cancellation.request();
+                    SwingUtilities.invokeLater(() -> {
+                        if (disposed || cancellation != queryCancellation) return;
+                        state.setText(tr("Cancelando consulta…"));
+                        updateActions();
+                    });
+                }, null);
+        queryOperation = operation;
         worker = new SwingWorker<>() {
             @Override protected List<StatementOutcome> doInBackground() throws Exception {
-                operation.awaitTurn();
-                if (review == null) return executeStatements().value();
-                return review.execute(executingSession, this::executeStatements);
+                try {
+                    operation.awaitTurn();
+                    if (review == null) return executeStatements().value();
+                    return review.execute(executingSession, this::executeStatements);
+                } finally {
+                    cancellation.awaitCleanup();
+                }
             }
 
             private SqlWriteReview.Result<List<StatementOutcome>> executeStatements() throws SQLException {
@@ -1154,7 +1259,7 @@ public final class QueryPanel extends JPanel {
                 int completed = 0;
                 boolean failed = false;
                 try {
-                    for (int i = 0; i < statements.size() && !isCancelled(); i++) {
+                    for (int i = 0; i < statements.size() && !cancellation.requested(); i++) {
                         int index = i + 1;
                         operation.progress((int)((long)i*100/statements.size()),tr("Sentencia ")+index+tr(" de ")+statements.size());
                         String statement = statements.get(i);
@@ -1167,8 +1272,7 @@ public final class QueryPanel extends JPanel {
                             if (use && JdbcDatabaseContext.applyUse(connection, catalogType, statement)) {
                                 results = List.of(QueryResult.update(0, (System.nanoTime()-started)/1_000_000));
                             } else {
-                                results = review == null ? executingSession.executeAllEditable(statement, statementLimit)
-                                        : executingSession.executeAllEditable(statement, statementLimit, review, i);
+                                results = executingSession.executeAllEditable(statement, statementLimit, review, i, cancellation);
                             }
                             completed++;
                             if (use) namespace = JdbcDatabaseContext.Namespace.capture(connection);
@@ -1176,6 +1280,7 @@ public final class QueryPanel extends JPanel {
                             long rows = results.stream().mapToLong(result -> result.hasRows() ? result.rows().size() : Math.max(0, result.updateCount())).sum();
                             recordHistory(executingSession, historyDatabase(namespace, executionDatabase), statement, (System.nanoTime()-started)/1_000_000, rows, "");
                         } catch (Exception error) {
+                            if (cancellation.requested()) break;
                             failed = true;
                             if (error instanceof JdbcSession.ExecutionException partial) {
                                 for (QueryResult result : partial.results()) outcomes.add(new StatementOutcome(index, statement, result, null, namespace, catalogType));
@@ -1191,14 +1296,19 @@ public final class QueryPanel extends JPanel {
                         JdbcDatabaseContext.ensure(connection, catalogType, startingCatalog);
                     }
                 }
-                return new SqlWriteReview.Result<>(outcomes, completed, failed, isCancelled());
+                return new SqlWriteReview.Result<>(outcomes, completed, failed, cancellation.requested());
             }
 
             @Override protected void done() {
                 try {
-                    if (isCancelled()) {
+                    if (disposed) return;
+                    BackgroundOperations.State executionState = operation.snapshot().state();
+                    if (cancellation.requested() || isCancelled()
+                            || executionState == BackgroundOperations.State.CANCELLED
+                            || executionState == BackgroundOperations.State.TIMED_OUT) {
                         operation.cancelled(tr("Consulta cancelada"));
-                        statusConsumer.accept(tr("Consulta cancelada"));
+                        statusConsumer.accept(executionState == BackgroundOperations.State.TIMED_OUT
+                                ? tr("Tiempo agotado") : tr("Consulta cancelada"));
                         return;
                     }
                     List<StatementOutcome> outcomes = get();
@@ -1244,7 +1354,7 @@ public final class QueryPanel extends JPanel {
                     appendMessage("Error", cause.getMessage());
                     outputTabs.setSelectedComponent(messagesScroll);
                     statusConsumer.accept(tr("Error al ejecutar la consulta"));
-                }finally{queryOperation=null;setRunning(false);}
+                }finally{queryOperation=null;queryCancellation=null;if(!disposed)setRunning(false);}
             }
         };
         if (!queryRunning) setRunning(true);
@@ -1260,8 +1370,8 @@ public final class QueryPanel extends JPanel {
     private void recordHistory(JdbcSession origin,String database,String sql,long millis,long rows,String error){try{history.add(new QueryHistoryStore.Entry(java.time.Instant.now(),origin.profile().name(),database,sql,millis,rows,error==null?"":error));}catch(Exception failure){SwingUtilities.invokeLater(()->statusConsumer.accept(tr("No se pudo guardar el historial SQL.")));}}
 
     private void dismissCompletionOrCancelSql() {
-        boolean completing = completionPopup.isVisible() || completionTimer.isRunning()
-                || columnWorker != null && !columnWorker.isDone();
+        boolean completing = completionPopup.isVisible() || !queryRunning
+                && (completionTimer.isRunning() || columnWorker != null && !columnWorker.isDone());
         dismissCompletions();
         if (!completing) cancelSql();
     }
@@ -1449,7 +1559,8 @@ public final class QueryPanel extends JPanel {
         splitEditorButton.setEnabled(hasSql && !running);
         saveSqlButton.setEnabled(editor != null && hasSql && !fileBusy);
         boolean resultCancelable=outputTabs.getSelectedComponent() instanceof QueryResultPanel panel&&panel.canCancel();
-        cancel.setEnabled(connected&&(queryRunning&&!savingResult||resultCancelable));
+        boolean queryCancelable=queryRunning&&!savingResult&&(queryCancellation==null||!queryCancellation.requested());
+        cancel.setEnabled(connected&&(queryCancelable||resultCancelable));
         boolean manual = connected && !autoCommit.isSelected();
         commit.setEnabled(manual && !running);
         rollback.setEnabled(manual && !running);
@@ -1947,4 +2058,3 @@ public final class QueryPanel extends JPanel {
         return cause;
     }
 }
-

@@ -7,6 +7,21 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Write-StableMetadata([string]$Path, [string]$Content) {
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    for ($attempt = 1; $attempt -le 7; $attempt++) {
+        try {
+            [IO.File]::WriteAllText($Path, $Content, $utf8)
+            return
+        } catch {
+            $nativeCode = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -eq 7 -or $nativeCode -notin @(32, 33, 1224)) { throw }
+            Start-Sleep -Milliseconds (250 * $attempt)
+        }
+    }
+}
+
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $dist = Join-Path $root 'dist'
 $publishDist = if ($Channel -eq 'STABLE') { $dist } else {
@@ -90,7 +105,7 @@ $desktopManifest.downloadUrl = "$base/$($stableNames['windows-x64'])"
 $desktopManifest.sha256 = $desktopManifest.platforms.'windows-x64'.sha256
 $desktopManifest | Add-Member -NotePropertyName sizeBytes -NotePropertyValue $desktopManifest.platforms.'windows-x64'.sizeBytes -Force
 $desktopManifestPath = Join-Path $publishDist 'update-manifest.json'
-[IO.File]::WriteAllText($desktopManifestPath, ($desktopManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+Write-StableMetadata $desktopManifestPath (($desktopManifest | ConvertTo-Json -Depth 8) + "`n")
 
 $androidManifest = $null
 if (-not $DesktopOnly) {
@@ -100,7 +115,7 @@ if (-not $DesktopOnly) {
     $androidManifest.downloadUrl = "$base/AdisDB-android.apk"
     $androidManifest.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-android.apk') -Algorithm SHA256).Hash.ToLowerInvariant()
     $androidManifestPath = Join-Path $publishDist 'android-update-manifest.json'
-    [IO.File]::WriteAllText($androidManifestPath, ($androidManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+    Write-StableMetadata $androidManifestPath (($androidManifest | ConvertTo-Json -Depth 8) + "`n")
 } elseif ($Channel -eq 'STABLE') {
     $androidManifest = Get-Content -Raw -LiteralPath (Join-Path $dist 'android-update-manifest.json') | ConvertFrom-Json
 }
@@ -119,7 +134,7 @@ $releaseManifest.portable.sha256 = (Get-FileHash -LiteralPath (Join-Path $publis
 $releaseManifest | Add-Member -NotePropertyName platforms -NotePropertyValue $desktopManifest.platforms -Force
 if ($androidManifest) { $releaseManifest | Add-Member -NotePropertyName android -NotePropertyValue $androidManifest -Force }
 $releaseManifestPath = Join-Path $publishDist 'release-manifest.json'
-[IO.File]::WriteAllText($releaseManifestPath, ($releaseManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+Write-StableMetadata $releaseManifestPath (($releaseManifest | ConvertTo-Json -Depth 8) + "`n")
 
 # Los manifiestos auxiliares también deben apuntar al único alias estable.
 $platformPackagesPath = Join-Path $dist 'platform-packages.json'
@@ -136,14 +151,14 @@ if (Test-Path -LiteralPath $platformPackagesPath) {
             $package.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist $stableName) -Algorithm SHA256).Hash.ToLowerInvariant()
         }
     }
-    [IO.File]::WriteAllText((Join-Path $publishDist 'platform-packages.json'), ($platformPackages | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+    Write-StableMetadata (Join-Path $publishDist 'platform-packages.json') (($platformPackages | ConvertTo-Json -Depth 8) + "`n")
 }
 
 $securityManifestPath = Join-Path $dist 'security-manifest.json'
 if (Test-Path -LiteralPath $securityManifestPath) {
     $securityManifest = Get-Content -Raw -LiteralPath $securityManifestPath | ConvertFrom-Json
     $securityManifest.windows.installer.file = 'AdisDB-setup.exe'
-    [IO.File]::WriteAllText((Join-Path $publishDist 'security-manifest.json'), ($securityManifest | ConvertTo-Json -Depth 8) + "`n", [Text.UTF8Encoding]::new($false))
+    Write-StableMetadata (Join-Path $publishDist 'security-manifest.json') (($securityManifest | ConvertTo-Json -Depth 8) + "`n")
 }
 
 $sumFiles = @((Join-Path $publishInstallerDir 'AdisDB-setup.exe')) + @(
@@ -160,5 +175,5 @@ $lines = foreach ($file in $sumFiles) {
     $relative = [IO.Path]::GetRelativePath($publishDist, $file).Replace('\', '/')
     "$( (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() )  $relative"
 }
-[IO.File]::WriteAllText((Join-Path $publishDist 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+Write-StableMetadata (Join-Path $publishDist 'SHA256SUMS.txt') (($lines -join "`n") + "`n")
 Write-Host 'Paquetes promovidos a los nombres fijos del canal.'

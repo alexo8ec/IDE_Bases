@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -25,6 +26,7 @@ DRIVERS = {
     ),
 }
 FIXTURES = (
+    "db.AiProposalReviewTest",
     "db.JdbcSessionTest",
     "db.ManagedConnectionTest",
     "db.SshTunnelTest",
@@ -37,11 +39,16 @@ FIXTURES = (
     "db.DatabaseTableMaintenanceTest",
     "db.MigrationSandboxServiceTest",
     "db.SqlColumnCompletionTest",
+    "tools.TaskCliTest",
     "ui.ConnectionFeedbackTest",
+    "ui.BackgroundOperationsPanelTest",
+    "ui.DevOpsCancellationTest",
+    "ui.DiagramAsyncExportTest",
     "ui.CompletionInteractionTest",
     "ui.QuerySafetyTest",
     "ui.TableCopyStagingTest",
     "update.UpdateServiceTest",
+    "util.BackgroundOperationsTest",
     "util.SecureDownloadTest",
 )
 
@@ -64,7 +71,19 @@ def ensure_drivers(build):
         path.write_bytes(data)
 
 
+def java_tools():
+    compiler = shutil.which("javac")
+    if not compiler:
+        raise RuntimeError("The desktop tests require a JDK with javac")
+    compiler = Path(compiler).resolve()
+    runtime = compiler.with_name("java.exe" if os.name == "nt" else "java")
+    if not runtime.is_file():
+        raise RuntimeError(f"The java runtime is missing from the JDK at {compiler.parent}")
+    return compiler, runtime
+
+
 def regressions(build):
+    javac, java = java_tools()
     ensure_drivers(build)
     with tempfile.TemporaryDirectory(prefix="adisdb-desktop-tests-") as directory:
         classpath = os.pathsep.join(str(path) for path in (
@@ -75,22 +94,63 @@ def regressions(build):
         sources = [
             tests / "MetadataFixture.java",
             tests / "db" / "ComparisonAndSymbolsTest.java",
+            tests / "db" / "NativePostgresDiagramForeignKeysTest.java",
             tests / "ui" / "AppearanceTest.java",
+            tests / "ui" / "DiagramToolbarTest.java",
             tests / "ui" / "ButtonContrastTest.java",
         ]
         sources.extend(tests / (name.replace(".", "/") + ".java") for name in FIXTURES)
-        subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
+        subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                         "-d", directory, *map(str, sources)], cwd=ROOT, check=True)
         for test in FIXTURES:
-            subprocess.run(["java", "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+            subprocess.run([java, "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
                             "-Dnexodb.disableDraftPersistence=true",
                             "-Dadisdb.sqlite.driver=" + str(build / "sqlite-test.jar"),
                             "-Dnexodb.test.h2Jar=" + str(build / "h2-test.jar"),
                             "-cp", classpath, "com.nexodb." + test], cwd=ROOT, check=True)
         for scale in ("1", "1.25", "1.5", "2"):
-            subprocess.run(["java", "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+            for test in ("AppearanceTest", "DiagramToolbarTest"):
+                subprocess.run([java, "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+                                "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
+                                "-Dnexodb.test.h2Jar=" + str(build / "h2-test.jar"), "-cp", classpath,
+                                "com.nexodb.ui." + test], cwd=ROOT, check=True, timeout=45)
+
+
+def graphical_regressions(build):
+    javac, java = java_tools()
+    ensure_drivers(build)
+    with tempfile.TemporaryDirectory(prefix="adisdb-graphical-test-") as directory:
+        scratch = Path(directory)
+        classpath = os.pathsep.join(str(path) for path in (
+            scratch, build / "nexodb-studio.jar", build / "lib" / "*", build / "h2-test.jar",
+        ))
+        tests = ROOT / "tests" / "com" / "nexodb"
+        scenarios = (
+            ("DiagramToolbarTest", "1"),
+            ("DiagramToolbarTest", "2"),
+            ("DiagramCardSizingTest", "1.25"),
+            ("AppearanceTest", "2"),
+            ("LanguageWindowTest", "1.25"),
+            ("ComparisonWindowTest", "1.25"),
+            ("DevOpsCompactWindowTest", "2"),
+            ("BackgroundOperationsPanelTest", "2"),
+            ("CommandPaletteWindowTest", "2"),
+            ("AiRequestReviewWindowTest", "2"),
+        )
+        sources = [tests / "MetadataFixture.java", tests / "ui" / "ButtonContrastTest.java"]
+        sources.extend(tests / "ui" / f"{test}.java" for test in dict.fromkeys(name for name, _ in scenarios))
+        subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
+                        "-d", scratch, *map(str, sources)], cwd=ROOT, check=True)
+        for test, scale in scenarios:
+            profile = scratch / f"{test}-{scale}"
+            profile.mkdir()
+            env = dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(profile), XDG_CONFIG_HOME=str(profile))
+            subprocess.run([java, "-Djava.awt.headless=false", "-Dfile.encoding=UTF-8",
                             "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
-                            "-cp", classpath, "com.nexodb.ui.AppearanceTest"], cwd=ROOT, check=True, timeout=45)
+                            f"-Duser.home={profile}", f"-Dnexodb.settingsFile={profile / 'settings.properties'}",
+                            f"-Dnexodb.test.h2Jar={build / 'h2-test.jar'}",
+                            "-cp", classpath, "com.nexodb.ui." + test],
+                           cwd=profile, env=env, check=True, timeout=60)
 
 
 def package_smoke(dist):
@@ -109,7 +169,10 @@ def package_smoke(dist):
     with tempfile.TemporaryDirectory(prefix="adisdb-native-package-") as directory:
         folder = Path(directory)
         if system == "linux":
-            subprocess.run(["dpkg-deb", "-x", package, folder], check=True)
+            # dpkg validates the installation order in its own temporary database.
+            (folder / "var/lib/dpkg").mkdir(parents=True)
+            subprocess.run(["dpkg", f"--root={folder}", f"--log={folder / 'dpkg.log'}", "--force-not-root",
+                            "--unpack", package], check=True)
             install = folder / "opt" / "nexodb-studio"
             command = [install / "runtime/bin/java", "-jar", install / "app/nexodb-studio.jar"]
         elif system == "macos":
@@ -141,10 +204,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-root", type=Path, default=BUILD)
     parser.add_argument("--dist-root", type=Path, default=ROOT / "dist")
-    parser.add_argument("--drivers-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--drivers-only", action="store_true")
+    modes.add_argument("--graphical-only", action="store_true")
     args = parser.parse_args()
     if args.drivers_only:
         ensure_drivers(args.build_root.resolve())
+    elif args.graphical_only:
+        graphical_regressions(args.build_root.resolve())
     else:
         package_smoke(args.dist_root.resolve())
         regressions(args.build_root.resolve())

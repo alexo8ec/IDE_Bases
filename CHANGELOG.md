@@ -1,5 +1,130 @@
 # Changelog
 
+## 0.19.176 — revisión SQL del asistente y bloqueos PostgreSQL
+
+- El asistente revisa el SQL propuesto mientras lo editas. Señala cambios de sesión, operaciones que requieren revisión e incidencias de la consulta. La configuración del proveedor ocupa una pestaña propia.
+- El administrador de PostgreSQL muestra el PID en espera, el PID que bloquea, el evento y la edad de la consulta activa. Indica cuándo los permisos limitan la muestra y conserva las sesiones del servidor.
+- Los paquetes Debian permiten verificar la instalación en un directorio temporal con una cuenta sin privilegios. Java conserva sus archivos y avisos de licencia.
+
+## 0.19.175 — tareas guardadas desde la CLI e instalación en Linux
+
+- `--cli task list` enumera las tareas y `--cli task run <id>` ejecuta una tarea guardada con sus revisiones y credenciales existentes. Las transferencias informan el total de filas insertadas, faltantes y diferentes.
+- Los paquetes Debian crean las carpetas padre del Java incluido antes de instalar su contenido. La prueba de distribución usa `dpkg` sobre una carpeta temporal para detectar el problema.
+- En ventanas compactas, las teclas del centro de comandos y el total de resultados ocupan renglones propios. El ensayo de PostgreSQL espera hasta poder iniciar sesión en la instancia temporal y atiende la cancelación durante su preparación.
+
+## 0.19.174 — centro de comandos y navegación por teclado
+
+- El centro de comandos encuentra acciones por nombre, categoría, descripción o atajo. Acepta varias palabras en cualquier orden y términos sin tildes.
+- Puedes recorrer los resultados con las flechas y las teclas de página, y ejecutar con Enter mientras escribes. La ventana muestra el total y conserva visibles los atajos al reducir su tamaño.
+- **Ensayar restauración** se puede abrir desde el centro de comandos.
+
+## 0.19.173 — comparación de planes y respaldo a ensayo
+
+- Query Store permite seleccionar dos planes históricos de una consulta. Compara los operadores, objetos, índices y filas estimadas por posición. La actividad de cada plan muestra ejecuciones, duración, CPU y lecturas lógicas del intervalo elegido.
+- Al terminar un respaldo portátil de H2, SQLite o PostgreSQL, **Ensayar restauración** abre el panel con el archivo seleccionado. H2 usa una conexión auxiliar vinculada a la misma base en memoria.
+
+## 0.19.172 — ensayo de restauración en AdisDB
+
+- **Herramientas avanzadas → Ensayar restauración** abre un respaldo portátil de H2, SQLite o PostgreSQL con su manifiesto SHA-256. Muestra el progreso, permite cancelar y presenta el conteo esperado y restaurado, las tablas y las vistas.
+- En PostgreSQL puedes elegir la carpeta de ejecutables de una instalación local. AdisDB crea una instancia temporal accesible desde este equipo. La CLI admite la misma opción con `--pg-bin`.
+- Los respaldos portátiles guardados desde el diálogo SQL incluyen el manifiesto de integridad junto al archivo.
+
+## 0.19.171 — relaciones entre bases y navegación por teclado
+
+- El diseñador ER de MySQL y MariaDB permite editar relaciones con tablas de otra base. El selector carga los nombres de las tablas y lee las columnas al seleccionar el destino. La edición vuelve a comprobar la relación original antes de aplicar el SQL.
+- El plan visual admite flechas, Inicio y Fin. La selección lleva el operador al área visible y expone sus propiedades y nombre accesible.
+- Escape cancela una consulta activa aunque todavía esté pendiente una actualización del autocompletado.
+
+## 0.19.170 — historial de rendimiento de SQL Server
+
+- **Administración del motor → Query Store** muestra el estado de captura de la base, el espacio utilizado y las consultas con mayor duración acumulada. La tabla incluye ejecuciones, planes, duración, CPU y última ejecución en UTC.
+- El panel permite leer el SQL capturado y abrir el último plan histórico en un visor de solo lectura. La sesión y la base se comprueban antes de consultar el historial.
+- El visor de planes ajusta el separador a la ventana y mejora el contraste del diagrama en tema oscuro.
+
+## 0.19.169 — revisión de solicitudes de IA y plazos independientes
+
+- El asistente muestra el proveedor, el destino y el contenido exacto antes de enviarlo. Si cambia la conexión o la solicitud mientras se revisa, pide revisarla de nuevo.
+- El SQL recibido se abre como borrador para la conexión y base de la solicitud. La auditoría local registra el proveedor y el resultado de la solicitud, sin guardar su contenido ni el token.
+- Las tareas que agotan el tiempo pueden tramitar su cancelación aunque el controlador de otra conexión tarde en responder.
+
+## 0.19.168 — operaciones en segundo plano y cancelación del editor
+
+- **Operaciones en segundo plano** muestra las acciones, el estado y un diálogo de límites de ejecución. La selección se conserva al ordenar la tabla y al actualizar el progreso.
+- Cancelar una consulta desde el editor o desde el historial mantiene la interfaz disponible y envía la solicitud a la sentencia de esa ejecución. El editor espera a que el controlador termine antes de permitir otra ejecución.
+- Una cancelación lenta deja disponible el registro para otras conexiones. El reintento de la tarea cancelada se habilita al terminar su limpieza. Las operaciones que agotan el tiempo en la cola se registran con el estado correspondiente.
+
+## 0.19.167 — esquemas de SQL Server en Database DevOps
+
+- DevOps permite elegir el esquema de SQL Server al abrir la comparación. Cada pestaña mantiene separados los objetos homónimos, sus dependencias y las definiciones calificadas del repositorio y el espacio local.
+- La verificación de una migración comprueba que la tabla o la vista exista en el esquema revisado. El empaquetado reintenta la escritura de los manifiestos si Windows bloquea temporalmente un archivo.
+
+## 0.19.166 — esquema activo de PostgreSQL en Database DevOps
+
+- DevOps compara las tablas y vistas del esquema activo de PostgreSQL y lo muestra junto a la base. Cambiar de esquema y pulsar **Comparar ahora** lee el catálogo correspondiente.
+- La lectura auxiliar comprueba el rol activo y la verificación SQL de las tablas usa el esquema revisado. Si el esquema cambia, el diseñador pide volver a comparar.
+
+## 0.19.165 — cancelación y actualización de catálogo en DevOps
+
+- Cancelar una comparación mantiene la interfaz disponible y conserva el resultado anterior. La conexión auxiliar se cierra en segundo plano y el panel espera a que termine la limpieza antes de permitir otro intento.
+- **Comparar ahora** vuelve a leer el catálogo de la conexión auxiliar. Cerrar la pestaña cancela su lectura sin cerrar la sesión principal.
+
+## 0.19.164 — revisión de Database DevOps en ventanas compactas
+
+- La lista de cambios y la comparación de tres vías conservan su espacio al aumentar el escalado. El área central se puede desplazar y ajustar con separadores. Las acciones de migración y sandbox permanecen accesibles al pie de la ventana.
+- Las dos listas cargan cada comparación en una sola actualización. Si falla una lectura, el panel conserva las filas de la última comparación completada.
+
+## 0.19.163 — firmas de funciones SQL Server
+
+- **Firma de función** muestra el retorno, parámetros y tipos SQL Server desde el catálogo. Distingue las funciones homónimas por base y esquema y conserva la base del editor. Muestra las funciones con retorno de tabla y los alias de tipo.
+- La lectura auxiliar comprueba que comparte la base y el usuario efectivo del editor antes de mostrar la firma.
+
+## 0.19.162 — firmas de funciones PostgreSQL en el editor
+
+- **Firma de función** distingue sobrecargas de PostgreSQL por sus tipos reales, incluidos dominios, arreglos, columnas y argumentos nombrados. Muestra el retorno y señala los parámetros opcionales y variádicos.
+- La consulta al catálogo respeta la base, el rol y la ruta de esquemas del editor. La ventana conserva su ancho con listas de argumentos largas y permite copiar la firma completa.
+
+## 0.19.161 — edición de relaciones entre esquemas de PostgreSQL
+
+- Crea y modifica relaciones PostgreSQL desde el diagrama. El selector carga las columnas de la tabla elegida y distingue los nombres entre comillas.
+- El SQL generado comprueba la base y la definición anterior. El editor conserva el destino de origen y el diálogo mantiene accesibles sus acciones al aumentar el escalado.
+
+## 0.19.160 — edición de relaciones de SQL Server
+
+- Modifica claves foráneas de SQL Server desde el diagrama ER, incluso si la tabla referenciada pertenece a otro esquema de la misma base. Conserva el orden de las columnas y permite elegir `SET DEFAULT`.
+- Revisa la definición y el destino antes de aplicar. Si la relación cambió, contiene opciones avanzadas o el motor rechaza el reemplazo, se conserva la restricción. El SQL que se abre en el editor comprueba la base y la definición esperadas.
+
+## 0.19.159 — esquemas de SQL Server en herramientas visuales
+
+- Abre el diagrama desde una tabla de SQL Server o elige un esquema en el diseñador y el constructor visual. Las tablas homónimas conservan su identidad y se puede abrir la estructura referenciada de otro esquema.
+- Las consultas visuales incluyen base y esquema. La creación de tablas y las acciones sobre claves foráneas usan el destino mostrado y restauran el catálogo de la sesión.
+
+## 0.19.158 — navegación por relaciones en diagramas ER
+
+- Abre la tabla referenciada desde el menú de una clave foránea. AdisDB añade al lienzo la tabla del mismo esquema y selecciona la columna correspondiente.
+- En PostgreSQL, la espera por un bloqueo al modificar una clave foránea se limita durante la operación. El aviso indica que la relación anterior se conservó.
+
+## 0.19.157 — edición de claves foráneas PostgreSQL
+
+- Modifica desde el diagrama ER las columnas, el nombre y las acciones referenciales de claves foráneas estándar en el mismo esquema.
+- La confirmación muestra el SQL y el destino. Si cambia la sesión o la relación, vuelve a revisar la operación. Si PostgreSQL rechaza el cambio, la clave anterior se conserva.
+
+## 0.19.156 — exportación de diagramas en segundo plano
+
+- Exporta el diagrama completo o la vista visible sin bloquear el diseñador. Se conservan la geometría de las tarjetas, los conectores y el tema.
+- Puedes cancelar la exportación mientras se prepara el archivo. Si la escritura falla o se cancela antes de publicar, el archivo anterior se conserva.
+
+## 0.19.155 — diagramas grandes y relaciones PostgreSQL
+
+- La distribución automática usa el tamaño de cada tarjeta y reparte las tablas en un área más equilibrada para revisar o exportar diagramas grandes.
+- PostgreSQL conserva el orden de las columnas de una clave foránea compuesta y distingue restricciones homónimas y tablas referenciadas en otros esquemas.
+- Al abrir el diseñador ER o el constructor visual de consultas en PostgreSQL, se usa el esquema activo o el esquema indicado por el objeto del explorador.
+
+## 0.19.154 — edición visual de diagramas
+
+- La barra de acciones se distribuye en varias filas al estrechar la ventana. La flecha de exportación permite elegir JPG, PDF o un PNG del área visible con ratón o teclado.
+- Las líneas de relación siguen el centro de cada columna visible. Las tarjetas actualizan tipos y valores predeterminados al recargar el catálogo.
+- Mueve tarjetas con Alt y las flechas desde su lista de columnas. Deshaz o rehace los cambios de posición, tamaño y color con los botones de la barra.
+
 ## 0.19.153 — restauración de disparadores y ensayo de respaldos
 
 - Los respaldos portátiles de SQLite incluyen disparadores de tablas y vistas. La restauración los crea después de cargar las filas históricas.

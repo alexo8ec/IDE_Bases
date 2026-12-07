@@ -13,19 +13,28 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class DiagramCardSizingTest {
     public static void main(String[] args)throws Exception{
-        FlatLightLaf.setup();var profile=new ConnectionProfile("sizing","Diagram test",DatabaseType.H2,"",0,"mem:sizing","sa","jdbc:h2:mem:sizing","org.h2.Driver",Path.of("build/h2-test.jar").toAbsolutePath().toString(),false);
+        FlatLightLaf.setup();var profile=new ConnectionProfile("sizing","Diagram test",DatabaseType.H2,"",0,"mem:sizing","sa","jdbc:h2:mem:sizing","org.h2.Driver",Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString(),false);
         try(JdbcSession session=JdbcSession.open(profile,new char[0])){
             session.execute("CREATE TABLE parent(id INT PRIMARY KEY)",10);session.execute("CREATE TABLE child(id INT PRIMARY KEY,parent_id INT,FOREIGN KEY(parent_id) REFERENCES parent(id))",10);session.execute("INSERT INTO parent VALUES(1)",10);session.execute("INSERT INTO child VALUES(2,1)",10);
             AtomicReference<VisualDatabasePanel> ref=new AtomicReference<>();JFrame frame=edt(()->{JFrame f=new JFrame("Diagram sizing test");var panel=new VisualDatabasePanel(session,"PUBLIC",true,s->{},i->{});ref.set(panel);f.add(panel);f.setSize(1250,850);f.setVisible(true);return f;});
             try{
                 VisualDatabasePanel panel=ref.get();await(()->field(panel,"names",DefaultListModel.class).size()==2);
-                SwingUtilities.invokeAndWait(()->{invoke(panel,"addTable","CHILD");invoke(panel,"addTable","PARENT");});
+                SwingUtilities.invokeAndWait(()->invoke(panel,"addTable","CHILD"));
                 JComponent card=edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD"));
+                await(() -> field(panel, "foreignKeys", Map.class).size() == 1);
+                SwingUtilities.invokeAndWait(() -> followReference(panel, card));
+                SwingUtilities.invokeAndWait(() -> {
+                    JComponent parent = (JComponent) field(panel, "cards", Map.class).get("PARENT");
+                    equal("ID", field(parent, "columns", JList.class).getSelectedValue());
+                    equal(2, field(panel, "cards", Map.class).size());
+                });
                 SwingUtilities.invokeAndWait(()->{
+                    verifyLayoutHistory(panel, card);
                     int width=card.getWidth(),height=card.getHeight();resize(card,new Point(width-2,height-2),new Point(width+198,height+178));equal(width+200,card.getWidth());equal(height+180,card.getHeight());
                     resize(card,new Point(card.getWidth()-2,card.getHeight()-2),new Point(-10000,-10000));equal(190,card.getWidth());equal(85,card.getHeight());
                     resize(card,new Point(card.getWidth()-2,card.getHeight()-2),new Point(450,500));frame.validate();
                     invoke(card,"setTint",Color.MAGENTA);Properties state=(Properties)invoke(panel,"layoutState");Rectangle bounds=card.getBounds();equal(""+bounds.width,state.getProperty("0.width"));equal(""+bounds.height,state.getProperty("0.height"));equal("ff00ff",state.getProperty("0.color"));invoke(panel,"restoreLayout",state);equal(bounds,((JComponent)field(panel,"cards",Map.class).get("CHILD")).getBounds());equal(Color.MAGENTA,field(field(panel,"cards",Map.class).get("CHILD"),"tint",Color.class));
+                    equal(false, panel.getActionMap().get("undo-diagram-layout").isEnabled());
                 });
                 JComponent replacement=edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD"));Rectangle before=edt(replacement::getBounds);session.execute("ALTER TABLE child ADD refreshed VARCHAR(20)",10);SwingUtilities.invokeAndWait(()->invoke(panel,"load"));await(()->Boolean.TRUE.equals(invoke(replacement,"hasColumn","REFRESHED")));equal(replacement,edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD")));equal(before,edt(()->((JComponent)field(panel,"cards",Map.class).get("CHILD")).getBounds()));equal(Color.MAGENTA,edt(()->field(field(panel,"cards",Map.class).get("CHILD"),"tint",Color.class)));
                 await(() -> field(panel, "relationshipWorker", SwingWorker.class) == null);
@@ -69,7 +78,70 @@ public final class DiagramCardSizingTest {
                 equal(1,session.execute("SELECT * FROM parent",10).rows().size());equal(1,session.execute("SELECT * FROM child",10).rows().size());
             }finally{SwingUtilities.invokeAndWait(frame::dispose);}
         }
-        System.out.println("DiagramCardSizingTest: OK (real edge drag, minimum size, persisted bounds, refresh preserves dimensions, close removes only the diagram card)");System.exit(0);
+        System.out.println("DiagramCardSizingTest: OK (card movement and resizing, undo/redo, keyboard navigation to off-canvas FK, live column type and relationship position)");System.exit(0);
+    }
+    private static void followReference(VisualDatabasePanel panel, JComponent child) {
+        equal(1, field(panel, "cards", Map.class).size());
+        JList<?> columns = field(child, "columns", JList.class);
+        columns.setSelectedValue("PARENT_ID", true);
+        var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_F10, InputEvent.SHIFT_DOWN_MASK);
+        var action = columns.getActionMap().get(columns.getInputMap(JComponent.WHEN_FOCUSED).get(stroke));
+        action.actionPerformed(new ActionEvent(columns, ActionEvent.ACTION_PERFORMED, "reference"));
+        var manager = MenuSelectionManager.defaultManager();
+        try {
+            var popup = (JPopupMenu) manager.getSelectedPath()[0];
+            var relations = (JMenu) Arrays.stream(popup.getComponents())
+                    .filter(item -> item instanceof JMenu menu && menu.getText().equals("Relaciones de esta tabla"))
+                    .findFirst().orElseThrow();
+            var relationship = (JMenu) relations.getItem(0);
+            var follow = Arrays.stream(relationship.getMenuComponents())
+                    .filter(item -> item instanceof JMenuItem actionItem
+                            && actionItem.getText().equals("Mostrar tabla referenciada"))
+                    .map(JMenuItem.class::cast).findFirst().orElseThrow();
+            follow.doClick(0);
+        } finally {
+            manager.clearSelectedPath();
+        }
+    }
+
+    private static void verifyLayoutHistory(VisualDatabasePanel panel, JComponent card) {
+        Action undo = panel.getActionMap().get("undo-diagram-layout");
+        Action redo = panel.getActionMap().get("redo-diagram-layout");
+        ActionEvent event = new ActionEvent(card, ActionEvent.ACTION_PERFORMED, "layout");
+        Rectangle original = card.getBounds();
+        Color color = field(card, "tint", Color.class);
+        equal(false, undo.isEnabled());
+        equal(false, redo.isEnabled());
+
+        JList<?> columns = field(card, "columns", JList.class);
+        var moveRight = KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, InputEvent.ALT_DOWN_MASK);
+        Object move = columns.getInputMap(JComponent.WHEN_FOCUSED).get(moveRight);
+        columns.getActionMap().get(move).actionPerformed(event);
+        Rectangle moved = card.getBounds();
+        equal(original.x + 16, moved.x);
+        resize(card, new Point(moved.width - 2, moved.height - 2), new Point(moved.width + 38, moved.height + 18));
+        Rectangle resized = card.getBounds();
+        equal(moved.width + 40, resized.width);
+        equal(moved.height + 20, resized.height);
+        invoke(card, "changeTint", Color.MAGENTA);
+
+        undo.actionPerformed(event);
+        equal(color, field(card, "tint", Color.class));
+        equal(resized, card.getBounds());
+        undo.actionPerformed(event);
+        equal(moved, card.getBounds());
+        redo.actionPerformed(event);
+        equal(resized, card.getBounds());
+        redo.actionPerformed(event);
+        equal(Color.MAGENTA, field(card, "tint", Color.class));
+        undo.actionPerformed(event);
+        undo.actionPerformed(event);
+        undo.actionPerformed(event);
+        equal(original, card.getBounds());
+        equal(color, field(card, "tint", Color.class));
+        equal(false, undo.isEnabled());
+        columns.getActionMap().get(move).actionPerformed(event);
+        equal(false, redo.isEnabled());
     }
     @SuppressWarnings("unchecked")
     private static void verifyRefreshedColumns(VisualDatabasePanel panel, JComponent card) {

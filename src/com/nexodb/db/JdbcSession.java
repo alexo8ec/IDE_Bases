@@ -23,6 +23,8 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.Arrays;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
@@ -34,6 +36,41 @@ public final class JdbcSession implements AutoCloseable {
     public interface ResultStream {
         void start(List<String> columns,List<Integer> jdbcTypes)throws Exception;
         void row(List<Object> values)throws Exception;
+    }
+    /** A cancellation request affects only statements assigned to this editor execution. */
+    public static final class QueryCancellation {
+        private boolean requested;
+        private Statement statement;
+        private CompletableFuture<Void> cleanup;
+
+        public synchronized boolean requested() { return requested; }
+
+        public synchronized void request() {
+            if (requested) return;
+            requested = true;
+            Statement running = statement;
+            if (running != null) cleanup = CompletableFuture.runAsync(() -> {
+                try { running.cancel(); }
+                catch (SQLException | RuntimeException ignored) { /* The driver may already have closed the statement. */ }
+            });
+        }
+
+        public void awaitCleanup() {
+            CompletableFuture<Void> pending;
+            synchronized (this) { pending = cleanup; }
+            if (pending != null) pending.join();
+        }
+
+        private synchronized void watch(Statement active) {
+            check();
+            statement = active;
+        }
+
+        private synchronized void restore(Statement previous) { statement = previous; }
+
+        private synchronized void check() {
+            if (requested) throw new CancellationException("Query cancelled");
+        }
     }
     public static final class ReadLease implements AutoCloseable {
         private ReadPool owner;private final JdbcSession session;
@@ -473,6 +510,7 @@ public final class JdbcSession implements AutoCloseable {
     public ReadLease borrowReadOnly(long timeoutMillis)throws Exception{if(readPool==null)throw new SQLException("Una sesión auxiliar no puede crear más conexiones auxiliares.");return readPool.borrow(timeoutMillis);}
     /** True when this session can create an isolated read-only sibling. */
     public boolean supportsReadOnlySibling(){return ManagedConnection.supportsReadOnlySibling(connection);}
+    boolean queryInProgress() { return activeStatement != null; }
     public boolean isOpen() {
         try { return !connection.isClosed(); }
         catch (SQLException e) { return false; }
@@ -612,7 +650,18 @@ public final class JdbcSession implements AutoCloseable {
 
     private List<QueryResult> executeResults(String sql, int maxRows, boolean all, boolean enrichKeys,
                                               SqlWriteReview review, int index) throws SQLException {
+        return executeResults(sql, maxRows, all, enrichKeys, review, index, null);
+    }
+
+    public List<QueryResult> executeAllEditable(String sql, int maxRows, SqlWriteReview review, int index,
+                                                 QueryCancellation cancellation) throws SQLException {
+        return executeResults(sql, maxRows, true, true, review, index, cancellation);
+    }
+
+    private List<QueryResult> executeResults(String sql, int maxRows, boolean all, boolean enrichKeys,
+                                             SqlWriteReview review, int index, QueryCancellation cancellation) throws SQLException {
       synchronized(connection) {
+        if (cancellation != null) cancellation.check();
         long started = System.nanoTime();
         List<QueryResult> results = new ArrayList<>();
         boolean audited = !SqlExecutionPolicy.readOnly(sql);
@@ -621,9 +670,11 @@ public final class JdbcSession implements AutoCloseable {
         }
         try (Statement statement = connection.createStatement()) {
             activeStatement = statement;
+            if (cancellation != null) cancellation.watch(statement);
             configureRowLimit(statement,maxRows);
             if(invalidatesMetadata(sql))editMetadata.clear();
             if (review != null) review.beforeStatement(this, index, sql);
+            if (cancellation != null) cancellation.check();
             long serverStarted=System.nanoTime();boolean hasResult = statement.execute(sql);long serverMillis=elapsedMillis(serverStarted);
             do {
                 if (hasResult) {
@@ -636,7 +687,7 @@ public final class JdbcSession implements AutoCloseable {
                         eligibility = QueryEditSupport.describe(connection, profile.type(), sql, resultSet.getMetaData(),editMetadata);
                         enrichment=enrichKeys&&!audited&&eligibility.target()==null?QueryEditSupport.enrichMissingPrimaryKeys(connection,profile.type(),sql,resultSet.getMetaData(),editMetadata):null;
                         long metadataMillis=elapsedMillis(metadataStarted);
-                        if(enrichment!=null)results.add(executeEnriched(statement,enrichment,maxRows,started,serverMillis,fetchMillis,metadataMillis));
+                        if(enrichment!=null)results.add(executeEnriched(statement,enrichment,maxRows,started,serverMillis,fetchMillis,metadataMillis,cancellation));
                         else results.add(result.withEditing(eligibility).withTiming(timing(started,serverMillis,fetchMillis,metadataMillis)));
                     }
                 } else {
@@ -655,6 +706,7 @@ public final class JdbcSession implements AutoCloseable {
             if (!results.isEmpty() && all) throw new ExecutionException(error, results);
             throw error;
         } finally {
+            if (cancellation != null) cancellation.restore(null);
             activeStatement = null;
         }
       }
@@ -662,9 +714,10 @@ public final class JdbcSession implements AutoCloseable {
 
     private String auditScope(){try{String value=connection.getCatalog();if(value!=null&&!value.isBlank())return value;value=connection.getSchema();return value==null?"":value;}catch(SQLException error){return "";}}
 
-    private QueryResult executeEnriched(Statement owner,QueryEditSupport.Enrichment enrichment,int maxRows,long started,long baseServerMillis,long baseFetchMillis,long baseMetadataMillis)throws SQLException{
+    private QueryResult executeEnriched(Statement owner,QueryEditSupport.Enrichment enrichment,int maxRows,long started,long baseServerMillis,long baseFetchMillis,long baseMetadataMillis,QueryCancellation cancellation)throws SQLException{
         try(Statement statement=connection.createStatement()){
             activeStatement=statement;configureRowLimit(statement,maxRows);
+            if (cancellation != null) cancellation.watch(statement);
             long serverStarted=System.nanoTime();boolean returned=statement.execute(enrichment.sql());long serverMillis=baseServerMillis+elapsedMillis(serverStarted);
             if(!returned)throw new SQLException("La consulta no devolvió un resultado editable.");
             try(ResultSet rows=statement.getResultSet()){
@@ -674,7 +727,7 @@ public final class JdbcSession implements AutoCloseable {
                 result=result.withEditing(QueryEditSupport.describe(connection,profile.type(),enrichment.sql(),rows.getMetaData(),editMetadata));
                 return result.withTiming(timing(started,serverMillis,fetchMillis,baseMetadataMillis+elapsedMillis(metadataStarted)));
             }
-        }finally{activeStatement=owner;}
+        }finally{if(cancellation!=null)cancellation.restore(owner);activeStatement=owner;}
     }
 
     public void cancel() throws SQLException {

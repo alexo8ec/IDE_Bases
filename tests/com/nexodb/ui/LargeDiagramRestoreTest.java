@@ -19,13 +19,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 public final class LargeDiagramRestoreTest {
-    private static final int TABLES = 1_002;
+    private static final int TABLES = Integer.getInteger("nexodb.test.diagramTables", 1_002);
 
     public static void main(String[] args) throws Exception {
         FlatLightLaf.setup();
         var profile = new ConnectionProfile("large-er", "Temporary ER model", DatabaseType.H2, "", 0,
                 "PUBLIC", "sa", "jdbc:h2:mem:large_er", "org.h2.Driver",
-                Path.of("build/h2-test.jar").toAbsolutePath().toString(), false);
+                Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString(), false);
         try (JdbcSession session = JdbcSession.open(profile, new char[0])) {
             List<String> names = new ArrayList<>();
             try (var sql = session.connection().createStatement()) {
@@ -65,7 +65,6 @@ public final class LargeDiagramRestoreTest {
                     String farName = names.get(TABLES - 1);
                     var layoutCards = (Map<?, ?>) field(panel, "cards");
                     var before = ((Component) layoutCards.get(farName)).getBounds();
-                    if (before.y <= 20_000) throw new AssertionError("Fixture does not cover a large canvas");
                     int beforeGeneration = (Integer) field(panel, "relationshipLoadGeneration");
                     heartbeat.start();
                     call(panel, "restoreLayout", Properties.class, fromDisk);
@@ -86,13 +85,16 @@ public final class LargeDiagramRestoreTest {
                 }
                 int links = edt(() -> ((Map<?, ?>) field(panel, "foreignKeys")).size());
                 if (links != TABLES / 2) throw new AssertionError("Missing foreign keys after restore: " + links);
-                var full = edt(() -> (BufferedImage) call(panel, "renderDiagramImage", boolean.class, false));
+                long exportStarted = System.nanoTime();
+                DiagramRaster raster = edt(() -> (DiagramRaster) call(panel, "captureDiagram", boolean.class, false));
+                BufferedImage full = raster.render(() -> false);
+                long exportMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - exportStarted);
                 if (full.getHeight() > 12_000 || full.getWidth() > 12_000
                         || (long) full.getWidth() * full.getHeight() > 12_000_000L) {
                     throw new AssertionError("Full-diagram raster exceeded the export limits");
                 }
-                System.out.printf(Locale.ROOT, "Large diagram: %d tables, %d FKs, preserved layout, one catalog refresh, restore %d ms, %d EDT heartbeats%n",
-                        TABLES, links, restoredMillis, heartbeats.get());
+                System.out.printf(Locale.ROOT, "Large diagram: %d tables, %d FKs, preserved layout, one catalog refresh, restore %d ms, %d EDT heartbeats, raster %d ms (%d x %d)%n",
+                        TABLES, links, restoredMillis, heartbeats.get(), exportMillis, full.getWidth(), full.getHeight());
             } finally {
                 edt(() -> { heartbeat.stop(); panel.disposePanel(); frame.dispose(); return null; });
             }

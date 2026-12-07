@@ -1,0 +1,131 @@
+"""Run PostgreSQL integration scenarios against a disposable TLS cluster."""
+import argparse
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WINDOWS = os.name == "nt"
+SUFFIX = ".exe" if WINDOWS else ""
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if WINDOWS else 0
+TESTS = ROOT / "tests" / "com" / "nexodb"
+SCENARIOS = {
+    "diagram": "ui.NativePostgresVisualToolsWindowTest",
+    "guard": "db.NativePostgresDiagramForeignKeysTest",
+    "benchmark": "db.NativePostgresReferenceCatalogBench",
+    "routine": "db.NativePostgresRoutineSignatureTest",
+    "devops": "ui.NativePostgresDevOpsConcurrencyTest",
+    "backup": "db.NativePostgresBackupRehearsalTest",
+    "locks": "db.NativePostgresLockMonitorTest",
+}
+
+
+def run_fixture(args, folder):
+    compiler = Path(shutil.which("javac")).resolve()
+    java = compiler.with_name("java" + SUFFIX)
+    data = folder / "data"
+    classes = folder / "classes"
+    classes.mkdir()
+    driver = args.jdbc_driver.resolve(strict=True)
+    jar = args.jar.resolve(strict=True)
+    libraries = args.libraries.resolve(strict=True)
+    scenario = SCENARIOS[args.scenario]
+    sources = [TESTS / (scenario.replace(".", "/") + ".java")]
+    if args.scenario == "diagram":
+        sources.append(TESTS / "db" / "ComparisonAndSymbolsTest.java")
+    if args.scenario == "routine":
+        sources.append(TESTS / "ui" / "NativeRoutineSignatureWindowTest.java")
+    if args.scenario == "backup":
+        sources.append(TESTS / "ui" / "NativePostgresBackupRehearsalWindowTest.java")
+    if args.scenario == "locks":
+        sources.append(TESTS / "ui" / "NativePostgresLockMonitorWindowTest.java")
+    classpath = os.pathsep.join(str(path) for path in (classes, jar, libraries / "*", driver))
+    subprocess.run([compiler, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
+                    "-d", classes, *sources], check=True, timeout=90)
+
+    password = uuid.uuid4().hex
+    secret = folder / "init-secret"
+    secret.write_text(password + "\n", encoding="ascii")
+    pg = args.pg_bin.resolve(strict=True)
+    subprocess.run([pg / ("initdb" + SUFFIX), "-A", "scram-sha-256", "--no-locale",
+                    "-E", "UTF8", "-U", "qa", "--pwfile", secret, "-D", data],
+                   stdout=subprocess.DEVNULL, check=True, timeout=45, creationflags=NO_WINDOW)
+    secret.unlink()
+    config = folder / "tls.cnf"
+    config.write_text("[req]\ndistinguished_name = dn\n[dn]\n[v3]\n"
+                      "basicConstraints=critical,CA:TRUE\nsubjectAltName=DNS:localhost\n", encoding="ascii")
+    key = folder / "server.key"
+    subprocess.run([args.openssl, "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2",
+                    "-subj", "/CN=localhost", "-config", config, "-extensions", "v3",
+                    "-keyout", key, "-out", folder / "server.crt"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=True, timeout=30, creationflags=NO_WINDOW)
+    key.chmod(0o600)
+    with socket.socket() as local:
+        local.bind(("127.0.0.1", 0))
+        port = local.getsockname()[1]
+    with (data / "postgresql.conf").open("a", encoding="utf-8") as settings:
+        settings.write(f"\nlisten_addresses='127.0.0.1'\nport={port}\nunix_socket_directories=''\nssl=on\n"
+                       "ssl_cert_file='../server.crt'\nssl_key_file='../server.key'\n")
+    server_log = folder / "postgres.log"
+    with server_log.open("wb") as log:
+        with subprocess.Popen([pg / ("postgres" + SUFFIX), "-D", data], stdout=log, stderr=log,
+                              creationflags=NO_WINDOW) as server:
+            try:
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    if server.poll() is not None:
+                        raise RuntimeError(server_log.read_text(errors="replace"))
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), 0.25):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    raise TimeoutError("The temporary PostgreSQL server did not start")
+                heap = "-Xmx128m" if args.scenario == "devops" else "-Xmx512m"
+                result = subprocess.run([java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+                                f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
+                                str(port), folder, driver], capture_output=True, timeout=120,
+                               creationflags=NO_WINDOW, env=dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password,
+                                                                 ADISDB_QA_PG_BIN=str(pg)))
+                sys.stdout.buffer.write(result.stdout)
+                sys.stderr.buffer.write(result.stderr)
+                if result.returncode:
+                    raise SystemExit(result.returncode)
+            finally:
+                if server.poll() is None:
+                    try:
+                        subprocess.run([pg / ("pg_ctl" + SUFFIX), "-D", data, "-w", "-t", "15", "stop", "-m", "fast"],
+                                       stdout=subprocess.DEVNULL, timeout=20, creationflags=NO_WINDOW, check=True)
+                        server.wait(5)
+                    finally:
+                        if server.poll() is None:
+                            server.kill()
+                            server.wait(5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pg-bin", type=Path, required=True)
+    parser.add_argument("--jdbc-driver", type=Path, required=True)
+    parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
+    parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
+    parser.add_argument("--openssl", default="openssl")
+    parser.add_argument("--scale", choices=("1", "1.25", "1.5", "2"), default="1")
+    parser.add_argument("--scenario", choices=SCENARIOS, default="diagram")
+    args = parser.parse_args()
+    if not shutil.which("javac"):
+        parser.error("A JDK with javac is required")
+    with tempfile.TemporaryDirectory(prefix="adisdb-pg128-") as folder:
+        run_fixture(args, Path(folder))
+
+
+if __name__ == "__main__":
+    main()

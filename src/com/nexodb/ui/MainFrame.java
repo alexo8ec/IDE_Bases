@@ -9,6 +9,7 @@ import com.nexodb.db.AiSchemaContext;
 import com.nexodb.db.PostgresSupport;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
+import com.nexodb.db.SchemaObjectLister;
 import com.nexodb.db.StoredObjectService;
 import com.nexodb.db.StoredObjectWriteReview;
 import com.nexodb.db.TableMaintenance;
@@ -29,6 +30,7 @@ import com.nexodb.util.BackgroundOperations;
 import com.nexodb.util.AppSettings;
 import com.nexodb.util.WorkspaceLayoutStore;
 import com.nexodb.tools.SqlProjectService;
+import java.util.function.Consumer;
 
 import javax.swing.*;
 import javax.imageio.ImageIO;
@@ -1392,6 +1394,8 @@ public final class MainFrame extends JFrame {
         power.add(toolMenuItem("Colaboración y revisiones",IconFactory.Kind.HISTORY,0,0,()->addToolTab(tr("Espacio de equipo"),new TeamWorkspacePanel())));power.addSeparator();
         power.add(toolMenuItem("Programar consultas y reportes…",IconFactory.Kind.SQL,KeyEvent.VK_N,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,()->openTasks(com.nexodb.db.ScheduledTasks.Kind.REPORT)));
         power.add(toolMenuItem("Respaldos programados…",IconFactory.Kind.SAVE,KeyEvent.VK_S,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,()->openTasks(com.nexodb.db.ScheduledTasks.Kind.BACKUP)));
+        power.add(toolMenuItem(BackupRehearsalPanel.TITLE, IconFactory.Kind.BACKUP, 0, 0,
+                () -> addToolTab(tr(BackupRehearsalPanel.TITLE), new BackupRehearsalPanel())));
         power.add(toolMenuItem("Respaldos cloud y restauración de prueba…",IconFactory.Kind.SAVE,0,0,()->addToolTab(tr("Respaldos cloud"),new CloudBackupPanel())));
         power.add(toolMenuItem("Tareas programadas…",IconFactory.Kind.SETTINGS,0,0,()->openTasks(null)));power.addSeparator();
         power.add(toolMenuItem("Operaciones en segundo plano",IconFactory.Kind.HISTORY,0,0,this::openOperations));
@@ -1507,6 +1511,8 @@ public final class MainFrame extends JFrame {
                 command("Herramientas", "Buscar datos", "Buscar en varias tablas", IconFactory.Kind.SEARCH, () -> openQueryTool("search")),
                 command("Herramientas", "Diseñador de reportes", "Crear, exportar e imprimir", IconFactory.Kind.TABLE, this::openReports),
                 command("Herramientas", "Tareas programadas", "Respaldos, reportes y scripts", IconFactory.Kind.EVENT, () -> openTasks(null)),
+                command("Herramientas", BackupRehearsalPanel.TITLE, "Respaldo SQL en una base temporal", IconFactory.Kind.BACKUP,
+                        () -> addToolTab(tr(BackupRehearsalPanel.TITLE), new BackupRehearsalPanel())),
                 command("Herramientas", "Operaciones en segundo plano", "Consultar y cancelar tareas", IconFactory.Kind.HISTORY, this::openOperations),
                 command("Herramientas", "Monitor del servidor", "Sesiones, bloqueos y consultas", IconFactory.Kind.DATABASE, this::openServerMonitor),
                 command("Herramientas", "Administración específica del motor", "Diagnóstico seguro por motor", IconFactory.Kind.SETTINGS, this::openEngineAdministration),
@@ -1572,7 +1578,48 @@ public final class MainFrame extends JFrame {
     private void addToolTab(String title,JComponent panel){UiDesign.enhance(panel);workspaceTabs.addTab(title,IconFactory.of(panel instanceof VisualDatabasePanel?IconFactory.Kind.DIAGRAM:panel instanceof DataSearchPanel?IconFactory.Kind.SEARCH:panel instanceof ScheduledTasksPanel?IconFactory.Kind.EVENT:panel instanceof BackgroundOperationsPanel?IconFactory.Kind.HISTORY:IconFactory.Kind.SQL,16),panel);int index=workspaceTabs.indexOfComponent(panel);workspaceTabs.setTabComponentAt(index,closableTab(title,panel));workspaceTabs.setSelectedComponent(panel);}
     private void openOperations(){for(Component component:workspaceTabs.getComponents())if(component instanceof BackgroundOperationsPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Operaciones en segundo plano"),new BackgroundOperationsPanel());}
     private void openServerMonitor(){if(session==null||!session.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta una instancia primero."));return;}for(Component component:workspaceTabs.getComponents())if(component instanceof ServerMonitorPanel monitor&&monitor.origin()==session){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Monitor del servidor")+" · "+session.profile().name(),new ServerMonitorPanel(session));}
-    private void openEngineAdministration(){if(session==null||!session.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta una instancia primero."));return;}for(Component component:workspaceTabs.getComponents())if(component instanceof EngineAdministrationPanel panel&&panel.origin()==session){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Administración del motor")+" · "+session.profile().name(),new EngineAdministrationPanel(session));}
+    private void openEngineAdministration(){
+        var current=session;
+        if(current==null||!current.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta una instancia primero."));return;}
+        for(Component component:workspaceTabs.getComponents()){
+            if(component instanceof EngineAdministrationPanel panel&&panel.origin()==current){
+                workspaceTabs.setSelectedComponent(component);
+                return;
+            }
+        }
+        addToolTab(tr("Administración del motor")+" · "+current.profile().name(),
+                new EngineAdministrationPanel(current, () -> openQueryStore(current), () -> openPostgresLocks(current)));
+    }
+    private void openPostgresLocks(JdbcSession origin) {
+        for (Component component : workspaceTabs.getComponents()) {
+            if (component instanceof PostgresLockMonitorPanel panel && panel.origin() == origin) {
+                workspaceTabs.setSelectedComponent(component);
+                return;
+            }
+        }
+        addToolTab(tr("Bloqueos de PostgreSQL") + " · " + origin.profile().name(), new PostgresLockMonitorPanel(origin));
+    }
+    private void openQueryStore(JdbcSession origin){
+        for(Component component:workspaceTabs.getComponents()){
+            if(component instanceof SqlServerQueryStorePanel panel&&panel.origin()==origin){
+                workspaceTabs.setSelectedComponent(component);
+                return;
+            }
+        }
+        addToolTab("Query Store · "+origin.profile().name(),new SqlServerQueryStorePanel(origin,history->
+                addToolTab(tr("Plan histórico")+" · "+history.database()+" · "+history.planId(),
+                        ExecutionPlanPanel.captured(origin,history.statement(),history.parsed())),
+                request -> openQueryStoreComparison(origin, request)));
+    }
+    private void openQueryStoreComparison(JdbcSession origin, QueryStorePlanComparisonPanel.Request request) {
+        for (Component component : workspaceTabs.getComponents()) {
+            if (component instanceof QueryStorePlanComparisonPanel panel && panel.origin() == origin && panel.request().equals(request)) {
+                workspaceTabs.setSelectedComponent(panel);
+                return;
+            }
+        }
+        addToolTab(tr("Comparar planes") + " · " + request.queryId(), new QueryStorePlanComparisonPanel(origin, request));
+    }
     private void openAudit(){for(Component component:workspaceTabs.getComponents())if(component instanceof AuditPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Auditoría local"),new AuditPanel());}
     private void openDataQuality(){
         if(!requireDatabase())return;if(session.profile().type()==DatabaseType.MONGODB||session.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Esta herramienta requiere un motor relacional reconocido."));return;}String database=queryPanel.activeDatabase();
@@ -1587,9 +1634,54 @@ public final class MainFrame extends JFrame {
         // MigrationPanel discovers currently open sessions when the review dialog is opened.
         if(!requireDatabase())return;if(!com.nexodb.db.MigrationService.supported(session.profile().type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Las migraciones versionadas requieren un motor SQL relacional reconocido."));return;}JdbcSession origin=session;for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel panel&&panel.origin()==origin){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Migraciones")+" · "+session.profile().name(),new MigrationPanel(origin,sql->{activateSession(origin);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery(sql);}));
     }
-    private void openDatabaseDevOps(){
-        if(!requireDatabase())return;SqlProjectPanel project=activeSqlProject();if(project==null){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Abre o crea primero un proyecto SQL desde Git > Repositorios locales."),tr("Database DevOps"),JOptionPane.INFORMATION_MESSAGE);return;}
-        try{JdbcSession origin=session;String database=queryPanel.activeDatabase();for(Component component:workspaceTabs.getComponents())if(component instanceof DatabaseDevOpsPanel panel&&panel.origin()==origin&&panel.database().equalsIgnoreCase(database)&&panel.projectRoot().equals(project.root())){workspaceTabs.setSelectedComponent(panel);return;}addToolTab(tr("Database DevOps")+" · "+database,new DatabaseDevOpsPanel(origin,database,SqlProjectService.open(project.root()),sql->{activateSession(origin);queryPanel.openNewQuery(sql);}));}catch(Exception error){showError(tr("Database DevOps"),error);}
+    private void openDatabaseDevOps() {
+        if (!requireDatabase()) return;
+        SqlProjectPanel project = activeSqlProject();
+        if (project == null) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),
+                    tr("Abre o crea primero un proyecto SQL desde Git > Repositorios locales."),
+                    tr("Database DevOps"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        JdbcSession origin = session;
+        String database = queryPanel.activeDatabase();
+        Path root = project.root();
+        if (origin.profile().type() == DatabaseType.SQLSERVER) {
+            try {
+                String catalog = database.isBlank() ? origin.connection().getCatalog() : database;
+                withVisualNamespace(origin, catalog, null, selected ->
+                        openDatabaseDevOpsTab(origin, selected.database(), selected.schema(), root));
+            } catch (SQLException error) {
+                showError(tr("Database DevOps"), error);
+            }
+        } else {
+            openDatabaseDevOpsTab(origin, database, null, root);
+        }
+    }
+
+    private void openDatabaseDevOpsTab(JdbcSession origin, String database, String schema, Path projectRoot) {
+        try {
+            for (Component component : workspaceTabs.getComponents()) {
+                if (component instanceof DatabaseDevOpsPanel panel && panel.origin() == origin
+                        && panel.database().equals(database) && Objects.equals(panel.sqlServerSchema(), schema)
+                        && panel.projectRoot().equals(projectRoot)) {
+                    workspaceTabs.setSelectedComponent(panel);
+                    return;
+                }
+            }
+            String descriptor = schema == null ? database : database + "." + schema;
+            var tool = new DatabaseDevOpsPanel(origin, database, schema, SqlProjectService.open(projectRoot), sql -> {
+                activateSession(origin);
+                if (schema == null) queryPanel.openNewQuery(sql);
+                else {
+                    queryPanel.selectDatabase(database);
+                    queryPanel.openScopedQuery(sql, origin, database);
+                }
+            });
+            addToolTab(tr("Database DevOps") + " · " + descriptor, tool);
+        } catch (Exception error) {
+            showError(tr("Database DevOps"), error);
+        }
     }
     private JMenuItem gitActionItem(String text,IconFactory.Kind icon,java.util.function.Consumer<SqlProjectPanel> action){
         JMenuItem item=UiLanguage.text(new JMenuItem(tr(text),IconFactory.of(icon,16)),UiLanguage.key(text));
@@ -1665,7 +1757,65 @@ public final class MainFrame extends JFrame {
         if(origin.profile().type()==DatabaseType.MONGODB||origin.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El diseñador visual requiere un motor relacional reconocido. El editor SQL sigue disponible para esta conexión."));return;}
         java.util.function.Consumer<String> open=sql->insertTemplate(origin,sql);
         if(tool.equals("search")){addToolTab(tr("Buscar datos")+" · "+database,new DataSearchPanel(origin,database,sql->{activateSession(origin);queryPanel.runSql(sql);workspaceTabs.setSelectedIndex(0);}));return;}
-        boolean designer=tool.equals("designer");addToolTab(tr(designer?"Diseñador de esquemas":"Constructor visual de consultas")+" · "+database,new VisualDatabasePanel(origin,database,designer,open,item->openTable(origin,item,TableWorkbenchPanel.COLUMNS),()->{if(session==origin)refreshObjects();else refreshConnectionObjects(origin);}));
+        boolean designer = tool.equals("designer");
+        withVisualNamespace(origin, database, null, namespace -> addToolTab(
+                tr(designer ? "Diseñador de esquemas" : "Constructor visual de consultas") + " · " + namespace.label(),
+                new VisualDatabasePanel(origin, namespace.database(), namespace.schema(), designer,
+                        namespace.schema() == null ? open : sql -> openVisualQuery(origin, namespace, sql),
+                        item -> openTable(origin, item, TableWorkbenchPanel.COLUMNS),
+                        () -> { if (session == origin) refreshObjects(); else refreshConnectionObjects(origin); })));
+    }
+
+    private record VisualNamespace(String database, String schema, String requiredCatalog) {
+        VisualNamespace(String database, String schema) {
+            this(database, schema, schema == null ? null : database);
+        }
+        String label() {
+            return schema == null ? database : database + "." + schema;
+        }
+    }
+
+    private void withVisualNamespace(JdbcSession target, String catalog, String schema, Consumer<VisualNamespace> action) {
+        if (target.profile().type() == DatabaseType.POSTGRESQL) {
+            runObjectTask("Leyendo esquema de PostgreSQL…",
+                    () -> {
+                        var connection = target.connection();
+                        synchronized (connection) {
+                            String resolvedSchema = PostgresSupport.visualSchema(connection, catalog, schema);
+                            return new VisualNamespace(resolvedSchema, null, connection.getCatalog());
+                        }
+                    },
+                    namespace -> { if (target.isOpen()) action.accept(namespace); });
+        } else if (target.profile().type() == DatabaseType.SQLSERVER && (schema == null || schema.isBlank())) {
+            runObjectTask("Leyendo esquemas de SQL Server…", () -> {
+                synchronized (target.connection()) {
+                    return SchemaObjectLister.listSchemas(target, catalog, null).stream()
+                            .filter(item -> item.catalog().equalsIgnoreCase(catalog))
+                            .map(SchemaObjectLister.Item::name).distinct().toList();
+                }
+            }, schemas -> {
+                if (!target.isOpen()) return;
+                if (schemas.isEmpty()) {
+                    showError(tr("Esquema de SQL Server"), new SQLException(tr("No hay esquemas disponibles en esta base de datos.")));
+                    return;
+                }
+                Object initial = schemas.contains("dbo") ? "dbo" : schemas.get(0);
+                Object selected = JOptionPane.showInputDialog(DialogPosition.owner(this),
+                        tr("Selecciona el esquema de trabajo en %s.", catalog), tr("Esquema de SQL Server"),
+                        JOptionPane.PLAIN_MESSAGE, null, schemas.toArray(), initial);
+                if (selected instanceof String name) action.accept(new VisualNamespace(catalog, name));
+            });
+        } else {
+            action.accept(new VisualNamespace(catalog, target.profile().type() == DatabaseType.SQLSERVER ? schema : null));
+        }
+    }
+
+    private void openVisualQuery(JdbcSession target, VisualNamespace namespace, String sql) {
+        activateSession(target);
+        if (namespace.requiredCatalog() != null) queryPanel.selectDatabase(namespace.requiredCatalog());
+        if (queryPanel.openScopedQuery(sql, target, namespace.requiredCatalog())) {
+            workspaceTabs.setSelectedIndex(0);
+        }
     }
     private void openReports(){
         if(!LicenseGate.ensure(this))return;
@@ -1682,10 +1832,27 @@ public final class MainFrame extends JFrame {
     private void openAi(String input,String plan){
         if(!LicenseGate.ensure(this))return;JdbcSession origin=queryPanel.currentSession()!=null?queryPanel.currentSession():session;
         String database=queryPanel.currentSession()==origin?queryPanel.activeDatabase():origin==null?"":origin.profile().database();
-        var panel=new AiAssistantPanel(input,AiSchemaContext.header(origin,database),sql->{JdbcSession selected=queryPanel.currentSession()!=null?queryPanel.currentSession():session;if(selected!=null&&selected.isOpen())activateSession(selected);if(queryPanel.openNewQuery(sql))workspaceTabs.setSelectedIndex(0);});
+        var panel=new AiAssistantPanel(input,AiSchemaContext.header(origin,database),this::openAiDraft);
         panel.setContextSource(origin,database);
         panel.setContextResolver(()->{JdbcSession selected=queryPanel.currentSession()!=null?queryPanel.currentSession():session;String active=selected==queryPanel.currentSession()?queryPanel.activeDatabase():selected==null?"":selected.profile().database();return new AiAssistantPanel.ContextSelection(selected,active);});
         if(!plan.isBlank())panel.setPlanContext(plan);addToolTab(tr("Asistente de IA"),panel);
+    }
+    private void openAiDraft(String sql, AiAssistantPanel.ContextSelection scope) {
+        if (scope == null || scope.session() == null) {
+            if (queryPanel.openNewQuery(sql)) workspaceTabs.setSelectedIndex(0);
+            return;
+        }
+        JdbcSession source = scope.session();
+        if (!source.isOpen()) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),
+                    tr("La conexión usada para la propuesta se cerró. Genera otra propuesta con la conexión activa."),
+                    tr("Asistente de IA"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        activateSession(source);
+        queryPanel.selectDatabase(scope.database());
+        String requiredDatabase = scope.database().isBlank() ? null : scope.database();
+        if (queryPanel.openScopedQuery(sql, source, requiredDatabase)) workspaceTabs.setSelectedIndex(0);
     }
     private void openPlan(){
         if(!LicenseGate.ensure(this))return;if(session==null||!session.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta primero una base de datos."));return;}JdbcSession origin=session;
@@ -3526,21 +3693,41 @@ public final class MainFrame extends JFrame {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("La conexión es de solo lectura; no se puede crear una tabla."), tr("Nueva tabla"), JOptionPane.WARNING_MESSAGE);
             return;
         }
-        String database = objectNamespace(target, item);
-        if (target.profile().type() == DatabaseType.POSTGRESQL && !isCurrentPostgresDatabase(target, database)) {
+        boolean postgres = target.profile().type() == DatabaseType.POSTGRESQL;
+        String database = postgres ? item.catalog() : objectNamespace(target, item);
+        if (postgres && database != null && !database.isBlank() && !isCurrentPostgresDatabase(target, database)) {
             activateDatabase(target, item);
             return;
         }
-        selectObjectDatabase(target, item);
-        var designer = new VisualDatabasePanel(target, database, true, sql -> insertTemplate(target, sql),
-                table -> openTable(target, table, TableWorkbenchPanel.COLUMNS), () -> storedObjectsChanged(target));
-        addToolTab(tr("Diseñador de esquemas") + " · " + database, designer);
-        designer.createTable();
-        setStatus(new Object[]{UiLanguage.key("Diseñador de tablas abierto para "), database});
+        withVisualNamespace(target, database, item.schema(), namespace -> {
+            if (postgres) {
+                activateSession(target);
+                queryPanel.selectDatabase(database);
+            } else selectObjectDatabase(target, item);
+            var designer = new VisualDatabasePanel(target, namespace.database(), namespace.schema(), true,
+                    sql -> openVisualQuery(target, namespace, sql),
+                    table -> openTable(target, table, TableWorkbenchPanel.COLUMNS), () -> storedObjectsChanged(target));
+            addToolTab(tr("Diseñador de esquemas") + " · " + namespace.label(), designer);
+            designer.createTable();
+            setStatus(new Object[]{UiLanguage.key("Diseñador de tablas abierto para "), namespace.label()});
+        });
     }
 
     private void openEntityRelationshipDiagram(JdbcSession target, SchemaItem item) {
         if (target == null || !target.isOpen()) return;
+        if (target.profile().type() == DatabaseType.POSTGRESQL) {
+            String catalog = item == null ? null : item.catalog();
+            if (catalog != null && !catalog.isBlank() && !isCurrentPostgresDatabase(target, catalog)) {
+                activateDatabase(target, item);
+                return;
+            }
+            withVisualNamespace(target, catalog, item == null ? null : item.schema(), namespace -> {
+                activateSession(target);
+                queryPanel.selectDatabase(catalog);
+                addEntityRelationshipDiagram(target, namespace);
+            });
+            return;
+        }
         String database = item == null ? "" : item.catalog();
         if (database == null || database.isBlank()) database = item == null ? "" : item.schema();
         if (database == null || database.isBlank()) database = queryPanel.activeDatabase();
@@ -3550,13 +3737,21 @@ public final class MainFrame extends JFrame {
                     tr("Diagrama entidad-relación"), JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        activateSession(target);
-        queryPanel.selectDatabase(database);
-        VisualDatabasePanel diagram = new VisualDatabasePanel(target, database, true,
-                sql -> { activateSession(target); queryPanel.openNewQuery(sql); },
+        String catalog = database;
+        String schema = item == null ? null : item.schema();
+        withVisualNamespace(target, catalog, schema, namespace -> {
+            activateSession(target);
+            queryPanel.selectDatabase(catalog);
+            addEntityRelationshipDiagram(target, namespace);
+        });
+    }
+
+    private void addEntityRelationshipDiagram(JdbcSession target, VisualNamespace namespace) {
+        VisualDatabasePanel diagram = new VisualDatabasePanel(target, namespace.database(), namespace.schema(), true,
+                sql -> openVisualQuery(target, namespace, sql),
                 selected -> openTable(target, selected, TableWorkbenchPanel.COLUMNS),
                 () -> { if (session == target) refreshObjects(); else refreshConnectionObjects(target); });
-        addToolTab(tr("Diagrama ER") + " · " + database, diagram);
+        addToolTab(tr("Diagrama ER") + " · " + namespace.label(), diagram);
         SwingUtilities.invokeLater(diagram::generateEntireDiagram);
     }
 
@@ -4496,7 +4691,7 @@ public final class MainFrame extends JFrame {
         int index = workspaceTabs.indexOfComponent(component);
         tab.add(new JLabel(title, workspaceTabs.getIconAt(index), JLabel.LEADING));
         JButton close = UiDesign.tabClose("Cerrar pestaña");
-        close.addActionListener(e -> {if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;if(component instanceof SqlProjectPanel project&&!project.canClose())return;if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return;if(component instanceof StoredProcedureDebugPanel debug){if(!debug.canClose())return;debug.dispose();}if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;if(component instanceof AiAssistantPanel ai)ai.dispose();if(component instanceof VisualDatabasePanel visual)visual.disposePanel();if(component instanceof DataQualityPanel quality)quality.disposePanel();if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();if(component instanceof DataLineagePanel lineage)lineage.disposePanel();if(component instanceof MigrationPanel migrations)migrations.disposePanel();if(component instanceof BackgroundOperationsPanel operations)operations.disposePanel();if(component instanceof ServerMonitorPanel monitor)monitor.disposePanel();if(component instanceof EngineAdministrationPanel engine)engine.disposePanel();if(component instanceof AuditPanel audit)audit.disposePanel();if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report){if(!report.canClose())return;report.dispose();}workspaceTabs.remove(component);});
+        close.addActionListener(e -> {if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;if(component instanceof SqlProjectPanel project&&!project.canClose())return;if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return;if(component instanceof StoredProcedureDebugPanel debug){if(!debug.canClose())return;debug.dispose();}if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;if(component instanceof AiAssistantPanel ai)ai.dispose();if(component instanceof VisualDatabasePanel visual)visual.disposePanel();if(component instanceof DatabaseDevOpsPanel devOps)devOps.disposePanel();if(component instanceof DataQualityPanel quality)quality.disposePanel();if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();if(component instanceof DataLineagePanel lineage)lineage.disposePanel();if(component instanceof MigrationPanel migrations)migrations.disposePanel();if(component instanceof BackgroundOperationsPanel operations)operations.disposePanel();if(component instanceof ServerMonitorPanel monitor)monitor.disposePanel();if(component instanceof EngineAdministrationPanel engine)engine.disposePanel();if(component instanceof PostgresLockMonitorPanel locks)locks.disposePanel();if(component instanceof AuditPanel audit)audit.disposePanel();if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report){if(!report.canClose())return;report.dispose();}workspaceTabs.remove(component);});
         tab.add(close);
         return tab;
     }
@@ -4512,14 +4707,20 @@ public final class MainFrame extends JFrame {
         if(importing&&profile.readOnly()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Esta conexión es de solo lectura. Edita la conexión y desactiva Solo lectura antes de importar SQL."));return;}
         char[] password=null;
         try{
-            if(secretStore.has(profile.id()))password=secretStore.load(profile.id());
+            if(profile.type()==DatabaseType.H2)password=new char[0];
+            else if(secretStore.has(profile.id()))password=secretStore.load(profile.id());
             else if(profile.authenticationMode()==com.nexodb.model.AuthenticationMode.WINDOWS)password=new char[0];
             else{JPasswordField field=new JPasswordField(24);if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),new Object[]{tr("Contraseña para abrir una conexión independiente:"),profile.name(),field},tr("Operación SQL"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;password=field.getPassword();}
             String selected=target==session?queryPanel.activeDatabase():java.util.Objects.toString(target.connection().getCatalog(),"");String table="";
             if(item!=null){if(item.kind()==SchemaItem.Kind.SCHEMA)selected=item.name();else if(item.catalog()!=null&&!item.catalog().isBlank())selected=item.catalog();if(item.kind()==SchemaItem.Kind.TABLE||item.kind()==SchemaItem.Kind.VIEW)table=item.name();}
-            SqlTransferDialog dialog=new SqlTransferDialog(this,profile,password,importing,selected,table);
+            SqlTransferDialog dialog = profile.type() == DatabaseType.H2
+                    ? new SqlTransferDialog(this, target, importing, selected, table)
+                    : new SqlTransferDialog(this, profile, password, importing, selected, table);
             dialog.setVisible(true);
             if(dialog.restored())refreshConnectionObjects(target);
+            if (dialog.rehearsalBackup() != null) {
+                addToolTab(tr(BackupRehearsalPanel.TITLE), new BackupRehearsalPanel(dialog.rehearsalBackup()));
+            }
         }catch(Exception error){showError(tr("Operación SQL"),error);}finally{if(password!=null)Arrays.fill(password,'\0');}
     }
 
@@ -4891,7 +5092,10 @@ public final class MainFrame extends JFrame {
         catch (Exception error) { setStatus(tr("No se pudo guardar el espacio de trabajo: ") + error.getMessage()); }
         queryPanel.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof VisualDatabasePanel visual)visual.disposePanel();
-        for(Component component:workspaceTabs.getComponents())if(component instanceof DataQualityPanel quality)quality.disposePanel();
+        for (Component component : workspaceTabs.getComponents()) {
+            if (component instanceof DatabaseDevOpsPanel devOps) devOps.disposePanel();
+            else if (component instanceof DataQualityPanel quality) quality.disposePanel();
+        }
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel lineage)lineage.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel migrations)migrations.disposePanel();

@@ -29,6 +29,19 @@ public final class SqlSemanticInspection {
 
     private SqlSemanticInspection() {}
 
+    public static String label(Issue issue) {
+        return switch (issue.kind()) {
+            case "CTE" -> "CTE duplicada";
+            case "COLUMN" -> "Columna ausente en el catálogo";
+            case "PROJECTION" -> "Columna ausente en la proyección";
+            case "TYPE" -> "Tipos incompatibles en la comparación";
+            case "AMBIGUOUS" -> "Columna ambigua. Indica la tabla o el alias";
+            case "UNRESOLVED" -> "Columna ausente en el ámbito visible";
+            case "SET_WIDTH" -> "Cantidad de columnas distinta entre consultas";
+            default -> "Alias duplicado";
+        };
+    }
+
     public static List<Issue> inspect(String sql, DatabaseType type, int firstLine) throws IOException {
         return inspect(sql, type, firstLine, null, "");
     }

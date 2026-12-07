@@ -124,6 +124,9 @@ final class ScheduledMigration {
         long inserted = result.stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum();
         long missing = result.stream().mapToLong(RelatedRowTransfer.Comparison::missing).sum();
         long different = result.stream().mapToLong(RelatedRowTransfer.Comparison::different).sum();
+        report.put("inserted", inserted);
+        report.put("missing", missing);
+        report.put("different", different);
         if (incomplete) {
             return new Result("Migración por lotes incompleta: " + missing
                     + " filas faltantes tras verificar el destino. Revisa la tarea para reanudarla.", report, true);

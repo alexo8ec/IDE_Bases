@@ -32,6 +32,14 @@ public final class ScheduledTasks implements AutoCloseable {
     public record State(boolean running, String status, String output, Instant lastRun) {
     }
 
+    public enum RunOutcome { SUCCEEDED, FAILED, INCOMPLETE, REVIEW_REQUIRED, BUSY, NOT_FOUND, STALE, UNKNOWN }
+
+    public record RunResult(RunOutcome outcome, String artifact) {
+        public RunResult { artifact = Objects.toString(artifact, ""); }
+    }
+
+    private record Submission(boolean accepted, CompletableFuture<RunResult> completion) {}
+
     private record MigrationApproval(String destination, String destinationHash, String scope) {}
     private record StoredTask(Task task, State state, String connectionHash, MigrationApproval migration,
                               boolean reviewRequired) {}
@@ -380,12 +388,33 @@ public final class ScheduledTasks implements AutoCloseable {
     }
 
     public synchronized boolean runNow(String id) {
+        return submit(id).accepted();
+    }
+
+    public synchronized CompletableFuture<RunResult> runWithResult(String id) {
+        return submit(id).completion();
+    }
+
+    private Submission submit(String id) {
         Task task = tasks.get(id);
-        if (closed || task == null || requiresReview(id) || !queued.add(id))
-            return false;
+        if (task == null) return rejected(RunOutcome.NOT_FOUND);
+        if (closed || queued.contains(id)) return rejected(RunOutcome.BUSY);
+        if (requiresReview(id)) return rejected(RunOutcome.REVIEW_REQUIRED);
+        queued.add(id);
         states.put(id, new State(true, "En espera…", state(id).output(), state(id).lastRun()));
-        executor.execute(() -> execute(task));
-        return true;
+        var completion = new CompletableFuture<RunResult>();
+        executor.execute(() -> {
+            try {
+                completion.complete(execute(task));
+            } catch (RuntimeException error) {
+                completion.completeExceptionally(error);
+            }
+        });
+        return new Submission(true, completion);
+    }
+
+    private static Submission rejected(RunOutcome outcome) {
+        return new Submission(false, CompletableFuture.completedFuture(new RunResult(outcome, "")));
     }
 
     public void tick() {
@@ -492,7 +521,7 @@ public final class ScheduledTasks implements AutoCloseable {
         return task == null;
     }
 
-    private void execute(Task task) {
+    private RunResult execute(Task task) {
         StoreLease lease;
         try {
             lease = tryStoreLease();
@@ -501,7 +530,7 @@ public final class ScheduledTasks implements AutoCloseable {
                 queued.remove(task.id());
                 states.put(task.id(), new State(false, error.getMessage(), "", Instant.now()));
             }
-            return;
+            return new RunResult(RunOutcome.FAILED, "");
         }
         if (lease == null) {
             synchronized (this) {
@@ -509,26 +538,26 @@ public final class ScheduledTasks implements AutoCloseable {
                 states.put(task.id(),
                         new State(false, "Otra instancia de AdisDB está ejecutando las tareas.", "", Instant.now()));
             }
-            return;
+            return new RunResult(RunOutcome.BUSY, "");
         }
         try {
             SqlTransferControl control = new SqlTransferControl();
             synchronized (this) {
                 if (closed) {
                     queued.remove(task.id());
-                    return;
+                    return new RunResult(RunOutcome.BUSY, "");
                 }
                 try {
                     if (!stillScheduled(task.id(), task)) {
                         queued.remove(task.id());
                         states.put(task.id(), new State(false, "La planificación cambió. Actualiza la lista de tareas.",
                                 "", state(task.id()).lastRun()));
-                        return;
+                        return new RunResult(RunOutcome.STALE, "");
                     }
                 } catch (IOException | IllegalArgumentException error) {
                     queued.remove(task.id());
                     states.put(task.id(), new State(false, "No se pudo comprobar la planificación.", "", state(task.id()).lastRun()));
-                    return;
+                    return new RunResult(RunOutcome.FAILED, "");
                 }
                 running.put(task.id(), control);
                 states.put(task.id(), new State(true, "Ejecutando…", "", Instant.now()));
@@ -537,6 +566,9 @@ public final class ScheduledTasks implements AutoCloseable {
             String auditConnection = task.profile();
             boolean success = false;
             boolean incomplete = false;
+            boolean partialComparison = false;
+            boolean recorded = true;
+            boolean reportSaved = true;
             try {
                 if (!licenseCheck.getAsBoolean())
                     throw new IllegalStateException("Activa una licencia vigente antes de ejecutar tareas.");
@@ -609,6 +641,7 @@ public final class ScheduledTasks implements AutoCloseable {
                             var destinationSecret = password(ScheduledTaskSecrets.destinationKey(task.id()), destination.id());
                             try (var target = open(DataComparison.readOnly(destination), destinationSecret)) {
                                 var result = DataComparison.compare(recipe, session, target, control);
+                                partialComparison = result.partial();
                                 Path path = folder.resolve(prefix + "-comparacion.json");
                                 SqlFiles.write(path, result.report(recipe.includeValues()));
                                 output = path.toString();
@@ -627,6 +660,7 @@ public final class ScheduledTasks implements AutoCloseable {
                                 SqlFiles.write(path, Json.stringify(result.report()) + "\n");
                                 output = path.toString();
                             } catch (IOException error) {
+                                reportSaved = false;
                                 status += " No se pudo guardar el informe de ejecución.";
                             }
                         }
@@ -666,6 +700,7 @@ public final class ScheduledTasks implements AutoCloseable {
                         persist(task.id(), new StoredTask(afterRun(task, success, closed && !writing, finished),
                                 finalState, signatures.get(task.id()), migrations.get(task.id()), writing && !success));
                     } catch (IOException error) {
+                        recorded = false;
                         if (writing) status = WRITE_REVIEW_REQUIRED;
                         states.put(task.id(), new State(false, status, output, finished));
                         notify.accept("No se pudo guardar el estado de tareas: " + error.getMessage());
@@ -673,6 +708,11 @@ public final class ScheduledTasks implements AutoCloseable {
                 }
                 notify.accept(task.name() + ": " + status);
             }
+            if (!recorded) return new RunResult(RunOutcome.UNKNOWN, output);
+            if (requiresReview(task.id())) return new RunResult(RunOutcome.REVIEW_REQUIRED, output);
+            if (incomplete || partialComparison) return new RunResult(RunOutcome.INCOMPLETE, output);
+            if (!reportSaved) return new RunResult(RunOutcome.UNKNOWN, output);
+            return new RunResult(success ? RunOutcome.SUCCEEDED : RunOutcome.FAILED, output);
         } finally {
             lease.close();
         }

@@ -19,7 +19,7 @@ public final class IconFactory {
         INFO, EXIT, SAVE, TEST, CANCEL, FOLDER, CONNECTIONS, OBJECTS,
         KEY, PIN, SQL, PROCEDURE, FUNCTION, TRIGGER, EVENT, COMPARE, USER, SEARCH, CLOSE, NEW_TAB,
         UNDO, REDO, COPY, IMPORT, BACKUP, TOOLS, DIAGRAM, FILTER, SORT_ASC, SORT_DESC, HISTORY, FORMAT, DOWN, NOTIFICATIONS,
-        FIRST_PAGE, PREVIOUS_PAGE, NEXT_PAGE, LAST_PAGE
+        FIRST_PAGE, PREVIOUS_PAGE, NEXT_PAGE, LAST_PAGE, LOCK
     }
 
     public static final Color BLUE = new Color(0x2563EB);
@@ -61,7 +61,7 @@ public final class IconFactory {
             case MINUS -> RED;
             case REFRESH, UPDATE, EXPORT, OBJECTS, COMPARE, NOTIFICATIONS, FIRST_PAGE, PREVIOUS_PAGE, NEXT_PAGE, LAST_PAGE -> CYAN;
             case COMMIT, TEST, PROCEDURE -> GREEN;
-            case ROLLBACK, EDIT, FOLDER -> AMBER;
+            case ROLLBACK, EDIT, FOLDER, LOCK -> AMBER;
             case DISCONNECT, STOP, DELETE, CANCEL, CLOSE, EXIT -> RED;
             default -> SLATE;
         };
@@ -199,6 +199,13 @@ public final class IconFactory {
                 }
                 case COLUMN -> { g.draw(new Rectangle2D.Double(3, 3, 4, 12)); g.draw(new Rectangle2D.Double(11, 3, 4, 12)); }
                 case KEY -> { g.draw(new Ellipse2D.Double(2.5, 3, 7, 7)); line(g, 8, 8.5, 15.5, 16); line(g, 12, 12.5, 14, 10.5); }
+                case LOCK -> {
+                    g.draw(new Arc2D.Double(5.5, 2.2, 7, 8, 0, 180, Arc2D.OPEN));
+                    line(g, 5.5, 6.2, 5.5, 8);
+                    line(g, 12.5, 6.2, 12.5, 8);
+                    g.draw(new RoundRectangle2D.Double(3.6, 8, 10.8, 7.4, 2.2, 2.2));
+                    line(g, 9, 11, 9, 12.7);
+                }
                 case PIN -> { g.draw(new RoundRectangle2D.Double(6, 2.5, 6, 7, 1.2, 1.2)); line(g, 4, 9.5, 14, 9.5); line(g, 9, 9.5, 9, 16); line(g, 6.5, 13.5, 11.5, 13.5); }
                 case SQL -> { line(g, 3, 4, 15, 4); line(g, 3, 9, 12, 9); line(g, 3, 14, 15, 14); }
                 case PROCEDURE -> { g.draw(new RoundRectangle2D.Double(2.5, 3, 13, 12, 2, 2)); line(g, 6, 6.5, 12, 6.5); line(g, 6, 10, 12, 10); }

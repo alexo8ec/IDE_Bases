@@ -1,0 +1,137 @@
+package com.nexodb.db;
+
+import com.nexodb.model.ConnectionProfile;
+import com.nexodb.model.DatabaseType;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public final class NativePostgresRoutineSignatureTest {
+    public static void main(String[] args) throws Exception {
+        var fixture = Path.of(args[1]);
+        if (!fixture.getFileName().toString().startsWith("adisdb-pg128-")
+                || !Files.isRegularFile(fixture.resolve("data/PG_VERSION"))) throw new AssertionError("Missing disposable fixture");
+        System.setProperty("nexodb.settingsFile", fixture.resolve("settings.properties").toString());
+        int port = Integer.parseInt(args[0]);
+        String url = "jdbc:postgresql://localhost:" + port + "/postgres?sslmode=verify-full&sslrootcert="
+                + URLEncoder.encode(fixture.resolve("server.crt").toString(), StandardCharsets.UTF_8);
+        var profile = new ConnectionProfile("routine-probe", "Temporary signature fixture",
+                DatabaseType.POSTGRESQL, "localhost", port, "postgres", "qa", url,
+                DatabaseType.POSTGRESQL.driverClass(), args[2], false);
+        try (var session = JdbcSession.open(profile, System.getenv("ADISDB_NATIVE_QA_PASSWORD").toCharArray())) {
+            var connection = session.connection();
+            try (var sql = connection.createStatement(); var rows = sql.executeQuery("SHOW data_directory")) {
+                if (!rows.next() || !Files.isSameFile(Path.of(rows.getString(1)), fixture.resolve("data"))) {
+                    throw new AssertionError("The server is not the disposable fixture");
+                }
+            }
+            try (var sql = connection.createStatement()) {
+                sql.execute("CREATE SCHEMA primary_app");
+                sql.execute("CREATE SCHEMA secondary_app");
+                sql.execute("CREATE DOMAIN primary_app.\"CaseCode\" AS text");
+                sql.execute("CREATE DOMAIN secondary_app.\"CaseCode\" AS text");
+                sql.execute("CREATE FUNCTION primary_app.pick(primary_app.\"CaseCode\") RETURNS text LANGUAGE sql AS $$ SELECT 'one' $$");
+                sql.execute("CREATE FUNCTION primary_app.pick(secondary_app.\"CaseCode\") RETURNS text LANGUAGE sql AS $$ SELECT 'two' $$");
+                sql.execute("CREATE FUNCTION primary_app.pick(primary_app.\"CaseCode\"[]) RETURNS text LANGUAGE sql AS $$ SELECT 'array' $$");
+                sql.execute("CREATE FUNCTION secondary_app.pick(primary_app.\"CaseCode\") RETURNS int LANGUAGE sql AS $$ SELECT 99 $$");
+                sql.execute("CREATE TABLE primary_app.signature_runs(id int)");
+                sql.execute("CREATE FUNCTION primary_app.describe(code primary_app.\"CaseCode\", format text DEFAULT ''"
+                        + ") RETURNS text LANGUAGE plpgsql AS $$ BEGIN INSERT INTO primary_app.signature_runs VALUES (1); "
+                        + "RETURN code::text; END; $$");
+                sql.execute("CREATE FUNCTION primary_app.zero() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$");
+                String longType = "primary_app.very_long_argument_type_for_the_signature_viewport";
+                sql.execute("CREATE DOMAIN " + longType + " AS text");
+                sql.execute("CREATE FUNCTION primary_app.long_signature("
+                        + String.join(", ", java.util.Collections.nCopies(14, longType))
+                        + ") RETURNS int LANGUAGE sql AS $$ SELECT 1 $$");
+                sql.execute("CREATE FUNCTION primary_app.variadic_test(VARIADIC args int[]) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$");
+                sql.execute("CREATE FUNCTION primary_app.overlapping(VARIADIC args int[]) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$");
+                sql.execute("CREATE FUNCTION secondary_app.overlapping(arg int) RETURNS int LANGUAGE sql AS $$ SELECT 2 $$");
+                sql.execute("CREATE TABLE primary_app.codes(code primary_app.\"CaseCode\")");
+                sql.execute("CREATE TABLE secondary_app.codes(code secondary_app.\"CaseCode\")");
+                sql.execute("CREATE FUNCTION primary_app.mix(int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$");
+                sql.execute("CREATE FUNCTION primary_app.mix(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
+                sql.execute("CREATE FUNCTION primary_app.mix(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
+                sql.execute("CREATE FUNCTION primary_app.mix(text) RETURNS text LANGUAGE sql AS $$ SELECT 'text' $$");
+                sql.execute("SET search_path TO primary_app, secondary_app");
+            }
+            require(session, "SELECT pick('A'::primary_app.\"CaseCode\")", "primary_app", "text", false);
+            require(session, "SELECT pick(CAST('A' AS secondary_app.\"CaseCode\"))", "primary_app", "text", false);
+            var array = require(session, "SELECT pick(NULL::primary_app.\"CaseCode\"[])", "primary_app", "text", false);
+            if (!array.parameters().get(0).type().endsWith("[]")) throw new AssertionError("Lost array type");
+            var named = require(session, "SELECT describe(code => 'A'::primary_app.\"CaseCode\")", "primary_app", "text", false);
+            if (named.parameters().size() != 2 || !"format".equals(named.parameters().get(1).name())
+                    || !named.parameters().get(1).optional() || named.parameters().get(0).optional()) {
+                throw new AssertionError("Lost the optional parameter");
+            }
+            var column = require(session, "SELECT pick(src.code) FROM secondary_app.codes AS src", "primary_app", "text", false);
+            if (!column.parameters().get(0).type().startsWith("secondary_app.")) {
+                throw new AssertionError("Domain identity of the referenced column was lost");
+            }
+            require(session, "SELECT pick(code) FROM primary_app.codes l CROSS JOIN secondary_app.codes r",
+                    null, null, true);
+            require(session, "SELECT mix(1e2)", "primary_app", "numeric", false);
+            require(session, "SELECT mix(-2147483649)", "primary_app", "bigint", false);
+            require(session, "SELECT mix('prefix'::text || 4::integer)", null, null, true);
+            require(session, "SELECT mix(CAST('prefix'::text || 4::integer AS text))", "primary_app", "text", false);
+            require(session, "SELECT zero()", "primary_app", "integer", false);
+            require(session, "SELECT secondary_app.pick('A'::primary_app.\"CaseCode\")", "secondary_app", "integer", false);
+            require(session, "SELECT pick('unknown')", null, null, true);
+            require(session, "SELECT variadic_test(1, 2)", null, null, true);
+            require(session, "SELECT overlapping(1)", null, null, true);
+            require(session, "SELECT secondary_app.overlapping(1)", "secondary_app", "integer", false);
+            var variadic = SqlRoutineSignatures.resolve(session, "SELECT variadic_test(1, 2)", 20);
+            if (!variadic.signatures().get(0).parameters().get(0).variadic()) {
+                throw new AssertionError("The array parameter was not identified as variadic");
+            }
+            String batch = "SELECT pick(src.code) FROM secondary_app.codes src;\n"
+                    + "SELECT pick(src.code) FROM primary_app.codes src";
+            var select = SqlRoutineSignatures.resolve(session, batch, batch.lastIndexOf("pick") + 1);
+            if (select.exact() == null || !"\"CaseCode\"".equals(select.exact().parameters().get(0).type())) {
+                throw new AssertionError("The resolver used aliases from a different SQL statement: " + select);
+            }
+            try (var sql = connection.createStatement()) {
+                sql.execute("SET search_path TO secondary_app, primary_app");
+            }
+            require(session, "SELECT pick('A'::primary_app.\"CaseCode\")", "secondary_app", "integer", false);
+            try (var reader = session.openAuxiliary(true)) {
+                var metadata = SqlRoutineSignatures.resolve(session, reader, "SELECT zero()", 11);
+                if (metadata.exact() == null || !"primary_app".equals(metadata.exact().schema())) {
+                    throw new AssertionError("The auxiliary catalog dropped the second schema in the editor's search_path");
+                }
+            }
+            try (var sql = session.connection().createStatement()) {
+                sql.execute("CREATE ROLE alternate_signature_role");
+                sql.execute("SET ROLE alternate_signature_role");
+                try (var reader = session.openAuxiliary(true)) {
+                    try {
+                        SqlRoutineSignatures.resolve(session, reader, "SELECT zero()", 11);
+                        throw new AssertionError("The auxiliary connection ignored the active role");
+                    } catch (java.sql.SQLException denied) {
+                        if (!denied.getMessage().contains("rol activo")) throw denied;
+                    }
+                } finally {
+                    sql.execute("RESET ROLE");
+                }
+            }
+            com.nexodb.ui.NativeRoutineSignatureWindowTest.verifyPostgres(session);
+            try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT count(*) FROM primary_app.signature_runs")) {
+                if (!rows.next() || rows.getInt(1) != 0) throw new AssertionError("A routine under inspection executed");
+            }
+        }
+        System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, quoted domains and arrays, editor search_path on the auxiliary connection, mismatched role rejected, named/default input, exact column OIDs, numeric types, conservative complex expressions, zero args and conservative unknown/variadic)");
+    }
+
+    private static SqlRoutineSignatures.Signature require(JdbcSession session, String sql, String schema,
+                                                            String result, boolean ambiguous) throws Exception {
+        int caret = sql.indexOf('(') + 1;
+        var value = SqlRoutineSignatures.resolve(session, sql, caret);
+        var match = value.exact();
+        if (ambiguous ? match != null || value.signatures().isEmpty()
+                : match == null || !schema.equals(match.schema()) || !result.equals(match.result())) {
+            throw new AssertionError(sql + " returned " + value);
+        }
+        return match;
+    }
+}

@@ -15,6 +15,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.*;
 
 public final class QueryBatchTest {
@@ -58,7 +61,96 @@ public final class QueryBatchTest {
         verifySessionVariableBatch(DatabaseType.GENERIC, "MariaDB", false);
         verifySessionVariableBatch(DatabaseType.MARIADB, "MariaDB", true);
         verifyMultipleDatabases();
-        System.out.println("QueryBatchTest: OK (selection, results, DML, session variables and multiple databases)");
+        verifySlowCancellation(false);
+        verifySlowCancellation(true);
+        System.out.println("QueryBatchTest: OK (batches and databases, slow cancellation scoped to the editor statement)");
+    }
+
+    private static void verifySlowCancellation(boolean viaRegistry) throws Exception {
+        String profile = viaRegistry ? "query-registry-cancel" : "query-toolbar-cancel";
+        var executing = new CountDownLatch(1);
+        var finishExecution = new CountDownLatch(1);
+        var cancelling = new CountDownLatch(1);
+        var finishCancellation = new CountDownLatch(1);
+        var statementClosed = new CountDownLatch(1);
+        var count = new AtomicInteger();
+        var panelRef = new AtomicReference<QueryPanel>();
+        var busy = new AtomicBoolean();
+        try (var session = MetadataFixture.session(profile, DatabaseType.H2, (proxy, method, arguments) -> null,
+                (proxy, method, arguments) -> switch (method.getName()) {
+                    case "getSchema" -> "PUBLIC";
+                    case "setReadOnly" -> null;
+                    case "createStatement" -> (Statement) Proxy.newProxyInstance(
+                            QueryBatchTest.class.getClassLoader(), new Class<?>[]{Statement.class},
+                            (statement, call, values) -> switch (call.getName()) {
+                                case "execute" -> {
+                                    if (count.incrementAndGet() == 1) {
+                                        executing.countDown();
+                                        if (!finishExecution.await(10, TimeUnit.SECONDS)) {
+                                            throw new AssertionError("The fixture statement waited too long");
+                                        }
+                                        throw new SQLException("Test statement cancelled", "57014");
+                                    }
+                                    yield "SELECT 42".equals(values[0]);
+                                }
+                                case "getResultSet" -> MetadataFixture.rows(new String[]{"value"}, new Object[]{"42"});
+                                case "getMoreResults" -> false;
+                                case "getUpdateCount" -> -1;
+                                case "close" -> { statementClosed.countDown(); yield null; }
+                                case "cancel" -> {
+                                    cancelling.countDown();
+                                    if (!finishCancellation.await(10, TimeUnit.SECONDS)) {
+                                        throw new AssertionError("The fixture cancellation waited too long");
+                                    }
+                                    yield null;
+                                }
+                                default -> null;
+                            });
+                    default -> null;
+                })) {
+            try {
+                SwingUtilities.invokeAndWait(() -> {
+                    var panel = new QueryPanel(status -> {}, busy::set, null);
+                    panelRef.set(panel);
+                    set(panel, "session", session);
+                    field(panel, "editor", SqlEditorPane.class).restoreText("SELECT 1; SELECT 2");
+                    panel.executeCurrent();
+                });
+                if (!executing.await(3, TimeUnit.SECONDS)) throw new AssertionError("No statement was started");
+                var panel = panelRef.get();
+                SwingUtilities.invokeLater(() -> {
+                    if (viaRegistry) {
+                        var task = field(panel, "queryOperation", com.nexodb.util.BackgroundOperations.Operation.class);
+                        com.nexodb.util.BackgroundOperations.cancel(task.id());
+                    } else field(panel, "cancel", JButton.class).doClick();
+                });
+                if (!cancelling.await(3, TimeUnit.SECONDS)) throw new AssertionError("Driver was not asked to cancel");
+                var heartbeat = new FutureTask<>(() -> true);
+                SwingUtilities.invokeLater(heartbeat);
+                equal(true, heartbeat.get(2, TimeUnit.SECONDS));
+
+                finishExecution.countDown();
+                if (!statementClosed.await(3, TimeUnit.SECONDS)) throw new AssertionError("The statement did not close");
+                SwingUtilities.invokeAndWait(() -> {
+                    equal(true, busy.get());
+                    equal(false, field(panel, "execute", JButton.class).isEnabled());
+                    panel.executeCurrent();
+                });
+                equal(1, count.get());
+                finishCancellation.countDown();
+                awaitBusy(busy);
+                equal(1, count.get());
+                run(panel, busy, "SELECT 42", 0, -1);
+                equal(List.of("42"), values(panel));
+                equal(2, count.get());
+            } finally {
+                finishExecution.countDown();
+                finishCancellation.countDown();
+                SwingUtilities.invokeAndWait(() -> {
+                    if (panelRef.get() != null) panelRef.get().disposePanel();
+                });
+            }
+        }
     }
 
     private static void verifyMultipleDatabases() throws Exception {

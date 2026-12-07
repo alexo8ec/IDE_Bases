@@ -57,8 +57,17 @@ def deb(path, platform):
         check('Version: '+VERSION+'\n' in control,'Incorrect DEB version')
         check('Architecture: '+('amd64' if platform.endswith('x64') else 'arm64')+'\n' in control,'Incorrect DEB architecture')
     with tarfile.open(fileobj=io.BytesIO(entries['data.tar.gz']),mode='r:gz') as archive:
+        directories={PurePosixPath('.')}
+        archived=set()
         for member in archive.getmembers():
             safe(member.name)
+            location=PurePosixPath(member.name)
+            check(location not in archived, 'Duplicate archive entry: ' + member.name)
+            archived.add(location)
+            check(location.parent in directories, 'Missing parent directory before ' + member.name)
+            if member.isdir():
+                check(member.mode & 0o700 == 0o700, 'Directory owner cannot install package entries: ' + member.name)
+                directories.add(location)
             if member.issym():
                 resolved=posixpath.normpath(posixpath.join(posixpath.dirname(member.name),member.linkname))
                 safe(resolved); check(resolved.startswith('opt/nexodb-studio/runtime/'),'Runtime link leaves bundle')

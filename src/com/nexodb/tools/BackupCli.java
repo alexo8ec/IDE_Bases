@@ -25,9 +25,11 @@ final class BackupCli {
     static int run(String[] args, PrintStream out, PrintStream err) {
         boolean create = args.length == 5 && args[1].equals("create");
         boolean verify = args.length == 3 && args[1].equals("verify");
-        boolean rehearse = args.length == 3 && args[1].equals("rehearse");
+        boolean localPostgres = args.length == 5 && args[1].equals("rehearse") && args[3].equals("--pg-bin");
+        boolean rehearse = localPostgres || args.length == 3 && args[1].equals("rehearse");
         if (!create && !verify && !rehearse) {
-            err.println("Uso: --cli backup create <perfil> <base-o-esquema> <directorio-nuevo> | backup <verify|rehearse> <respaldo.sql>");
+            err.println("Uso: --cli backup create <perfil> <base-o-esquema> <directorio-nuevo> | backup verify <respaldo.sql>"
+                    + " | backup rehearse <respaldo.sql> [--pg-bin <directorio>]");
             return 2;
         }
         try {
@@ -38,7 +40,10 @@ final class BackupCli {
                 return check.valid() ? 0 : 1;
             }
             if (rehearse) {
-                var check = BackupRehearsal.run(Path.of(args[2]).toAbsolutePath().normalize(), new SqlTransferControl());
+                Path backup = Path.of(args[2]).toAbsolutePath().normalize();
+                var control = new SqlTransferControl();
+                var check = localPostgres ? BackupRehearsal.runWithPostgresBinaries(backup, control, Path.of(args[4]))
+                        : BackupRehearsal.run(backup, control);
                 out.println(Json.stringify(Map.of("success", check.passed(), "engine", check.engine().name(),
                         "sha256", check.sha256(), "tables", check.tables(), "views", check.views(),
                         "expectedRows", check.expectedRows(), "restoredRows", check.restoredRows(),

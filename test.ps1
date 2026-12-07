@@ -44,6 +44,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de formato persistente de objetos 
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de multiples resultados JDBC fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ai.AiClientTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del cliente IA fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.AiProposalReviewTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la revisión local de SQL propuesto fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.reporting.ReportingTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del motor de reportes fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.reporting.ReportDesignerTest
@@ -152,6 +154,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de comparación de tres vías fall
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de revisión de tres vías falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DatabaseDevOpsPanelTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de visibilidad de Database DevOps falló.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.DevOpsCancellationTest
+if ($LASTEXITCODE -ne 0) { throw 'La prueba de cancelación de Database DevOps falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.TableCopyDialectTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de copia de tablas multimotor falló.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.TransferCompatibilityPolicyTest
@@ -233,6 +237,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
         $backupCliOptions += "-Dadisdb.sqlite.driver=$backupCliSqlite"
         & java @backupCliOptions -cp $testClasspath com.nexodb.db.SqliteBackupTriggersTest
         if ($LASTEXITCODE -ne 0) { throw 'La restauración de disparadores SQLite falló.' }
+        & java @backupCliOptions -cp $testClasspath com.nexodb.tools.TaskCliTest
+        if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de las tareas guardadas desde la CLI fallaron.' }
     }
     & java @backupCliOptions -cp $testClasspath com.nexodb.db.BackupCliTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la CLI de respaldos fallaron.' }
@@ -276,8 +282,14 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'La prueba de relaciones con arrastre fallo.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.DiagramCardSizingTest
     if ($LASTEXITCODE -ne 0) { throw 'La prueba de tamano y cierre del diagrama fallo.' }
+    foreach ($scale in '1', '1.25', '1.5', '2') {
+        & java '-Dnexodb.disableDraftPersistence=true' "-Dflatlaf.uiScale=$scale" "-Dnexodb.test.h2Jar=$projectRoot/build/h2-test.jar" -cp $testClasspath com.nexodb.ui.DiagramToolbarTest
+        if ($LASTEXITCODE -ne 0) { throw "La barra del diagrama falló con la escala $scale." }
+    }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.LargeDiagramRestoreTest
     if ($LASTEXITCODE -ne 0) { throw 'La prueba de reapertura de diagramas grandes fallo.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' "-Dnexodb.test.h2Jar=$projectRoot/build/h2-test.jar" -cp $testClasspath com.nexodb.ui.DiagramAsyncExportTest
+    if ($LASTEXITCODE -ne 0) { throw 'La prueba de exportación de diagramas en segundo plano falló.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.QueryEditIntegrationTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de escritura y transacciones fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.JoinEditIntegrationTest
@@ -308,7 +320,13 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seguridad de consultas fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.WorkbenchToolsWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas visuales de herramientas fallaron.' }
+    & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.CommandPaletteWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'La revisión del centro de comandos falló.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.DevOpsCompactWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'La revisión de DevOps falló en una ventana compacta.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.ReportingToolsWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de integracion de reporteria, IA y planes fallaron.' }
+    & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.AiRequestReviewWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'La revisión de solicitudes de IA falló.' }
 }
 

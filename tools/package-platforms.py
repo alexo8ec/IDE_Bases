@@ -3,7 +3,7 @@
 Runs on any build host. It does not cross-compile jpackage launchers: each package
 contains the actual native Java runtime for its target OS and CPU.
 """
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from concurrent.futures import ThreadPoolExecutor
 import argparse, copy, gzip, hashlib, io, json, os, plistlib, stat, struct, tarfile
 from dataclasses import dataclass
@@ -82,9 +82,17 @@ def tar_bytes(entries):
     with gzip.GzipFile(fileobj=buffer,mode='wb',mtime=0) as compressed:
         with tarfile.open(fileobj=compressed,mode='w',format=tarfile.PAX_FORMAT) as archive:
             for name, source, mode in entries:
-                if isinstance(source,RuntimeEntry):
+                if source is None:
+                    info = tarfile.TarInfo(name)
+                    info.type = tarfile.DIRTYPE
+                    info.mode = mode
+                    info.uname = info.gname = 'root'
+                    archive.addfile(info)
+                elif isinstance(source,RuntimeEntry):
                     original=source.member
                     info=copy.copy(original); info.name=name; info.uid=info.gid=0; info.uname=info.gname='root'; info.mtime=0; info.mode &= 0o777; info.pax_headers={}
+                    if info.isdir():
+                        info.mode |= 0o700
                     if original.islnk():
                         linked=source.archive.getmember(original.linkname); info.type=tarfile.REGTYPE; info.linkname=''; info.size=linked.size
                     if info.isfile():
@@ -100,6 +108,23 @@ def tar_bytes(entries):
                     info=tarfile.TarInfo(name); info.size=len(source); info.mode=mode; info.mtime=0
                     info.uid=info.gid=0; info.uname=info.gname='root'; archive.addfile(info,io.BytesIO(source))
     return buffer.getvalue()
+
+def include_parent_directories(entries):
+    """dpkg requires explicit parent entries before children in the data archive."""
+    directories = {}
+    payload = []
+    for name, source, mode in entries:
+        if isinstance(source, RuntimeEntry) and source.member.isdir():
+            directories[name] = (name, source, mode)
+        else:
+            payload.append((name, source, mode))
+        for parent in PurePosixPath(name).parents:
+            if parent != PurePosixPath('.'):
+                path = parent.as_posix()
+                directories.setdefault(path, (path, None, 0o755))
+
+    ordered = sorted(directories, key=lambda path: (path.count('/'), path))
+    return [directories[name] for name in ordered] + payload
 
 def ar_member(output,name,payload):
     header=f'{name+"/":<16}{0:<12}{0:<6}{0:<6}{"100644":<8}{len(payload):<10}`\n'.encode('ascii')
@@ -144,7 +169,7 @@ Description: AdisDB universal database client
     with output.open('wb') as stream:
         stream.write(b'!<arch>\n'); ar_member(stream,'debian-binary',b'2.0\n')
         ar_member(stream,'control.tar.gz',tar_bytes([('control',control,0o644)]))
-        ar_member(stream,'data.tar.gz',tar_bytes(entries))
+        ar_member(stream,'data.tar.gz',tar_bytes(include_parent_directories(entries)))
     return output
 
 def zip_add(archive,name,source,mode=0o644):

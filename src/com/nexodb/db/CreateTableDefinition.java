@@ -27,7 +27,12 @@ public final class CreateTableDefinition {
         };
     }
 
-    public static String createSql(DatabaseType engine,String quote,String namespace,String table,List<Column> columns){
+    public static String createSql(DatabaseType engine, String quote, String namespace, String table, List<Column> columns) {
+        return createSql(engine, quote, namespace, null, table, columns);
+    }
+
+    public static String createSql(DatabaseType engine, String quote, String namespace, String schema,
+                                   String table, List<Column> columns) {
         table=Objects.toString(table,"").trim();
         if(table.isBlank())throw new IllegalArgumentException("Indica el nombre de la tabla.");
         if(columns==null||columns.isEmpty())throw new IllegalArgumentException("Agrega al menos una columna.");
@@ -80,7 +85,7 @@ public final class CreateTableDefinition {
         // explorer passes the selected catalog here; qualify it explicitly
         // with dbo so the statement cannot fall back to master.dbo.
         String qualified = engine==DatabaseType.SQLSERVER && namespace!=null && !namespace.isBlank()
-                ? VisualQuery.quote(namespace,quote)+"."+VisualQuery.quote("dbo",quote)+"."+VisualQuery.quote(table,quote)
+                ? VisualQuery.quote(namespace,quote)+"."+VisualQuery.quote(schema == null || schema.isBlank() ? "dbo" : schema, quote)+"."+VisualQuery.quote(table,quote)
                 : VisualQuery.qualified(namespace,table,quote);
         return "CREATE TABLE "+qualified+" (\n"+String.join(",\n",definitions)+"\n);";
     }

@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Corte del 6 de diciembre de 2026.** La versión publicada 0.19.140 aprobó los cinco laboratorios SQL nativos y las cinco combinaciones de escritorio. [Ejecución CI](https://github.com/alexo8ec/IDE_Bases/actions/runs/47705285688)
+**Candidato local 0.19.176.** Se verificaron el monitor de bloqueos de PostgreSQL con roles reales y el análisis local del SQL propuesto por un proveedor simulado. La instalación de 0.19.175 pasó en Debian x64 y ARM64 con los archivos de distribución. [Matriz de pruebas](docs/TEST_MATRIX.md#019176--revisión-sql-y-bloqueos-de-postgresql)
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -14,11 +14,11 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 |---|---|---|
 | 0. Correcciones críticas | Verificado para 0.19.140 | Cinco combinaciones de escritorio y cinco motores en Docker aprobados. Oracle restauró un respaldo en un segundo contenedor y PostgreSQL completó el ensayo con su controlador fijado. |
 | 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva el bloqueo en la misma conexión física. Completar administración y tareas. La firma y la cadena de confianza de distribución quedan para la última etapa. |
-| 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
-| 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
-| 4. Ingeniería de datos | Parcial | Oracle Free y SQL Server de servidor aprobaron la reanudación en 0.19.145. Quedan repetir la matriz con 0.19.147, ampliar el volumen y cubrir deriva, pérdida de sesión y permisos en más motores. [Cierre 0.19.147](docs/CIERRE-ENTREGA-0.19.147.md) |
+| 2. Productividad | Parcial | PostgreSQL identifica firmas para conversiones explícitas, literales numéricos y columnas del catálogo. SQL Server identifica las funciones por catálogo y esquema. Extender a argumentos variádicos, coerciones y expresiones compuestas, y ampliar la navegación y refactorización por dialecto. |
+| 3. Profundidad multimotor | Parcial | El diseñador sustituye claves foráneas en LocalDB con revisión de catálogo, esquema, permisos y definición. PostgreSQL pasó la edición entre esquemas y la revisión del SQL generado. Queda repetir en SQL Server de servidor y ampliar adaptadores y administración por motor. |
+| 4. Ingeniería de datos | Parcial | Oracle Free y SQL Server de servidor aprobaron la reanudación en 0.19.145. MySQL y SQL Server LocalDB pasaron el cierre abrupto en 0.19.147. Quedan repetir sobre el candidato actual con mayor volumen, latencia y roles restringidos. [Cierre 0.19.147](docs/CIERRE-ENTREGA-0.19.147.md) |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
-| 6. Automatización | Parcial | La CLI crea y verifica respaldos con el motor del programador y ensaya restauraciones portátiles H2 y SQLite en bases temporales. Quedan transferencia desde la CLI, restauración automatizada con aprobación vinculada al destino y MCP con alcance por rol. |
+| 6. Automatización | Parcial | La CLI crea y verifica respaldos, ensaya restauraciones portátiles y ejecuta tareas revisadas. La transferencia y la restauración protegida pasaron en SQLite. Quedan la matriz de tareas en otros motores, el ensayo de promoción en staging y MCP con alcance por rol. |
 
 [Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de paridad actualizada](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
@@ -50,7 +50,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ## Orden siguiente obligatorio
 
-1. Ejecutar la reanudación de Oracle Free y el cierre abrupto de SQL Server de servidor en CI sobre un candidato que incluya 0.19.143. Ampliar la medición de las búsquedas por clave a concurrencia, mayor volumen y enlaces con latencia variable.
+1. Ampliar la reanudación validada en 0.19.145 con concurrencia, mayor volumen y enlaces con latencia variable en Oracle Free y SQL Server de servidor. Repetir esos escenarios en el candidato actual de CI.
 2. Extender Production Guardian a las rutas de administración y tareas pendientes. Desde 0.19.144, el diálogo de copia liga las opciones y el destino a la aprobación. PostgreSQL hace el reemplazo mediante DDL transaccional. Los scripts programados comprueban el contexto de ejecución. Los scripts y las migraciones que escriben requieren revisión si el ejecutor se interrumpe antes de registrar el resultado. Comprobar privilegios efectivos, pérdidas de sesión y reemplazos en los motores restantes.
 3. Extender la comparación con informe HTML y protección de lecturas parciales a pares arbitrarios, resultados SQL y tareas. Validar el despliegue por ambiente con roles efectivos. [Comparativa por IDE](docs/COMPARATIVA_IDES_0.19.134.md)
 4. Implementar CLI/MCP reutilizando servicios del núcleo sin depender de Swing. Avanzar también en análisis semántico, recuperación y regresiones de rendimiento.

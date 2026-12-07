@@ -36,8 +36,31 @@ public final class MetadataDependencyReader {
     public static List<Dependency> read(JdbcSession session, String database,
                                         java.util.Set<String> selected) throws SQLException, InterruptedException {
         Objects.requireNonNull(session, "session");
-        DatabaseType type = session.profile().type();
-        Query query = query(type, database);
+        return read(session, query(session.profile().type(), database), selected);
+    }
+
+    static List<Dependency> readSqlServerSchema(JdbcSession session, String database, String schema,
+                                                java.util.Set<String> selected) throws SQLException, InterruptedException {
+        String system = JdbcDatabaseContext.quote(database, DatabaseType.SQLSERVER) + ".sys.";
+        Query scoped = new Query("""
+                SELECT s.name, o.name, COALESCE(d.referenced_schema_name, rs.name), d.referenced_entity_name,
+                       CASE WHEN o.type = 'V' THEN 'VIEW' WHEN o.type IN ('P','PC') THEN 'PROCEDURE'
+                            WHEN o.type IN ('FN','IF','TF','FS','FT') THEN 'FUNCTION' ELSE o.type_desc END,
+                       CASE ro.type WHEN 'V' THEN 'VIEW' WHEN 'U' THEN 'TABLE' ELSE COALESCE(ro.type_desc,'OBJECT') END,
+                       'SQL_EXPRESSION_DEPENDENCY', COALESCE(d.referenced_entity_name,'')
+                FROM %1$ssql_expression_dependencies d
+                JOIN %1$sobjects o ON o.object_id = d.referencing_id
+                JOIN %1$sschemas s ON s.schema_id = o.schema_id
+                LEFT JOIN %1$sobjects ro ON ro.object_id = d.referenced_id
+                LEFT JOIN %1$sschemas rs ON rs.schema_id = ro.schema_id
+                WHERE s.name = ? AND d.referenced_entity_name IS NOT NULL
+                ORDER BY 1,2,3,4
+                """.formatted(system), true, schema);
+        return read(session, scoped, selected);
+    }
+
+    private static List<Dependency> read(JdbcSession session, Query query, java.util.Set<String> selected)
+            throws SQLException, InterruptedException {
         if (query == null) return List.of();
         List<Dependency> result = new ArrayList<>();
         synchronized (session.connection()) {

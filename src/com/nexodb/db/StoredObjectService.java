@@ -103,6 +103,32 @@ public final class StoredObjectService {
     }
     public static String withName(String sql,SchemaItem.Kind kind,String qualified){Header h=header(sql,kind);return sql.substring(0,h.start())+qualified+sql.substring(h.end());}
 
+    /** Returns the identifier parts of an object declaration in a schema file. */
+    public static List<String> declaredName(String sql, DatabaseType dialect, String kind) {
+        List<QueryEditSupport.Token> tokens = QueryEditSupport.tokenize(Objects.toString(sql, ""), dialect);
+        for (int index = 0; index + 2 < tokens.size(); index++) {
+            var first = tokens.get(index);
+            if (!first.keyword("CREATE") && !first.keyword("ALTER")) continue;
+            int type = index + 1;
+            if (tokens.get(type).keyword("OR")) type += 2;
+            if (type < tokens.size() && kind.equals("VIEW") && tokens.get(type).keyword("MATERIALIZED")) type++;
+            if (type + 1 >= tokens.size()) continue;
+            var objectType = tokens.get(type);
+            if (!objectType.keyword(kind) && !(kind.equals("PROCEDURE") && objectType.keyword("PROC"))) continue;
+            int name = type + 1;
+            if (tokens.get(name).keyword("IF")) name += 3;
+            List<String> parts = new ArrayList<>();
+            while (name < tokens.size() && tokens.get(name).name()) {
+                var part = tokens.get(name);
+                parts.add(dialect == DatabaseType.POSTGRESQL && !part.identifier()
+                        ? part.value().toLowerCase(Locale.ROOT) : part.value());
+                if (name + 1 >= tokens.size() || !tokens.get(name + 1).keyword(".")) return List.copyOf(parts);
+                name += 2;
+            }
+        }
+        return List.of();
+    }
+
     public static String template(SchemaItem item){
         String name=qualified(item);if(sqlServer(item))return sqlServerTemplate(item,name);
         return switch(item.kind()){

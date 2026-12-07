@@ -17,7 +17,7 @@ public final class DiagramToolbarTest {
     public static void main(String[] args) throws Exception {
         var profile = new ConnectionProfile("diagram-toolbar", "Perfil de laboratorio", DatabaseType.H2,
                 "", 0, "PUBLIC", "sa", "jdbc:h2:mem:diagram-toolbar", "org.h2.Driver",
-                Path.of("build/h2-test.jar").toAbsolutePath().toString(), false);
+                Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString(), false);
         try (var session = JdbcSession.open(profile, new char[0])) {
             SwingUtilities.invokeAndWait(() -> {
                 for (boolean dark : new boolean[]{false, true}) {
@@ -27,7 +27,8 @@ public final class DiagramToolbarTest {
                 }
             });
         }
-        System.out.println("DiagramToolbarTest: OK (light/dark, narrow/wide, diagram and visual query, keyboard export menu)");
+        System.out.println("DiagramToolbarTest: OK (scale " + System.getProperty("flatlaf.uiScale", "default")
+                + ", light/dark, narrow/wide, diagram and visual query, keyboard-accessible export)");
     }
 
     private static void verify(JdbcSession session, boolean designer) {

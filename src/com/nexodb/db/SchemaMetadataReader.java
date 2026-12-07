@@ -53,11 +53,24 @@ public final class SchemaMetadataReader {
         }
     }
     public static SchemaDef read(JdbcSession session, String database, Set<String> selected) throws SQLException {
+        boolean catalogMode = catalogNamespace(session.profile().type());
+        return readNamespace(session, catalogMode ? database : null, catalogMode ? null : database, selected);
+    }
+
+    public static SchemaDef readSqlServerSchema(JdbcSession session, String catalog, String schema) throws SQLException {
+        if (session.profile().type() != DatabaseType.SQLSERVER || catalog == null || catalog.isBlank()
+                || schema == null || schema.isBlank()) {
+            throw new SQLException("El diagrama de SQL Server requiere una base y un esquema identificados.");
+        }
+        return readNamespace(session, catalog, schema, null);
+    }
+
+    private static SchemaDef readNamespace(JdbcSession session, String catalog, String schemaName,
+                                           Set<String> selected) throws SQLException {
         synchronized (session.connection()) {
             DatabaseMetaData metadata = session.connection().getMetaData();
-            boolean catalogMode = catalogNamespace(session.profile().type());
-            String catalog = catalogMode ? database : null;
-            String schema = catalogMode ? null : escapePattern(database, metadata.getSearchStringEscape());
+            String schema = schemaName == null ? null : escapePattern(schemaName, metadata.getSearchStringEscape());
+            boolean explicitSqlServerSchema = schemaName != null && session.profile().type() == DatabaseType.SQLSERVER;
             Map<String, String> types = new LinkedHashMap<>();
             Map<String, String> names = new LinkedHashMap<>();
             Map<String, List<Positioned>> columns = new HashMap<>();
@@ -65,6 +78,7 @@ public final class SchemaMetadataReader {
                 while (rows.next()) {
                     checkInterrupted();
                     String name = rows.getString("TABLE_NAME");
+                    if (explicitSqlServerSchema && !schemaName.equals(rows.getString("TABLE_SCHEM"))) continue;
                     String type = "VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? "VIEW" : "TABLE";
                     String key = key(type, name);
                     if (selected != null && !selected.contains(key)) continue;
@@ -101,6 +115,7 @@ public final class SchemaMetadataReader {
                 while (rows.next()) {
                     checkInterrupted();
                     String table = rows.getString("TABLE_NAME");
+                    if (explicitSqlServerSchema && !schemaName.equals(rows.getString("TABLE_SCHEM"))) continue;
                     List<Positioned> tableColumns = columns.get(table.toLowerCase(Locale.ROOT));
                     if (tableColumns == null) continue;
                     tableColumns.add(readColumn(rows));
@@ -118,6 +133,55 @@ public final class SchemaMetadataReader {
             return new SchemaDef(objects);
         }
     }
+    public static DbObject readPostgresModelTable(JdbcSession session, String catalog, String schema, String table)
+            throws SQLException {
+        synchronized (session.connection()) {
+            if (session.profile().type() != DatabaseType.POSTGRESQL
+                    || !Objects.equals(catalog, session.connection().getCatalog())) {
+                throw new SQLException(com.nexodb.util.I18n.tr("La base de PostgreSQL cambió mientras se leía la tabla."));
+            }
+            var metadata = session.connection().getMetaData();
+            String escape = metadata.getSearchStringEscape();
+            var positions = new ArrayList<Positioned>();
+            try (var rows = metadata.getColumns(catalog, escapePattern(schema, escape), escapePattern(table, escape), "%")) {
+                while (rows.next()) {
+                    checkInterrupted();
+                    if (table.equals(rows.getString("TABLE_NAME")) && schema.equals(rows.getString("TABLE_SCHEM"))) {
+                        positions.add(readColumn(rows));
+                    }
+                }
+            }
+            var columns = new LinkedHashMap<String, ColumnDef>();
+            positions.stream().sorted(Comparator.comparingInt(Positioned::position))
+                    .forEach(position -> columns.put(position.column().name(), position.column()));
+            return new DbObject("TABLE", table, columns);
+        }
+    }
+
+    public static DbObject readCatalogModelTable(JdbcSession session, String catalog, String table) throws SQLException {
+        DatabaseType type = session.profile().type();
+        if (type != DatabaseType.MARIADB && type != DatabaseType.MYSQL) {
+            throw new IllegalArgumentException("Catalog relationship metadata requires MySQL or MariaDB");
+        }
+        synchronized (session.connection()) {
+            var metadata = session.connection().getMetaData();
+            String escape = safeEscape(metadata);
+            var positions = new ArrayList<Positioned>();
+            try (var rows = metadata.getColumns(catalog, null, escapePattern(table, escape), "%")) {
+                while (rows.next()) {
+                    checkInterrupted();
+                    if (catalog.equals(rows.getString("TABLE_CAT")) && table.equals(rows.getString("TABLE_NAME"))) {
+                        positions.add(readColumn(rows));
+                    }
+                }
+            }
+            var columns = new LinkedHashMap<String, ColumnDef>();
+            positions.stream().sorted(Comparator.comparingInt(Positioned::position))
+                    .forEach(position -> columns.put(position.column().name(), position.column()));
+            return new DbObject("TABLE", table, columns);
+        }
+    }
+
     public static String key(String type, String name) { return type.toLowerCase(Locale.ROOT) + ":" + name.toLowerCase(Locale.ROOT); }
     private static String safeEscape(DatabaseMetaData metadata) { try { return metadata.getSearchStringEscape(); } catch (SQLException ignored) { return ""; } }
     private static String escapePattern(String value, String escape) {

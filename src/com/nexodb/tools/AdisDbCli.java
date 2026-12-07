@@ -33,7 +33,9 @@ public final class AdisDbCli {
                       compare <recipe.json>
                       backup create <profile> <database-or-schema> <new-directory>
                       backup verify <backup.sql>
-                      backup rehearse <backup.sql>
+                      backup rehearse <backup.sql> [--pg-bin <directory>]
+                      task list
+                      task run <task-id>
                       migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]
                       migration plan <ENGINE> <directory> [--require-approval]
                       migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>""");
@@ -41,6 +43,7 @@ public final class AdisDbCli {
         }
         if (args[0].equals("compare")) return compare(args, out, err);
         if (args[0].equals("backup")) return BackupCli.run(args, out, err);
+        if (args[0].equals("task")) return TaskCli.run(args, out, err);
         if (args.length >= 2 && args[0].equals("migration") && args[1].equals("promote")) {
             if (args.length != 7) {
                 err.println("Uso: --cli migration promote <ENGINE> <directorio> <ambiente> <destino> <confirmación>");

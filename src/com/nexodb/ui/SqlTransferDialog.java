@@ -22,6 +22,7 @@ public final class SqlTransferDialog extends CenteredDialog {
     private final boolean importing;
     private final ConnectionProfile profile;
     private final char[] password;
+    private final Callable<JdbcSession> opener;
     private final String initialDatabase,initialTable;
     private final JComboBox<String> database=new JComboBox<>();
     private final JTextField file=new JTextField(32);
@@ -40,13 +41,25 @@ public final class SqlTransferDialog extends CenteredDialog {
     private SwingWorker<?,?> worker;
     private SqlTransferControl control;
     private SqlImportService.Analysis analysis;
+    private Path rehearsalBackup;
     private boolean loading,restored,closed;
     private String baselineMode,baselineZone;
     private int baselineForeignKeys;
 
     public SqlTransferDialog(Frame owner,ConnectionProfile source,char[] password,boolean importing,String defaultDatabase,String defaultTable){
+        this(owner, source, password, importing, defaultDatabase, defaultTable, null);
+    }
+
+    SqlTransferDialog(Frame owner, JdbcSession source, boolean importing, String defaultDatabase, String defaultTable) {
+        this(owner, source.profile(), new char[0], importing, defaultDatabase, defaultTable,
+                () -> source.openAuxiliary(!importing));
+    }
+
+    private SqlTransferDialog(Frame owner, ConnectionProfile source, char[] password, boolean importing,
+                              String defaultDatabase, String defaultTable, Callable<JdbcSession> opener) {
         super(owner,true);this.importing=importing;this.password=password;initialDatabase=Objects.toString(defaultDatabase,"");initialTable=Objects.toString(defaultTable,"");
         profile=new ConnectionProfile(source.id(),source.name(),source.type(),source.host(),source.port(),source.database(),source.username(),source.jdbcUrl(),source.driverClass(),source.driverJar(),source.authenticationMode(),source.ssh(),!importing);
+        this.opener = opener == null ? () -> JdbcSession.open(profile, password) : opener;
         if (PortableBackupService.supported(source.type())) {
             consistent.setText(tr("Lectura consistente mediante transacción cuando el motor lo permite"));
             create.setVisible(false);
@@ -78,6 +91,7 @@ public final class SqlTransferDialog extends CenteredDialog {
         SwingUtilities.invokeLater(this::connect);
     }
     public boolean restored(){return restored;}
+    Path rehearsalBackup() { return rehearsalBackup; }
     private static JButton button(String text){return UiLanguage.text(new JButton(tr(text)),UiLanguage.key(text));}
     private static JCheckBox check(String text,boolean selected){return UiLanguage.text(new JCheckBox(tr(text),selected),UiLanguage.key(text));}
     private static JLabel label(String text){return UiLanguage.text(new JLabel(tr(text)),UiLanguage.key(text));}
@@ -108,7 +122,7 @@ public final class SqlTransferDialog extends CenteredDialog {
     private void connect(){
         run("Conectando…",()->{
             try {
-                dedicated = JdbcSession.open(profile, password);
+                dedicated = opener.call();
             } finally {
                 if (profile.type() != DatabaseType.POSTGRESQL) Arrays.fill(password, '\0');
             }
@@ -140,8 +154,40 @@ public final class SqlTransferDialog extends CenteredDialog {
         if(consistent.isSelected()&&selectedMode!=SqlBackupService.Mode.STRUCTURE&&!nonTransactional.isEmpty()&&JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay tablas que no son InnoDB. Su lectura no garantiza un estado consistente si cambian durante el respaldo. ¿Continuar?")+"\n"+String.join(", ",nonTransactional.subList(0,Math.min(nonTransactional.size(),12))),tr("Lectura del respaldo"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
         var options=new SqlBackupService.Options(selectedMode,create.isSelected(),drop.isSelected(),fk.isSelected(),consistent.isSelected(),omit.isSelected());
         if(!Confirmations.ask(this,"Crear respaldo SQL",profile.name()+" · "+selectedDatabase+"\n"+tr("Se guardarán %s objetos en el archivo indicado. No se modificarán los datos de origen.",selected.size())+"\n"+target+"\n"+tr("¿Crear el respaldo?")))return;
-        run("Creando respaldo…",()->{if(SqlBackupService.supported(profile.type())){var result=SqlBackupService.write(dedicated.connection(),profile.type(),selectedDatabase,selected,options,target,control,p->updateProgress(p.object()+" · "+p.rows()+" "+tr("filas")));return new PortableBackupService.Report(result.objects(),result.rows(),result.file());}return PortableBackupService.write(transferConnection(selectedDatabase).connection(),profile.type(),selectedDatabase,selected,options,target,control,p->updateProgress(p.object()+" · "+p.rows()+" "+tr("filas")));},report->{
-            status.setText(tr("Respaldo completo: %s objetos · %s filas",report.objects(),report.rows()));JOptionPane.showMessageDialog(DialogPosition.owner(this),status.getText()+"\n"+report.file(),tr("Respaldo SQL"),JOptionPane.INFORMATION_MESSAGE);
+        run("Creando respaldo…", () -> {
+            Consumer<SqlBackupService.Progress> progress =
+                    item -> updateProgress(item.object() + " · " + item.rows() + " " + tr("filas"));
+            if (SqlBackupService.supported(profile.type())) {
+                var result = SqlBackupService.write(dedicated.connection(), profile.type(), selectedDatabase, selected,
+                        options, target, control, progress);
+                return new PortableBackupService.Report(result.objects(), result.rows(), result.file());
+            }
+            var report = PortableBackupService.write(transferConnection(selectedDatabase).connection(), profile.type(),
+                    selectedDatabase, selected, options, target, control, progress);
+            updateProgress(tr("Calculando la integridad del respaldo…"));
+            try {
+                BackupCatalog.record(report.file(), "", "Escritorio", profile.type(), selectedDatabase, report.rows());
+            } catch (java.io.IOException error) {
+                var message = new java.io.IOException(tr("El SQL se guardó, pero no se pudo generar su manifiesto de integridad.")
+                        + "\n" + report.file());
+                message.addSuppressed(error);
+                throw message;
+            }
+            return report;
+        },report->{
+            status.setText(tr("Respaldo completo: %s objetos · %s filas", report.objects(), report.rows()));
+            String summary = status.getText() + "\n" + report.file();
+            if (selectedMode != SqlBackupService.Mode.DATA && BackupRehearsal.supported(profile.type())) {
+                Object[] actions = {tr("Cerrar"), tr(BackupRehearsalPanel.TITLE)};
+                int choice = JOptionPane.showOptionDialog(DialogPosition.owner(this), summary, tr("Respaldo SQL"),
+                        JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, actions, actions[0]);
+                if (choice == 1) {
+                    rehearsalBackup = report.file();
+                    requestClose();
+                }
+            } else {
+                JOptionPane.showMessageDialog(DialogPosition.owner(this), summary, tr("Respaldo SQL"), JOptionPane.INFORMATION_MESSAGE);
+            }
         });
     }
     private void restore(){

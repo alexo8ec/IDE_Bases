@@ -2,12 +2,13 @@ package com.nexodb.ui;
 
 import com.nexodb.db.MetadataCatalog;
 import com.nexodb.db.SchemaMetadataReader;
+import com.formdev.flatlaf.util.UIScale;
+import com.nexodb.reporting.ui.WrapLayout;
 import com.nexodb.tools.SchemaRepositoryReader;
 import com.nexodb.tools.ThreeWaySchemaDiff;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,10 +24,7 @@ import java.util.Objects;
 public final class ThreeWayReviewPanel extends JPanel {
     public enum Resolution { UNRESOLVED, BASE, REPOSITORY, LOCAL }
 
-    private final DefaultTableModel model = new DefaultTableModel(
-            new Object[]{"Objeto", "Estado", "Detalle"}, 0) {
-        @Override public boolean isCellEditable(int row, int column) { return false; }
-    };
+    private final DevOpsTableModel model = new DevOpsTableModel(false, "Objeto", "Estado", "Detalle");
     private final JTable changes = new JTable(model);
     private final JTextArea baseText = area();
     private final JTextArea repositoryText = area();
@@ -55,7 +53,7 @@ public final class ThreeWayReviewPanel extends JPanel {
     private void build() {
         changes.setAutoCreateRowSorter(true);
         changes.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        changes.setRowHeight(28);
+        changes.setRowHeight(UIScale.scale(25));
         changes.setFillsViewportHeight(true);
         changes.setMinimumSize(new Dimension(420, 86));
         changes.getColumnModel().getColumn(0).setPreferredWidth(170);
@@ -77,35 +75,34 @@ public final class ThreeWayReviewPanel extends JPanel {
         sources.add(source("Repositorio / HEAD", repositoryText));
         sources.add(source("Espacio local", localText));
 
-        JPanel actions = new JPanel(new BorderLayout(8, 0));
+        JPanel actions = new JPanel(new BorderLayout(0, 4));
         actions.setBorder(new EmptyBorder(4, 0, 0, 0));
-        actions.add(status, BorderLayout.CENTER);
-        JPanel resolutionButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        actions.add(status, BorderLayout.NORTH);
+        JPanel resolutionButtons = new JPanel(new WrapLayout());
         resolutionButtons.add(useBase);
         resolutionButtons.add(useRepository);
         resolutionButtons.add(useLocal);
-        actions.add(resolutionButtons, BorderLayout.EAST);
+        actions.add(resolutionButtons, BorderLayout.CENTER);
         useBase.addActionListener(event -> resolve(Resolution.BASE));
         useRepository.addActionListener(event -> resolve(Resolution.REPOSITORY));
         useLocal.addActionListener(event -> resolve(Resolution.LOCAL));
         setActionsEnabled(false);
 
-        sources.setMinimumSize(new Dimension(500, 180));
+        sources.setMinimumSize(new Dimension(0, UIScale.scale(110)));
+        sources.setPreferredSize(new Dimension(0, UIScale.scale(130)));
         JScrollPane changesScroll = new JScrollPane(changes);
-        changesScroll.setMinimumSize(new Dimension(500, 100));
+        int header = changes.getTableHeader().getPreferredSize().height;
+        changesScroll.setMinimumSize(new Dimension(0, header + 2 * changes.getRowHeight()));
+        changesScroll.setPreferredSize(new Dimension(0, header + 3 * changes.getRowHeight()));
         JSplitPane sourceSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, changesScroll, sources);
         sourceSplit.setResizeWeight(.30);
-        sourceSplit.setDividerSize(8);
+        sourceSplit.setDividerSize(UIScale.scale(8));
         sourceSplit.setContinuousLayout(true);
         sourceSplit.setOneTouchExpandable(true);
         sourceSplit.setBorder(null);
         sourceSplit.setToolTipText("Arrastra el separador para dar más espacio a la lista o a las tres fuentes.");
-        setMinimumSize(new Dimension(500, 320));
-        JPanel heading = new JPanel(new BorderLayout());
-        heading.add(new JLabel("Comparación de tres vías · revisión explícita, sin aplicar cambios"), BorderLayout.WEST);
-        JLabel help = new JLabel("Selecciona una fila y arrastra el separador para revisar las tres fuentes.");
-        help.setForeground(new Color(120, 130, 145));
-        heading.add(help, BorderLayout.EAST);
+        JLabel heading = new JLabel("Comparación de tres vías");
+        heading.setToolTipText("Selecciona una fila y arrastra el separador para revisar las tres fuentes.");
         add(heading, BorderLayout.NORTH);
         JPanel center = new JPanel(new BorderLayout(0, 4));
         center.add(sourceSplit, BorderLayout.CENTER);
@@ -124,7 +121,7 @@ public final class ThreeWayReviewPanel extends JPanel {
         JTextArea value = new JTextArea();
         value.setEditable(false);
         value.setLineWrap(false);
-        value.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        value.setFont(new Font(Font.MONOSPACED, Font.PLAIN, value.getFont().getSize()));
         return value;
     }
 
@@ -141,9 +138,8 @@ public final class ThreeWayReviewPanel extends JPanel {
         if (repository != null) repository.forEach(entry -> repositoryByKey.put(entry.key(), entry));
         if (local != null) local.forEach(entry -> localByKey.put(entry.key(), entry));
         if (result != null) result.changes().forEach(change -> byKey.put(change.key(), change));
-        model.setRowCount(0);
-        byKey.values().forEach(change -> model.addRow(new Object[]{change.type() + " · " + change.name(),
-                label(change.status()), change.detail()}));
+        model.replaceRows(byKey.values().stream().map(change -> new Object[]{change.type() + " · " + change.name(),
+                label(change.status()), change.detail()}).toList());
         if (model.getRowCount() > 0) changes.setRowSelectionInterval(0, 0);
         else {
             baseText.setText("");

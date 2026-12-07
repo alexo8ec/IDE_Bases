@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 570" role="img" aria-labelledby="title description">
+<title id="title">Madurez de AdisDB 0.19.176 · 6,94 de 10</title>
+<desc id="description">Editor SQL y análisis semántico: 7 de 10 · Conectividad y adaptadores nativos: 7 de 10 · Transferencias y migraciones de datos: 7 de 10 · Database DevOps: 8 de 10 · Seguridad e integridad: 7 de 10 · Rendimiento y estabilidad: 7 de 10 · Automatización, CLI y MCP: 7 de 10 · Administración DBA: 5 de 10 · Inteligencia artificial: 5 de 10 · Experiencia de usuario y modelado: 8 de 10 · Respaldos y recuperación: 9 de 10 · Distribución, pruebas y documentación: 6 de 10</desc>
+<rect width="960" height="570" rx="18" fill="#151924"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="28" y="42" fill="#f6f8fd" font-size="25" font-weight="700">Madurez de AdisDB</text>
+<text x="28" y="67" fill="#b9c3d9" font-size="15">Candidato local 0.19.176</text>
+<text x="930" y="49" text-anchor="end" fill="#f6f8fd" font-size="23" font-weight="700">6,94 / 10</text>
+<path d="M28 86H932" stroke="#30394c"/>
+<path d="M360.0 111V485" stroke="#293244"/>
+<text x="360.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">0</text>
+<path d="M411.0 111V485" stroke="#293244"/>
+<text x="411.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">1</text>
+<path d="M462.0 111V485" stroke="#293244"/>
+<text x="462.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">2</text>
+<path d="M513.0 111V485" stroke="#293244"/>
+<text x="513.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">3</text>
+<path d="M564.0 111V485" stroke="#293244"/>
+<text x="564.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">4</text>
+<path d="M615.0 111V485" stroke="#293244"/>
+<text x="615.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">5</text>
+<path d="M666.0 111V485" stroke="#293244"/>
+<text x="666.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">6</text>
+<path d="M717.0 111V485" stroke="#293244"/>
+<text x="717.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">7</text>
+<path d="M768.0 111V485" stroke="#293244"/>
+<text x="768.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">8</text>
+<path d="M819.0 111V485" stroke="#293244"/>
+<text x="819.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">9</text>
+<path d="M870.0 111V485" stroke="#293244"/>
+<text x="870.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">10</text>
+<text x="30" y="127" fill="#e2e8f4" font-size="15">Editor SQL y análisis semántico</text>
+<rect x="360" y="114" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="127" fill="#f6f8fd" font-size="14">7</text>
+<text x="30" y="159" fill="#e2e8f4" font-size="15">Conectividad y adaptadores nativos</text>
+<rect x="360" y="146" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="159" fill="#f6f8fd" font-size="14">7</text>
+<text x="30" y="191" fill="#e2e8f4" font-size="15">Transferencias y migraciones de datos</text>
+<rect x="360" y="178" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="191" fill="#f6f8fd" font-size="14">7</text>
+<text x="30" y="223" fill="#e2e8f4" font-size="15">Database DevOps</text>
+<rect x="360" y="210" width="408.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="779.0" y="223" fill="#f6f8fd" font-size="14">8</text>
+<text x="30" y="255" fill="#e2e8f4" font-size="15">Seguridad e integridad</text>
+<rect x="360" y="242" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="255" fill="#f6f8fd" font-size="14">7</text>
+<text x="30" y="287" fill="#e2e8f4" font-size="15">Rendimiento y estabilidad</text>
+<rect x="360" y="274" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="287" fill="#f6f8fd" font-size="14">7</text>
+<text x="30" y="319" fill="#e2e8f4" font-size="15">Automatización, CLI y MCP</text>
+<rect x="360" y="306" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="319" fill="#f6f8fd" font-size="14">7</text>
+<text x="30" y="351" fill="#e2e8f4" font-size="15">Administración DBA</text>
+<rect x="360" y="338" width="255.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="626.0" y="351" fill="#f6f8fd" font-size="14">5</text>
+<text x="30" y="383" fill="#e2e8f4" font-size="15">Inteligencia artificial</text>
+<rect x="360" y="370" width="255.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="626.0" y="383" fill="#f6f8fd" font-size="14">5</text>
+<text x="30" y="415" fill="#e2e8f4" font-size="15">Experiencia de usuario y modelado</text>
+<rect x="360" y="402" width="408.0" height="16" rx="4" fill="#7bc8d9"/>
+<text x="779.0" y="415" fill="#f6f8fd" font-size="14">8</text>
+<text x="30" y="447" fill="#e2e8f4" font-size="15">Respaldos y recuperación</text>
+<rect x="360" y="434" width="459.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="830.0" y="447" fill="#f6f8fd" font-size="14">9</text>
+<text x="30" y="479" fill="#e2e8f4" font-size="15">Distribución, pruebas y documentación</text>
+<rect x="360" y="466" width="306.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="677.0" y="479" fill="#f6f8fd" font-size="14">6</text>
+<text x="30" y="551" fill="#b9c3d9" font-size="13">Puntuaciones y pesos de la rúbrica de excelencia de AdisDB</text>
+</g>
+</svg>

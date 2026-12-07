@@ -386,10 +386,27 @@ public final class MetadataCatalog {
     /** Reads only the requested normalized object keys when a selection is supplied. */
     public static Snapshot read(JdbcSession session, String database, Set<String> selected,
                                 ReadOptions options) throws SQLException {
+        return read(session, database, null, selected, options);
+    }
+
+    /** Reads a SQL Server schema without changing the session's current database. */
+    public static Snapshot readSqlServerSchema(JdbcSession session, String database, String schema,
+                                                ReadOptions options) throws SQLException {
+        if (session.profile().type() != DatabaseType.SQLSERVER || schema == null || schema.isBlank()
+                || database == null || database.isBlank()) {
+            throw new SQLException("Selecciona la base y el esquema de SQL Server.");
+        }
+        return read(session, database, schema, null, options);
+    }
+
+    private static Snapshot read(JdbcSession session, String database, String sqlServerSchema, Set<String> selected,
+                                 ReadOptions options) throws SQLException {
         Objects.requireNonNull(session, "session");
         options = options == null ? ReadOptions.adaptive() : options;
         String selectedDatabase = database == null ? "" : database.trim();
-        SchemaMetadataReader.SchemaDef schema = SchemaMetadataReader.read(session, selectedDatabase, selected);
+        SchemaMetadataReader.SchemaDef schema = sqlServerSchema == null
+                ? SchemaMetadataReader.read(session, selectedDatabase, selected)
+                : SchemaMetadataReader.readSqlServerSchema(session, selectedDatabase, sqlServerSchema);
         List<String> warnings = new ArrayList<>();
         EngineIdentity engine = identity(session, session.profile().type(), warnings);
         List<String> tables = schema.objects().values().stream().filter(object -> "TABLE".equals(object.type()))
@@ -397,12 +414,13 @@ public final class MetadataCatalog {
         boolean relationsComplete = options.readsAllRelations()
                 || (options.relationTableLimit() > 0 && tables.size() <= options.relationTableLimit());
         Relations relations = Relations.empty();
-        if (relationsComplete) relations = readRelations(session, selectedDatabase, tables, options.includeIndexes(), warnings);
+        if (relationsComplete) relations = readRelations(session, selectedDatabase, sqlServerSchema,
+                tables, options.includeIndexes(), warnings);
         else if (options.relationTableLimit() > 0 && !tables.isEmpty())
             warnings.add("Relaciones e índices omitidos en modo rápido: " + tables.size()
                     + " tablas superan el límite de " + options.relationTableLimit() + ".");
-        List<Dependency> dependencies = readDependencies(session, selectedDatabase, selected, relations, warnings);
-        NativeRead nativeRead = readNativeObjects(session, selectedDatabase, selected, options, warnings);
+        List<Dependency> dependencies = readDependencies(session, selectedDatabase, sqlServerSchema, selected, relations, warnings);
+        NativeRead nativeRead = readNativeObjects(session, selectedDatabase, sqlServerSchema, selected, options, warnings);
         List<NativeObject> nativeObjects = nativeRead.objects();
         Map<String, Coverage> coverage = new LinkedHashMap<>();
         coverage.put("schema", new Coverage(schemaCoverage(options, selected, warnings),
@@ -413,14 +431,15 @@ public final class MetadataCatalog {
         coverage.putAll(nativeRead.coverage());
         EnumSet<Capability> capabilities = capabilities(schema, relations, nativeObjects, dependencies);
         if (!dependencies.isEmpty()) capabilities.add(Capability.DEPENDENCIES);
-        String fingerprint = fingerprint(selectedDatabase, engine.type(), schema, relations, nativeObjects, dependencies, relationsComplete);
+        String scope = sqlServerSchema == null ? selectedDatabase : selectedDatabase + "\u0000" + sqlServerSchema;
+        String fingerprint = fingerprint(scope, engine.type(), schema, relations, nativeObjects, dependencies, relationsComplete);
         return new Snapshot(selectedDatabase, engine, Instant.now(), schema, relations, nativeObjects, dependencies, relationsComplete,
                 coverage, capabilities, warnings, fingerprint);
     }
 
     private record NativeRead(List<NativeObject> objects, Map<String, Coverage> coverage) {}
 
-    private static NativeRead readNativeObjects(JdbcSession session, String database, Set<String> selected,
+    private static NativeRead readNativeObjects(JdbcSession session, String database, String sqlServerSchema, Set<String> selected,
                                                 ReadOptions options, List<String> warnings) {
         if (options == null || options.mode() == ReadMode.FAST) return new NativeRead(List.of(), Map.of());
         DatabaseType type = session.profile().type();
@@ -469,8 +488,11 @@ public final class MetadataCatalog {
             }
             try {
                 String catalog = type == DatabaseType.SQLSERVER ? database : "";
-                String namespace = group == DatabaseAdapter.ObjectGroup.SCHEMAS || type == DatabaseType.SQLSERVER ? "" : schema;
+                String namespace = group == DatabaseAdapter.ObjectGroup.SCHEMAS ? ""
+                        : type == DatabaseType.SQLSERVER ? Objects.toString(sqlServerSchema, "") : schema;
                 for (SchemaObjectLister.Item item : adapter.listObjects(catalog, namespace, group)) {
+                    if (sqlServerSchema != null && group == DatabaseAdapter.ObjectGroup.SCHEMAS
+                            && !sqlServerSchema.equals(item.name())) continue;
                     String nativeType = nativeType(group);
                     String key = SchemaMetadataReader.key(nativeType, item.name());
                     if (selected != null && !selected.isEmpty() && !selected.contains(key)) continue;
@@ -529,11 +551,14 @@ public final class MetadataCatalog {
         };
     }
 
-    private static List<Dependency> readDependencies(JdbcSession session, String database, Set<String> selected,
+    private static List<Dependency> readDependencies(JdbcSession session, String database, String sqlServerSchema, Set<String> selected,
                                                       Relations relations, List<String> warnings) {
         List<Dependency> result = new ArrayList<>();
         try {
-            for (MetadataDependencyReader.Dependency dependency : MetadataDependencyReader.read(session, database, selected))
+            var nativeDependencies = sqlServerSchema == null
+                    ? MetadataDependencyReader.read(session, database, selected)
+                    : MetadataDependencyReader.readSqlServerSchema(session, database, sqlServerSchema, selected);
+            for (MetadataDependencyReader.Dependency dependency : nativeDependencies)
                 result.add(new Dependency(dependency.sourceType(), dependency.source(), dependency.targetType(),
                         dependency.target(), dependency.kind(), dependency.detail()));
         } catch (SQLException error) {
@@ -608,7 +633,7 @@ public final class MetadataCatalog {
         synchronized (CACHE) { CACHE.clear(); }
     }
 
-    private static Relations readRelations(JdbcSession session, String database, List<String> tables,
+    private static Relations readRelations(JdbcSession session, String database, String sqlServerSchema, List<String> tables,
                                            boolean includeIndexes, List<String> warnings) throws SQLException {
         Map<String, List<PrimaryKey>> primary = new LinkedHashMap<>();
         Map<String, List<ForeignKey>> foreign = new LinkedHashMap<>();
@@ -619,12 +644,12 @@ public final class MetadataCatalog {
                 DatabaseMetaData metadata = session.connection().getMetaData();
                 boolean catalogMode = SchemaMetadataReader.catalogNamespace(type);
                 String catalog = catalogMode ? database : null;
-                String schema = catalogMode ? null : database;
+                String schema = catalogMode ? sqlServerSchema : database;
                 for (String table : tables) {
                     if (Thread.currentThread().isInterrupted()) throw new SQLException("Lectura de catálogo cancelada.");
                     String key = SchemaMetadataReader.key("TABLE", table);
                     readPrimaryKeys(metadata, catalog, schema, table, key, primary, warnings);
-                    readForeignKeys(metadata, catalog, schema, table, key, foreign, warnings);
+                    readForeignKeys(metadata, catalog, schema, table, key, foreign, warnings, sqlServerSchema != null);
                     if (includeIndexes) readIndexes(metadata, catalog, schema, table, key, indexes, warnings);
                 }
             }
@@ -647,12 +672,20 @@ public final class MetadataCatalog {
     }
 
     private static void readForeignKeys(DatabaseMetaData metadata, String catalog, String schema, String table,
-                                        String key, Map<String, List<ForeignKey>> target, List<String> warnings) {
+                                        String key, Map<String, List<ForeignKey>> target, List<String> warnings,
+                                        boolean qualifyForeignSchema) {
         try (ResultSet rows = metadata.getImportedKeys(catalog, schema, table)) {
             List<ForeignKey> values = new ArrayList<>();
-            while (rows.next()) values.add(new ForeignKey(optional(rows, "FK_NAME"), table,
-                    optional(rows, "FKCOLUMN_NAME"), optional(rows, "PKTABLE_NAME"), optional(rows, "PKCOLUMN_NAME"),
-                    number(rows, "KEY_SEQ"), shortNumber(rows, "UPDATE_RULE"), shortNumber(rows, "DELETE_RULE")));
+            while (rows.next()) {
+                String parent = optional(rows, "PKTABLE_NAME");
+                if (qualifyForeignSchema) {
+                    String parentSchema = optional(rows, "PKTABLE_SCHEM");
+                    if (!parentSchema.isBlank() && !parentSchema.equals(schema)) parent = parentSchema + "." + parent;
+                }
+                values.add(new ForeignKey(optional(rows, "FK_NAME"), table,
+                        optional(rows, "FKCOLUMN_NAME"), parent, optional(rows, "PKCOLUMN_NAME"),
+                        number(rows, "KEY_SEQ"), shortNumber(rows, "UPDATE_RULE"), shortNumber(rows, "DELETE_RULE")));
+            }
             values.sort(java.util.Comparator.comparing(ForeignKey::name, String.CASE_INSENSITIVE_ORDER)
                     .thenComparingInt(ForeignKey::sequence));
             if (!values.isEmpty()) target.put(key, values);

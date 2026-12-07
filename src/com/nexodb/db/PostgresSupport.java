@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.nexodb.util.I18n.tr;
+
 /** PostgreSQL needs an initial database even when browsing a server. */
 public final class PostgresSupport {
     private static final Pattern URL = Pattern.compile("^(jdbc:postgresql://[^/?]+)(/[^?]*)?(\\?.*)?$");
@@ -66,5 +68,21 @@ public final class PostgresSupport {
         }
         if (names.isEmpty()) throw new SQLException("El usuario no tiene bases de datos disponibles con permiso CONNECT.");
         return List.copyOf(names);
+    }
+
+    /** Resolves the schema for a visual tool within the database of the current session. */
+    public static String visualSchema(Connection connection, String database, String selectedSchema) throws SQLException {
+        synchronized (connection) {
+            String catalog = connection.getCatalog();
+            if (database != null && !database.isBlank() && !database.equals(catalog)) {
+                throw new SQLException(tr("Usa esta base antes de abrir sus herramientas visuales."));
+            }
+            if (selectedSchema != null && !selectedSchema.isBlank()) return selectedSchema;
+            String schema = connection.getSchema();
+            if (schema == null || schema.isBlank()) {
+                throw new SQLException(tr("La sesión de PostgreSQL no tiene un esquema activo."));
+            }
+            return schema;
+        }
     }
 }

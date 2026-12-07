@@ -4,6 +4,21 @@ No se inventan cifras. Cada benchmark debe registrar hardware, motor, versión, 
 
 El repositorio ya dispone de mediciones de consultas y operaciones en segundo plano. Los catálogos de 100/500/1.000/5.000 tablas y las transferencias de 10.000+ filas requieren laboratorios con motores reales disponibles.
 
+## Concurrencia en Database DevOps · 0.19.166
+
+La prueba local usó Windows, Java 17 con un máximo de 128 MiB de heap, PostgreSQL 16.9 y PgJDBC 42.7.7 por TLS de loopback. El catálogo contenía 220 tablas en el esquema de trabajo. Una sesión bloqueó el catálogo mientras DevOps volvía a leerlo. Otra sesión ejecutó una consulta independiente en 2 ms en esa ejecución. Tras cancelar, DevOps conservó las filas anteriores y el siguiente intento mostró las tablas nuevas. [Registro](../build/qa-devops-postgres-019166/postgres-devops.log) · [Prueba reproducible](../tests/com/nexodb/ui/NativePostgresDevOpsConcurrencyTest.java)
+
+## Selector de relaciones PostgreSQL · 0.19.161
+
+Medición local con Windows, AMD Ryzen 7 5700U, 16 procesadores lógicos, Java 17 con heap limitado a 512 MiB, PostgreSQL 16.9 y PgJDBC 42.7.7 por TLS de loopback. El esquema de prueba contenía 400 tablas con 24 columnas cada una. Se alternó el orden de las dos rutas durante cuatro calentamientos y 20 muestras por ruta.
+
+| Lectura de metadatos | p50 | p95 |
+|---|---:|---:|
+| Lectura conjunta de las columnas del esquema | 706,3 ms | 737,5 ms |
+| Lista de tablas y columnas de la tabla elegida | 21,6 ms | 23,1 ms |
+
+Cada ejecución verificó el total de tablas y las columnas del destino. Se midió el tiempo de lectura JDBC y preparación de metadatos. Quedan por medir el heap por escenario y el efecto de latencia remota. El [verificador](../tools/verify-postgres-diagram.py) repite la medición con `--scenario benchmark`. [Registro](../build/qa-postgres-fk-019161/postgres-benchmark-final.log)
+
 ## Repetición nativa · 0.19.146 y 0.19.147
 
 El 6 de diciembre de 2026 se ejecutó `NativePostgresPerformanceProbe` en

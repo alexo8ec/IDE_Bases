@@ -1,5 +1,249 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.176 · Revisión SQL y bloqueos de PostgreSQL
+
+| Flujo | Evidencia |
+|---|---|
+| Revisión local del borrador | PostgreSQL, MySQL y SQL Server. Cubre CTE, secuencias, cambios de sesión, comentarios ejecutables, bloqueos, funciones calificadas y límites de tamaño. [Prueba](../tests/com/nexodb/db/AiProposalReviewTest.java) |
+| Asistente en ventana compacta | Proveedor HTTP simulado en Windows al 200 %. Se comprueban el acceso a la configuración, la visibilidad del editor y de la revisión y la actualización tras editar. La prueba verifica que las filas y el contador de llamadas conservan su valor durante la revisión local. [Prueba gráfica](../tests/com/nexodb/ui/AiRequestReviewWindowTest.java) |
+| Espera real de PostgreSQL | PostgreSQL 16.9 y JDBC 42.7.7 con TLS en un clúster temporal. La prueba comprueba los PID reales bajo el rol activo y el fin de la espera al liberar la transacción. [Prueba nativa](../tests/com/nexodb/db/NativePostgresLockMonitorTest.java) · [Prueba gráfica](../tests/com/nexodb/ui/NativePostgresLockMonitorWindowTest.java) |
+| Extracción de Debian sin privilegios | Se reprodujo en Debian x64 y ARM64 con 0.19.175. La instalación normal configuró el paquete. La extracción temporal falló en los directorios de licencias de Java. [x64](../build/qa-linux-x64/run-exact-x64-019175/debian-console.log) · [ARM64](../build/qa-linux-x64/run-exact-arm64-019175/debian-console.log) |
+
+Ejecuta el [laboratorio PostgreSQL](../tools/verify-postgres-diagram.py) con `--scenario locks`. AdisDB muestra las relaciones de espera disponibles bajo el rol activo. [Información de sesiones](https://www.postgresql.org/docs/16/monitoring-stats.html) · [Procesos bloqueadores](https://www.postgresql.org/docs/16/functions-info.html)
+
+## 0.19.175 · Tareas guardadas en la CLI y empaquetado Debian
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Ejecutar una transferencia revisada | `PASSED` con SQLite 3.51.0 | Transfiere padre e hijo, luego vuelve a ejecutar con cero inserciones. Rechaza una ejecución simultánea, una receta cambiada y una tarea que requiere revisión tras interrupción. La salida JSON excluye el contenido de las filas. [Prueba](../tests/com/nexodb/tools/TaskCliTest.java) |
+| Restaurar un respaldo desde una tarea SQL | `PASSED` con SQLite 3.51.0 | Genera el respaldo con `backup create`, ejecuta el archivo exacto aprobado por la tarea y comprueba en el destino los datos y la clave foránea. [Prueba](../tests/com/nexodb/tools/TaskCliTest.java) |
+| Reproducir el fallo de instalación anterior | `FAILED` en el paquete original 0.19.173, Debian 12 x64 virtualizado | `dpkg -i` detectó que la carpeta de configuración de Java se archivó antes de su carpeta padre. El verificador de estructura ya rechaza ese orden. [Registro Debian](../build/qa-linux-x64/run-019173-stable/debian-console.log) |
+| Centro de comandos en Debian a 200 % | `PASSED` con el ajuste en Debian 12 x64 virtualizado | Se reprodujo el texto cortado en el candidato anterior. La prueba de la corrección comprobó ambos renglones, selección y atajos. [Antes](../build/qa-linux-x64/run-fixed-019174/debian-console.log) · [Después](../build/qa-linux-x64/run-palette-019175/debian-console.log) |
+| Cancelación durante el arranque y restauración | `PASSED` en tres ejecuciones con PostgreSQL 16.9 en Windows | El archivo de registro podía quedar abierto por un proceso hijo. El ensayo corrigió la limpieza. Restauró dos filas, canceló durante la preparación, eliminó la instancia y rechazó un respaldo alterado. La comparación del JAR confirma que solo se actualizaron las dos clases de esta corrección tras la batería general. [Fallo reproducido](../build/qa-task-cli-019175/pg-rehearsal-verified/native.log) · [Verificación final](../build/qa-task-cli-019175/pg-rehearsal-cleanup/native-3.log) · [Alcance exacto](../build/qa-task-cli-019175/final-coverage.log) |
+| Paquetes y actualización | `PASSED` en Windows. Archivos Linux y macOS verificados | Las 1.299 entradas del JAR coinciden en cinco paquetes. El actualizador verificó sus SHA-256 y probó la transición de Windows desde 0.19.174. [Registro](../build/qa-task-cli-019175/package-check.log) |
+| Instalación y escritorio Debian | `PASSED` en Debian 12 x64 y ARM64 virtualizados | Los dos archivos coinciden con los SHA-256 de distribución. Instalación con `dpkg`, lanzador desde una cuenta sin privilegios, cinco pruebas gráficas al 200 % y transferencia y restauración aprobadas con SQLite desde la CLI. [x64](../build/qa-linux-x64/run-x64-019175-desktop/debian-console.log) · [ARM64](../build/qa-linux-x64/run-arm64-019175-desktop/debian-console.log) |
+
+## 0.19.174 · Centro de comandos
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Búsqueda, selección y apertura | `PASSED` en Windows | Palabras en distinto orden, búsqueda sin tildes, búsqueda por atajo, selección con flechas y teclas de página, ejecución con Enter y cierre con Escape. La prueba confirmó que pulsar Enter al quedar sin resultados o hacer doble clic fuera de la lista deja la ventana abierta. [Prueba](../tests/com/nexodb/ui/CommandPaletteWindowTest.java) |
+| Ventana compacta | `PASSED` en Windows al 200 % | Se comprobó que no se abren duplicados y que los atajos siguen visibles. [Vista local](../build/qa-command-palette-next/palette-compact.png) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en archivos de Linux y macOS | Cinco paquetes con 1.295 entradas iguales al JAR probado, transición de Windows 0.19.173 → 0.19.174, verificación de los SHA-256 y 18 archivos rastreados por Git. [Registro](../build/qa-command-palette-019174/package-check.log) |
+
+## 0.19.173 · Comparación de planes y respaldo a ensayo
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Dos planes históricos | `PASSED` en LocalDB 17.0.4025.3 | Tras incorporar un índice de prueba, SQL Server capturó un plan distinto para el mismo SQL. AdisDB mostró el índice y la reducción de lecturas, conservó el conteo de ejecuciones y rechazó un identificador de plan inexistente. [Prueba](../tests/com/nexodb/db/NativeSqlServerDevOpsScopeTest.java) |
+| Pantalla compacta | `PASSED` en Windows al 200 % | Los operadores quedan en su propia pestaña y el divisor permite revisar los detalles. La fila seleccionada estuvo dentro del área visible. [Vista local](../build/qa-query-store-comparison-next/query-store-comparison.png) |
+| Respaldo manual hasta ensayo | `PASSED` con H2 en memoria | El diálogo leyó la base activa, creó SQL con su manifiesto, transfirió la ruta al ensayo y restauró dos filas. [Prueba de escritorio](../tests/com/nexodb/ui/WorkbenchToolsWindowTest.java) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Cinco paquetes con las mismas 1.294 entradas del JAR probado, arranque de Windows, actualización desde 0.19.172, SHA-256 y 18 archivos rastreados por Git. [Registro](../build/qa-query-store-compare-019173/package-check.log) |
+
+Query Store registra métricas agregadas por intervalo. El comparador usa los operadores y las métricas históricas disponibles para los planes de esa consulta. [Planes registrados](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-plan-transact-sql?view=sql-server-ver17) · [Estadísticas históricas](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-runtime-stats-transact-sql?view=sql-server-ver17)
+
+## 0.19.172 · Ensayo de restauración local
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Respaldo y restauración nativa | `PASSED` con PostgreSQL 16.9 en Windows | El esquema `Catálogo QA` conservó dos tablas, una vista, dos filas, texto Unicode, datos `bytea` y una clave foránea. [Prueba](../tests/com/nexodb/db/NativePostgresBackupRehearsalTest.java) |
+| Restauración desde la CLI | `PASSED` en una instancia PostgreSQL temporal | `backup rehearse --pg-bin` usó una instancia nueva, restauró dos filas y eliminó su directorio al cerrar. H2 y SQLite conservaron los ensayos de la CLI. [Registro PostgreSQL](../build/qa-backup-rehearsal-019172/postgres-backup.log) |
+| Panel de ensayo | `PASSED` en Windows y al 200 % | Se abrió desde el menú, presentó progreso y resultado, permitió cancelar y detectó un respaldo modificado. [Prueba gráfica](../tests/com/nexodb/ui/NativePostgresBackupRehearsalWindowTest.java) · [Vista local](../build/qa-backup-rehearsal-019172/restore-rehearsal.png) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Cinco paquetes con las mismas 1.281 entradas del JAR probado, arranque de Windows, actualización desde 0.19.171, SHA-256 y 18 archivos rastreados. [Registro](../build/qa-backup-rehearsal-019172/package-check.log) |
+
+Repite el ensayo con [el verificador PostgreSQL](../tools/verify-postgres-diagram.py) y `--scenario backup`. Quedan la ruta Docker de esta integración, la ejecución gráfica en Linux y macOS y la recuperación a un instante.
+
+## 0.19.171 · Relaciones entre bases y navegación por teclado
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Relación entre bases | `PASSED` en MariaDB 10.4.32 y Connector/J 3.5.11 | Selección de padre en otra base, columnas homónimas, clave compuesta, cancelación del primer aviso, DDL confirmado, cascada nativa y rechazo de una revisión antigua. [Prueba](../tests/com/nexodb/ui/NativeMariaDbCatalogRelationshipTest.java) |
+| Cancelación con Escape | `PASSED` en MariaDB 10.4.32 | Se canceló una consulta con autocompletado pendiente y se reutilizó la sesión original. El botón también pasó. [Prueba](../tests/com/nexodb/ui/NativeMariaDbEditorCancellationTest.java) · [Regresión reproducida en 0.19.170](../build/qa-model-keyboard-019171/escape-baseline.log) |
+| Operadores accesibles | `PASSED` en Windows | El plan visual presentó el operador seleccionado, actualizó sus propiedades y desplazó el área visible al recorrerlo con el teclado. [Regresión](../tests/com/nexodb/ui/ExecutionPlanPanelTest.java) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Los cinco paquetes contienen las mismas 1.276 entradas del JAR de prueba. Se comprobaron los SHA-256, el arranque de Windows, la transición desde 0.19.170 y los 18 archivos rastreados. [Registro](../build/qa-model-keyboard-019171/package-check.log) |
+
+El [verificador de MariaDB](../tools/verify-mariadb-desktop.py) usa un directorio y puerto desechables. Ejecuta `--scenario editor` para cancelación y `--scenario diagram` para relaciones.
+
+## 0.19.170 · Query Store y planes históricos de SQL Server
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Historial por base | `PASSED` en SQL Server LocalDB 17.0.4025.3 con JDBC 13.2.1 | Se comprobó la captura real, los conteos, el plan, el texto y el estado desactivado. La prueba rechazó el cambio de base y el uso de otra identidad efectiva en la conexión auxiliar. [Prueba](../tests/com/nexodb/db/NativeSqlServerDevOpsScopeTest.java) |
+| Vista desde la administración | `PASSED` en Windows al 200 % | La ventana abrió el panel, seleccionó la consulta, mostró el SQL de solo lectura y abrió el plan histórico. El contador de ejecuciones de la consulta quedó igual. [Imagen](../build/qa-query-store-019170/query-store.png) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Cinco paquetes exactos con 1.271 entradas del JAR probado. Pasaron el instalador, el arranque de Windows, la actualización desde 0.19.169 y los SHA-256. [Registro](../build/qa-query-store-019170/package-check.log) |
+
+Los servidores que exponen Query Store guardan agregados por intervalos. Para los límites y permisos del catálogo consulta el [estado de Query Store](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-query-store-options-transact-sql?view=sql-server-ver17), las [estadísticas de ejecución](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-runtime-stats-transact-sql?view=sql-server-ver17) y los [planes de Query Store](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-query-store-plan-transact-sql?view=sql-server-ver17).
+
+## 0.19.169 · Revisión de solicitudes de IA y plazos independientes
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Revisión y transmisión | `PASSED` con proveedor simulado local | La interfaz requirió confirmar la solicitud actualizada, bloqueó el cambio de conexión y envió el cuerpo aprobado. Se verificaron la ausencia del token y la fila de prueba en la vista, y el registro de auditoría acotado. [Prueba gráfica](../tests/com/nexodb/ui/AiRequestReviewWindowTest.java) · [Vista al 200 %](../build/qa-ai-review-019169/ai-review.png) |
+| Propuesta de SQL | `PASSED` en Windows | Abrir la propuesta entregó el borrador con la conexión original después de cambiar el contexto activo de IA. [Regresión](../tests/com/nexodb/ui/AiRequestReviewWindowTest.java) |
+| Vencimientos concurrentes | `PASSED` con controlador simulado | El segundo plazo se procesó mientras la primera cancelación seguía bloqueada. La misma prueba reprodujo el retraso en 0.19.168. [Prueba](../tests/com/nexodb/util/BackgroundOperationsTest.java) · [Línea base](../build/qa-ai-review-019169/deadline-baseline.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Cinco paquetes exactos con 1.256 entradas del JAR probado. Pasaron el instalador, el arranque de Windows, la actualización desde 0.19.168 y los SHA-256. [Registro](../build/qa-ai-review-019169/package-check.log) |
+
+## 0.19.168 · Operaciones en segundo plano y cancelación del editor
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Registro de operaciones | `PASSED` con callback lento simulado | Otra conexión avanzó durante una cancelación manual y durante un vencimiento. El reintento se habilitó cuando terminó la limpieza. La espera agotada generó una entrada consistente. [Regresión](../tests/com/nexodb/util/BackgroundOperationsTest.java) |
+| Cancelación desde el editor y el historial | `PASSED` con controlador simulado | El hilo gráfico respondió mientras la cancelación permanecía bloqueada. El editor no adelantó la segunda sentencia ni aceptó otra ejecución hasta terminar. [Regresión](../tests/com/nexodb/ui/QueryBatchTest.java) |
+| Cancelación nativa | `PASSED` en PostgreSQL 16.9 | Una consulta real sobre TLS se canceló en el servidor. El editor reutilizó el mismo proceso PostgreSQL y devolvió el resultado de una consulta posterior. [Registro](../build/qa-operations-019168/postgres.log) |
+| Cancelación con bloqueo de fila | `PASSED` en SQL Server LocalDB 17.0.4025.3 | Una transacción mantuvo la fila bloqueada mientras el botón del editor cancelaba la consulta. La sesión física se conservó. [Registro](../build/qa-operations-019168/localdb.log) |
+| Panel de operaciones compacto | `PASSED` en Windows | A 900 × 620 al 200 % en tema oscuro e inglés, las acciones y el resumen quedaron visibles. Se aplicaron los límites desde el diálogo y el progreso conservó la selección ordenada. [Vista](../build/qa-operations-019168/operations-compact.png) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Cinco paquetes exactos con 1.255 entradas del JAR probado. Pasaron el arranque de Windows, la actualización desde 0.19.167 y los SHA-256. [Registro](../build/qa-operations-019168/package-check.log) |
+
+## 0.19.167 · DevOps por esquema en SQL Server
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Comparación desde la ventana principal | `PASSED` en LocalDB 17.0.4025.3 | Selector de esquema, pestañas independientes, tablas homónimas, claves foráneas entre esquemas, usuario efectivo, Git HEAD, archivos locales y SQL de verificación. [Prueba reproducible](../tests/com/nexodb/db/NativeSqlServerDevOpsScopeTest.java) · [Registro](../build/qa-devops-sqlserver-019167/localdb-devops.log) |
+| Regresión y escritura de metadatos | `PASSED` en Windows | PostgreSQL 16.9 volvió a comparar 220 tablas tras cancelar una lectura bloqueada. La prueba de distribución verificó la recuperación después de liberar un archivo temporalmente bloqueado. [PostgreSQL](../build/qa-devops-sqlserver-019167/postgres-devops.log) · [Reintento](../build/qa-devops-sqlserver-019167/metadata-lock.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Cinco paquetes exactos con 1.254 entradas del JAR probado. Pasaron el instalador, el arranque Windows, la actualización desde 0.19.166 y los SHA-256. [Registro](../build/qa-devops-sqlserver-019167/package-check.log) |
+
+El [verificador LocalDB](../tools/verify-localdb-diagram.ps1) ejecuta este escenario con `-Scenario DevOps`. Queda validarlo en SQL Server de servidor.
+
+## 0.19.166 · Esquema PostgreSQL y concurrencia en DevOps
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Alcance de la comparación | `PASSED` en PostgreSQL 16.9 | La comparación distingue la base del esquema y mantiene separadas las tablas homónimas. El verificador SQL encuentra la tabla en el esquema revisado. La lectura auxiliar rechazó un rol distinto y conservó el resultado anterior. [Prueba nativa](../tests/com/nexodb/ui/NativePostgresDevOpsConcurrencyTest.java) |
+| Bloqueo y reintento | `PASSED` en PostgreSQL 16.9 | Con 220 tablas y un bloqueo real del catálogo, una segunda sesión completó su consulta en 2 ms en esa ejecución local. Cancelar conservó el resultado anterior. El reintento leyó los objetos nuevos con un heap máximo configurado de 128 MiB. [Registro nativo](../build/qa-devops-postgres-019166/postgres-devops.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Los cinco paquetes coincidieron con las 1.252 entradas del JAR probado. La actualización desde 0.19.165, los SHA-256 y los 18 archivos rastreados por Git se verificaron después de reintentar la promoción por un bloqueo temporal de Windows. [Paquetes](../build/qa-devops-postgres-019166/package-check.log) |
+
+El [verificador PostgreSQL](../tools/verify-postgres-diagram.py) ejecuta este flujo con `--scenario devops` en un clúster TLS desechable.
+
+## 0.19.165 · Cancelación y actualización de Database DevOps
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Cancelar y repetir | `PASSED` con transporte JDBC simulado | La interfaz respondió durante el cierre lento de la conexión auxiliar. Se conservó el resultado anterior y, al terminar la limpieza, el reintento mostró un catálogo nuevo. [Registro](../build/qa-devops-cancellation-019165/cancellation.log) |
+| Cerrar la pestaña | `PASSED` con transporte JDBC simulado | Cerrar la revisión canceló su lectura y conservó abierta la sesión principal. [Prueba](../tests/com/nexodb/ui/DevOpsCancellationTest.java) |
+| Regresión visual | `PASSED` en Windows | Se conservaron el selector de cambios, el separador ajustable y los botones fijos del flujo de revisión al 200 %. [Registro gráfico](../build/qa-devops-cancellation-019165/graphical.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Los cinco paquetes contienen las mismas 1.252 entradas del JAR probado. Se comprobaron el instalador, la actualización desde 0.19.164, los SHA-256 y los nombres fijos en Git. [Batería](../build/qa-devops-cancellation-019165/suite.log) · [Paquetes](../build/qa-devops-cancellation-019165/package-check.log) |
+
+## 0.19.164 · Database DevOps en ventanas compactas
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Ventana compacta | `PASSED` en Windows | Se accedió a las listas de cambios y a la pestaña **Tres vías** en 900 × 620 al 200 %. El separador conservó su nueva posición y los botones de migración, sandbox y resolución quedaron accesibles. [Prueba](../tests/com/nexodb/ui/DevOpsCompactWindowTest.java) · [Registro gráfico](../build/qa-devops-compact-019164/compact.log) |
+| Carga del resultado | `PASSED` con catálogo sintético | La tabla de tres vías publicó las 2.000 diferencias en un solo evento y mantuvo la resolución elegida. El selector principal también emitió una sola actualización. [Ejecución gráfica](../build/qa-devops-compact-019164/graphical.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Los cinco paquetes contienen las mismas 1.250 entradas del JAR probado. Se verificaron el instalador, la actualización desde 0.19.163, los SHA-256 y los nombres fijos en Git. [Batería](../build/qa-devops-compact-019164/suite.log) · [Paquetes](../build/qa-devops-compact-019164/package-check.log) |
+
+## 0.19.163 · Firmas de funciones SQL Server
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Catálogo y tipos | `PASSED` en SQL Server LocalDB 17.0.4025.3 | Se distinguieron dos funciones homónimas en bases distintas, se conservaron alias de tipo y longitudes, y se identificó el retorno de tabla. El catálogo del editor quedó intacto. [Registro](../build/qa-sqlserver-signatures-019163/localdb-routine.log) |
+| Identidad y permisos | `PASSED` en LocalDB | La consulta auxiliar obtuvo la firma con el mismo usuario y rechazó la lectura tras cambiar el usuario efectivo. [Prueba](../tests/com/nexodb/db/NativeSqlServerRoutineSignatureTest.java) |
+| Interfaz | `PASSED` en Windows | El menú del editor mostró el retorno de la función de otra base con tema oscuro, interfaz en inglés y escala al 200 %. Conservó la base activa del editor. [Prueba](../tests/com/nexodb/ui/NativeRoutineSignatureWindowTest.java) |
+| Regresión de firmas | `PASSED` en PostgreSQL 16.9 | La prueba de firmas y contexto PostgreSQL siguió operativa con el mismo candidato. [Registro](../build/qa-sqlserver-signatures-019163/postgres-routine.log) |
+| Regresión de diagramas | `PASSED` en LocalDB 17.0.4025.3 | La apertura desde el Explorador, la navegación entre esquemas y los cambios de claves foráneas se conservaron. [Registro](../build/qa-sqlserver-signatures-019163/localdb-diagram.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Los cinco paquetes contienen las mismas 1.251 entradas del JAR probado. Se comprobaron el instalador, la actualización desde 0.19.162, los SHA-256 y los nombres fijos rastreados por Git. [Batería](../build/qa-sqlserver-signatures-019163/suite.log) · [Paquetes](../build/qa-sqlserver-signatures-019163/package-check.log) |
+
+El [verificador LocalDB](../tools/verify-localdb-diagram.ps1) acepta `-Scenario Routine -Scale 2` para repetir el ensayo con el controlador JDBC y el JAR elegidos. Usa una instancia temporal y la elimina al acabar.
+
+## 0.19.162 · Firmas de funciones PostgreSQL
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Resolución de firmas | `PASSED` en PostgreSQL 16.9 | Se distinguieron dominios homónimos, arreglos y tipos de columnas, argumentos nombrados y opcionales, y llamadas sin argumentos. El caso de tipo desconocido y el cruce entre firmas fijas y variádicas quedaron como candidatos. [Registro nativo](../build/qa-postgres-signatures-019162/routine-release-candidate.log) |
+| Contexto y efectos | `PASSED` en PostgreSQL 16.9 | La lectura respetó el orden de esquemas, rechazó una diferencia de rol y conservó en cero el contador de ejecuciones de la función de prueba. [Prueba](../tests/com/nexodb/db/NativePostgresRoutineSignatureTest.java) |
+| Interfaz del editor | `PASSED` en Windows | Con tema oscuro, interfaz en inglés y escala al 200 %, el menú inspeccionó la sentencia bajo el cursor, mostró las firmas exactas o candidatas y actualizó el detalle al seleccionar otra fila. Una firma de 14 argumentos conservó el ancho de la ventana y mantuvo el texto completo disponible. [Prueba](../tests/com/nexodb/ui/NativeRoutineSignatureWindowTest.java) |
+| Recorridos gráficos de escritorio | `PASSED` en Windows | Se probaron los diagramas, la barra del editor en ventanas estrechas, el cambio de idioma sin reconstruir el editor y la comparación limitada a las tablas marcadas. El mismo verificador queda preparado para Linux y macOS. [Registro](../build/qa-postgres-signatures-019162/graphical.log) |
+| Regresión de modelado | `PASSED` con PostgreSQL 16.9 y SQL Server LocalDB 17.0.4025.3 | Se conservaron la edición, la navegación por esquemas y la revisión de cambios de claves foráneas. [PostgreSQL](../build/qa-postgres-signatures-019162/postgres-diagram-compact.log) · [LocalDB](../build/qa-postgres-signatures-019162/localdb.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Los cinco paquetes contienen las mismas 1.247 entradas del JAR probado. Se comprobaron la actualización Windows de 0.19.161 a 0.19.162, el instalador, los SHA-256 y los 18 archivos de escritorio rastreados por Git. [Batería](../build/qa-postgres-signatures-019162/suite-final.log) · [Paquetes y actualización](../build/qa-postgres-signatures-019162/package-check.log) |
+
+Ejecuta el [laboratorio temporal de PostgreSQL](../tools/verify-postgres-diagram.py) con `--scenario routine --scale 2` para repetir los escenarios de catálogo y ventana con el JAR del candidato.
+
+## 0.19.161 · Relaciones PostgreSQL entre esquemas
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Modelado y accesibilidad | `PASSED` con PostgreSQL 16.9 en Windows | Se abrió una relación de otro esquema, se distinguieron dos tablas con nombres que difieren por mayúsculas, se cambió el destino y se comprobó `CASCADE` sobre las filas. La acción de confirmación estuvo dentro del área visible al 200 %. [Registro gráfico](../build/qa-postgres-fk-019161/postgres-dpi-final.log) |
+| Alcance y concurrencia | `PASSED` con PostgreSQL 16.9 | Abrir el borrador no modificó la base. El lote verificó el destino, rechazó una definición obsoleta y conservó el tiempo de espera. El diálogo rechazó aprobaciones tras recrear la restricción o cambiar el rol. Se verificaron la reversión y el bloqueo con otra sesión. [Registro gráfico](../build/qa-postgres-fk-019161/postgres-dpi-final.log) · [Prueba de integridad](../build/qa-postgres-fk-019161/postgres-guard-final.log) |
+| Carga del selector | `MEASURED` en PostgreSQL 16.9 | 400 tablas y 24 columnas por tabla. En 20 muestras, p95 de 737,5 ms para el catálogo completo y 23,1 ms para listar tablas y leer las columnas de la elegida. [Medición](PERFORMANCE_BENCHMARKS.md#selector-de-relaciones-postgresql--019161) |
+| Regresión SQL Server | `PASSED` con LocalDB 17.00.4025.3 | La edición, la navegación y los permisos de las claves compuestas siguieron operativos en tema oscuro. [Registro](../build/qa-postgres-fk-019161/localdb-verified.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Pasó la batería final. Los cinco paquetes contienen las mismas 1.240 entradas del JAR probado. Se comprobaron el instalador, los SHA-256, los nombres fijos en Git y la actualización local de Windows desde 0.19.160. [Batería](../build/qa-postgres-fk-019161/suite-final.log) · [Paquetes](../build/qa-postgres-fk-019161/package-check.log) |
+
+El [verificador de PostgreSQL](../tools/verify-postgres-diagram.py) crea y elimina un clúster local temporal. Recibe los binarios mediante `--pg-bin`, el controlador con `--jdbc-driver` y el candidato con `--jar` y `--libraries`. Usa `--openssl` si OpenSSL no está en la ruta del sistema. `--scale 2` reproduce el escenario al 200 %. `--scenario guard` ejecuta las comprobaciones de integridad y `--scenario benchmark` repite la medición del selector.
+
+## 0.19.160 · Edición visual de relaciones de SQL Server
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Integridad y bloqueo | `PASSED` en SQL Server LocalDB 17.00.4025.3 | La prueba rechazó datos huérfanos, cambios de catálogo y de definición, transacciones implícitas, y claves con opciones avanzadas. Una sesión rival bloqueó la tabla. AdisDB respetó los 150 ms de espera configurados y mantuvo la restricción. [Registro nativo](../build/qa-sqlserver-fk-019160/localdb-final-dark.log) |
+| Permisos y auditoría | `PASSED` en LocalDB | Un usuario con visibilidad de catálogo no pudo editar. Funcionó con `ALTER` en el esquema hijo, `SELECT` sobre ambas tablas y `REFERENCES` en la tabla padre. Una aprobación previa quedó invalidada al cambiar el usuario. La bitácora registró estados bloqueado, fallido y aplicado. [Registro nativo](../build/qa-sqlserver-fk-019160/localdb-final-dark.log) |
+| Diagrama y cambio de esquema | `PASSED` en tema claro y oscuro de Windows | Se revisó la asociación con `archive.items`, se cambió a la tabla homónima de `sales`, se comprobó el orden de la clave compuesta y se aplicaron `CASCADE` y `SET DEFAULT` en ensayos separados. [Claro](../build/qa-sqlserver-fk-019160/localdb-final-light.log) · [Oscuro](../build/qa-sqlserver-fk-019160/localdb-final-dark.log) |
+| Regresión PostgreSQL | `PASSED` con PostgreSQL 16.9 | El diagrama conservó la navegación entre esquemas y la edición existente al confirmar o cancelar. [Registro](../build/qa-sqlserver-fk-019160/postgres-final.log) |
+| Distribución | `PASSED` en Windows y `BUILD_VERIFIED` en Linux y macOS | Pasó la batería completa. Los cinco paquetes contienen las mismas 1.235 entradas del JAR probado. Se verificaron el instalador de Windows, los SHA-256 y la transición local de 0.19.159 a 0.19.160. [Batería](../build/qa-sqlserver-fk-019160/suite-final.log) · [Paquetes](../build/qa-sqlserver-fk-019160/package-check.log) |
+
+Para repetir los recorridos, usa `tools/verify-localdb-diagram.ps1` con `-Jar` y `-JdbcDriver`. Añade `-Dark` para el tema oscuro.
+
+## 0.19.159 · Esquemas de SQL Server en herramientas visuales
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Explorador y navegación | `PASSED` con SQL Server LocalDB 17.0.4025.3 en Windows | El diagrama abrió `sales` desde el Explorador. El menú por teclado abrió `archive.items` y mostró su columna exclusiva pese a que `sales.items` estaba en el lienzo. [Prueba desde el JAR](../build/qa-sqlserver-diagram-next/localdb-entrypoints-verified.log) |
+| Constructor visual y borrador | `PASSED` con SQL Server LocalDB | El selector eligió `archive`. El SELECT generado recuperó la columna del esquema correcto. El editor exigió volver a la base elegida al intentar ejecutar el borrador desde `master`. [Prueba desde el JAR](../build/qa-sqlserver-diagram-next/localdb-entrypoints-verified.log) |
+| Crear tabla y gestionar claves | `PASSED` con SQL Server LocalDB | El diseñador creó una tabla en `sales` y guardó la clave foránea confirmada con `NO ACTION`. El ensayo nativo rechazó el borrado durante una transacción abierta, conservó la clave homónima del otro esquema y restauró el catálogo de la sesión. [Prueba desde el JAR](../build/qa-sqlserver-diagram-next/localdb-entrypoints-verified.log) |
+| Diseños guardados e idioma | `PASSED` desde el JAR | El ensayo recuperó la posición de los diagramas anteriores en el esquema elegido, rechazó un archivo vinculado a otro esquema y comprobó las etiquetas en inglés. [Prueba desde el JAR](../build/qa-sqlserver-diagram-next/localdb-entrypoints-verified.log) |
+| Regresión de interfaz PostgreSQL | `PASSED` con PostgreSQL 16.9 en Windows | Se verificaron el esquema del editor, el esquema explícito del Explorador, la modificación confirmada y la navegación a la tabla referenciada de otro esquema. [Prueba desde el JAR](../build/qa-sqlserver-diagram-next/postgres-window-verified.log) |
+| Distribución de escritorio | `PASSED` en Windows y `BUILD_VERIFIED` para Linux y macOS | La batería de Windows pasó antes de corregir el recurso de traducción. El JAR corregido pasó las pruebas dirigidas de LocalDB y PostgreSQL. Los cinco paquetes contienen las mismas 1.232 entradas de ese JAR. Se verificaron el instalador, los SHA-256 y la transición local de Windows desde 0.19.158. [Verificación de paquetes](../build/qa-sqlserver-diagram-next/package-check159-ready.log) · [Informe](../dist/publication-report.json) |
+
+Para repetir LocalDB en Windows, usa [`tools/verify-localdb-diagram.ps1`](../tools/verify-localdb-diagram.ps1) con `-JdbcDriver` apuntando al JAR JDBC de Microsoft. El directorio del controlador debe contener su DLL de autenticación compatible. El script crea una instancia temporal con un marcador propio, compila el escenario contra el JAR indicado con `-Jar` y cierra la instancia al terminar.
+
+## 0.19.158 · Navegación por relaciones en diagramas ER
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Seguir la columna referenciada | `PASSED` con H2 en Windows | Se abrió el menú por teclado y se añadió la tabla referenciada fuera del lienzo con la columna seleccionada. Se verificó desde el JAR de distribución. [Prueba de ventana](../build/qa-diagram-navigation-next/graphical-jar.log) |
+| Abrir la tabla correcta entre esquemas | `PASSED` con PostgreSQL 16.9 en Windows | La ventana abrió `reports.items`, mostró su columna exclusiva y conservó la base activa ante `inventory.items` homónima en el lienzo. [Prueba nativa de interfaz](../build/qa-diagram-navigation-next/postgres-cross-schema-window.log) |
+| Espera por bloqueo en PostgreSQL | `PASSED` con PostgreSQL 16.9 en Windows | Una segunda sesión mantuvo un bloqueo exclusivo. Se probaron una sesión sin límite y una con 150 ms. La edición devolvió el aviso, conservó la clave y restauró el parámetro y la transacción. [Prueba nativa del JAR](../build/qa-diagram-navigation-next/postgres-jar.log) |
+| Distribución y actualización | `PASSED` en Windows · `PENDING` en Linux y macOS para la ejecución nativa de este corte | Se comprobaron SHA-256, arquitectura y 1.229 entradas por JAR. Pasaron el arranque del runtime y la actualización de Windows desde 0.19.157. [Verificación final](../build/qa-diagram-navigation-next/package-check.log) |
+
+## 0.19.157 · Edición visual de claves foráneas PostgreSQL
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Reemplazar una clave compuesta | `PASSED` con PostgreSQL 16.9 en Windows | Aplicación con el mismo nombre y reversión ante filas huérfanas, con la restricción anterior y el estado de sesión conservados. Rechazo ante definición obsoleta, transacción abierta u opciones avanzadas. [Prueba nativa](../build/qa-postgres-fk-edit-next/postgres-edit.log) |
+| Aprobar la definición | `PASSED` con PostgreSQL 16.9 | Rechazo tras cambiar el esquema y al reutilizar una aprobación. Se comprobó que el SQL revisado se aplica a la tabla prevista. [Prueba de revisión](../build/qa-postgres-fk-edit-next/postgres-edit.log) |
+| Modificar por el diseñador | `PASSED` en Windows | El valor inicial es No. Cancelar conserva la relación. Confirmar cambia la acción referencial, conserva el nombre y actualiza el diagrama. El recorrido existente de H2 también pasó. [Ventana PostgreSQL](../build/qa-postgres-fk-edit-next/postgres-edit-ui.log) · [Regresión H2](../build/qa-postgres-fk-edit-next/h2-ui-regression.log) |
+| JAR del candidato y ventanas | `PASSED` en Windows · `PENDING` en Linux y macOS | El JAR 0.19.157 pasó el reemplazo y la revisión contra PostgreSQL 16.9. El comando `python tools/verify-desktop.py --graphical-only` abrió el diseñador y el constructor visual en ambos temas y a 100 % y 200 %, y verificó la edición de tarjetas a 125 %. La matriz usa una pantalla virtual en Linux y ventanas del sistema en macOS. [Prueba del JAR](../build/qa-postgres-fk-edit-next/postgres-jar.log) · [Ventanas de Windows](../build/qa-postgres-fk-edit-next/graphics-windows.log) |
+| Distribución y actualización | `PASSED` en Windows · `PENDING` para la ejecución nativa del candidato en Linux y macOS | Los cinco paquetes validaron su SHA-256 y sus 1.229 entradas frente al JAR probado. El paquete de Windows arrancó y la actualización local desde 0.19.156 pasó. [Verificación final](../build/qa-postgres-fk-edit-next/package-check.log) |
+
+## 0.19.156 · Exportación ER en segundo plano
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Exportar durante la edición | `PASSED` con H2 2.4.240 en Windows | Se exportaron 500 y 5.000 tablas. Con 5.000 tablas y 2.500 relaciones, una ejecución preparó el trabajo en 37 ms y procesó 63 eventos de la interfaz antes de terminar el PNG. Se verificaron la posición de las tarjetas y líneas en un recorte, el JPG del área visible y el reemplazo de un PDF. [Pruebas dirigidas](../build/qa-export-019156/targeted.log) |
+| Conservación del archivo anterior | `PASSED` | El ensayo provoca un fallo después de escribir un archivo temporal y una cancelación antes del reemplazo. En ambos casos, el destino conserva sus bytes originales y se elimina el temporal. [Pruebas dirigidas](../build/qa-export-019156/targeted.log) |
+| Exportación desde el JAR de distribución | `PASSED` en Windows | Con 5.000 tablas y 2.500 relaciones, el JAR preparó el trabajo en 61 ms y la interfaz procesó 86 eventos durante la exportación. [Prueba del JAR](../build/qa-export-019156/jar-export.log) |
+| Paquetes y actualización | `PASSED` en Windows · `PENDING` para ejecución nativa del candidato en Linux y macOS | El actualizador seleccionó los cinco paquetes y verificó su SHA-256. Se compararon 1.225 entradas por JAR, arrancó el paquete de Windows y se aplicó la transición desde 0.19.155. [Verificación final](../build/qa-export-019156/package-check.log) |
+
+## 0.19.155 · Distribución de diagramas y catálogo PostgreSQL
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Distribución | `PASSED` | Con 500, 1.002 y 5.000 tarjetas de tamaños distintos, `DiagramLayoutTest` comprueba dimensiones, orden reproducible, extensión del lienzo y ausencia de solapamientos. [Prueba dirigida](../build/qa-model-019155/targeted.log) |
+| Catálogo de relaciones y origen del esquema | `PASSED` con PostgreSQL 16.9 | Se reprodujo en el código anterior la asociación de columnas compuestas con una tabla de otro esquema. El catálogo nuevo conserva la correspondencia posicional, las acciones referenciales y el alcance de la selección. Se verificaron el esquema activo, el explícito y el rechazo de una base distinta. [Reproducción](../build/qa-foreign-key-catalog-next/baseline.log) · [Prueba nativa](../build/qa-model-019155/postgres-native.log) |
+| Diseñador y constructor visual | `UI_VERIFIED` en Windows con H2 2.4.240 y PostgreSQL 16.9 | En H2 pasaron la edición reversible y los menús de columna. En una ventana con PostgreSQL desechable, `NativePostgresVisualToolsWindowTest` abrió el constructor desde el editor en `reports` y el diagrama desde el explorador en `inventory`. Comprobó que el catálogo del editor y el esquema activo de JDBC se conservaron. [Regresión H2](../build/qa-model-019155/targeted.log) · [Ventana PostgreSQL](../build/qa-model-019155/postgres-window.log) |
+| Reapertura y exportación a escala | `UI_VERIFIED` sobre el JAR de 0.19.155 en Windows con H2 2.4.240 | El diagrama de 5.000 tablas conservó las 2.500 relaciones tras reabrirlo y generó una imagen de 4.118 × 2.913 píxeles. La reapertura atendió 91 eventos de prueba de la interfaz. El renderizado de una muestra tomó 5,8 s. [Ensayo](../build/qa-model-019155/large-diagram.log) |
+| Batería y distribución | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones de sistema y arquitectura | Pasaron la batería, el arranque del runtime Windows, la transición local 0.19.154 → 0.19.155, los SHA-256 y la comparación de las 1.215 entradas del JAR. [Batería](../build/qa-model-019155/publish.log) · [Verificación](../build/qa-model-019155/package-check.log) |
+
+La prueba de ventana PostgreSQL recibe el puerto de loopback, la raíz del clúster temporal y el JAR de PgJDBC. Requiere un fixture `adisdb-pg128-*` con `data/PG_VERSION`, certificado de loopback `server.crt` y contraseña desechable en `ADISDB_NATIVE_QA_PASSWORD`. Comprueba el directorio real del servidor antes de crear objetos de prueba.
+
+## 0.19.154 · Edición visual de diagramas
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Ajuste de la barra y exportación | `PASSED` | `DiagramToolbarTest` comprueba los temas claro y oscuro a 100, 125, 150 y 200 % entre 710 y 1.430 px. En Windows abre el menú de exportación en una ventana real. [Pruebas dirigidas](../build/qa-diagram-019154/targeted.log) |
+| Movimiento, tamaño y color | `UI_VERIFIED` en Windows | `DiagramCardSizingTest` mueve la tarjeta por teclado, cambia el tamaño con el ratón, deshace y rehace en orden y comprueba el reinicio del historial al abrir otro diagrama. Usa un esquema H2 desechable. [Pruebas dirigidas](../build/qa-diagram-019154/targeted.log) |
+| Columnas, relaciones y contexto | `UI_VERIFIED` en Windows | Tras añadir una columna y actualizar el catálogo, el diagrama conserva la tarjeta y muestra su tipo, calcula el punto de conexión desde la fila restaurada y abre sus opciones con Mayús + F10. [Pruebas dirigidas](../build/qa-diagram-019154/targeted.log) |
+| Reapertura y exportación a escala | `UI_VERIFIED` en Windows con H2 2.4.240 | Pasaron 500, 1.002 y 5.000 tablas. El caso de 5.000 conservó 2.500 claves y procesó 99 pulsos de la interfaz al reabrir. La reapertura tomó 19,5 s y el renderizado para exportar tomó 8,1 s. Son observaciones de una ejecución por tamaño. [Ensayo](../build/qa-diagram-019154/diagram-scale.log) |
+| Batería y distribución | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones de sistema y arquitectura | Pasaron la batería completa, el arranque del runtime Windows, la transición local 0.19.153 → 0.19.154, los SHA-256 y la comparación de las 1.215 entradas del JAR. Git rastrea los 18 archivos de distribución. [Batería](../build/qa-diagram-019154/publish.log) · [Verificación](../build/qa-diagram-019154/package-check.log) |
+
 ## 0.19.153 · Disparadores SQLite y ensayos de restauración
 
 | Flujo | Resultado | Evidencia |
@@ -168,12 +412,12 @@ El resto de la matriz conserva casos de los cortes anteriores. **Corte históric
 | Objetos nativos en snapshots | PARTIAL | CONTRACT_TESTED | `MetadataCatalogNativeObjectsTest` verifica más de un esquema visible en PostgreSQL; MySQL/MariaDB ya recorren rutinas, triggers y eventos por `information_schema` | Todos los motores requieren laboratorios reales y permisos diferenciados |
 | Cobertura y estado de objetos | IMPLEMENTED | UNIT_TESTED | `MetadataCatalogCoverageTest` | Integrar estados en UI/CLI/MCP y validar permisos reales |
 | Capacidades observadas frente a teóricas | IMPLEMENTED | UNIT_TESTED | `MetadataCatalogTest` | Falta poblar rutinas y triggers en catálogos nativos completos |
-| Comparación Database DevOps | PARTIAL | INTEGRATION_TESTED | `DatabaseDevOpsPanelTest`, `ThreeWaySchemaDiffTest` y `MigrationSandboxServiceTest` | Confirmación visual y ejecución controlada por ambiente siguen pendientes; el sandbox se verifica con H2 real |
+| Comparación Database DevOps | PARTIAL | REAL_ENGINE_VERIFIED | `DevOpsCompactWindowTest`, `DevOpsCancellationTest`, `NativePostgresDevOpsConcurrencyTest` y `MigrationSandboxServiceTest` | Windows verificó la revisión gráfica y PostgreSQL 16.9 verificó el esquema activo y la cancelación con sesiones concurrentes. Quedan más roles y ambientes, y los recorridos gráficos en Linux y macOS. |
 | Sandbox de migraciones | PARTIAL | INTEGRATION_TESTED | `MigrationSandboxServiceTest` ejecuta H2 en memoria, `up/verify/down`, huella estructural, cancelación y rechazo de destinos no aislados | Faltan laboratorios reales de MySQL/MariaDB, PostgreSQL, SQL Server y Oracle |
 | Resultados SQL y edición | IMPLEMENTED | INTEGRATION_TESTED | `QueryGridIntegrationTest`, `QuerySafetyTest` | Pruebas reales por permisos pendientes |
 | Pestañas y contexto de catálogo | IMPLEMENTED | INTEGRATION_TESTED | `QueryTabsTest`, `QuerySafetyTest` | UI completa requiere sesión gráfica |
 | Iconos, temas y contraste | IMPLEMENTED | UI_VERIFIED | `AppearanceTest`, `ButtonContrastTest` | Debe repetirse con matriz HiDPI |
-| Diagrama ER | PARTIAL | UNIT_TESTED | `DiagramLayoutTest`, `DiagramCardSizingTest` | Falta benchmark visual 500/1.000/5.000 |
+| Diagrama ER | PARTIAL | UI_VERIFIED en Windows | `DiagramLayoutTest`, `DiagramCardSizingTest`, `DiagramToolbarTest`, `LargeDiagramRestoreTest` | Medir memoria, latencia de interacción y desempeño en otros sistemas con los mismos tamaños |
 | SQLite | PARTIAL | CONTRACT_TESTED | `SQLiteConnectionTest`, `SQLiteMetadataReaderTest` crea un trigger en el archivo temporal y lo recupera desde `sqlite_master`, `SqliteNativeCatalogTest` y pruebas de objetos | WAL, FTS, bases adjuntas y restauración real pendientes |
 | MySQL/MariaDB | PARTIAL | CONTRACT_TESTED | `MysqlTableDesignTest`, contratos de metadatos | Laboratorio real por versión pendiente |
 | PostgreSQL | PARTIAL | CONTRACT_TESTED | `PostgresSupportTest`, `PostgresRoutineAdapterTest` | RLS, publicaciones y permisos reales pendientes |

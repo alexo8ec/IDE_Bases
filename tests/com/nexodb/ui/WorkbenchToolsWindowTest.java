@@ -35,11 +35,62 @@ public final class WorkbenchToolsWindowTest {
                 SwingUtilities.invokeAndWait(()->item(query.newQueryMenu(),"Buscar datos").doClick());DataSearchPanel search=onEdt(()->(DataSearchPanel)workspace.getSelectedComponent());await(()->field(search,"run",JButton.class).isEnabled());SwingUtilities.invokeAndWait(()->{field(search,"search",JTextField.class).setText("snow leopard");field(search,"run",JButton.class).doClick();});await(()->field(search,"worker",SwingWorker.class)==null&&field(search,"matches",DefaultTableModel.class).getRowCount()>0);
                 SwingUtilities.invokeAndWait(()->{image(search,"data-search-dark.png");field(search,"found",JTable.class).setRowSelectionInterval(0,0);field(search,"results",JButton.class).doClick();});await(()->!field(query,"queryRunning",Boolean.class));
                 equal(1,session.execute("SELECT * FROM parent",10).rows().size());
-                SwingUtilities.invokeAndWait(()->{UiLanguage.change("en",frame);JPopupMenu menu=query.newQueryMenu();equal(true,item(menu,"Visual query builder")!=null);image(query,"query-documents-dark.png");JMenu power=findMenu(frame,"Power tools");equal(19L,java.util.Arrays.stream(power.getMenuComponents()).filter(c->c instanceof JMenuItem).count());equal(true,java.util.Arrays.stream(power.getMenuComponents()).filter(c->c instanceof JMenuItem).map(c->((JMenuItem)c).getText()).anyMatch("Background operations"::equals));equal(true,java.util.Arrays.stream(power.getMenuComponents()).filter(c->c instanceof JMenuItem).map(c->((JMenuItem)c).getText()).anyMatch("Data dictionary"::equals));equal(true,java.util.Arrays.stream(power.getMenuComponents()).filter(c->c instanceof JMenuItem).map(c->((JMenuItem)c).getText()).anyMatch("Rebuild autocomplete"::equals));equal(true,findMenu(frame,"Git")!=null);});
+                testBackupHandoff(frame, workspace, session, root);
+                SwingUtilities.invokeAndWait(() -> {
+                    UiLanguage.change("en", frame);
+                    JPopupMenu menu = query.newQueryMenu();
+                    equal(true, item(menu, "Visual query builder") != null);
+                    image(query, "query-documents-dark.png");
+                    JMenu power = findMenu(frame, "Power tools");
+                    equal(20L, java.util.Arrays.stream(power.getMenuComponents()).filter(c -> c instanceof JMenuItem).count());
+                    item(power.getPopupMenu(), "Background operations");
+                    item(power.getPopupMenu(), "Data dictionary");
+                    item(power.getPopupMenu(), "Rebuild autocomplete");
+                    item(power.getPopupMenu(), "Rehearse restore").doClick(0);
+                    equal(true, workspace.getSelectedComponent() instanceof BackupRehearsalPanel);
+                    equal(true, findMenu(frame, "Git") != null);
+                });
             }finally{SwingUtilities.invokeAndWait(()->{field(frame,"scheduledTasks",ScheduledTasks.class).close();frame.dispose();});}
         }finally{System.clearProperty("nexodb.settingsFile");}
         System.out.println("WorkbenchToolsWindowTest: OK (editable visual joins, refresh without losing canvas, builder/designer/search, themes and translated menus)");
         System.exit(0);
+    }
+
+    private static void testBackupHandoff(MainFrame frame, JTabbedPane workspace, JdbcSession session, Path root) throws Exception {
+        Path backup = root.resolve("workbench-backup.sql");
+        SwingUtilities.invokeLater(() -> invoke(frame, "transferSql", false, session, null));
+        await(() -> dialog("Respaldo SQL") instanceof SqlTransferDialog);
+        var transfer = onEdt(() -> (SqlTransferDialog) dialog("Respaldo SQL"));
+        var start = field(transfer, "start", JButton.class);
+        await(start::isEnabled);
+        SwingUtilities.invokeLater(() -> {
+            field(transfer, "file", JTextField.class).setText(backup.toString());
+            start.doClick(0);
+        });
+        await(() -> dialog("Crear respaldo SQL") != null);
+        SwingUtilities.invokeAndWait(() -> button(dialog("Crear respaldo SQL"), "Sí").doClick(0));
+        await(() -> java.util.Arrays.stream(Window.getWindows()).anyMatch(window ->
+                window instanceof JDialog ready && ready.isShowing() && button(ready, BackupRehearsalPanel.TITLE) != null));
+        SwingUtilities.invokeAndWait(() -> {
+            for (var window : Window.getWindows()) {
+                if (window instanceof JDialog ready && ready.isShowing()) {
+                    JButton handoff = button(ready, BackupRehearsalPanel.TITLE);
+                    if (handoff != null) {
+                        handoff.doClick(0);
+                        return;
+                    }
+                }
+            }
+            throw new AssertionError("Missing rehearsal handoff");
+        });
+        await(() -> workspace.getSelectedComponent() instanceof BackupRehearsalPanel);
+        var panel = onEdt(() -> (BackupRehearsalPanel) workspace.getSelectedComponent());
+        equal(backup.toAbsolutePath().toString(), onEdt(() -> field(panel, "backup", JTextField.class).getText()));
+        equal(true, BackupCatalog.verify(backup).valid());
+        SwingUtilities.invokeAndWait(() -> field(panel, "run", JButton.class).doClick(0));
+        await(() -> field(panel, "report", JTextArea.class).getText().startsWith("Restauración de prueba completada."));
+        equal(true, onEdt(() -> field(panel, "report", JTextArea.class).getText().contains("Filas esperadas: 2 · Restauradas: 2")));
+        System.out.println("BackupHandoffWindowTest: OK (manual H2 backup, SHA-256 manifest, prefilled workspace and restored rows)");
     }
     private static JMenu findMenu(MainFrame frame,String text){for(int i=0;i<frame.getJMenuBar().getMenuCount();i++)if(frame.getJMenuBar().getMenu(i).getText().equals(text))return frame.getJMenuBar().getMenu(i);throw new AssertionError("Missing menu "+text);}
     private static JDialog dialog(String title){for(Window window:Window.getWindows())if(window instanceof JDialog dialog&&dialog.isShowing()&&title.equals(dialog.getTitle()))return dialog;return null;}

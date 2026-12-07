@@ -1,5 +1,178 @@
 # AdisDB — estado de implementación
 
+## 0.19.176 · Revisión SQL y bloqueos de PostgreSQL
+
+- **Asistente de IA → Revisión SQL** clasifica el borrador por dialecto mientras se edita. Distingue lecturas aparentes, cambios de sesión y operaciones que requieren revisión. Señala por línea referencias que el análisis local puede comprobar. La configuración del proveedor queda en su propia pestaña. La regresión cubre un proveedor simulado y una ventana compacta al 200 %. [Prueba gráfica](tests/com/nexodb/ui/AiRequestReviewWindowTest.java)
+- **PostgreSQL → Administración del motor → Bloqueos** muestra el PID en espera, quién lo bloquea, el evento y la edad de la consulta. La conexión auxiliar comprueba la base y el rol. En PostgreSQL 16.9 se observó una espera real y su desaparición al liberar la transacción, con una prueba adicional de visibilidad para un rol restringido. [Prueba nativa](tests/com/nexodb/db/NativePostgresLockMonitorTest.java)
+- En Debian x64 y ARM64, `dpkg -i` instaló la 0.19.175. La extracción temporal con cuenta restringida falló por los permisos de los directorios de licencias de Java. El paquete ajusta el permiso del propietario en esos directorios y la prueba escribe su registro en la carpeta temporal. [Matriz de pruebas](docs/TEST_MATRIX.md#019176--revisión-sql-y-bloqueos-de-postgresql)
+
+## 0.19.175 · Tareas guardadas en la CLI y empaquetado Debian
+
+- `--cli task list` enumera las tareas de la cuenta activa. `--cli task run <id>` devuelve el resultado y la ruta del informe en JSON. Usa la exclusión del programador y las revisiones existentes de perfiles, destinos y archivos. Una escritura interrumpida conserva su marca de revisión.
+- En SQLite se verificaron la transferencia de dos tablas relacionadas, la repetición sin duplicados, la restauración de un respaldo de la CLI mediante una tarea SQL revisada y el rechazo de una receta modificada. El informe de migración ahora incluye los totales de filas insertadas, faltantes y diferentes.
+- Debian dejó al descubierto un error en el orden de las entradas del archivo. El empaquetador emite cada carpeta antes de su contenido y el verificador comprueba el orden. La matriz de escritorio usa `dpkg --unpack` en un directorio desechable para reproducir ese control. [Matriz de pruebas](docs/TEST_MATRIX.md#019175--tareas-guardadas-en-la-cli-y-empaquetado-debian)
+- En la revisión gráfica de Debian, las instrucciones de teclado del centro de comandos se cortaban al 200 %. La ayuda y el contador pasan a renglones propios. [Prueba del ajuste](build/qa-linux-x64/run-palette-019175/debian-console.log)
+- En Windows, un proceso de PostgreSQL mantenía abierto un archivo y podía impedir que se eliminara la instancia temporal. El ensayo espera a que PostgreSQL acepte la autenticación, atiende la cancelación durante la preparación y comprueba el cierre de sus procesos. Pasaron tres ensayos sucesivos con PostgreSQL 16.9, incluidos el inicio cancelado, la eliminación de la instancia y el rechazo de un respaldo modificado. [Última repetición](build/qa-task-cli-019175/pg-rehearsal-cleanup/native-3.log)
+- Los cinco paquetes del actualizador contienen las mismas 1.299 entradas comprobadas. Se verificaron los 18 archivos de Git y la actualización local de Windows desde 0.19.174. [Verificación](build/qa-task-cli-019175/package-check.log)
+- Debian 12 instaló los archivos exactos en x64 y ARM64. Desde una cuenta de prueba se comprobaron el lanzador, el centro de comandos, DevOps en ventana compacta, el diseñador, el panel de operaciones y las tareas CLI de SQLite. [Debian x64](build/qa-linux-x64/run-x64-019175-desktop/debian-console.log) · [Debian ARM64](build/qa-linux-x64/run-arm64-019175-desktop/debian-console.log)
+
+## 0.19.174 · Centro de comandos
+
+- El centro busca varias palabras por nombre, grupo o detalle. Reconoce la búsqueda sin tildes y los atajos escritos. Las flechas y las teclas de página desplazan la selección desde el campo de búsqueda. Enter ejecuta el elemento elegido y Escape cierra.
+- Al volver a abrirlo desde la misma ventana, AdisDB trae al frente el centro existente. Se verificaron el estado vacío, los nombres accesibles, la ejecución del elemento seleccionado y la visibilidad de los atajos al 200 %. **Ensayar restauración** se incluyó en sus resultados. [Pruebas](docs/TEST_MATRIX.md#019174--centro-de-comandos)
+- Los cinco paquetes contienen las mismas 1.295 entradas del JAR probado. Se verificaron el arranque de Windows, la actualización desde 0.19.173 y los 18 archivos rastreados de escritorio. El control de archivos de esta versión carecía de una prueba de instalación con `dpkg`. [Paquetes](build/qa-command-palette-019174/package-check.log)
+
+## 0.19.173 · Comparación de planes y respaldo a ensayo
+
+- **Query Store → Comparar planes** abre dos planes de la consulta elegida manteniendo su base, el intervalo y el usuario efectivo. La lectura usa una conexión auxiliar y rechaza un plan inexistente, restringido o de otra consulta.
+- **Operadores** muestra los cambios por posición, con el acceso al objeto, el índice, el predicado y las filas estimadas. **Actividad por plan** muestra conteos y medias ponderadas de duración, CPU y lecturas lógicas. Se verificó en LocalDB 17.0.4025.3 con un recorrido en Windows al 200 %.
+- Al terminar un respaldo portátil con estructura, el diálogo puede abrir el ensayo con la ruta lista. La prueba gráfica creó un respaldo H2 desde la aplicación, verificó el manifiesto y restauró dos filas. La conexión auxiliar conserva la base H2 en memoria y evita cargar un catálogo vacío desde otro cargador JDBC. [Matriz de pruebas](docs/TEST_MATRIX.md#019173--comparación-de-planes-y-respaldo-a-ensayo)
+- Los cinco paquetes contienen las mismas 1.294 entradas del JAR probado. Se verificaron el arranque de Windows, la actualización desde 0.19.172, los SHA-256 y los 18 archivos rastreados por Git. [Paquetes](build/qa-query-store-compare-019173/package-check.log)
+
+## 0.19.172 · Ensayo de restauración local
+
+- **Herramientas avanzadas → Ensayar restauración** abre el respaldo SQL portátil y su manifiesto SHA-256. Permite cancelar mientras trabaja y presenta tablas, vistas, sentencias y filas esperadas y restauradas. El diálogo de respaldo SQL portátil genera el manifiesto al guardar.
+- PostgreSQL puede usar un servidor temporal sobre un puerto local con una cuenta de restauración que carece de privilegios de administrador. La carpeta `bin` se elige en la interfaz o mediante `--pg-bin` en la CLI. Si se deja vacía se selecciona el proveedor Docker.
+- PostgreSQL 16.9 verificó el respaldo portátil de un esquema con un nombre Unicode, restauró los valores de texto y binarios y rechazó una referencia huérfana. El ensayo de escritorio y CLI comprobaron el conteo de dos filas y la limpieza del directorio. La interfaz canceló un ensayo y rechazó un archivo que cambió después de generar su manifiesto. [Matriz de pruebas](docs/TEST_MATRIX.md#019172--ensayo-de-restauración-local)
+- Los cinco paquetes contienen las mismas 1.281 entradas del JAR probado. Pasaron el instalador, el arranque de Windows, la transición desde 0.19.171, los SHA-256 y la comprobación de los 18 archivos rastreados por Git. [Paquetes](build/qa-backup-rehearsal-019172/package-check.log)
+
+## 0.19.171 · Relaciones entre bases y navegación por teclado
+
+- El diseñador ER permite cambiar el destino de una clave foránea entre bases MySQL y MariaDB. El selector lista las tablas de la base elegida y lee las columnas de la tabla seleccionada en una conexión auxiliar que conserva la cuenta y el rol. Antes de reemplazar la restricción se vuelve a comprobar la definición original.
+- En MariaDB 10.4.32, el diseñador cambió una relación compuesta entre bases con tablas homónimas. La primera confirmación se canceló. Al confirmar el SQL calificado, la nueva relación aplicó la cascada y la revisión anterior fue rechazada.
+- En el plan visual, las flechas avanzan entre operadores o recorren padre e hijo. Inicio y Fin van a los extremos. La selección expone el nombre del operador y mueve la vista cuando el operador queda fuera de la ventana.
+- En MariaDB, tanto el botón **Cancelar** como Escape cancelaron una consulta activa y permitieron ejecutar la siguiente en la misma sesión. La revisión reprodujo que Escape podía atender una tarea pendiente de autocompletado en 0.19.170. [Matriz de pruebas](docs/TEST_MATRIX.md#019171--relaciones-entre-bases-y-navegación-por-teclado)
+- Los cinco paquetes contienen las mismas 1.276 entradas del JAR probado. Pasaron el arranque, la transición de Windows desde 0.19.170, los SHA-256 y la comprobación de 18 archivos rastreados por Git. [Paquetes](build/qa-model-keyboard-019171/package-check.log)
+
+## 0.19.170 · Query Store y planes históricos de SQL Server
+
+- **Administración del motor → Query Store** abre un panel con el estado de captura, la cuota, las ejecuciones, el número de planes, la duración y el CPU acumulados. El periodo admite 1, 24 o 168 horas. La tabla muestra hasta 100 consultas completadas ordenadas inicialmente por duración acumulada y la última ejecución en UTC.
+- Seleccionar una fila permite ver el SQL capturado o abrir su último plan histórico en el visor. El visor distingue las métricas agregadas de los costos del plan, abre el XML registrado en modo de lectura y adapta el separador y el contraste del diagrama a la ventana.
+- El lector usa una conexión auxiliar con la misma base, login y usuario efectivo. Rechaza un cambio de contexto, respeta el texto restringido y limita el tamaño del plan. La prueba de LocalDB 17.0.4025.3 con JDBC 13.2.1 verificó una consulta capturada, el estado desactivado, la restricción de usuario y el mismo conteo de ejecuciones después de abrir el plan.
+- Quedan la verificación en SQL Server de servidor, el diagnóstico de SQL Server Agent y la comparación entre planes históricos. [Matriz de pruebas](docs/TEST_MATRIX.md#019170--query-store-y-planes-históricos-de-sql-server)
+- Los cinco paquetes coincidieron con las 1.271 entradas del JAR probado. Se verificaron los SHA-256, el arranque de Windows, la actualización desde 0.19.169 y los 18 archivos rastreados por Git. [Paquetes](build/qa-query-store-019170/package-check.log)
+
+## 0.19.169 · Revisión de solicitudes de IA y plazos independientes
+
+- **Generar propuesta** abre una revisión del proveedor, el destino y el cuerpo exacto. La interfaz comprueba de nuevo la conexión y el contenido después de la confirmación. Una lectura de catálogo que termina después de cambiar de conexión exige una nueva revisión.
+- **Abrir SQL en consulta nueva** conserva la conexión y la base de la solicitud aprobada. El editor abre un borrador y aplica sus controles de ejecución habituales.
+- La auditoría de las solicitudes registra hora, proveedor y resultado. La prueba con Vicky simulado en el equipo verificó que cancelar no transmite datos, que el cambio de conexión impide el envío, que el JSON recibido equivale al confirmado y que el borrador conserva el origen.
+- El registro de operaciones usa varios trabajadores para los vencimientos. Una prueba mantuvo bloqueada una cancelación mientras vencía el plazo de otra conexión. [Matriz de pruebas](docs/TEST_MATRIX.md#019169--revisión-de-solicitudes-de-ia-y-plazos-independientes)
+- Los cinco paquetes coincidieron con las 1.256 entradas del JAR probado. Se verificaron los SHA-256, el arranque de Windows, la actualización desde 0.19.168 y los 18 archivos rastreados por Git. [Paquetes](build/qa-ai-review-019169/package-check.log)
+
+## 0.19.168 · Operaciones en segundo plano y cancelación del editor
+
+- El panel separa las acciones, la cuadrícula y el resumen. Los límites se aplican desde un diálogo con etiquetas. La actualización conserva la selección ordenada y publica un solo evento de tabla.
+- La cancelación desde el editor y el historial conserva la sentencia asociada a esa ejecución y deja libre la interfaz. El editor espera a que termine la cancelación del controlador para aceptar otra consulta. No se ejecutan las sentencias siguientes del lote cancelado.
+- Una cancelación lenta deja libre el registro global. Otra conexión pudo completar su tarea durante la espera y el reintento se activó al terminar la limpieza. También se comprobó el estado de tiempo agotado antes de obtener un turno.
+- PostgreSQL 16.9 con TLS canceló una consulta en ejecución y el editor reutilizó el mismo proceso de servidor en la siguiente consulta. La regresión de DevOps volvió a pasar con 220 tablas. [Registro nativo](build/qa-operations-019168/postgres.log)
+- SQL Server LocalDB 17.0.4025.3 canceló una consulta bloqueada por otra transacción. La sesión original quedó disponible en el editor. [Registro LocalDB](build/qa-operations-019168/localdb.log)
+- El panel pasó en Windows en inglés, con tema oscuro y al 200 %. Quedan el recorrido gráfico en Linux y macOS y repetir la cancelación nativa en MySQL, Oracle y SQL Server de servidor. [Matriz de pruebas](docs/TEST_MATRIX.md#019168--operaciones-en-segundo-plano-y-cancelación-del-editor)
+- Los cinco paquetes coincidieron con las 1.255 entradas del JAR probado. Se verificaron SHA-256, el arranque de Windows, la actualización desde 0.19.167 y los archivos rastreados por Git. [Paquetes](build/qa-operations-019168/package-check.log)
+
+## 0.19.167 · DevOps por esquema en SQL Server
+
+- Database DevOps permite elegir el esquema en SQL Server y abrir revisiones independientes dentro de la misma base. La comparación y la verificación de tablas conservan ese alcance. Las claves foráneas mantienen el esquema del objeto referenciado.
+- La lectura auxiliar comprueba el usuario de base y el login antes de leer el catálogo. Los archivos Git con nombres explícitamente calificados se filtran por esquema y base. Las declaraciones implícitas, múltiples o dinámicas conservan cobertura parcial.
+- LocalDB 17.0.4025.3 pasó el recorrido desde la ventana principal con dos esquemas, tablas homónimas, claves entre esquemas y un repositorio temporal. El SQL de verificación pasó en el esquema correcto y falló con el código 50001 cuando faltaba la tabla. PostgreSQL también pasó la regresión bajo bloqueo del catálogo. Queda repetir el flujo en SQL Server de servidor. [Matriz de pruebas](docs/TEST_MATRIX.md#019167--devops-por-esquema-en-sql-server)
+- La promoción de los archivos de distribución reintenta los bloqueos temporales de escritura de Windows. La prueba local liberó el archivo durante el reintento y verificó el contenido generado.
+- Los cinco paquetes coinciden con las 1.254 entradas del JAR probado. Se verificaron SHA-256, el arranque de Windows, la actualización desde 0.19.166 y los 18 archivos de distribución rastreados por Git. Queda ejecutar este corte en Linux y macOS. [Verificación de paquetes](build/qa-devops-sqlserver-019167/package-check.log)
+
+## 0.19.166 · Esquema PostgreSQL y concurrencia en DevOps
+
+- DevOps muestra la base y el esquema activo de PostgreSQL y lee solo las tablas y vistas de ese esquema. La verificación SQL usa el esquema revisado y el diseñador pide comparar de nuevo si cambia.
+- La sesión auxiliar comprueba que comparte el rol activo del editor. Se vuelve a comprobar el contexto antes de mostrar los resultados. Si cambia el esquema, se descarta la carpeta de migración sugerida de la comparación anterior.
+- PostgreSQL 16.9 verificó 220 tablas, objetos homónimos entre esquemas y un bloqueo de catálogo. Otra sesión completó su consulta durante el bloqueo. Se recuperó la comparación al reintentar, con un heap máximo de 128 MiB en el laboratorio. [Matriz de pruebas](docs/TEST_MATRIX.md#019166--esquema-postgresql-y-concurrencia-en-devops)
+- Pasaron la batería de Windows, la regresión de firmas de PostgreSQL y la actualización local desde 0.19.165. Los cinco paquetes contienen el JAR verificado. [Registro de paquetes](build/qa-devops-postgres-019166/package-check.log)
+
+## 0.19.165 · Cancelación y actualización de Database DevOps
+
+- Al cancelar, el panel conserva las filas de la última comparación y espera a que termine de liberar su conexión antes de permitir otro intento. El cierre de la conexión auxiliar se hace en segundo plano. La sesión principal sigue disponible.
+- **Comparar ahora** descarta la caché del catálogo de la conexión que hará la lectura. Cada comparación entrega sus filas, cobertura y revisión de tres vías juntas. Cerrar la pestaña cancela el trabajo que le pertenece.
+- Las pruebas simularon un catálogo ocupado, una conexión auxiliar que tarda en cerrarse y el cierre de una pestaña durante una lectura. Pasaron la comprobación de respuesta de la interfaz y la comparación posterior con metadatos nuevos. [Matriz de pruebas](docs/TEST_MATRIX.md#019165--cancelación-y-actualización-de-database-devops)
+- Pasaron la batería Windows y la actualización local desde 0.19.164. Los cinco paquetes contienen el JAR verificado. [Registro de paquetes](build/qa-devops-cancellation-019165/package-check.log)
+
+## 0.19.164 · Database DevOps en ventanas compactas
+
+- El área central se puede desplazar para alcanzar el selector y la pestaña **Tres vías**. El separador mantiene espacio para ajustar las listas y las definiciones. El mensaje y las acciones de migración permanecen en el pie de la ventana.
+- Las tablas reciben cada resultado de una vez. Una prueba con 2.000 diferencias confirmó un solo evento de carga, mantuvo accesibles ambas listas en 900 × 620 al 200 % y guardó una resolución desde **Usar base**.
+- El verificador multiplataforma incluye la prueba de DevOps. El recorrido gráfico pasó en Windows. Queda ejecutarlo en Linux y macOS. [Matriz de pruebas](docs/TEST_MATRIX.md#019164--database-devops-en-ventanas-compactas)
+- Pasaron la batería Windows y la actualización local desde 0.19.163. Los cinco paquetes contienen el JAR verificado. [Registro de paquetes](build/qa-devops-compact-019164/package-check.log)
+
+## 0.19.163 · Firmas de funciones SQL Server
+
+- El editor lee las funciones escalares y las que devuelven tablas de las vistas de catálogo de SQL Server. Una llamada con base, esquema y función conserva su destino aunque exista una función homónima en el catálogo activo.
+- La ventana muestra alias de tipo, longitudes y precisión obtenidos del catálogo. Los alias cuya compatibilidad exacta no se puede comprobar se muestran como candidatas. La lectura auxiliar conserva la base del editor y comprueba el usuario activo.
+- LocalDB 17.0.4025.3 pasó los casos con funciones homónimas, alias de tipo y retorno de tabla, y rechazó un usuario distinto en la conexión auxiliar. También se probó el menú real con tema oscuro, inglés y escala al 200 %. Queda repetir las pruebas en SQL Server de servidor. [Matriz de pruebas](docs/TEST_MATRIX.md#019163--firmas-de-funciones-sql-server)
+- Pasaron la batería Windows, la regresión nativa de PostgreSQL y la actualización local desde 0.19.162. Los cinco paquetes conservan el JAR verificado. [Registro de paquetes](build/qa-sqlserver-signatures-019163/package-check.log)
+
+## 0.19.162 · Firmas de funciones PostgreSQL
+
+- En el editor, coloca el cursor en una llamada y elige **Firma de función…**. La ventana lista las firmas, el tipo de retorno y el resultado de la resolución. Selecciona una fila para copiar la firma con los argumentos opcionales y variádicos.
+- AdisDB consulta el catálogo con una conexión auxiliar de solo lectura. Comprueba que comparte la base y el rol de la consulta, reproduce el orden de esquemas y descarta el resultado si cambia el contexto. El análisis usa identidades de tipo de PostgreSQL. Los argumentos ambiguos o de tipo desconocido se presentan como candidatos.
+- PostgreSQL 16.9 verificó dominios homónimos, arreglos, alias, tipos numéricos, argumentos nombrados y opcionales, y que la función bajo inspección quedó sin ejecutar. En Windows, una firma de 14 argumentos mantuvo la ventana dentro de su ancho con tema oscuro, inglés y escala al 200 %. [Matriz de pruebas](docs/TEST_MATRIX.md#019162--firmas-de-funciones-postgresql)
+- El verificador de escritorio incorpora el cambio de idioma, la barra del editor en ventanas estrechas y la comparación de tablas seleccionadas a las pruebas gráficas de CI. Estos recorridos pasaron en Windows. Queda ejecutarlos en Linux y macOS.
+- Pasaron la batería Windows, la regresión nativa de modelado en PostgreSQL y LocalDB y la actualización local de Windows desde 0.19.161. Los cinco paquetes de escritorio contienen el JAR verificado. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.161 · Relaciones PostgreSQL entre esquemas
+
+- El diagrama permite abrir una relación existente, elegir otro esquema y revisar la definición. Solo se leen las columnas de la tabla seleccionada. Los identificadores entre comillas conservan sus mayúsculas.
+- El borrador queda vinculado a la conexión y a la base de PostgreSQL. El SQL generado vuelve a comprobar la definición tras tomar el bloqueo. Si cambia el rol o alguien recrea la restricción, la aprobación del diálogo caduca. `RESET ROLE` sincroniza el esquema visible en JDBC.
+- La prueba real de PostgreSQL 16.9 cambió el destino a una tabla con nombre entre comillas y verificó `CASCADE`, el SQL exportado y la visibilidad de los botones al 200 %. [Matriz de pruebas](docs/TEST_MATRIX.md#019161--relaciones-postgresql-entre-esquemas)
+- Pasaron la batería Windows, la regresión SQL Server LocalDB y la actualización local desde 0.19.160. Los cinco paquetes conservan el JAR verificado. Quedan el arranque gráfico de Linux y macOS y las firmas de la última etapa. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.160 · Edición visual de relaciones de SQL Server
+
+- **Modificar relación** carga las columnas de la tabla referenciada en su esquema real. El usuario puede cambiar ese destino dentro del mismo catálogo. Puede elegir `SET DEFAULT` en SQL Server.
+- La revisión comprueba catálogo, esquema, definición, sesión y usuario. Un único lote transaccional aplica el cambio y conserva la restricción original si falla. La aplicación espera la respuesta JDBC completa antes de anunciar el resultado.
+- Se comprobaron un bloqueo con un límite menor al predeterminado, un cambio de definición posterior a la generación de SQL, transacciones implícitas y la ejecución con un usuario de catálogo frente a un usuario con permisos de modificación y referencia. La auditoría conserva el destino y el resultado sin almacenar SQL ni credenciales. [Matriz de pruebas](docs/TEST_MATRIX.md#019160--edición-visual-de-relaciones-de-sql-server)
+- La batería de Windows y las pruebas gráficas con LocalDB y PostgreSQL pasaron. Se verificaron los cinco paquetes, el manifiesto y la actualización local de Windows desde 0.19.159. Pendientes de este corte: arranque gráfico en Linux y macOS, ensayo con SQL Server de servidor y firma pública en la última etapa. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.159 · Esquemas de SQL Server en herramientas visuales
+
+- El Explorador abre el diagrama con el esquema de la tabla seleccionada. Al entrar por la base, el diseñador o el constructor visual, se puede elegir un esquema visible del catálogo.
+- Los nombres de tablas y claves se resuelven por base y esquema. El constructor genera referencias de tres partes. Si una relación apunta a otro esquema, el diagrama ofrece abrir la estructura de ese destino aunque haya una tabla homónima en el lienzo.
+- Crear tablas, agregar relaciones y eliminar restricciones desde el diseñador usa el catálogo elegido. Se comprueba la transacción antes de enviar cambios, se recupera el catálogo de la sesión y el SQL generado desde el diseñador conserva el vínculo al destino cuando se abre en el editor.
+- Los diagramas anteriores que guardaban solo el catálogo se abren con las tablas del esquema elegido. Los archivos con un esquema explícito conservan ese vínculo al reabrirse.
+- El candidato local pasó las pruebas del diseñador y del constructor con LocalDB, la regresión gráfica PostgreSQL y la actualización de Windows desde 0.19.158. Los cinco paquetes con nombres fijos contienen el JAR verificado. Quedan el arranque gráfico del candidato en Linux y macOS, la validación con un servidor SQL Server y roles restringidos y las firmas en la etapa final. [Matriz de pruebas](docs/TEST_MATRIX.md#019159--esquemas-de-sql-server-en-herramientas-visuales) · [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.158 · Navegación por relaciones en diagramas ER
+
+- El menú de una relación permite enfocar la tabla hija o la columna referenciada. Cuando la tabla referenciada del mismo esquema está fuera del lienzo, AdisDB la añade y la enfoca.
+- Si el catálogo proporciona el esquema de la tabla referenciada, el menú puede abrir su estructura sin confundirla con una tabla homónima. El catálogo visual de SQL Server aún necesita distinguir los esquemas de ambos extremos para ofrecer esa navegación.
+- Al modificar una clave foránea en PostgreSQL, el tiempo de espera por bloqueo se limita a cinco segundos por intento de adquirir un bloqueo, respetando límites de sesión más bajos. Ante la espera agotada, el diálogo informa que la restricción anterior se conservó y la sesión recupera su configuración.
+- El JAR 0.19.158 pasó la navegación por teclado con H2 y abrió las columnas de la tabla correcta con PostgreSQL 16.9 ante dos tablas homónimas. La prueba de bloqueo conservó la restricción y los valores de sesión. [Matriz de pruebas](docs/TEST_MATRIX.md#019158--navegación-por-relaciones-en-diagramas-er)
+- Los cinco paquetes contienen las mismas 1.229 entradas del JAR probado. Windows arrancó y pasó la actualización local desde 0.19.157. Git rastrea los 18 archivos de distribución. Quedan los ensayos gráficos nativos de Linux y macOS. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.157 · Edición visual de claves foráneas PostgreSQL
+
+- El diagrama ER permite editar claves foráneas estándar cuando ambas tablas están en el esquema del diagrama. Se muestra el destino y el SQL, se coteja la definición antes de pedir aprobación y se vuelve a comprobar dentro de la transacción que aplica el cambio.
+- La aprobación se usa una vez y caduca si cambia la base activa, el esquema, la conexión física o el estado de la transacción. PostgreSQL valida las filas existentes y conserva la clave anterior si rechaza el reemplazo.
+- Se mantienen para edición SQL las restricciones diferibles, heredadas, con validación pendiente, comentarios u otras opciones que el editor visual no representa. Las claves de otros esquemas siguen visibles en el catálogo; su edición visual queda pendiente.
+- Las pruebas de Windows usaron PostgreSQL 16.9 con TLS local y datos desechables. [Matriz de pruebas](docs/TEST_MATRIX.md#019157--edición-visual-de-claves-foráneas-postgresql)
+- La batería de Windows y la actualización local desde 0.19.156 pasaron. Los cinco paquetes de Windows, Linux y macOS contienen las mismas 1.229 entradas que el JAR probado. Git rastrea los 18 archivos de distribución. La matriz gráfica local pasó en Windows. Queda ejecutarla en Linux y macOS. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.156 · Exportación ER en segundo plano
+
+- El diseñador captura la distribución, las columnas, los colores y los conectores al iniciar la exportación. Un trabajo en segundo plano crea la imagen y escribe PNG, JPG o PDF. El área visible utiliza las mismas coordenadas del diagrama.
+- Se puede cancelar mientras se procesa el archivo. AdisDB escribe primero en un temporal junto al destino y reemplaza el archivo anterior después de completar la codificación. Cuando el sistema de archivos carece de reemplazo atómico, permite guardar en un nombre nuevo y conserva un archivo existente.
+- Las pruebas con H2 incluyeron un diagrama de 5.000 tablas y 2.500 relaciones, recorte del área visible, offsets del PDF y conservación del archivo anterior ante error o cancelación. [Matriz de pruebas](docs/TEST_MATRIX.md#019156--exportación-er-en-segundo-plano)
+- La batería de Windows y la actualización local desde 0.19.155 pasaron. Los cinco paquetes del actualizador contienen las mismas 1.225 entradas que el JAR probado, y Git rastrea los 18 archivos de distribución. Quedan los recorridos gráficos nativos en Linux y macOS para este corte. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.155 · Distribución de diagramas y catálogo PostgreSQL
+
+- La distribución automática calcula las filas a partir del área y las dimensiones de las tarjetas. Conserva su tamaño y mantiene el orden de colocación sin superponerlas.
+- En PostgreSQL, el diseñador y el constructor visual resuelven el esquema en segundo plano. El recorrido gráfico en Windows abrió el esquema explícito del explorador y el esquema activo del editor, y comprobó que la conexión conservaba su contexto.
+- El catálogo PostgreSQL vincula cada posición de una clave compuesta con la misma posición de su referencia y conserva el esquema destino. Se verificaron restricciones homónimas, referencias entre esquemas y acciones referenciales con PostgreSQL 16.9. [Matriz de pruebas](docs/TEST_MATRIX.md#019155--distribución-de-diagramas-y-catálogo-postgresql)
+- Pasaron la batería de Windows y la actualización local de 0.19.154 a 0.19.155. Los 18 archivos de distribución están rastreados en Git. Los cinco paquetes del actualizador conservan las mismas 1.215 entradas que el JAR probado. Quedan el arranque y el recorrido gráfico nativos de este corte en Linux y macOS. [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.154 · Edición visual de diagramas
+
+- La barra del diseñador ER y del constructor visual de consultas se reorganiza según el ancho. La exportación ofrece un botón de PNG y un menú separado con JPG, PDF y PNG del área visible.
+- En el diagrama, se pueden deshacer y rehacer los cambios de posición, tamaño y color. El historial es local al diagrama y se reinicia al reemplazar la distribución o quitar una tarjeta. Alt y las flechas mueven la tarjeta con el foco en sus columnas. Mayús + F10 abre las opciones de la columna.
+- Los conectores usan la posición real de las filas en la lista. El tipo y la indicación de valor predeterminado se actualizan al recargar el catálogo sin mover las tarjetas. [Matriz de pruebas](docs/TEST_MATRIX.md#019154--edición-visual-de-diagramas)
+- Pasó la batería de Windows y la actualización local de 0.19.153 a 0.19.154. Los seis paquetes y sus manifiestos usan los nombres fijos del repositorio. Se verificaron los SHA-256 y la coincidencia de las 1.215 entradas del JAR en los cinco paquetes del actualizador. Quedan el arranque y el recorrido gráfico nativos de este corte en Linux y macOS. [Informe de paquetes](dist/publication-report.json)
+
 ## 0.19.153 · Disparadores SQLite y ensayos de restauración
 
 - SQLite escribe los disparadores de las tablas y vistas seleccionadas al final del respaldo, después de las filas y las vistas. El importador mantiene unido el cuerpo `BEGIN … END`, incluso con `CASE`, comentarios y punto y coma dentro de literales.

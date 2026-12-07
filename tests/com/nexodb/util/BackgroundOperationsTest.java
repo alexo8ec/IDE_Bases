@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -46,7 +47,8 @@ public final class BackgroundOperationsTest {
         AtomicBoolean cancelled=new AtomicBoolean();
         BackgroundOperations.Operation timeout=BackgroundOperations.create(BackgroundOperations.Kind.EXPORT,"Exportación","Producción",()->cancelled.set(true),null,1);
         timeout.awaitTurn();long deadline=System.currentTimeMillis()+3_000;
-        while(timeout.snapshot().state()!=BackgroundOperations.State.TIMED_OUT&&System.currentTimeMillis()<deadline)Thread.sleep(25);
+        while((timeout.snapshot().state()!=BackgroundOperations.State.TIMED_OUT || !cancelled.get())
+                && System.currentTimeMillis()<deadline)Thread.sleep(25);
         equal(BackgroundOperations.State.TIMED_OUT,timeout.snapshot().state());equal(true,cancelled.get());
 
         CountDownLatch retried=new CountDownLatch(1);
@@ -57,11 +59,99 @@ public final class BackgroundOperationsTest {
         String all=BackgroundOperations.snapshots().toString().toLowerCase();
         if(all.contains("secret")||all.contains("jdbc:mysql")||all.contains("select "))throw new AssertionError("Sensitive operation data leaked: "+all);
         if(BackgroundOperations.snapshots().stream().noneMatch(item->item.state()==BackgroundOperations.State.TIMED_OUT&&item.timedOut()))throw new AssertionError("Timeout history was not retained");
+        checkRegistryDuringCancellation(false);
+        checkRegistryDuringCancellation(true);
+        checkConcurrentDeadlines();
+        checkQueuedTimeout();
         List<BackgroundOperations.Snapshot> snapshots=BackgroundOperations.snapshots();
         if(snapshots.isEmpty()||snapshots.stream().anyMatch(BackgroundOperations.Snapshot::active))throw new AssertionError("Operations did not finish cleanly");
         BackgroundOperations.clearFinished();equal(0,BackgroundOperations.snapshots().size());
         BackgroundOperations.configure(4,2,120,true);for(int i=0;i<3;i++){BackgroundOperations.Operation failed=BackgroundOperations.create(BackgroundOperations.Kind.QUERY,"Prueba adaptativa","Servidor",()->{},null);failed.awaitTurn();failed.fail("fallo");}equal(1,BackgroundOperations.effectiveMaxConcurrent());BackgroundOperations.clearFinished();BackgroundOperations.configure(4,2,120,true);
-        System.out.println("BackgroundOperationsTest: OK (priority queue, global/per-connection limits, timeout, cancel, safe retry and private history)");
+        System.out.println("BackgroundOperationsTest: OK (queue, limits, independent deadlines, cancellation and private history)");
+    }
+
+    private static void checkRegistryDuringCancellation(boolean fromTimeout) throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var retried = new CountDownLatch(1);
+        var first = BackgroundOperations.create(BackgroundOperations.Kind.QUERY, "Lectura detenida", "Origen A", () -> {
+            entered.countDown();
+            try { release.await(8, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }, retried::countDown, fromTimeout ? 1 : 20);
+        first.awaitTurn();
+        Thread cancellation = new Thread(() -> {
+            if (!fromTimeout) BackgroundOperations.cancel(first.id());
+        }, "test-registry-cancel");
+        cancellation.start();
+        try {
+            if (!entered.await(4, TimeUnit.SECONDS)) throw new AssertionError("Cancellation did not enter");
+            var other = new FutureTask<>(() -> {
+                var independent = BackgroundOperations.create(BackgroundOperations.Kind.QUERY,
+                        "Consulta independiente", "Origen B", null, null);
+                independent.awaitTurn(2_000);
+                independent.complete("Consulta completada");
+                return independent.snapshot().state();
+            });
+            Thread worker = new Thread(other, "test-other-operation");
+            worker.setDaemon(true);
+            worker.start();
+            equal(BackgroundOperations.State.COMPLETED, other.get(1, TimeUnit.SECONDS));
+            equal(fromTimeout ? BackgroundOperations.State.TIMED_OUT : BackgroundOperations.State.CANCELLED,
+                    first.snapshot().state());
+            equal(false, first.snapshot().canRetry());
+            BackgroundOperations.retry(first.id());
+            javax.swing.SwingUtilities.invokeAndWait(() -> {});
+            equal(1L, retried.getCount());
+        } finally {
+            release.countDown();
+            cancellation.join(2_000);
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (!first.snapshot().canRetry() && System.nanoTime() < deadline) Thread.sleep(10);
+        BackgroundOperations.retry(first.id());
+        if (!retried.await(2, TimeUnit.SECONDS)) throw new AssertionError("Retry unavailable after cleanup");
+    }
+
+    private static void checkQueuedTimeout() throws Exception {
+        var running = BackgroundOperations.create(BackgroundOperations.Kind.QUERY, "Activa", "Origen", null, null);
+        running.awaitTurn();
+        try {
+            var queued = BackgroundOperations.create(BackgroundOperations.Kind.QUERY, "En espera", "Origen", null, null);
+            try {
+                queued.awaitTurn(40);
+                throw new AssertionError("The queued operation exceeded its time limit");
+            } catch (java.util.concurrent.TimeoutException expected) {
+                equal(BackgroundOperations.State.TIMED_OUT, queued.snapshot().state());
+                equal(true, queued.snapshot().timedOut());
+            }
+        } finally {
+            running.complete("");
+        }
+    }
+
+    private static void checkConcurrentDeadlines() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var secondDeadline = new CountDownLatch(1);
+        var first = BackgroundOperations.create(BackgroundOperations.Kind.QUERY, "Primer plazo", "Servidor A", () -> {
+            entered.countDown();
+            try { release.await(8, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }, null, 1);
+        first.awaitTurn();
+        try {
+            if (!entered.await(3, TimeUnit.SECONDS)) throw new AssertionError("The first deadline did not fire");
+            var second = BackgroundOperations.create(BackgroundOperations.Kind.QUERY, "Segundo plazo",
+                    "Servidor B", secondDeadline::countDown, null, 1);
+            second.awaitTurn();
+            if (!secondDeadline.await(3, TimeUnit.SECONDS)) {
+                throw new AssertionError("A slow driver delayed another operation's deadline");
+            }
+            equal(true, second.snapshot().timedOut());
+        } finally {
+            release.countDown();
+        }
     }
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError(expected+" != "+actual);}
 }

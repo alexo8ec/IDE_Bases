@@ -2,6 +2,8 @@ package com.nexodb.tools;
 
 import com.nexodb.db.MetadataCatalog;
 import com.nexodb.db.SchemaMetadataReader;
+import com.nexodb.db.StoredObjectService;
+import com.nexodb.model.DatabaseType;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -23,6 +25,13 @@ public final class SchemaRepositoryReader {
     private static final Pattern TYPE = Pattern.compile("(?is)^([A-Za-z][A-Za-z0-9_]*(?:\\s+(?:PRECISION|VARYING|CHARACTER))?)(?:\\s*\\((\\d+)(?:\\s*,\\s*(\\d+))?\\))?");
     private static final Pattern DEFAULT = Pattern.compile("(?is)\\bDEFAULT\\s+(.+?)(?=\\s+(?:NOT\\s+NULL|NULL|PRIMARY|UNIQUE|CHECK|REFERENCES|CONSTRAINT)\\b|$)");
     private record Source(Path path, String script) {}
+    private record Scope(DatabaseType engine, String catalog, String schema) {
+        boolean accepts(List<String> name) {
+            if (name.size() < 2) return true;
+            return name.size() <= 3 && schema.equals(name.get(name.size() - 2))
+                    && (name.size() != 3 || catalog.equals(name.get(0)));
+        }
+    }
 
     public record Entry(String type, String name, Path path, String script,
                         Map<String, SchemaMetadataReader.ColumnDef> columns,
@@ -46,24 +55,39 @@ public final class SchemaRepositoryReader {
     private SchemaRepositoryReader() {}
 
     public static List<Entry> read(SqlProjectService project) throws Exception {
+        return read(project, null, "", "");
+    }
+
+    public static List<Entry> read(SqlProjectService project, DatabaseType engine, String catalog,
+                                   String schema) throws Exception {
         List<Source> sources = new ArrayList<>();
         for (SqlProjectService.Entry file : project.entries()) {
             if (!file.directory()) sources.add(new Source(file.relative(), project.readProjectFile(file.relative())));
         }
-        return readSources(sources);
+        return readSources(sources, scope(engine, catalog, schema));
     }
 
     /** Reads the committed schema at a Git revision without modifying the worktree. */
     public static List<Entry> readAtRevision(SqlProjectService project, String revision) throws Exception {
+        return readAtRevision(project, revision, null, "", "");
+    }
+
+    public static List<Entry> readAtRevision(SqlProjectService project, String revision, DatabaseType engine,
+                                             String catalog, String schema) throws Exception {
         List<Source> sources = new ArrayList<>();
         for (Path path : project.filesAtRevision(revision, "schema")) {
             if (path.toString().toLowerCase(Locale.ROOT).endsWith(".sql"))
                 sources.add(new Source(path, project.readFileAtRevision(revision, path)));
         }
-        return readSources(sources);
+        return readSources(sources, scope(engine, catalog, schema));
     }
 
-    private static List<Entry> readSources(List<Source> sources) {
+    private static Scope scope(DatabaseType engine, String catalog, String schema) {
+        return engine == null || schema == null || schema.isBlank()
+                ? null : new Scope(engine, Objects.toString(catalog, ""), schema);
+    }
+
+    private static List<Entry> readSources(List<Source> sources, Scope scope) {
         List<Entry> result = new ArrayList<>();
         for (Source file : sources) {
             String portable = file.path().toString().replace('\\', '/');
@@ -73,6 +97,11 @@ public final class SchemaRepositoryReader {
             if (type.isBlank()) continue;
             String name = file.path().getFileName().toString().replaceFirst("(?i)\\.sql$", "");
             String script = file.script();
+            if (scope != null) {
+                var declared = StoredObjectService.declaredName(script, scope.engine(), type);
+                if (!scope.accepts(declared)) continue;
+                if (!declared.isEmpty()) name = declared.get(declared.size() - 1);
+            }
             Map<String, SchemaMetadataReader.ColumnDef> columns = type.equals("TABLE") ? parseColumns(script) : Map.of();
             List<MetadataCatalog.PrimaryKey> primaryKeys = type.equals("TABLE") ? parsePrimaryKeys(script, name) : List.of();
             List<MetadataCatalog.ForeignKey> foreignKeys = type.equals("TABLE") ? parseForeignKeys(script, name) : List.of();

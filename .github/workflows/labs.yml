@@ -54,6 +54,17 @@ jobs:
         env:
           ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
         run: python tools/verify-desktop.py --dist-root "${{ env.ADISDB_PACKAGE_DIR }}"
+      - name: Verificar los recorridos de escritorio en pantalla virtual
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb
+          fi
+          xvfb-run -a -s "-screen 0 1920x1080x24" python tools/verify-desktop.py --graphical-only
+      - name: Verificar los recorridos con ventanas del sistema
+        if: runner.os != 'Linux'
+        run: python tools/verify-desktop.py --graphical-only
 
   sandbox:
     name: Sandbox ${{ matrix.engine }}
@@ -77,7 +88,7 @@ jobs:
           bash ./build.sh
           mkdir -p build/lab-tests
           javac --release 17 -encoding UTF-8 -cp 'build/nexodb-studio.jar:build/lib/*' \
-            -d build/lab-tests tests/com/nexodb/db/SandboxProvidersTest.java
+            -d build/lab-tests tests/com/nexodb/db/SandboxProvidersTest.java tests/com/nexodb/db/NativePostgresDiagramForeignKeysTest.java
       - name: Validar migración y compensación en el motor nativo
         env:
           ADISDB_TEST_ENGINE: ${{ matrix.engine }}

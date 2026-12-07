@@ -1,6 +1,22 @@
 # AdisDB
 
-El candidato local **0.19.153** conserva los disparadores de tablas y vistas de SQLite. También permite ensayar desde la CLI la restauración de un respaldo portátil H2 o SQLite en una base temporal. Para recuperar los disparadores omitidos por una versión anterior, genera un respaldo nuevo desde la base original. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
+En el candidato local **0.19.176**, AdisDB revisa las propuestas SQL del asistente y muestra qué sesiones están esperando un bloqueo en PostgreSQL. Desde la terminal puedes listar y ejecutar tareas guardadas. [Tareas guardadas desde la terminal](#tareas-guardadas-desde-la-terminal)
+
+Database DevOps muestra la base y el esquema comparados. En PostgreSQL, pulsa **Comparar ahora** después de cambiar el esquema de la sesión. En SQL Server, elige el esquema al abrir DevOps. Puedes abrir pestañas independientes para otros esquemas de la misma base. Si cancelas la lectura, la interfaz queda disponible y se conserva el resultado anterior. Desplaza el área central o arrastra el separador para ver el selector de cambios y la revisión de **Tres vías**. **Diseñar migración** y **Validar sandbox** quedan en el pie.
+
+Abre **Herramientas avanzadas → Operaciones en segundo plano** para seguir consultas, lecturas y exportaciones. **Límites de ejecución** reúne la concurrencia y el tiempo máximo. Al cancelar una consulta, el editor muestra el estado mientras el controlador termina y queda disponible el resto de la interfaz.
+
+En el **Asistente de IA**, **Generar propuesta** muestra el contenido y el destino antes de enviar. **Revisión SQL** analiza el borrador localmente y señala cambios de sesión, operaciones que requieren revisión e incidencias por línea. **Abrir SQL en consulta nueva** abre el borrador asociado a la conexión y base revisadas.
+
+En PostgreSQL, abre **Base de datos → Administración específica del motor → Bloqueos** para ver el PID que espera y cuál lo bloquea. **Actualizar** toma una nueva muestra. Si la sesión está ejecutando SQL, abre el monitor desde otra conexión a la misma base.
+
+En SQL Server, abre **Base de datos → Administración específica del motor → Query Store** para ver el historial disponible de la base activa. Selecciona una consulta para revisar su SQL capturado o el último plan histórico.
+
+En el diseñador ER de MySQL o MariaDB, usa **Base referenciada** para elegir la base del padre. En el visor de planes, las flechas recorren los operadores cuando el diagrama tiene el foco.
+
+Desde **0.19.163**, puedes colocar el cursor en una llamada de PostgreSQL o de SQL Server y elegir **Firma de función…** desde el menú del editor. La ventana muestra el tipo de retorno y distingue una coincidencia exacta de las candidatas. Selecciona una fila para copiar su firma. En SQL Server puedes indicar base y esquema en la llamada, por ejemplo `[Ventas].[dbo].[calcular_total](100)`.
+
+El candidato local **0.19.161** exporta diagramas ER a PNG, JPG y PDF en segundo plano. El menú junto a **Exportar imagen** permite guardar el diagrama completo o un PNG del área visible. **Cancelar exportación** detiene el trabajo antes de que el archivo nuevo reemplace al anterior. Con el foco en las columnas, **Alt + flechas** mueve la tarjeta y **Mayús + F10** abre sus opciones. En **Relaciones de esta tabla**, puedes mostrar la columna referenciada aunque la tabla todavía esté fuera del lienzo. En PostgreSQL, **Modificar relación** permite elegir el esquema de la tabla referenciada desde el diagrama. El selector lee las columnas de la tabla elegida y conserva los nombres entre comillas. El SQL que se abre en una consulta comprueba la base y la definición de la clave antes de modificarla. En SQL Server, el Explorador conserva el esquema del objeto. **Modificar relación** desde el diagrama permite cambiar la tabla referenciada dentro de la misma base, ordenar las parejas de columnas y revisar las acciones referenciales antes de aplicar. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. En el candidato local, la confirmación muestra las tablas y exige escribir el nombre del destino. Si cambia la sesión o el plan, vuelve a preparar la operación. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
 
@@ -19,7 +35,9 @@ El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](do
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Respaldos desde la CLI
+## Respaldos y ensayo de restauración
+
+En **Herramientas avanzadas → Ensayar restauración** selecciona el SQL portátil de estructura y datos y conserva a su lado el archivo `.adisdb.properties`. El diálogo de respaldo portátil genera ambos archivos. En H2 y SQLite puedes ejecutar el ensayo directamente. Para PostgreSQL, elige el directorio `bin` que contiene `initdb`, `postgres` y `pg_ctl`, o deja ese campo vacío para usar Docker local. Cada ensayo restaura en una base temporal y muestra los conteos y el SHA-256.
 
 Desde la versión 0.19.148, usa Java 17 y el JAR de la aplicación para automatizar un respaldo SQL.
 
@@ -27,13 +45,25 @@ Desde la versión 0.19.148, usa Java 17 y el JAR de la aplicación para automati
 java -jar app/nexodb-studio.jar --cli backup create "Perfil de pruebas" "base_pruebas" "respaldos/2026-12-06"
 java -jar app/nexodb-studio.jar --cli backup verify "respaldos/2026-12-06/backup.sql"
 java -jar app/nexodb-studio.jar --cli backup rehearse "respaldos/2026-12-06/backup.sql"
+java -jar app/nexodb-studio.jar --cli backup rehearse "respaldo-postgres/backup.sql" --pg-bin "C:/Program Files/PostgreSQL/16/bin"
 ```
 
 El perfil se identifica por su ID o por un nombre único. En SQLite usa `main` y en H2 indica el esquema. En PostgreSQL indica la base del perfil y usa el esquema activo de esa conexión. El catálogo y los permisos del perfil determinan qué objetos puede leer el respaldo. El directorio padre debe existir. El comando entrega `backup.sql` y `backup.sql.adisdb.properties` en una carpeta nueva.
 
 Para crear un respaldo, proporciona la contraseña en `ADISDB_BACKUP_PASSWORD` y, cuando corresponda, el secreto SSH en `ADISDB_BACKUP_SSH_SECRET`. Los comandos devuelven JSON para uso en automatizaciones. El código de salida es `0` al completar, `1` ante un fallo o un respaldo inválido y `2` cuando los argumentos son incorrectos.
 
-Usa `rehearse` con respaldos portátiles de estructura y datos H2 o SQLite de procedencia conocida y con su manifiesto. Ejecuta el SQL con el controlador instalado en memoria para H2 o en un archivo temporal para SQLite. Devuelve el número de tablas, vistas y filas restauradas y comprueba en SQLite si quedaron filas huérfanas. El conteo cubre el total de filas. Para comparar valores o restaurar sobre una base elegida, usa el comparador o el importador de AdisDB.
+Usa `rehearse` con respaldos portátiles de estructura y datos de procedencia conocida. H2 ejecuta el ensayo en memoria, SQLite usa un archivo temporal y PostgreSQL conserva el esquema declarado en el respaldo. SQLite comprueba también si quedaron filas huérfanas. El conteo cubre el total de filas. Para comparar valores o restaurar sobre una base elegida, usa el comparador o el importador de AdisDB.
+
+## Tareas guardadas desde la terminal
+
+Guarda y revisa la tarea desde AdisDB. Desde la misma cuenta del sistema, usa el identificador que devuelve `list`.
+
+```sh
+java -jar app/nexodb-studio.jar --cli task list
+java -jar app/nexodb-studio.jar --cli task run "<id-de-tarea>"
+```
+
+La ejecución usa los perfiles, permisos y credenciales configurados por el programador. Si el archivo revisado cambió o una escritura previa quedó pendiente de revisión, abre la tarea en AdisDB para revisar su estado. El informe de transferencia incluye las filas insertadas, faltantes y diferentes. El comando devuelve JSON y un código `0` al completar, `1` si el resultado no fue exitoso, `2` si los argumentos son inválidos, `3` si la licencia no habilita las tareas o `4` si la espera se interrumpió o venció.
 
 ## Estado histórico · 0.19.130
 

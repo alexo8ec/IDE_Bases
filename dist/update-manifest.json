@@ -1,35 +1,8 @@
 {
-  "version": "0.19.153",
+  "version": "0.19.176",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "3763ec19b99c326639bd4413d3d16bb80ebfea62df2be49c31a0426e533533ac",
-  "notes": "AdisDB 0.19.153: Los respaldos portátiles de SQLite incluyen disparadores de tablas y vistas. La restauración los crea después de cargar las filas históricas. backup rehearse valida el manifiesto, restaura en una base temporal H2 o SQLite y contrasta el total de filas. En SQLite también verifica las claves foráneas.",
-  "platforms": {
-    "windows-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "3763ec19b99c326639bd4413d3d16bb80ebfea62df2be49c31a0426e533533ac",
-      "sizeBytes": 40315071
-    },
-    "linux-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "a57afdaa9db20b2034f2fa5e26c7465c581ba579a850a94e9c0501bb78ae8af4",
-      "sizeBytes": 61770086
-    },
-    "linux-arm64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "d37b865f9c77327a9ddc57537fbe71bc4a455410f60d659ecbc81e93047d40f7",
-      "sizeBytes": 61154098
-    },
-    "macos-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "b8765545478e7bd41db70456bc36441f51ae4dad21062cb39d205c56e07f6ae3",
-      "sizeBytes": 53291359
-    },
-    "macos-arm64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "a2a95bf6db983fd9ec0dad928d66f6ff212f49ebede0ef435d6ac6572b01bcd7",
-      "sizeBytes": 58449670
-    }
-  },
-  "sizeBytes": 40315071
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.176-win64.zip",
+  "sha256": "1f139b00801c429d91448ccf14a265d04693a79acc5d03e486336753575cf489",
+  "sizeBytes": 40527017,
+  "notes": "AdisDB 0.19.176: El asistente revisa el SQL propuesto mientras lo editas. Señala cambios de sesión, operaciones que requieren revisión e incidencias de la consulta. La configuración del proveedor ocupa una pestaña propia. El administrador de PostgreSQL muestra el PID en espera, el PID que bloquea, el evento y la edad de la consulta activa. Indica cuándo los permisos limitan la muestra y conserva las sesiones del servidor. Los paquetes Debian permiten verificar la instalación en un directorio temporal con una cuenta sin privilegios. Java conserva sus archivos y avisos de licencia."
 }

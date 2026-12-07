@@ -2,6 +2,7 @@ package com.nexodb.db;
 
 import com.nexodb.db.QueryEditSupport.Token;
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.SqlText;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -11,21 +12,32 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 
+import static com.nexodb.util.I18n.tr;
+
 /** Catalog signatures for a function call and conservative inference for literal and cast arguments. */
 public final class SqlRoutineSignatures {
     private SqlRoutineSignatures() {}
 
-    public record Parameter(int position, String name, String type, int jdbcType) {}
+    public record Parameter(int position, String name, String type, int jdbcType,
+                            boolean optional, boolean variadic) {
+        public Parameter(int position, String name, String type, int jdbcType) {
+            this(position, name, type, jdbcType, false, false);
+        }
+    }
     public record Signature(String schema, String function, String specificName, String result, List<Parameter> parameters) {
         public Signature { parameters = List.copyOf(parameters); }
+        public String declaration() {
+            String qualified = schema.isBlank() ? function : schema + "." + function;
+            return qualified + "(" + String.join(", ", parameters.stream()
+                    .map(p -> p.name().isBlank() ? p.type() : p.name() + " " + p.type()).toList()) + ")";
+        }
+
         public String label() {
-            return String.join(".", schema.isBlank() ? List.of(function) : List.of(schema, function)) + "("
-                    + String.join(", ", parameters.stream().map(p -> p.name().isBlank() ? p.type() : p.name() + " " + p.type()).toList())
-                    + ")" + (result.isBlank() ? "" : " → " + result);
+            return declaration() + (result.isBlank() ? "" : " → " + result);
         }
     }
     public record Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact) {}
-    private record Call(String schema, String function, List<List<Token>> arguments) {}
+    record Call(String catalog, String schema, String function, List<List<Token>> arguments) {}
     private record Identity(String schema, String name, String specific) {}
     private record Type(String name, int jdbc) {
         static final Type UNKNOWN = new Type("?", Types.OTHER);
@@ -35,12 +47,30 @@ public final class SqlRoutineSignatures {
         String result = "";
     }
 
+    public static Resolution resolve(JdbcSession origin, JdbcSession reader, String sql, int caret) throws SQLException {
+        if (origin != reader && origin.profile().type() == DatabaseType.SQLSERVER) {
+            return SqlServerRoutineSignatures.readInEditorContext(origin, reader, sql, caret);
+        }
+        if (origin.profile().type() != DatabaseType.POSTGRESQL || origin == reader) return resolve(reader, sql, caret);
+        var context = PostgresRoutineSignatures.readContext(origin);
+        PostgresRoutineSignatures.useContext(reader, context);
+        Resolution result = resolve(reader, sql, caret);
+        if (!context.equals(PostgresRoutineSignatures.readContext(origin))) {
+            throw new SQLException(tr("Cambió la base, el rol o la ruta de esquemas durante la lectura de firmas."));
+        }
+        return result;
+    }
+
     public static Resolution resolve(JdbcSession session, String sql, int caret) throws SQLException {
         var engine = session.profile().type();
-        var call = call(sql, caret, engine);
-        if (call == null) throw new IllegalArgumentException("Sitúa el cursor en el nombre o los argumentos de una función.");
-        var tokens = QueryEditSupport.tokenize(sql, engine);
-        var visible = SqlCompletionScope.visibleBlocks(tokens, caret, engine);
+        var slice = SqlText.statementSlice(sql, caret, engine);
+        var tokens = QueryEditSupport.tokenize(slice.text(), engine);
+        var call = call(tokens, slice.caret(), engine);
+        if (call == null) throw new IllegalArgumentException(tr("Sitúa el cursor en el nombre o los argumentos de una función."));
+        if (engine == DatabaseType.POSTGRESQL) {
+            return PostgresRoutineSignatures.resolve(session, slice.text(), slice.caret(), call, tokens);
+        }
+        var visible = SqlCompletionScope.visibleBlocks(tokens, slice.caret(), engine);
         var catalog = new SqlColumnCompletion(session);
         String database = text(session.connection().getCatalog());
         List<Type> inferred = new ArrayList<>();
@@ -48,7 +78,7 @@ public final class SqlRoutineSignatures {
             Type known = type(arg, engine);
             inferred.add(known == Type.UNKNOWN ? catalogType(arg, visible, catalog, database, engine) : known);
         }
-        var candidates = signatures(session, call);
+        var candidates = engine == DatabaseType.SQLSERVER ? SqlServerRoutineSignatures.read(session, call) : signatures(session, call);
         var matches = candidates.stream().filter(candidate ->
                 candidate.parameters().size() == inferred.size() && exactArguments(candidate, inferred)).toList();
         return new Resolution(call.function(), inferred.stream().map(Type::name).toList(), candidates,
@@ -64,7 +94,7 @@ public final class SqlRoutineSignatures {
         var byIdentity = new LinkedHashMap<Identity, SignatureDraft>();
         try (var results = metadata.getFunctionColumns(connection.getCatalog(), schema, function, "%")) {
             for (int count = 0; results.next(); count++) {
-                if (count >= 2000) throw new SQLException("Acota la búsqueda al esquema de la función.");
+                if (count >= 2000) throw new SQLException(tr("Acota la búsqueda al esquema de la función."));
                 String name = results.getString("FUNCTION_NAME");
                 if (!call.function().equals(name)) continue;
                 var key = new Identity(text(results.getString("FUNCTION_SCHEM")), name, text(results.getString("SPECIFIC_NAME")));
@@ -92,8 +122,7 @@ public final class SqlRoutineSignatures {
         return true;
     }
 
-    private static Call call(String sql, int caret, DatabaseType dialect) {
-        var tokens = QueryEditSupport.tokenize(sql, dialect);
+    private static Call call(List<Token> tokens, int caret, DatabaseType dialect) {
         Call found = null;
         for (int i = 0; i + 1 < tokens.size(); i++) {
             var name = tokens.get(i);
@@ -116,7 +145,13 @@ public final class SqlRoutineSignatures {
             if (start < close) args.add(tokens.subList(start, close));
             String schema = i >= 2 && tokens.get(i - 1).keyword(".") && tokens.get(i - 2).name()
                     ? spelling(tokens.get(i - 2), dialect) : "";
-            found = new Call(schema, spelling(name, dialect), args);
+            String catalog = "";
+            if (dialect == DatabaseType.SQLSERVER && i >= 3 && tokens.get(i - 3).keyword(".")) {
+                if (schema.isEmpty() || i < 4 || !tokens.get(i - 4).name()
+                        || i >= 5 && tokens.get(i - 5).keyword(".")) continue;
+                catalog = spelling(tokens.get(i - 4), dialect);
+            }
+            found = new Call(catalog, schema, spelling(name, dialect), args);
         }
         return found;
     }
@@ -144,14 +179,10 @@ public final class SqlRoutineSignatures {
 
     private static Type catalogType(List<Token> argument, List<SqlCompletionScope.Block> blocks,
                                     SqlColumnCompletion catalog, String database, DatabaseType dialect) throws SQLException {
-        if (argument.isEmpty() || argument.size() > 7 || argument.size() % 2 == 0) return Type.UNKNOWN;
-        List<Token> parts = new ArrayList<>();
-        for (int i = 0; i < argument.size(); i++) {
-            var token = argument.get(i);
-            if (i % 2 == 0 && token.name()) parts.add(token);
-            else if (i % 2 != 1 || !token.keyword(".")) return Type.UNKNOWN;
-        }
-        var leaf = parts.remove(parts.size() - 1);
+        var path = identifierParts(argument);
+        if (path.isEmpty()) return Type.UNKNOWN;
+        var leaf = path.get(path.size() - 1);
+        var parts = path.subList(0, path.size() - 1);
         for (var block : blocks) {
             var sources = block.sources().stream().filter(source -> parts.isEmpty()
                     || SqlCompletionScope.matches(source, parts, dialect)).toList();
@@ -174,6 +205,21 @@ public final class SqlRoutineSignatures {
             if (!parts.isEmpty()) return Type.UNKNOWN;
         }
         return Type.UNKNOWN;
+    }
+
+    static List<Token> identifierParts(List<Token> argument) {
+        if (argument.isEmpty() || argument.size() > 7 || argument.size() % 2 == 0) return List.of();
+        var parts = new ArrayList<Token>();
+        for (int i = 0; i < argument.size(); i++) {
+            var token = argument.get(i);
+            if (i % 2 == 0 && token.name()) parts.add(token);
+            else if (i % 2 != 1 || !token.keyword(".")) return List.of();
+        }
+        return List.copyOf(parts);
+    }
+
+    static int sqlServerType(String name) {
+        return cast(name, DatabaseType.SQLSERVER).jdbc();
     }
 
     private static Type cast(String name, DatabaseType dialect) {
@@ -202,7 +248,7 @@ public final class SqlRoutineSignatures {
         return text.replace(escape, escape + escape).replace("%", escape + "%").replace("_", escape + "_");
     }
 
-    private static String spelling(Token token, DatabaseType dialect) {
+    static String spelling(Token token, DatabaseType dialect) {
         if (token.identifier()) return token.value();
         return switch (dialect) {
             case ORACLE, H2 -> token.value().toUpperCase(Locale.ROOT);
@@ -211,6 +257,6 @@ public final class SqlRoutineSignatures {
         };
     }
 
-    private static String text(String value) { return value == null ? "" : value; }
+    static String text(String value) { return value == null ? "" : value; }
 }
 

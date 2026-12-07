@@ -14,8 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -67,10 +66,11 @@ public final class BackgroundOperations {
 
     private static final class Entry {
         final long id;final Kind kind;final Priority priority;final String label,connection;final Instant queuedAt=Instant.now();final Runnable cancel,retry;final int timeoutSeconds;
-        State state=State.QUEUED;Instant startedAt,finishedAt;int progress=-1;String detail="";boolean slot,timedOut;ScheduledFuture<?> timeout;
+        State state=State.QUEUED;Instant startedAt,finishedAt;int progress=-1;String detail="";boolean slot,timedOut,cancelling;ScheduledFuture<?> timeout;
         Entry(long id,Kind kind,String label,String connection,Runnable cancel,Runnable retry,int timeoutSeconds){this.id=id;this.kind=kind;this.priority=priority(kind);this.label=safe(label);this.connection=safe(connection);this.cancel=cancel;this.retry=retry;this.timeoutSeconds=timeoutSeconds;}
         boolean active(){return state==State.QUEUED||state==State.RUNNING;}
-        Snapshot snapshot(){return new Snapshot(id,kind,priority,label,connection,state,queuePosition(this),queuedAt,startedAt,finishedAt,progress,detail,active()&&cancel!=null,retry!=null&&!active(),timedOut);}
+        boolean canRetry(){return retry!=null&&!active()&&!cancelling;}
+        Snapshot snapshot(){return new Snapshot(id,kind,priority,label,connection,state,queuePosition(this),queuedAt,startedAt,finishedAt,progress,detail,active()&&cancel!=null,canRetry(),timedOut);}
     }
     private static final class ConnectionStatus {final String name;Entry recovery;ConnectionStatus(String name){this.name=safeLabel(name);}}
 
@@ -79,8 +79,9 @@ public final class BackgroundOperations {
     private static final LinkedHashMap<Long,Entry> ENTRIES=new LinkedHashMap<>();
     private static final IdentityHashMap<Connection,ConnectionStatus> CONNECTIONS=new IdentityHashMap<>();
     private static final CopyOnWriteArrayList<Listener> LISTENERS=new CopyOnWriteArrayList<>();
-    private static final ScheduledExecutorService TIMER=Executors.newSingleThreadScheduledExecutor(r->{Thread thread=new Thread(r,"adisdb-operation-timeouts");thread.setDaemon(true);return thread;});
-    private static volatile int maxConcurrent=setting("background.maxConcurrent",4,1,8);
+    private static final int MAX_CONCURRENT = 8;
+    private static final ScheduledThreadPoolExecutor TIMER = timeoutExecutor();
+    private static volatile int maxConcurrent=setting("background.maxConcurrent",4,1,MAX_CONCURRENT);
     private static volatile int maxPerConnection=setting("background.maxPerConnection",2,1,4);
     private static volatile int timeoutSeconds=setting("background.timeoutSeconds",120,5,3600);
     private static volatile boolean adaptive=Boolean.parseBoolean(AppSettings.get("background.adaptive","true"));
@@ -98,8 +99,12 @@ public final class BackgroundOperations {
     }
     public static List<Snapshot> snapshots(){synchronized(LOCK){return ENTRIES.values().stream().map(Entry::snapshot).sorted(Comparator.comparing((Snapshot snapshot)->!snapshot.active()).thenComparing(Snapshot::queuedAt,Comparator.reverseOrder())).toList();}}
     public static Snapshot snapshot(long id){synchronized(LOCK){Entry entry=ENTRIES.get(id);return entry==null?null:entry.snapshot();}}
-    public static void cancel(long id){synchronized(LOCK){Entry entry=ENTRIES.get(id);if(entry!=null)cancel(entry,false);}}
-    public static void retry(long id){Runnable retry;synchronized(LOCK){Entry entry=ENTRIES.get(id);retry=entry!=null&&!entry.active()?entry.retry:null;}if(retry!=null)SwingUtilities.invokeLater(retry);}
+    public static void cancel(long id) {
+        Entry entry;
+        synchronized (LOCK) { entry = ENTRIES.get(id); }
+        if (entry != null) cancel(entry, false);
+    }
+    public static void retry(long id){Runnable retry;synchronized(LOCK){Entry entry=ENTRIES.get(id);retry=entry!=null&&entry.canRetry()?entry.retry:null;}if(retry!=null)SwingUtilities.invokeLater(retry);}
     public static void clearFinished(){synchronized(LOCK){ENTRIES.values().removeIf(entry->!entry.active());changed();}}
     public static int activeCount(){synchronized(LOCK){return (int)ENTRIES.values().stream().filter(Entry::active).count();}}
     public static int queuedCount(){synchronized(LOCK){return (int)ENTRIES.values().stream().filter(entry->entry.state==State.QUEUED).count();}}
@@ -110,7 +115,7 @@ public final class BackgroundOperations {
     public static boolean adaptiveEnabled(){return adaptive;}
     public static void configure(int concurrent,int timeout){configure(concurrent,maxPerConnection,timeout);}
     public static void configure(int concurrent,int perConnection,int timeout){configure(concurrent,perConnection,timeout,adaptive);}
-    public static void configure(int concurrent,int perConnection,int timeout,boolean adapt){maxConcurrent=Math.max(1,Math.min(8,concurrent));maxPerConnection=Math.max(1,Math.min(4,perConnection));timeoutSeconds=Math.max(5,Math.min(3600,timeout));adaptive=adapt;effectiveConcurrent=maxConcurrent;successfulSinceAdjustment=0;AppSettings.put("background.maxConcurrent",Integer.toString(maxConcurrent));AppSettings.put("background.maxPerConnection",Integer.toString(maxPerConnection));AppSettings.put("background.timeoutSeconds",Integer.toString(timeoutSeconds));AppSettings.put("background.adaptive",Boolean.toString(adaptive));synchronized(LOCK){LOCK.notifyAll();changed();}}
+    public static void configure(int concurrent,int perConnection,int timeout,boolean adapt){maxConcurrent=Math.max(1,Math.min(MAX_CONCURRENT,concurrent));maxPerConnection=Math.max(1,Math.min(4,perConnection));timeoutSeconds=Math.max(5,Math.min(3600,timeout));adaptive=adapt;effectiveConcurrent=maxConcurrent;successfulSinceAdjustment=0;AppSettings.put("background.maxConcurrent",Integer.toString(maxConcurrent));AppSettings.put("background.maxPerConnection",Integer.toString(maxPerConnection));AppSettings.put("background.timeoutSeconds",Integer.toString(timeoutSeconds));AppSettings.put("background.adaptive",Boolean.toString(adaptive));synchronized(LOCK){LOCK.notifyAll();changed();}}
     public static void addListener(Listener listener){if(listener!=null)LISTENERS.addIfAbsent(listener);}
     public static void removeListener(Listener listener){LISTENERS.remove(listener);}
 
@@ -122,9 +127,64 @@ public final class BackgroundOperations {
     public static void connectionRecovered(Connection connection){synchronized(LOCK){ConnectionStatus status=CONNECTIONS.get(connection);if(status!=null&&status.recovery!=null){finish(status.recovery,State.COMPLETED,"Conexión restablecida");status.recovery=null;}}}
     public static void connectionRecoveryFailed(Connection connection){synchronized(LOCK){ConnectionStatus status=CONNECTIONS.get(connection);if(status!=null&&status.recovery!=null){finish(status.recovery,State.FAILED,"No se pudo restablecer la conexión");status.recovery=null;}}}
 
-    private static void scheduleTimeout(Entry entry){if(entry.timeoutSeconds<=0)return;entry.timeout=TIMER.schedule(()->{synchronized(LOCK){if(!entry.active())return;entry.timedOut=true;entry.detail="Se alcanzó el tiempo máximo configurado";cancel(entry,true);}},entry.timeoutSeconds,TimeUnit.SECONDS);}
-    private static void cancel(Entry entry,boolean timeout){if(!entry.active())return;Runnable action=entry.cancel;finish(entry,timeout?State.TIMED_OUT:State.CANCELLED,timeout?"Se alcanzó el tiempo máximo configurado":"Cancelada por el usuario");if(action!=null)try{action.run();}catch(RuntimeException ignored){}}
-    private static void finish(Entry entry,State state,String detail){synchronized(LOCK){if(!entry.active())return;if(entry.timeout!=null)entry.timeout.cancel(false);entry.timeout=null;entry.state=state;entry.finishedAt=Instant.now();entry.progress=state==State.COMPLETED?100:entry.progress;entry.detail=safe(detail);if(entry.slot){entry.slot=false;running=Math.max(0,running-1);}adapt(entry,state);LOCK.notifyAll();trim();changed();}}
+    private static ScheduledThreadPoolExecutor timeoutExecutor() {
+        // A slow JDBC cancellation must leave a worker for the deadlines of other operations.
+        var executor = new ScheduledThreadPoolExecutor(MAX_CONCURRENT, callback -> {
+            var thread = new Thread(callback, "adisdb-operation-timeouts");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
+    }
+
+    private static void scheduleTimeout(Entry entry) {
+        if (entry.timeoutSeconds <= 0) return;
+        entry.timeout = TIMER.schedule(() -> cancel(entry, true), entry.timeoutSeconds, TimeUnit.SECONDS);
+    }
+
+    private static void cancel(Entry entry, boolean timeout) {
+        Runnable action;
+        synchronized (LOCK) {
+            if (!entry.active()) return;
+            action = entry.cancel;
+            entry.cancelling = action != null;
+            finish(entry, timeout ? State.TIMED_OUT : State.CANCELLED,
+                    timeout ? "Se alcanzó el tiempo máximo configurado" : "Cancelada por el usuario");
+        }
+        // A driver may block while cancelling its statement. Other connections still need the registry.
+        if (action != null) {
+            try { action.run(); }
+            catch (RuntimeException ignored) { }
+            finally {
+                synchronized (LOCK) {
+                    entry.cancelling = false;
+                    changed();
+                }
+            }
+        }
+    }
+
+    private static void finish(Entry entry, State state, String detail) {
+        synchronized (LOCK) {
+            if (!entry.active()) return;
+            if (entry.timeout != null) entry.timeout.cancel(false);
+            entry.timeout = null;
+            entry.state = state;
+            entry.timedOut = state == State.TIMED_OUT;
+            entry.finishedAt = Instant.now();
+            entry.progress = state == State.COMPLETED ? 100 : entry.progress;
+            entry.detail = safe(detail);
+            if (entry.slot) {
+                entry.slot = false;
+                running = Math.max(0, running - 1);
+            }
+            adapt(entry, state);
+            LOCK.notifyAll();
+            trim();
+            changed();
+        }
+    }
     private static boolean canStart(Entry entry){if(running>=effectiveConcurrent||runningFor(entry.connection)>=maxPerConnection)return false;return ENTRIES.values().stream().filter(candidate->candidate.state==State.QUEUED&&runningFor(candidate.connection)<maxPerConnection).min(Comparator.comparingInt((Entry candidate)->candidate.priority.ordinal()).thenComparingLong(candidate->candidate.id)).orElse(null)==entry;}
     private static void adapt(Entry entry,State state){
         if(!adaptive||entry.priority==Priority.SPECULATIVE)return;long free=memoryHeadroom();
