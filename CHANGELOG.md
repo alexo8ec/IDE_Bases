@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.147 — integridad de copias y actualización verificable
+
+- La copia de varias tablas verifica otra vez las definiciones, relaciones y el destino que se revisaron antes de escribir. Usa sesiones dedicadas y rechaza continuar si cambió el alcance.
+- El laboratorio de reanudación de MySQL encuentra el controlador que AdisDB incluye con la aplicación.
+- Los canales administrados pueden validar un manifiesto firmado con Ed25519, fecha de caducidad y protección contra retrocesos. El canal público conserva su configuración actual.
+
 ## 0.19.146 — acabado visual de escritorio
 
 - Los temas claro y oscuro unifican la paleta del explorador, el editor SQL, las pestañas y la cuadrícula de resultados. Los acentos índigo señalan el foco y las acciones principales.

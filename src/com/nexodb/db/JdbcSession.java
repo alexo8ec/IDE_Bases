@@ -335,7 +335,7 @@ public final class JdbcSession implements AutoCloseable {
         return props;
     }
 
-    private static File resolveDriver(ConnectionProfile profile) {
+    static File resolveDriver(ConnectionProfile profile) {
         if (!profile.driverJar().isBlank()) return new File(profile.driverJar());
         String prefix = switch (profile.type()) {
             case MYSQL -> "mysql-connector-j-";

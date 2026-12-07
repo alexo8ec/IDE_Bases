@@ -70,6 +70,9 @@ public final class UpdateService {
             throw new IllegalStateException("Todavía no se ha configurado el canal de actualizaciones.");
         }
         URI uri = canonicalManifestUri(URI.create(manifestUrl));
+        String key = System.getProperty(SignedUpdateManifest.KEY_PROPERTY, "").trim();
+        if (!key.isBlank()) return checkSignedManifest(uri, Path.of(key),
+                com.nexodb.util.AppSettings.file().resolveSibling("update-trust"), java.time.Clock.systemUTC());
         try {
             return checkManifest(uri);
         } catch (MissingPlatformException missing) {
@@ -82,11 +85,17 @@ public final class UpdateService {
     }
 
     private UpdateInfo checkManifest(URI uri) throws Exception {
-        UpdateInfo update = parseManifest(readManifest(uri));
+        UpdateInfo update = parseManifest(new String(readMetadata(uri, MAX_MANIFEST_BYTES), StandardCharsets.UTF_8));
         if (!"file".equalsIgnoreCase(uri.getScheme())) {
             validateRemoteUri(URI.create(update.downloadUrl()), "La descarga");
         }
         return update;
+    }
+
+    UpdateInfo checkSignedManifest(URI uri, Path key, Path state, java.time.Clock clock) throws Exception {
+        URI proof = SignedUpdateManifest.proofUri(uri);
+        return SignedUpdateManifest.verify(uri, readMetadata(uri, MAX_MANIFEST_BYTES),
+                readMetadata(proof, SignedUpdateManifest.MAX_PROOF_BYTES), key, state, clock);
     }
 
     static URI canonicalManifestUri(URI uri) {
@@ -106,19 +115,19 @@ public final class UpdateService {
         return uri;
     }
 
-    private String readManifest(URI uri) throws Exception {
+    private byte[] readMetadata(URI uri, long maxBytes) throws Exception {
         if ("file".equalsIgnoreCase(uri.getScheme())) {
             try (InputStream input = Files.newInputStream(Path.of(uri))) {
-                byte[] contents = input.readNBytes((int) MAX_MANIFEST_BYTES + 1);
-                if (contents.length > MAX_MANIFEST_BYTES) throw new IOException("El manifiesto supera el tamaño permitido.");
-                return new String(contents, StandardCharsets.UTF_8);
+                byte[] contents = input.readNBytes((int) maxBytes + 1);
+                if (contents.length > maxBytes) throw new IOException("El manifiesto supera el tamaño permitido.");
+                return contents;
             }
         }
         validateRemoteUri(uri, "El canal de actualizaciones");
         Path manifest = Files.createTempFile("nexodb-manifest-", ".json");
         try {
-            com.nexodb.util.SecureDownload.fetch(uri, manifest, MAX_MANIFEST_BYTES, Duration.ofSeconds(25), null);
-            return Files.readString(manifest, StandardCharsets.UTF_8);
+            com.nexodb.util.SecureDownload.fetch(uri, manifest, maxBytes, Duration.ofSeconds(25), null);
+            return Files.readAllBytes(manifest);
         } finally { Files.deleteIfExists(manifest); }
     }
 
@@ -128,8 +137,11 @@ public final class UpdateService {
 
     public Path download(UpdateInfo update, IntConsumer progress) throws Exception {
         Objects.requireNonNull(update, "update");
-        if (isNewer(CURRENT_VERSION, update.version())) {
-            throw new SecurityException("Se rechazó un paquete anterior a la versión instalada de AdisDB.");
+        if (!isNewer(update.version(), CURRENT_VERSION)) {
+            throw new SecurityException("Se rechazó un paquete igual o anterior a la versión instalada de AdisDB.");
+        }
+        if (!System.getProperty(SignedUpdateManifest.KEY_PROPERTY, "").isBlank() && !update.equals(check())) {
+            throw new SecurityException("La actualización firmada cambió desde la revisión. Vuelve a buscar actualizaciones.");
         }
         if (update.downloadUrl().isBlank()) throw new IllegalArgumentException("La actualización no contiene una URL de descarga.");
         if (!update.sha256().matches("(?i)[0-9a-f]{64}")) throw new IllegalArgumentException("El SHA-256 del paquete no es válido.");

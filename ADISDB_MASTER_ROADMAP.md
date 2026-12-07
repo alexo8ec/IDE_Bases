@@ -16,7 +16,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 | 1. Confiabilidad | Parcial | El Explorador, el editor y la cuadrícula vinculan la aprobación al destino. La promoción CLI conserva el bloqueo en la misma conexión física. Completar administración y tareas. La firma y la cadena de confianza de distribución quedan para la última etapa. |
 | 2. Productividad | Parcial | Extender la inteligencia del editor a tipos, firmas, referencias correlacionadas y refactorización. |
 | 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
-| 4. Ingeniería de datos | Parcial | Reanudación por lotes verificada en SQLite y SQL Server LocalDB. Oracle está implementado y espera el ensayo nativo. Quedan mayor volumen, latencia y pérdida abrupta del proceso. |
+| 4. Ingeniería de datos | Parcial | Oracle Free y SQL Server de servidor aprobaron la reanudación en 0.19.145. Quedan repetir la matriz con 0.19.147, ampliar el volumen y cubrir deriva, pérdida de sesión y permisos en más motores. [Cierre 0.19.147](docs/CIERRE-ENTREGA-0.19.147.md) |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
 | 6. Automatización | Parcial | Completar CLI y gobernanza MCP sobre servicios compartidos. |
 

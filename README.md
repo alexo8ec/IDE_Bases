@@ -1,6 +1,6 @@
 # AdisDB
 
-El canal web de escritorio anuncia **0.19.133**. El enlace histórico de GitHub Releases sigue en **0.19.132**. Android mantiene su ciclo independiente. Las correcciones de Oracle y operaciones masivas están en el candidato local. [Estado de la entrega](IMPLEMENTATION_STATUS.md)
+Al 6 de diciembre de 2026, el manifiesto web anuncia **0.19.146** y la etiqueta estable de GitHub Releases muestra **0.19.140**. El candidato local **0.19.147** añade revisión de definiciones en la copia múltiple, corrige el laboratorio MySQL y verifica la firma de canales administrados con claves de prueba. Android mantiene su ciclo independiente. [Cierre de la entrega](docs/CIERRE-ENTREGA-0.19.147.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. En el candidato local, la confirmación muestra las tablas y exige escribir el nombre del destino. Si cambia la sesión o el plan, vuelve a preparar la operación. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
 
@@ -19,7 +19,7 @@ El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](do
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
 
-## Estado verificable — 0.19.130
+## Estado histórico · 0.19.130
 
 La hoja de ruta completa está en [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md). Este es el avance real de las fases, no una maqueta:
 

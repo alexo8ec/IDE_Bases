@@ -25,6 +25,7 @@ public final class SandboxProvidersTest {
             return;
         }
         require(SandboxProviders.dockerCompose(DatabaseType.MYSQL) != null, "MySQL provider missing");
+        require(Files.isRegularFile(Path.of(crashDriver(DatabaseType.MYSQL))), "Bundled MySQL crash driver missing");
         require(SandboxProviders.dockerCompose(DatabaseType.MARIADB) != null, "MariaDB provider missing");
         require(SandboxProviders.dockerCompose(DatabaseType.POSTGRESQL) != null, "PostgreSQL provider missing");
         require(SandboxProviders.dockerCompose(DatabaseType.SQLSERVER) != null, "SQL Server provider missing");
@@ -213,8 +214,11 @@ public final class SandboxProvidersTest {
     private static String crashDriver(DatabaseType type) throws Exception {
         String key = "adisdb.test." + type.name().toLowerCase(java.util.Locale.ROOT) + ".driver";
         String override = System.getProperty(key, "");
-        return override.isBlank() ? DriverDownloadService.ensureDownloaded(type, null).getAbsolutePath()
-                : Path.of(override).toRealPath().toString();
+        if (!override.isBlank()) return Path.of(override).toRealPath().toString();
+        var profile = new ConnectionProfile("lab-driver", "lab-driver", type, "", 0, "", "", "", "", "", false);
+        var available = JdbcSession.resolveDriver(profile);
+        return (available == null ? DriverDownloadService.ensureDownloaded(type, null) : available)
+                .toPath().toRealPath().toString();
     }
 
     private static void crashWriter(Path directory) throws Exception {

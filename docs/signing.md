@@ -61,11 +61,30 @@ El actualizador limita el tamaño de cada descarga, compara la longitud declarad
 el SHA-256, y rechaza instalar una versión igual o anterior. El tamaño es opcional en
 manifiestos históricos. En macOS se comprueba además la versión dentro de la aplicación.
 
-La autenticidad del canal y la protección contra replay requieren metadatos firmados
-independientemente de la licencia, una raíz de confianza incluida en el cliente,
-rotación y caducidad. TUF define esos controles con roles `root`, `timestamp`,
-`snapshot` y `targets`, y conserva el estado de confianza entre ejecuciones. La
-implementación actual cubre integridad y versión instalada. La integración de TUF
-y la autoridad de publicación quedan pendientes. [Especificación de The Update Framework](https://theupdateframework.github.io/specification/latest/).
+### Canal administrado con una clave de confianza
+
+AdisDB 0.19.147 permite exigir una prueba Ed25519 mediante la propiedad de JVM
+`-Dnexodb.updateTrustedKey=<ruta-a-clave-publica.der>`. El administrador distribuye
+la clave pública X.509 SubjectPublicKeyInfo en DER por un medio independiente del
+canal de actualizaciones. El cliente obtiene `update-manifest.json.proof` junto al
+manifiesto. Con la clave configurada, una prueba ausente, inválida o caducada
+bloquea la comprobación y la descarga. La URL fija del canal forma parte de la firma.
+
+La prueba es un JSON con `payload` y `signature` en Base64 estándar. Se firma con
+Ed25519 la secuencia exacta de bytes UTF-8 de `payload`. El documento interno lleva
+`format` igual a `adisdb-update-v1`, `channel` con la URL canónica del manifiesto,
+`issued` y `expires` en UTC (máximo 30 días entre ambas), una `sequence` entera
+positiva creciente, `length` en bytes y `sha256` hexadecimal en minúsculas.
+El manifiesto firmado identifica cada paquete por SHA-256 y, cuando está presente,
+tamaño. Cada renovación usa una secuencia superior aunque el paquete sea el mismo.
+El cliente registra la mayor secuencia y versión que aceptó en `update-trust`,
+junto a sus preferencias, y vuelve a validar el manifiesto antes de descargar.
+
+`UpdateServiceTest` genera claves efímeras y demuestra la aceptación de la
+firma válida y el rechazo de alteraciones, otro canal, expiración, firma ajena
+y retrocesos. El canal público sigue usando HTTPS y SHA-256. Quedan pendientes
+la autoridad de publicación, el aprovisionamiento de una raíz pública y la
+rotación mediante los roles `root`, `timestamp`, `snapshot` y `targets`.
+[Especificación de The Update Framework](https://theupdateframework.github.io/specification/latest/).
 
 Cada entrega genera `dist/security-manifest.json`. El informe registra hashes, estado Authenticode, identidad pública del firmante y presencia del sello de tiempo, sin incluir claves privadas. En Windows, `-RequireWindowsSigning` impide terminar una publicación si el instalador o el lanzador no tienen una firma válida. La firma y notarización de macOS deben verificarse en un Mac mediante el flujo documentado; nunca se infieren a partir del nombre del archivo.

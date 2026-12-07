@@ -1,6 +1,14 @@
 # AdisDB — estado de implementación
 
-**Estado al 6 de diciembre de 2026.** El candidato local es **0.19.146** y la referencia local de `origin/main` identifica la **0.19.145** en `c32c63b`. La matriz de 0.19.142 aprobó el escritorio y SQL Server y detectó un fallo en la reanudación de Oracle. [Matriz 0.19.142](https://github.com/alexo8ec/IDE_Bases/actions/runs/47710100407)
+**Estado al 6 de diciembre de 2026.** El candidato local es **0.19.147**, basado en `36230932dd214c992ce0856fdedae15707290388`. El manifiesto público en `main/dist` ofrece **0.19.146**. Su ejecución de publicación aprobó las cinco combinaciones de escritorio y cuatro laboratorios de servidor. El laboratorio MySQL se detuvo buscando un controlador que ya estaba incluido. La etiqueta de GitHub Releases conserva **0.19.140**. [Matriz remota 0.19.146](https://github.com/alexo8ec/IDE_Bases/actions/runs/47725573766) · [GitHub Releases](https://github.com/alexo8ec/IDE_Bases/releases/tag/adisdb-stable)
+
+## 0.19.147 · Confiabilidad de la entrega
+
+- La revisión de copia múltiple compara definiciones de origen y destino, relaciones y contexto JDBC antes de escribir. La ejecución mantiene las sesiones físicas y rechaza continuar con un alcance distinto. H2 y MariaDB verificaron los rechazos tras cambios de columnas y la copia repetida con una clave foránea compuesta.
+- El laboratorio MySQL localiza el controlador empaquetado. MySQL Community 8.4.13 reanudó 352 filas tras un cierre abrupto, conservó las 250 confirmadas y validó 301 relaciones. También pasaron la copia múltiple y los casos de `updated_at`. Oracle Free ya pasó el ensayo que fallaba con `ORA-08177` en 0.19.142, y SQL Server de servidor pasó la recuperación abrupta en CI 0.19.145. [Matriz remota 0.19.145](https://github.com/alexo8ec/IDE_Bases/actions/runs/47721670852)
+- PostgreSQL 16.9 verificó restauración, reemplazo protegido, rechazo de permisos de escritura, reconexión y promoción TLS en un entorno desechable. SQL Server LocalDB repitió la pérdida abrupta del proceso contra el JAR 0.19.147.
+- El actualizador valida firmas Ed25519 de canales administrados con una clave pública preaprovisionada. Las pruebas prueban caducidad y retrocesos con claves efímeras. Para el canal público quedan la raíz de confianza, la rotación y la firma de paquetes. [Autenticidad del manifiesto](docs/signing.md#autenticidad-del-manifiesto)
+- [Dictamen y pendientes de la entrega](docs/CIERRE-ENTREGA-0.19.147.md) · [Matriz de pruebas](docs/TEST_MATRIX.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## 0.19.146 · Acabado visual de escritorio
 

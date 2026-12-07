@@ -1,5 +1,18 @@
 # Matriz de paridad profesional
 
+## Comparación por flujo · AdisDB 0.19.147
+
+La puntuación ponderada de AdisDB mide el alcance verificado en su propio repositorio. Las capacidades de los otros productos se consultaron en su documentación oficial. La comparación de rendimiento entre productos sigue pendiente.
+
+| Producto | Qué ofrece en el mismo flujo | Qué le falta a AdisDB |
+|---|---|---|
+| DataGrip | Análisis de archivos y fuentes de datos, navegación por referencias y comparación de esquemas. | AdisDB localiza tablas y vistas y permite previsualizar el renombrado de referencias calificadas. Quedan la resolución de tipos y sobrecargas por dialecto, la navegación a más clases de símbolos y cambios seguros en varios archivos. [Análisis de proyecto](https://www.jetbrains.com/help/datagrip/project-analysis.html) · [Comparación de esquemas](https://www.jetbrains.com/help/datagrip/schema-comparison-and-migration.html) |
+| DBeaver Enterprise / Ultimate | Compara pares de tablas y resultados de consulta, genera SQL de sincronización y permite automatizar tareas. | AdisDB compara pares con mapeos y recetas reutilizables. Falta generar un plan de sincronización selectiva desde ese mismo comparador y validarlo contra un resultado parcial, deriva y permisos. [Comparación de datos](https://dbeaver.com/docs/dbeaver/Data-compare/) · [Gestión de tareas](https://dbeaver.com/docs/dbeaver/Task-Management/) |
+| Navicat Premium | Transferencia entre motores con opciones de mapeo, perfiles y automatización. | AdisDB copia familias de tablas, conserva claves compuestas y reanuda por lotes. Falta completar mapeos persistentes para diferencias de tipos, valores predeterminados, restricciones, rutinas y restauración programada. [Transferencia](https://www.navicat.com/en/products/data-transfer?product=navicat-premium) |
+| SQLyog Ultimate | Sincronización MySQL/MariaDB y respaldos con el agente SJA. | AdisDB programa recetas y registra la recuperación. Falta completar la sincronización programada de cambios, reglas de conflicto, reintentos y restauración verificada de las tareas. [Agente SJA](https://faq.webyog.com/content/27/114/en/introduction-to-the-_sqlyog-job-agent_-sja.html) · [Sincronización](https://sqlyogkb.webyog.com/article/161-synchronize-database) |
+| dbForge Studio for MySQL | Comparación de datos mediante CLI, informes y scripts de sincronización. | AdisDB incluye informes y CLI de comparación y promoción. Falta unificar comparación, sincronización y auditoría reproducible por columna y fila. [Comparación por CLI](https://docs.devart.com/studio-for-mysql/comparing-and-synchronizing-data-in-databases/comparing-data-through-cmd.html) |
+| MySQL Workbench | Asistente para migrar a MySQL con revisión del esquema convertido y copia de datos. | AdisDB permite destinos de varios motores y revisa las dependencias. Quedan la revisión objeto por objeto de conversiones, el manejo guiado de incompatibilidades y más pruebas con varias versiones de MySQL. [Migration Wizard](https://dev.mysql.com/doc/workbench/en/wb-migration.html) |
+
 La [comparativa 0.19.134](COMPARATIVA_IDES_0.19.134.md) revisa cinco flujos para cada uno de siete IDE y cita la documentación oficial. El mapa histórico de 17 referencias, incluidas las herramientas especializadas por motor, sigue disponible en la [comparativa 0.19.132](COMPARATIVA_IDES_0.19.132.md). La [evaluación ponderada](../ADISDB_EXCELLENCE_SCORECARD.md) registra por separado la madurez interna de AdisDB.
 
 ## Comparación de datos en el candidato 0.19.134

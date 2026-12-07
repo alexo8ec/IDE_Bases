@@ -565,6 +565,20 @@ public final class TableCopyStagingTest {
             destination.execute(parentDdl);
             destination.execute("INSERT INTO " + parent + " VALUES(7,1,'keep')");
 
+            var beforeOriginChange = RelatedTableMigration.reviewCopy(source, target, to, seeds, true, strict);
+            origin.execute("ALTER TABLE " + note + " ADD detail INT");
+            try (var writer = target.openAuxiliary(false)) {
+                expectSqlError(() -> RelatedTableMigration.runCopy(source, writer, seeds, beforeOriginChange, () -> false, m -> {}),
+                        "cambiaron");
+            }
+            origin.execute("ALTER TABLE " + note + " DROP COLUMN detail");
+            var beforeDestinationChange = RelatedTableMigration.reviewCopy(source, target, to, seeds, true, strict);
+            destination.execute("ALTER TABLE " + parent + " ADD detail INT");
+            try (var writer = target.openAuxiliary(false)) {
+                expectSqlError(() -> RelatedTableMigration.runCopy(source, writer, seeds, beforeDestinationChange, () -> false, m -> {}),
+                        "cambiaron");
+            }
+            destination.execute("ALTER TABLE " + parent + " DROP COLUMN detail");
             var reviewed = RelatedTableMigration.reviewCopy(source, target, to, seeds, true, strict);
             if (reviewed.existing().size() != 1 || reviewed.newTables().size() != 2 || reviewed.missingKeys().size() != 1)
                 throw new AssertionError(reviewed);
@@ -759,6 +773,7 @@ public final class TableCopyStagingTest {
             try (JdbcSession source = JdbcSession.open(mysql(port, "adisdb_from"), password.toCharArray());
                  JdbcSession target = JdbcSession.open(mysql(port, "adisdb_to"), password.toCharArray())) {
                 verifyTemporalCopy(source, target, "adisdb_from", "adisdb_to");
+                verifyBatchCopy(source, target, "adisdb_from", "adisdb_to");
             } finally {
                 sql.execute("DROP DATABASE adisdb_to");
                 sql.execute("DROP DATABASE adisdb_from");

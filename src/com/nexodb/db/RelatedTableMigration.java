@@ -2,6 +2,7 @@ package com.nexodb.db;
 
 import com.nexodb.db.RelatedTablePlan.ForeignKey;
 import com.nexodb.db.RelatedTablePlan.Table;
+import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -30,13 +31,23 @@ public final class RelatedTableMigration {
     }
 
     public record CopyScope(String namespace, RelatedTablePlan source, List<Table> existing,
-                            List<ForeignKey> missingKeys, boolean withData, TransferCompatibilityPolicy.Mode compatibility) {
+                            List<ForeignKey> missingKeys, boolean withData, TransferCompatibilityPolicy.Mode compatibility,
+                            Structure structure) {
         public CopyScope {
             existing = List.copyOf(existing);
             missingKeys = List.copyOf(missingKeys);
         }
         public List<Table> newTables() {
             return source.tables().stream().filter(table -> !existing.contains(table)).toList();
+        }
+    }
+
+    record Structure(ConnectionProfile originEndpoint, JdbcDatabaseContext.Namespace originNamespace,
+                     ConnectionProfile destinationEndpoint, JdbcDatabaseContext.Namespace destinationNamespace,
+                     Map<Table, List<ColumnDef>> origin, Map<Table, Definition> destination) {
+        Structure {
+            origin = Map.copyOf(origin);
+            destination = Map.copyOf(destination);
         }
     }
 
@@ -72,12 +83,16 @@ public final class RelatedTableMigration {
         RelatedTablePlan plan = RelatedTablePlan.read(source, seeds, false);
         List<Table> existing = existingTables(target, namespace, plan);
         var sourceContext = JdbcWriteContext.read(source, source.profile().type());
-        for (Table table : plan.tables())
+        var originStructure = new LinkedHashMap<Table, List<ColumnDef>>();
+        for (Table table : plan.tables()) {
             rejectSelfCopy(source, table.item(), target,
                     new Request(namespace, table.name(), true, withData, false, true, compatibility), sourceContext.namespace());
+            originStructure.put(table, List.copyOf(columns(source, table.item())));
+        }
 
         Map<Table, List<ForeignKey>> presentKeys = new LinkedHashMap<>();
         Map<Table, Table> targetTables = new LinkedHashMap<>();
+        var destinationStructure = new LinkedHashMap<Table, Definition>();
         for (Table table : existing) {
             SchemaItem found = target.profile().type() == DatabaseType.SQLITE
                     ? new Table(null, null, table.name()).item() : findJdbcTable(target, namespace, table.name());
@@ -90,6 +105,7 @@ public final class RelatedTableMigration {
             }
             targetTables.put(table, new Table(found.catalog(), found.schema(), found.name()));
             presentKeys.put(table, RelatedTablePlan.copyTargetKeys(target, found));
+            destinationStructure.put(table, definition(target, namespace, table.name()));
         }
 
         var missing = new ArrayList<ForeignKey>();
@@ -105,7 +121,9 @@ public final class RelatedTableMigration {
                         key.child().label()));
             missing.add(key);
         }
-        var scope = new CopyScope(namespace, plan, existing, missing, withData, compatibility);
+        var scope = new CopyScope(namespace, plan, existing, missing, withData, compatibility,
+                new Structure(source.endpointProfile(), sourceContext.namespace(), target.endpointProfile(),
+                        JdbcWriteContext.read(target, target.profile().type()).namespace(), originStructure, destinationStructure));
         constraints(target, namespace, missing);
         return scope;
     }
@@ -154,15 +172,21 @@ public final class RelatedTableMigration {
 
     public static Report run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                       BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
-        verifyDestination(target, namespace, plan);
-        return migrate(source, target, new CopyScope(namespace, plan, List.of(), plan.keys(), true, MODE), cancelled, progress);
+        try (var sourcePin = ManagedConnection.pin(source.connection());
+             var targetPin = ManagedConnection.pin(target.connection())) {
+            verifyDestination(target, namespace, plan);
+            return migrate(source, target, new CopyScope(namespace, plan, List.of(), plan.keys(), true, MODE, null), cancelled, progress);
+        }
     }
 
     public static Report runCopy(JdbcSession source, JdbcSession target, List<SchemaItem> seeds, CopyScope reviewed,
                                  BooleanSupplier cancelled, Consumer<String> progress) throws Exception {
-        if (!reviewed.equals(reviewCopy(source, target, reviewed.namespace(), seeds, reviewed.withData(), reviewed.compatibility())))
-            throw new SQLException(tr("Las relaciones o las tablas existentes cambiaron. Vuelve a revisar la copia."));
-        return migrate(source, target, reviewed, cancelled, progress);
+        try (var sourcePin = ManagedConnection.pin(source.connection());
+             var targetPin = ManagedConnection.pin(target.connection())) {
+            if (!reviewed.equals(reviewCopy(source, target, reviewed.namespace(), seeds, reviewed.withData(), reviewed.compatibility())))
+                throw new SQLException(tr("Las definiciones, relaciones o tablas existentes cambiaron. Vuelve a revisar la copia."));
+            return migrate(source, target, reviewed, cancelled, progress);
+        }
     }
 
     private static Report migrate(JdbcSession source, JdbcSession target, CopyScope scope,

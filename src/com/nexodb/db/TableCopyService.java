@@ -31,7 +31,7 @@ public final class TableCopyService {
         }
     }
 
-    private record Definition(String table, List<ColumnDef> columns, List<String> keys, List<String> details) {}
+    record Definition(String table, List<ColumnDef> columns, List<String> keys, List<String> details) {}
     private static final Definition ABSENT = new Definition("", List.of(), List.of(), List.of());
 
     /** The copy dialog reviews the exact options, physical sessions and visible destination definition. */
@@ -197,7 +197,7 @@ public final class TableCopyService {
             throw new SQLException(tr("La tabla de destino cambió desde la revisión. Vuelve a revisar la copia."));
     }
 
-    private static Definition definition(JdbcSession target, String namespace, String name) throws SQLException {
+    static Definition definition(JdbcSession target, String namespace, String name) throws SQLException {
         var type = target.profile().type();
         if (type == DatabaseType.SQLITE) {
             var entries = new ArrayList<String>();

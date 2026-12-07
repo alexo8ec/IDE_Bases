@@ -28,6 +28,7 @@ public final class UpdateServiceTest {
         equal("linux-x64", UpdateService.platformKey("Linux", "x86_64"));
         equal("linux-arm64", UpdateService.platformKey("Linux", "arm64"));
         verifyManifestLinks();
+        verifySignedManifest();
         equal(Path.of("/Users/test/Applications/AdisDB.app").toAbsolutePath().normalize(),
                 UpdateService.findMacApplication(Path.of("/Users/test/Applications/AdisDB.app/Contents/Resources/app/nexodb-studio.jar")).orElseThrow());
         equal(Path.of("/Applications/NexoDB Studio.app").toAbsolutePath().normalize(),
@@ -78,6 +79,7 @@ public final class UpdateServiceTest {
             rejects(() -> service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), hash, "", size + 1), null));
             rejects(() -> service.download(new UpdateService.UpdateInfo("1.2.3", source.toUri().toString(), hash, "", size - 1), null));
             rejects(() -> service.download(new UpdateService.UpdateInfo("0.1.0", source.toUri().toString(), hash, "", size), null));
+            rejects(() -> service.download(new UpdateService.UpdateInfo(UpdateService.CURRENT_VERSION, source.toUri().toString(), hash, "", size), null));
             rejects(() -> service.launchInstaller(source, UpdateService.CURRENT_VERSION));
             equal(before, tempUpdates());
         } finally { Files.deleteIfExists(source); }
@@ -123,7 +125,8 @@ public final class UpdateServiceTest {
                 throw new AssertionError("Unexpected release filename for " + platform.getKey() + ": " + filename);
             }
             Path original = manifestPath.resolveSibling(filename);
-            var fixture = new UpdateService.UpdateInfo(version, original.toUri().toString(), asset.sha256(), asset.notes(), asset.sizeBytes());
+            // This same-build harness has checked the real version above. Exercise downloading as an older client.
+            var fixture = new UpdateService.UpdateInfo(version + ".1", original.toUri().toString(), asset.sha256(), asset.notes(), asset.sizeBytes());
             Path downloaded = updater.download(fixture, null);
             try {
                 equal(-1L, Files.mismatch(original, downloaded));
@@ -324,6 +327,73 @@ public final class UpdateServiceTest {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    private static void verifySignedManifest() throws Exception {
+        Path root = Files.createTempDirectory("adisdb-signed-channel-test-");
+        try {
+            var generator = java.security.KeyPairGenerator.getInstance("Ed25519");
+            var keys = generator.generateKeyPair();
+            var wrongKey = generator.generateKeyPair();
+            Path trust = Files.write(root.resolve("key.der"), keys.getPublic().getEncoded());
+            Path manifest = root.resolve("update-manifest.json");
+            Path proof = root.resolve("update-manifest.json.proof");
+            Path state = root.resolve("state");
+            var now = java.time.Instant.parse("2026-12-06T12:00:00Z");
+            var clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC);
+            var service = new UpdateService();
+            String json = "{\"version\":\"1.2.3\",\"downloadUrl\":\"https://example.com/package.zip\",\"sha256\":\""
+                    + "a".repeat(64) + "\"}";
+            Files.writeString(manifest, json);
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            writeProof(manifest, proof, manifest.toUri(), keys, 5, now.minusSeconds(60), now.plusSeconds(60));
+            equal("1.2.3", service.checkSignedManifest(manifest.toUri(), trust, state, clock).version());
+            equal("1.2.3", new UpdateService().checkSignedManifest(manifest.toUri(), trust, state, clock).version());
+            Files.writeString(manifest, json + " ");
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            Files.writeString(manifest, json);
+            writeProof(manifest, proof, manifest.toUri(), wrongKey, 6, now.minusSeconds(60), now.plusSeconds(60));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            writeProof(manifest, proof, root.resolve("other.json").toUri(), keys, 6, now.minusSeconds(60), now.plusSeconds(60));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            writeProof(manifest, proof, manifest.toUri(), keys, 6, now.minusSeconds(60), now);
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            writeProof(manifest, proof, manifest.toUri(), keys, 6, now.plusSeconds(1), now.plusSeconds(60));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            writeProof(manifest, proof, manifest.toUri(), keys, 4, now.minusSeconds(60), now.plusSeconds(60));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            writeProof(manifest, proof, manifest.toUri(), keys, 5, now.minusSeconds(60), now.plusSeconds(61));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            Files.writeString(manifest, json.replace("1.2.3", "1.2.2"));
+            writeProof(manifest, proof, manifest.toUri(), keys, 6, now.minusSeconds(60), now.plusSeconds(60));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            Files.writeString(manifest, json.replace("1.2.3", "0.1.0"));
+            writeProof(manifest, proof, manifest.toUri(), keys, 6, now.minusSeconds(60), now.plusSeconds(60));
+            rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
+            Files.writeString(manifest, json.replace("1.2.3", "1.2.4"));
+            writeProof(manifest, proof, manifest.toUri(), keys, 6, now.minusSeconds(60), now.plusSeconds(60));
+            equal("1.2.4", service.checkSignedManifest(manifest.toUri(), trust, state, clock).version());
+            System.out.println("Signed update channel: signature, expiry, channel binding, tampering and rollback OK");
+        } finally {
+            try (var files = Files.walk(root)) {
+                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    private static void writeProof(Path manifest, Path proof, URI channel, java.security.KeyPair keys, long sequence,
+                                   java.time.Instant issued, java.time.Instant expires) throws Exception {
+        byte[] bytes = Files.readAllBytes(manifest);
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        byte[] payload = Json.stringify(Map.of("format", "adisdb-update-v1", "channel", channel.toASCIIString(),
+                "issued", issued.toString(), "expires", expires.toString(), "sequence", sequence,
+                "length", bytes.length, "sha256", hash)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var signature = java.security.Signature.getInstance("Ed25519");
+        signature.initSign(keys.getPrivate());
+        signature.update(payload);
+        var encoder = Base64.getEncoder();
+        Files.writeString(proof, Json.stringify(Map.of("payload", encoder.encodeToString(payload),
+                "signature", encoder.encodeToString(signature.sign()))));
     }
 
     private static Set<Path> tempUpdates() throws Exception {
