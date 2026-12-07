@@ -29,6 +29,7 @@ FIXTURES = (
     "db.ManagedConnectionTest",
     "db.SshTunnelTest",
     "db.PortableBackupServiceTest",
+    "db.BackupCliTest",
     "db.QueryEditIntegrationTest",
     "db.ScheduledMigrationTest",
     "db.DatabaseTableMaintenanceTest",
@@ -69,7 +70,7 @@ def regressions(build):
             build / "h2-test.jar", build / "sqlite-test.jar",
         ))
         tests = ROOT / "tests" / "com" / "nexodb"
-        sources = [tests / "MetadataFixture.java"]
+        sources = [tests / "MetadataFixture.java", tests / "db" / "ComparisonAndSymbolsTest.java"]
         sources.extend(tests / (name.replace(".", "/") + ".java") for name in FIXTURES)
         subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                         "-d", directory, *map(str, sources)], cwd=ROOT, check=True)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.148 — respaldos SQL desde la CLI
+
+- Crea un respaldo con estructura y datos desde un perfil de AdisDB y un contexto seleccionado. El SQL y su manifiesto se entregan juntos en una carpeta nueva.
+- Verifica el tamaño y SHA-256 de respaldos creados desde la CLI o desde las tareas programadas. La salida JSON permite detectar archivos alterados en un proceso automatizado.
+- La CLI y el programador mantienen fija la conexión de lectura durante el respaldo. Si se pierde la sesión, el respaldo se detiene.
+
 ## 0.19.147 — integridad de copias y actualización verificable
 
 - La copia de varias tablas verifica otra vez las definiciones, relaciones y el destino que se revisaron antes de escribir. Usa sesiones dedicadas y rechaza continuar si cambió el alcance.

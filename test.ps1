@@ -225,6 +225,11 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de paginacion fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.PortableBackupServiceTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de respaldos SQL multimotor fallaron.' }
+    $backupCliSqlite = Join-Path $projectRoot 'build/sqlite-test.jar'
+    $backupCliOptions = @('-Djava.awt.headless=true', "-Dnexodb.test.h2Jar=$projectRoot/build/h2-test.jar")
+    if (Test-Path -LiteralPath $backupCliSqlite) { $backupCliOptions += "-Dadisdb.sqlite.driver=$backupCliSqlite" }
+    & java @backupCliOptions -cp $testClasspath com.nexodb.db.BackupCliTest
+    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la CLI de respaldos fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.util.SqlProductivityTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de productividad SQL fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.QueryProfilerTest

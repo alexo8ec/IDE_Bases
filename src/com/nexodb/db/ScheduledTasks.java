@@ -570,26 +570,9 @@ public final class ScheduledTasks implements AutoCloseable {
                 try (JdbcSession session = open(isolated, secret)) {
                     switch (task.kind()) {
                         case BACKUP -> {
-                            JdbcDatabaseContext.selectTaskTarget(session, task.database());
                             Path path = folder.resolve(prefix + ".sql");
-                            long rows;
-                            if (SqlBackupService.supported(isolated.type())) {
-                                var result = SqlBackupService.write(session.connection(), isolated.type(),
-                                        task.database(),
-                                        SqlBackupService.objects(session.connection(), task.database()),
-                                        backupOptions(), path, control, p -> {
-                                        });
-                                rows = result.rows();
-                            } else if (PortableBackupService.supported(isolated.type())) {
-                                var result = PortableBackupService.write(session.connection(), isolated.type(),
-                                        task.database(),
-                                        PortableBackupService.objects(session.connection(), task.database()),
-                                        backupOptions(), path, control, p -> {
-                                        });
-                                rows = result.rows();
-                            } else
-                                throw new IllegalArgumentException(
-                                        "Este motor todavía no admite respaldos SQL programados.");
+                            long rows = SqlBackupService.writeDatabase(session, task.database(), backupOptions(),
+                                    path, control).rows();
                             BackupCatalog.record(path, task.id(), task.name(), isolated.type(), task.database(), rows);
                             List<Path> removed = BackupCatalog.prune(folder, artifactPrefix, task.retention(), path);
                             output = path.toString();

@@ -18,7 +18,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 | 3. Profundidad multimotor | Parcial | Ampliar adaptadores y administración con pruebas por versión, permisos y edición. |
 | 4. Ingeniería de datos | Parcial | Oracle Free y SQL Server de servidor aprobaron la reanudación en 0.19.145. Quedan repetir la matriz con 0.19.147, ampliar el volumen y cubrir deriva, pérdida de sesión y permisos en más motores. [Cierre 0.19.147](docs/CIERRE-ENTREGA-0.19.147.md) |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
-| 6. Automatización | Parcial | Completar CLI y gobernanza MCP sobre servicios compartidos. |
+| 6. Automatización | Parcial | La CLI crea y verifica respaldos con el motor del programador. Quedan transferencia desde la CLI, restauración automatizada con aprobación vinculada al destino y MCP con alcance por rol. |
 
 [Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de paridad actualizada](docs/PROFESSIONAL_PARITY_MATRIX.md)
 

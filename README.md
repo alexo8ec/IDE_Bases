@@ -1,6 +1,6 @@
 # AdisDB
 
-Al 6 de diciembre de 2026, el manifiesto web anuncia **0.19.146** y la etiqueta estable de GitHub Releases muestra **0.19.140**. El candidato local **0.19.147** añade revisión de definiciones en la copia múltiple, corrige el laboratorio MySQL y verifica la firma de canales administrados con claves de prueba. Android mantiene su ciclo independiente. [Cierre de la entrega](docs/CIERRE-ENTREGA-0.19.147.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
+El candidato local **0.19.148** incorpora la creación y verificación de respaldos por CLI. La copia múltiple con revisión de definiciones y la firma opcional de canales administrados se incorporaron en la 0.19.147. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. En el candidato local, la confirmación muestra las tablas y exige escribir el nombre del destino. Si cambia la sesión o el plan, vuelve a preparar la operación. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
 
@@ -18,6 +18,19 @@ El estado funcional, la cobertura por motor y la hoja de ruta de paridad con SSM
 El laboratorio de motores reales está descrito en [docs/REAL_ENGINE_LABS.md](docs/REAL_ENGINE_LABS.md) y se aprovisiona con el Compose incluido en [labs/docker-compose.yml](labs/docker-compose.yml). Al ejecutar por primera vez, AdisDB copia el Compose a una carpeta privada y genera credenciales aleatorias; no es necesario crear manualmente `labs/.env`. Sus perfiles y credenciales son independientes de las conexiones de usuario; si Docker no está disponible, el estado se conserva como **BLOCKED**.
 
 Esta entrega refuerza la actualización desde la web: el reemplazo espera a que se libere el lanzador de Windows, reintenta operaciones bloqueadas, solicita elevación con argumentos seguros y valida la versión instalada antes de relanzar AdisDB. Los fallos quedan registrados en `%TEMP%\AdisDB-update.log`.
+
+## Respaldos desde la CLI
+
+Desde la versión 0.19.148, usa Java 17 y el JAR de la aplicación para automatizar un respaldo SQL.
+
+```sh
+java -jar app/nexodb-studio.jar --cli backup create "Perfil de pruebas" "base_pruebas" "respaldos/2026-12-06"
+java -jar app/nexodb-studio.jar --cli backup verify "respaldos/2026-12-06/backup.sql"
+```
+
+El perfil se identifica por su ID o por un nombre único. En SQLite usa `main` y en H2 indica el esquema. En PostgreSQL indica la base del perfil y usa el esquema activo de esa conexión. El catálogo y los permisos del perfil determinan qué objetos puede leer el respaldo. El directorio padre debe existir. El comando entrega `backup.sql` y `backup.sql.adisdb.properties` en una carpeta nueva.
+
+Proporciona la contraseña en `ADISDB_BACKUP_PASSWORD` y, cuando corresponda, el secreto SSH en `ADISDB_BACKUP_SSH_SECRET`. Ambos comandos devuelven JSON para su uso en automatizaciones. El código de salida es `0` al completar, `1` ante un fallo o un respaldo inválido y `2` cuando los argumentos son incorrectos. Para restaurar, abre el importador de AdisDB y revisa el archivo y la base de destino.
 
 ## Estado histórico · 0.19.130
 

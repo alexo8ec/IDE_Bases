@@ -1,35 +1,35 @@
 {
-  "version": "0.19.147",
+  "version": "0.19.148",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "d5f2623f0be47b7a603c892476b71824de0d6eba6070e4f387125ce3df5020ae",
-  "notes": "AdisDB 0.19.147: La copia de varias tablas verifica otra vez las definiciones, relaciones y el destino que se revisaron antes de escribir. Usa sesiones dedicadas y rechaza continuar si cambió el alcance. El laboratorio de reanudación de MySQL encuentra el controlador que AdisDB incluye con la aplicación. Los canales administrados pueden validar un manifiesto firmado con Ed25519, fecha de caducidad y protección contra retrocesos. El canal público conserva su configuración actual.",
+  "sha256": "f7c9159d4fc7620305a044be473d79b63f47546518f71768a15be8abdf605e47",
+  "notes": "AdisDB 0.19.148: Crea un respaldo con estructura y datos desde un perfil de AdisDB y un contexto seleccionado. El SQL y su manifiesto se entregan juntos en una carpeta nueva. Verifica el tamaño y SHA-256 de respaldos creados desde la CLI o desde las tareas programadas. La salida JSON permite detectar archivos alterados en un proceso automatizado. La CLI y el programador mantienen fija la conexión de lectura durante el respaldo. Si se pierde la sesión, el respaldo se detiene.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "d5f2623f0be47b7a603c892476b71824de0d6eba6070e4f387125ce3df5020ae",
-      "sizeBytes": 40288451
+      "sha256": "f7c9159d4fc7620305a044be473d79b63f47546518f71768a15be8abdf605e47",
+      "sizeBytes": 40293323
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "114b5890df883e2992eb9786397e994b418349f7f77179e1c92c6868f86061f3",
-      "sizeBytes": 61745082
+      "sha256": "7338e0fea5d2e9125c9d2edcc780d60fe63b6f8966421550b09dbf42a96c4f5a",
+      "sizeBytes": 61749088
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "60ce9b81f0dccd5d7c2fe624cbaec91be20a479bb743d26cca994925996d5b7f",
-      "sizeBytes": 61127294
+      "sha256": "b84bf75f84e84339c008f744046dea7108c001ca32c0cfb9d2be0b2d1b93f954",
+      "sizeBytes": 61133248
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "e42e8304fceae185b46afc4e2954571049f10822b75a4adb04e8920cb99f9c91",
-      "sizeBytes": 53265474
+      "sha256": "10a4f8ae01574bcb18e61ce4f74d476d79ce22c6fbafe4bbf824dd4c717cf515",
+      "sizeBytes": 53269642
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "08891c4a33ce137cfc090ac9fa19ea7e002e29d78b104b019ce64835e41ee716",
-      "sizeBytes": 58423784
+      "sha256": "9bcc4505f0513652d2766c4de604e60987dbc5e40bb5b09f75bf828e7f24ebc0",
+      "sizeBytes": 58427952
     }
   },
-  "sizeBytes": 40288451
+  "sizeBytes": 40293323
 }

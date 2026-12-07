@@ -25,6 +25,27 @@ public final class SqlBackupService {
     private record Column(String name,boolean geometry) {}
     private SqlBackupService() {}
     public static boolean supported(DatabaseType type){return type==DatabaseType.MYSQL||type==DatabaseType.MARIADB;}
+
+    /** Backs up a complete selected scope on a dedicated read-only session. */
+    public static Report writeDatabase(JdbcSession session, String database, Options options, Path file,
+                                       SqlTransferControl control) throws Exception {
+        DatabaseType type = session.profile().type();
+        if (!supported(type) && !PortableBackupService.supported(type)) {
+            throw new IllegalArgumentException("Este motor todavía no admite respaldos SQL automatizados.");
+        }
+        if (!session.profile().readOnly()) throw new SQLException("El respaldo requiere una sesión de solo lectura.");
+        var connection = session.connection();
+        try (var pin = ManagedConnection.pin(connection)) {
+            control.check();
+            JdbcDatabaseContext.selectTaskTarget(session, database);
+            if (supported(type)) return write(connection, type, database, objects(connection, database), options,
+                    file, control, ignored -> {});
+            var report = PortableBackupService.write(connection, type, database,
+                    PortableBackupService.objects(connection, database), options, file, control, ignored -> {});
+            return new Report(report.objects(), report.rows(), report.file());
+        }
+    }
+
     public static String quote(String name){if(name==null||name.isBlank()||name.indexOf('\0')>=0)throw new IllegalArgumentException("Nombre de base u objeto vacío o no válido.");return "`"+name.replace("`","``")+"`";}
     public static List<ObjectInfo> objects(Connection connection,String database)throws SQLException {
         List<ObjectInfo> result=new ArrayList<>();

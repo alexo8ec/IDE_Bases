@@ -46,7 +46,7 @@ el ejecutor tras confirmar 250, y comprobó 301 relaciones. [CI 0.19.145](https:
 
 ## Archivos de escritorio verificados
 
-Los seis paquetes y sus manifiestos conservan los nombres fijos rastreados por Git. Se compararon las 1 196 entradas del JAR probado con las de los cinco paquetes de actualización y se comprobó el arranque del ZIP de Windows con su propio runtime. La prueba de actualización 0.19.146 → 0.19.147 aplicó los ZIP reales a una carpeta desechable y verificó el marcador interno, la ruta de relanzamiento y la limpieza. [Paquetes y arranque](../build/qa-closure-019147/final-verification.log) · [Transición en Windows](../build/qa-closure-019147/windows-transition.log)
+Los nombres fijos de los seis paquetes se reutilizan en cada entrega. Los SHA-256 de esta tabla corresponden a 0.19.147. Se compararon las 1 196 entradas del JAR probado con las de los cinco paquetes de actualización y se comprobó el arranque del ZIP de Windows con su propio runtime. La prueba de actualización 0.19.146 → 0.19.147 aplicó los ZIP reales a una carpeta desechable y verificó el marcador interno, la ruta de relanzamiento y la limpieza. [Paquetes y arranque](../build/qa-closure-019147/final-verification.log) · [Transición en Windows](../build/qa-closure-019147/windows-transition.log)
 
 | Paquete | SHA-256 |
 |---|---|

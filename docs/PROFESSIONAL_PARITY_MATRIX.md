@@ -1,5 +1,7 @@
 # Matriz de paridad profesional
 
+En 0.19.148, la creación de respaldos y la verificación SHA-256 ya se pueden automatizar desde la CLI. Se usa el mismo formato de respaldo que el programador. Frente a SQLyog, Navicat y dbForge quedan la restauración automatizada con aprobación del destino, la recuperación a un instante y la sincronización con reglas de conflicto. [Matriz de pruebas](TEST_MATRIX.md#019148--respaldo-y-verificación-por-cli)
+
 ## Comparación por flujo · AdisDB 0.19.147
 
 La puntuación ponderada de AdisDB mide el alcance verificado en su propio repositorio. Las capacidades de los otros productos se consultaron en su documentación oficial. La comparación de rendimiento entre productos sigue pendiente.

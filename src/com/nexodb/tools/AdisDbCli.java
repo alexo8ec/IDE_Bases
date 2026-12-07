@@ -17,7 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/** Portable, headless migration checks for automation. */
+/** Headless commands for database automation. */
 public final class AdisDbCli {
     private AdisDbCli() {}
 
@@ -27,10 +27,19 @@ public final class AdisDbCli {
             return 0;
         }
         if (args.length == 0 || (args.length == 1 && args[0].equals("help"))) {
-            out.println("AdisDB CLI\n  version\n  compare <recipe.json>\n  migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]\n  migration plan <ENGINE> <directory> [--require-approval]\n  migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>");
+            out.println("""
+                    AdisDB CLI
+                      version
+                      compare <recipe.json>
+                      backup create <profile> <database-or-schema> <new-directory>
+                      backup verify <backup.sql>
+                      migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]
+                      migration plan <ENGINE> <directory> [--require-approval]
+                      migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>""");
             return 0;
         }
         if (args[0].equals("compare")) return compare(args, out, err);
+        if (args[0].equals("backup")) return BackupCli.run(args, out, err);
         if (args.length >= 2 && args[0].equals("migration") && args[1].equals("promote")) {
             if (args.length != 7) {
                 err.println("Uso: --cli migration promote <ENGINE> <directorio> <ambiente> <destino> <confirmación>");

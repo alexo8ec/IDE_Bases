@@ -1,5 +1,17 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.148 · Respaldo y verificación por CLI
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Crear y verificar | `PASSED` en H2 y SQLite | `BackupCliTest` usa perfiles aislados, una carpeta nueva y el manifiesto de integridad. Un cambio en el SQL devuelve código 1 y repetir la orden conserva el archivo original. |
+| Restaurar | `PASSED` en H2 y SQLite | El importador recuperó texto Unicode, binarios y los datos exactos. El destino rechazó una inserción que violaba `CHECK`. |
+| Alcance y privacidad | `PASSED` | El contexto inválido no publica archivos y la salida JSON de creación omite los valores de las filas y la URL JDBC. [Registro](../build/qa-backup-cli-019148/backup-cli.log) |
+| Respaldo y restauración en PostgreSQL 16.9 | `REAL_ENGINE_VERIFIED` | PgJDBC 42.7.14 sobre TLS local. Se comprobó el SHA-256 y se restauraron dos tablas con una clave foránea. El destino conservó el texto Unicode y rechazó una referencia huérfana. [Registro nativo](../build/qa-backup-cli-019148/postgres-backup-cli.log) |
+| Respaldo y restauración en MariaDB 10.4.32 | `REAL_ENGINE_VERIFIED` | Se verificó el SQL de la CLI con MariaDB Connector/J 4.0.0 y se restauró en otra base de la instancia desechable. Se conservaron dos filas, el texto Unicode y la clave foránea. [Registro nativo](../build/qa-backup-cli-019148/mariadb-backup-cli-retry.log) |
+| Permisos efectivos en PostgreSQL 16.9 | `REAL_ENGINE_VERIFIED` | Con permiso `SELECT` sobre una sola tabla del alcance, el servidor devolvió `42501` y la CLI dejó la carpeta de salida sin crear. Al conceder lectura a la segunda tabla, el mismo rol pudo completar el respaldo. La restauración se ensayó por separado en una base desechable. [Registro por permisos](../build/qa-backup-cli-019148/postgres-permissions.log) |
+| Pérdida de conexión durante el respaldo | `REAL_ENGINE_VERIFIED` en PostgreSQL 16.9 | Se cortó la sesión dedicada mientras esperaba un bloqueo de lectura de la tabla. La CLI devolvió código 1 con SQLSTATE `08007`, dejó la carpeta de salida sin crear y retiró los temporales. [Registro de desconexión](../build/qa-backup-cli-019148/postgres-disconnect-verified.log) |
+
 Esta matriz separa el estado de implementación del nivel de evidencia. Una compilación correcta no se considera una prueba de motor real ni una verificación gráfica.
 
 **Corte del 6 de diciembre de 2026.** El candidato local es 0.19.147, con base `3623093`. [Cierre de la entrega](CIERRE-ENTREGA-0.19.147.md) · [Estado de implementación](../IMPLEMENTATION_STATUS.md)
