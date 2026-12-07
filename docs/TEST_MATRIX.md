@@ -1,5 +1,21 @@
 # Matriz de pruebas de AdisDB
 
+## En desarrollo · Respaldo SQL desde el editor
+
+En Windows con MariaDB 12.3.3 y JDBC 4.0.0, el editor rechazó el respaldo sintético cuyo `CREATE TABLE` tenía otro nombre, antes de pedir autorización de escritura. Con el respaldo original, el importador verificó 1.205 filas de la tabla principal, claves foráneas y disparadores. También pasaron las pruebas de diagnóstico de claves foráneas y de respaldos de solo datos. [Registro](../build/qa-backup-editor-review/windows-native.log)
+
+## En desarrollo · Reanudación en Oracle y SQL Server
+
+| Escenario | Evidencia |
+|---|---|
+| Volumen, latencia y permisos | SQLite → LocalDB 17.0.4025.3. Se reanudaron dos tablas de 25.001 filas después de confirmar 750. Una sesión independiente borró, editó e insertó filas. Se comprobó la reposición, la conservación de los cambios y las 25.001 relaciones compuestas. En 43 s se hicieron 2.019 consultas por clave, de las cuales 2.016 fueron agrupadas. El ensayo añadió 4.038 ms de espera en llamadas JDBC. [Registro](../build/qa-sqlserver-checkpoint-load/localdb-restricted.log) |
+| Oracle Free 23.26.4 | SQLite → Oracle con `CREATE SESSION` y permisos de objeto `SELECT` e `INSERT` sobre las tablas del ensayo. Al recibir `ORA-00054`, el reintento conservó las 750 filas confirmadas. Tras liberar el bloqueo, verificó 50.002 filas de origen y 25.001 relaciones. [Registro](../build/qa-oracle-toolbar-native/oracle-checkpoint-native/debian-console.log) |
+| Oracle con demora TCP y selector de esquema | La misma transferencia pasó en 109,9 s con demora variable. Al 200 %, **Consulta SQL** cambió entre dos esquemas de Oracle y la consulta devolvió los datos del esquema solicitado. [Registro](../build/qa-oracle-toolbar-native/oracle-checkpoint-network-toolbar/debian-console.log) |
+| SQL Server 2022 CU15 Developer | SQLite → SQL Server de servidor con un usuario sin acceso a una tercera tabla. La reanudación verificó 50.002 filas de origen en 116,1 s con demoras TCP y JDBC, más cambios de la sesión concurrente. [Registro](../build/qa-oracle-toolbar-native/sqlserver-checkpoint-native/debian-console.log) |
+| Bloqueo del registro en Windows | El ensayo abre el archivo con un modo que impide reemplazarlo. Después de liberar el archivo se guarda el avance. Mientras el bloqueo persiste se conserva el contenido anterior. [Prueba](../tests/com/nexodb/db/RelatedTransferCheckpointTest.java) |
+
+Ambos escenarios entraron en los laboratorios de CI. Queda ejecutar la matriz del próximo candidato de distribución. [Laboratorios](REAL_ENGINE_LABS.md#reanudación-de-transferencias-en-sql-server-y-oracle)
+
 ## 0.19.181 · Pestañas SQL independientes
 
 | Flujo | Verificación |

@@ -90,7 +90,7 @@ jobs:
           bash ./build.sh
           mkdir -p build/lab-tests
           javac --release 17 -encoding UTF-8 -cp 'build/nexodb-studio.jar:build/lib/*' \
-            -d build/lab-tests tests/com/nexodb/db/SandboxProvidersTest.java tests/com/nexodb/db/NativePostgresDiagramForeignKeysTest.java
+            -d build/lab-tests tests/com/nexodb/db/SandboxProvidersTest.java tests/com/nexodb/db/NativePostgresDiagramForeignKeysTest.java tests/com/nexodb/db/NativeCheckpointLoadTest.java
       - name: Validar migración y compensación en el motor nativo
         env:
           ADISDB_TEST_ENGINE: ${{ matrix.engine }}

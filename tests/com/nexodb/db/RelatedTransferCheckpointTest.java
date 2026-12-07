@@ -3,14 +3,21 @@ package com.nexodb.db;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.AtomicProperties;
+import com.sun.nio.file.ExtendedOpenOption;
+import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.net.URLClassLoader;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public final class RelatedTransferCheckpointTest {
     public static void main(String[] args) throws Exception {
@@ -69,7 +76,8 @@ public final class RelatedTransferCheckpointTest {
             }
             verifyConcurrentDelete(Files.createDirectory(root.resolve("concurrent")), false);
             verifyConcurrentDelete(Files.createDirectory(root.resolve("legacy")), true);
-            System.out.println("RelatedTransferCheckpointTest: OK (lost commit, concurrent deletion and durable counts, including legacy reports)");
+            if (File.separatorChar == '\\') verifyWindowsJournalReplacement(root.resolve("locked"));
+            System.out.println("RelatedTransferCheckpointTest: OK (lost commit, concurrent deletion, durable counts and Windows sharing locks)");
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
@@ -119,6 +127,38 @@ public final class RelatedTransferCheckpointTest {
         var completed = AtomicProperties.read(checkpoint);
         equal("COMPLETE", completed.getProperty("result"));
         equal("302", completed.getProperty("0.confirmed"));
+    }
+
+    private static void verifyWindowsJournalReplacement(Path folder) throws Exception {
+        var executor = Executors.newSingleThreadScheduledExecutor();
+        try (var journal = RelatedTransferJournal.open(folder, "route", "scope", List.of("PARENT"))) {
+            Path report = journal.report();
+            journal.processing(0, "COPY");
+            try (var blocker = Files.newByteChannel(report, Set.of(StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE))) {
+                try {
+                    AtomicProperties.write(report, new java.util.Properties());
+                    throw new AssertionError("The journal replacement did not encounter the sharing lock");
+                } catch (FileSystemException denied) {
+                    equal(report.toAbsolutePath().toString(), denied.getOtherFile());
+                }
+                try {
+                    journal.processing(0, "VERIFY");
+                    throw new AssertionError("The persistent sharing lock was accepted");
+                } catch (SQLException locked) {
+                    if (!(locked.getCause() instanceof FileSystemException)) throw locked;
+                }
+                equal("COPY", AtomicProperties.read(report).getProperty("phase"));
+                var release = executor.schedule(() -> {
+                    blocker.close();
+                    return null;
+                }, 125, TimeUnit.MILLISECONDS);
+                journal.processing(0, "VERIFY");
+                release.get(2, TimeUnit.SECONDS);
+                equal("VERIFY", AtomicProperties.read(report).getProperty("phase"));
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private static RelatedTablePlan parentPlan(JdbcSession source) throws SQLException {

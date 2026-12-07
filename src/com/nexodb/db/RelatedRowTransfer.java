@@ -229,7 +229,8 @@ public final class RelatedRowTransfer {
                 } catch (SQLException | java.io.IOException | RuntimeException problem) {
                     SQLException failure = new SQLException(tr("La migración por lotes se detuvo. Puedes volver a abrir la receta.")
                             + "\n" + tr("Registro de avance") + " · " + journal.report()
-                            + "\n" + Objects.toString(problem.getMessage(), ""), problem instanceof SQLException sql ? sql.getSQLState() : null, problem);
+                            + "\n" + Objects.toString(problem.getMessage(), ""), problem instanceof SQLException sql ? sql.getSQLState() : null,
+                            problem instanceof SQLException sql ? sql.getErrorCode() : 0, problem);
                     try { destination.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
                     journal.stopped(cancelled.getAsBoolean() ? "CANCELLED" : "FAILED", failure);
                     throw failure;
@@ -519,6 +520,10 @@ public final class RelatedRowTransfer {
         try (var guard = connection.createStatement()) {
             active(control, guard);
             guard.execute("LOCK TABLE " + qualifiedTable + " IN SHARE ROW EXCLUSIVE MODE NOWAIT");
+        } catch (SQLException failure) {
+            if (failure.getErrorCode() != 54) throw failure;
+            throw new SQLException(tr("Otra transacción mantiene un bloqueo sobre %s. Cuando se libere, vuelve a abrir la receta para continuar.",
+                    qualifiedTable), failure.getSQLState(), failure.getErrorCode(), failure);
         } finally {
             active(control, null);
         }
@@ -526,7 +531,8 @@ public final class RelatedRowTransfer {
 
     private static int lookupBatchSize(JdbcSession target, Mapping mapping) {
         DatabaseType engine = target.profile().type();
-        if (engine != DatabaseType.POSTGRESQL && engine != DatabaseType.H2) return 1;
+        if (engine != DatabaseType.POSTGRESQL && engine != DatabaseType.H2 && engine != DatabaseType.SQLSERVER
+                && engine != DatabaseType.ORACLE) return 1;
         int width = 0;
         for (Pair pair : mapping.columns()) {
             int sourceWidth = lookupWidth(pair.source());

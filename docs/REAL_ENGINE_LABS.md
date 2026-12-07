@@ -6,6 +6,59 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto asignado en `127.0.0.1` y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
+## Reanudación de transferencias en SQL Server y Oracle
+
+En LocalDB 17.0.4025.3, con el controlador JDBC 13.2.1.0, se copian 25.001 filas padre y
+25.001 filas dependientes desde SQLite. La primera ejecución cancela después de confirmar
+750 filas. Entre intentos, una sesión diferente borra una clave confirmada, edita otra fila
+y agrega una fila ajena al origen. La reanudación repone la clave borrada, conserva los
+otros cambios y coteja todas las relaciones compuestas.
+
+La cuenta de traslado tiene SELECT e INSERT en ambas tablas y ALTER en la tabla padre
+para conservar sus valores de identidad. Una lectura de otra tabla debe fallar. El ensayo
+cuenta las consultas por clave y añade esperas de 1, 2 y 3 ms en el cliente JDBC.
+El resultado local fue de 2.019 consultas, con 2.016 agrupadas y 43 s de duración total.
+[Registro local](../build/qa-sqlserver-checkpoint-load/localdb-restricted.log)
+
+SQL Server 2022 CU15 Developer 16.0.4145.4 sobre Ubuntu 22.04.5 repitió la carga con JDBC
+13.2.1.0 y demoras TCP en una máquina virtual Debian. Conservó los cambios de la sesión
+independiente, verificó las 25.001 relaciones y rechazó la lectura de la tabla sin permisos.
+Hizo 2.019 consultas por clave, con 2.016 agrupadas, en 116,1 s. [Registro de servidor](../build/qa-oracle-toolbar-native/sqlserver-checkpoint-native/debian-console.log)
+
+Oracle Free 23.26.4, con JDBC 23.5.0.24.07, ejecutó la misma carga en Debian 12 x64.
+El usuario de traslado tenía `CREATE SESSION` y `SELECT` e `INSERT` sobre las dos tablas.
+Oracle rechazó la lectura de una tercera tabla y devolvió `ORA-00054` al reintentar con un
+bloqueo externo. El avance conservó las 750 filas confirmadas. Tras liberar el bloqueo,
+la comprobación final contó las 25.001 relaciones. Se hicieron 2.019 consultas por clave,
+de las cuales 2.016 fueron agrupadas. [Registro local](../build/qa-oracle-toolbar-native/oracle-checkpoint-native/debian-console.log)
+
+La repetición con demoras TCP completó la carga en 109,9 s. Con el mismo Oracle, el ensayo
+gráfico a escala del 200 % cambió entre dos esquemas, comprobó la caché de JDBC y leyó el
+valor del esquema de destino con el permiso `SELECT` concedido para esa tabla. [Registro con TCP y escritorio](../build/qa-oracle-toolbar-native/oracle-checkpoint-network-toolbar/debian-console.log)
+
+La [prueba de carga](../tests/com/nexodb/db/NativeCheckpointLoadTest.java) forma parte de
+la matriz de Oracle y SQL Server. Para una instancia desechable ya iniciada en un puerto
+local, las variantes `--oracle` y `--sqlserver` reciben el puerto, el marcador del laboratorio,
+la ruta al JDBC y el directorio para el avance. Las credenciales del laboratorio se pasan
+por variables de entorno. El marcador debe coincidir con el guardado en la instancia antes
+de crear los datos sintéticos. La variante Oracle del flujo de CI usa al dueño del esquema.
+
+Para añadir demora al tráfico, ejecuta el [simulador TCP](../tools/checkpoint-delay-relay.py)
+con `--fixture-port` y pasa a la prueba el puerto que imprime. Alterna 1, 2 y 3 ms por bloque
+de datos en ambos sentidos. La suma de esperas del simulador puede incluir conexiones en
+paralelo. La prueba registra por separado la demora que añade a las consultas JDBC.
+
+Para repetirlo en Windows, indica la ruta a un controlador con su biblioteca de
+autenticación integrada en la misma carpeta.
+
+```powershell
+./build.ps1 -BuildRoot build/qa-sqlserver-checkpoint-load/app
+./tools/verify-localdb-diagram.ps1 -Scenario Checkpoint -JdbcDriver <ruta-al-jar> -Jar build/qa-sqlserver-checkpoint-load/app/nexodb-studio.jar -Libraries build/qa-sqlserver-checkpoint-load/app/lib -ReportRoot build/qa-sqlserver-checkpoint-load/localdb
+```
+
+El script crea una instancia privada y usa un marcador aleatorio para verificarla.
+Los archivos de prueba de LocalDB se crean dentro de la carpeta del ensayo.
+
 ## Corte 0.19.138 · cierre de la fase 3
 
 La revisión `37335ac` aprobó los cinco proveedores Docker en GitHub Actions.

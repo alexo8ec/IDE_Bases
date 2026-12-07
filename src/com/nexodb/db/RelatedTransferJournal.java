@@ -1,10 +1,14 @@
 package com.nexodb.db;
 
 import com.nexodb.util.AtomicProperties;
+import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -129,9 +133,33 @@ final class RelatedTransferJournal implements AutoCloseable {
 
     private void save() throws SQLException {
         try {
-            AtomicProperties.write(report, state);
+            persist();
         } catch (IOException failure) {
             throw new SQLException(tr("No se pudo guardar el avance de la migración."), failure);
+        }
+    }
+
+    private void persist() throws IOException {
+        // A Windows reader can briefly deny replacement of the journal. Retry only the file write.
+        String destination = report.toAbsolutePath().toString();
+        for (int delay = 25; ; delay *= 2) {
+            try {
+                AtomicProperties.write(report, state);
+                return;
+            } catch (FileSystemException failure) {
+                if (File.separatorChar != '\\' || delay > 200 || !destination.equals(failure.getOtherFile())
+                        || !(failure instanceof AccessDeniedException || failure.getClass() == FileSystemException.class)) {
+                    throw failure;
+                }
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    var stopped = new InterruptedIOException(failure.getMessage());
+                    stopped.initCause(failure);
+                    throw stopped;
+                }
+            }
         }
     }
 

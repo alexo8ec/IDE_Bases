@@ -11,6 +11,7 @@ import com.nexodb.db.SqlColumnCompletion;
 import com.nexodb.db.SqlJoinCompletion;
 import com.nexodb.db.SqlTableAliases;
 import com.nexodb.db.SqlExecutionPolicy;
+import com.nexodb.db.SqlImportService;
 import com.nexodb.db.SqlWriteReview;
 import com.nexodb.db.SqlSemanticInspection;
 import com.nexodb.db.SqlRoutineSignatures;
@@ -1513,8 +1514,9 @@ public final class QueryPanel extends JPanel {
         } else {
             setRunning(true);
             writeReviewWorker = new SwingWorker<>() {
-                @Override protected SqlWriteReview doInBackground() throws SQLException {
+                @Override protected SqlWriteReview doInBackground() throws Exception {
                     DatabaseType dialect = run.type() == DatabaseType.GENERIC ? run.session().effectiveType() : run.type();
+                    SqlImportService.validateEditorBackup(raw, dialect);
                     return SqlWriteReview.prepare(run.session(), dialect, run.database(), run.statements());
                 }
 

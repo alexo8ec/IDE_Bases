@@ -4,7 +4,7 @@ param(
     [Parameter(ParameterSetName = "test")][string]$Jar = 'build/nexodb-studio.jar',
     [Parameter(ParameterSetName = "test")][string]$Libraries = 'build/lib',
     [Parameter(ParameterSetName = "test")][switch]$Dark,
-    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint')][string]$Scenario = 'Diagram',
     [Parameter(ParameterSetName = "test")][ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [Parameter(ParameterSetName = "test")][string]$ReportRoot = 'build/qa-sqlserver-diagram',
     [Parameter(ParameterSetName = "relay", Mandatory)][string]$Pipe,
@@ -79,6 +79,7 @@ $testName = switch ($Scenario) {
     'Routine' { 'NativeSqlServerRoutineSignatureTest' }
     'DevOps' { 'NativeSqlServerDevOpsScopeTest' }
     'Toolbar' { 'QueryEngineToolbarWindowTest' }
+    'Checkpoint' { 'NativeCheckpointLoadTest' }
     default { 'NativeSqlServerDiagramCatalogTest' }
 }
 $sources = @((Join-Path $repo "tests/com/nexodb/db/$testName.java"))
@@ -86,6 +87,10 @@ if ($Scenario -eq 'Routine') { $sources += (Join-Path $repo 'tests/com/nexodb/ui
 if ($Scenario -eq 'Toolbar') {
     $sources = @((Join-Path $repo 'tests/com/nexodb/ui/QueryEngineToolbarWindowTest.java'),
         (Join-Path $repo 'tests/com/nexodb/db/ComparisonAndSymbolsTest.java'))
+}
+if ($Scenario -eq 'Checkpoint') {
+    $sources += @((Join-Path $repo 'tests/com/nexodb/db/SandboxProvidersTest.java'),
+        (Join-Path $repo 'tests/com/nexodb/db/NativePostgresDiagramForeignKeysTest.java'))
 }
 & "$jdk/javac.exe" --release 17 -encoding UTF-8 -cp $testCp -d "$fixture/classes" @sources
 if ($LASTEXITCODE) { throw 'No se pudo compilar la prueba de SQL Server.' }
@@ -107,8 +112,10 @@ try {
 
     $sqlPath = $fixture.Replace("'", "''")
     Invoke-FixtureSql 'master' "CREATE TABLE dbo.adisdb_checkpoint_marker(token VARCHAR(32) NOT NULL); INSERT INTO dbo.adisdb_checkpoint_marker VALUES('$token');"
-    Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_diagram ON (NAME='diagram',FILENAME='$sqlPath\diagram.mdf') LOG ON (NAME='diagram_log',FILENAME='$sqlPath\diagram.ldf');"
-    Invoke-FixtureSql 'adisdb_diagram' "EXEC('CREATE SCHEMA sales'); EXEC('CREATE SCHEMA archive');"
+    if ($Scenario -ne 'Checkpoint') {
+        Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_diagram ON (NAME='diagram',FILENAME='$sqlPath\diagram.mdf') LOG ON (NAME='diagram_log',FILENAME='$sqlPath\diagram.ldf');"
+        Invoke-FixtureSql 'adisdb_diagram' "EXEC('CREATE SCHEMA sales'); EXEC('CREATE SCHEMA archive');"
+    }
 
     $pwsh = (Get-Process -Id $PID).Path
     $arguments = @('-NoProfile', '-File', ('"' + $PSCommandPath + '"'), '-Pipe', $pipeName, '-Ready', ('"' + $readyFile + '"'))
@@ -121,12 +128,14 @@ try {
     $port = (Get-Content -Raw -LiteralPath $readyFile).Trim()
     $entry = if ($Scenario -eq 'Toolbar') { "com.nexodb.ui.$testName" } else { "com.nexodb.db.$testName" }
     $testArgs = if ($Scenario -eq 'Toolbar') { @('sqlserver', $port, $token, $driver, $fixture) } else { @($port, $token, $driver) }
+    if ($Scenario -eq 'Checkpoint') { $testArgs += (Join-Path $fixture 'checkpoint-journal') }
     & "$jdk/java.exe" "-Djava.library.path=$authDirectory" '-Djava.awt.headless=false' '-Dfile.encoding=UTF-8' '-Dnexodb.disableDraftPersistence=true' "-Dnexodb.settingsFile=$fixture/settings.properties" "-Dadisdb.test.darkDiagram=$($Dark.IsPresent.ToString().ToLowerInvariant())" "-Dflatlaf.uiScale=$Scale" -cp $testCp $entry @testArgs
-    if ($LASTEXITCODE) { throw 'Falló la prueba gráfica de SQL Server.' }
+    if ($LASTEXITCODE) { throw 'Falló la prueba de SQL Server.' }
 } finally {
     if ($relayProcess -and !$relayProcess.HasExited) { Stop-Process -Id $relayProcess.Id }
     if ($created) {
-        & sqlcmd -S $route -E -C -b -d master -l 5 -Q "DROP DATABASE IF EXISTS adisdb_diagram;"
+        $fixtureDatabase = if ($Scenario -eq 'Checkpoint') { 'adisdb_checkpoint_load' } else { 'adisdb_diagram' }
+        & sqlcmd -S $route -E -C -b -d master -l 5 -Q "DROP DATABASE IF EXISTS [$fixtureDatabase];"
         & SqlLocalDB stop $instance -i
         & SqlLocalDB delete $instance
     }

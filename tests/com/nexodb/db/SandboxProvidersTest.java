@@ -110,6 +110,7 @@ public final class SandboxProvidersTest {
                     if (type == DatabaseType.SQLSERVER) {
                         verifySqlServerRestore(target.connection(), root);
                         verifyCheckpointCopy(target, root.resolve("sqlserver-checkpoints"));
+                        NativeCheckpointLoadTest.verify(target, root.resolve("sqlserver-checkpoint-load"));
                         verifyAbruptExit(target, Files.createDirectory(root.resolve("sqlserver-process")), root);
 
                     }
@@ -389,7 +390,7 @@ public final class SandboxProvidersTest {
         }
     }
 
-    private static JdbcSession checkpointSession(MigrationSandboxService.SandboxTarget sandbox, boolean readOnly) throws Exception {
+    static JdbcSession checkpointSession(MigrationSandboxService.SandboxTarget sandbox, boolean readOnly) throws Exception {
         var connection = sandbox.connection();
         var profile = new ConnectionProfile(sandbox.identity(), sandbox.identity(), sandbox.type(), "127.0.0.1", 0,
                 java.util.Objects.toString(connection.getCatalog(), ""), "", connection.getMetaData().getURL(),
@@ -450,6 +451,7 @@ public final class SandboxProvidersTest {
                 }
             }
             verifyCheckpointCopy(destination, root.resolve("oracle-checkpoints"));
+            NativeCheckpointLoadTest.verify(destination, root.resolve("oracle-checkpoint-load"));
         }
     }
 

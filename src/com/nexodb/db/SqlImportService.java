@@ -13,6 +13,7 @@ import static com.nexodb.util.I18n.tr;
 
 /** Reviews and executes SQL files without invoking a shell or mysql client commands. */
 public final class SqlImportService {
+    private static final String NATIVE_BACKUP_HEADER = "-- AdisDB SQL backup";
     public record Analysis(Path file,String sha256,long bytes,long statements,long destructive,Set<String> databases,String preview) {}
     public record Options(String target,boolean createDatabase,boolean preserveDatabaseNames,boolean omitDefiner) {}
     public record Progress(long completed,long total,int line) {}
@@ -36,8 +37,7 @@ public final class SqlImportService {
              var decoded = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
             boolean checkBackupTables = readSourceHeader(decoded, databases)
                     && (type == null || SqlBackupService.supported(type));
-            Set<String> createdTables = new HashSet<>();
-            Map<String, Integer> dataTargets = new LinkedHashMap<>();
+            BackupTables backupTables = checkBackupTables ? new BackupTables() : null;
             try (var reader = new SqlScriptReader(decoded, type)) {
                 for (var statement = reader.next(); statement != null; statement = reader.next()) {
                     control.check();
@@ -49,14 +49,7 @@ public final class SqlImportService {
                         if (database != null) databases.add(database);
                         databases.addAll(SqlScriptTools.referencedDatabases(sql));
                     }
-                    if (checkBackupTables) {
-                        String table = SqlScriptTools.createdMysqlTable(sql);
-                        if (table != null) createdTables.add(table);
-                        else {
-                            String target = SqlScriptTools.insertedMysqlTable(sql);
-                            if (target != null) dataTargets.putIfAbsent(target, statement.line());
-                        }
-                    }
+                    if (backupTables != null) backupTables.accept(statement);
                     if (preview.length() < 12_000) {
                         preview.append("-- Línea ").append(statement.line()).append('\n');
                         preview.append(sql, 0, Math.min(sql.length(), Math.max(0, 12_000 - preview.length())))
@@ -64,14 +57,7 @@ public final class SqlImportService {
                     }
                 }
             }
-            if (!createdTables.isEmpty()) {
-                for (var data : dataTargets.entrySet()) {
-                    if (!createdTables.contains(data.getKey())) {
-                        throw new IOException(tr("Respaldo incoherente. La línea %s inserta datos en %s, pero el archivo no crea esa tabla. Recupera el respaldo original o genéralo de nuevo.",
-                                data.getValue(), SqlBackupService.quote(data.getKey())));
-                    }
-                }
-            }
+            if (backupTables != null) backupTables.validate();
         }
         return new Analysis(file,HexFormat.of().formatHex(digest.digest()),Files.size(file),statements,destructive,Collections.unmodifiableSet(databases),preview.toString());
     }
@@ -97,7 +83,47 @@ public final class SqlImportService {
                 throw new IOException("Identificador de base no válido en el respaldo.", error);
             }
         }
-        return rawHeader.startsWith("-- AdisDB SQL backup");
+        return rawHeader.startsWith(NATIVE_BACKUP_HEADER);
+    }
+
+    /** Checks an AdisDB dump submitted from a query tab, before preparing any writes. */
+    public static void validateEditorBackup(String sql, DatabaseType type) throws IOException {
+        if (!SqlBackupService.supported(type)) return;
+        int header = sql.startsWith("\uFEFF") ? 1 : 0;
+        while (header < sql.length() && Character.isWhitespace(sql.charAt(header))) header++;
+        if (!sql.startsWith(NATIVE_BACKUP_HEADER, header)) return;
+        var tables = new BackupTables();
+        try (var reader = new SqlScriptReader(new StringReader(sql), type)) {
+            for (var statement = reader.next(); statement != null; statement = reader.next()) {
+                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                tables.accept(statement);
+            }
+        }
+        tables.validate();
+    }
+
+    private static final class BackupTables {
+        private final Set<String> created = new HashSet<>();
+        private final Map<String, Integer> inserts = new LinkedHashMap<>();
+
+        void accept(SqlScriptReader.Statement statement) {
+            String table = SqlScriptTools.createdMysqlTable(statement.sql());
+            if (table != null) created.add(table);
+            else {
+                String target = SqlScriptTools.insertedMysqlTable(statement.sql());
+                if (target != null) inserts.putIfAbsent(target, statement.line());
+            }
+        }
+
+        void validate() throws IOException {
+            if (created.isEmpty()) return; // Data-only backups target existing tables.
+            for (var insert : inserts.entrySet()) {
+                if (!created.contains(insert.getKey())) {
+                    throw new IOException(tr("Respaldo incoherente. La línea %s inserta datos en %s, pero el archivo no crea esa tabla. Recupera el respaldo original o genéralo de nuevo.",
+                            insert.getValue(), SqlBackupService.quote(insert.getKey())));
+                }
+            }
+        }
     }
 
     public static Report restore(Connection connection,Analysis analysis,Options options,SqlTransferControl control,Consumer<Progress> progress)throws Exception {

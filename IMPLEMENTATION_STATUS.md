@@ -1,12 +1,28 @@
 # AdisDB — estado de implementación
 
+## En desarrollo · Respaldo SQL desde el editor
+
+- Consulta SQL usa la comprobación del importador antes de preparar la ejecución de un respaldo completo de MySQL o MariaDB. Si los `INSERT` apuntan a una tabla distinta de la que crea el archivo, muestra el nombre y la línea en **Mensajes**. Los respaldos de solo datos pueden seguir cargándose sobre tablas existentes. [Prueba](tests/com/nexodb/ui/SqlTransferWindowTest.java)
+- El diagnóstico de las claves foráneas que el motor rechaza al crear una tabla conserva el mensaje técnico y explica qué revisar en la definición, el índice y los tipos de la tabla referenciada. [Prueba](tests/com/nexodb/db/SqlScriptReaderTest.java)
+
+## En desarrollo · Reanudación en Oracle y SQL Server
+
+- La migración por lotes consulta grupos de hasta 50 claves en SQL Server cuando los tipos y el ancho de las columnas lo permiten. Conserva las confirmaciones de 250 filas.
+- En LocalDB 17.0.4025.3 se interrumpió y reanudó una copia de 50.002 filas. Una sesión independiente borró una fila, editó otra e insertó una adicional. La copia repuso la fila borrada, conservó los otros cambios y verificó 25.001 claves foráneas compuestas. La cuenta de traslado tenía permisos sobre las dos tablas y SQL Server rechazó su lectura de una tercera. [Registro](build/qa-sqlserver-checkpoint-load/localdb-restricted.log)
+- El guardado del avance reintenta reemplazar el archivo cuando Windows lo tiene ocupado. Una prueba con un archivo abierto comprobó que el reemplazo funciona al liberar el bloqueo y conserva el registro anterior si el bloqueo persiste. [Prueba](tests/com/nexodb/db/RelatedTransferCheckpointTest.java)
+- Oracle Free 23.26.4 agrupó hasta 50 búsquedas por clave y conservó las confirmaciones de 250 filas. Una sesión externa bloqueó la tabla durante el reintento y Oracle devolvió `ORA-00054`. AdisDB identificó la tabla, conservó las 750 filas ya confirmadas y pudo reanudar después de liberar el bloqueo. El destino verificó 50.002 filas de origen y 25.001 relaciones compuestas con un usuario de destino que solo podía leer e insertar en las dos tablas elegidas. [Registro](build/qa-oracle-toolbar-native/oracle-checkpoint-native/debian-console.log)
+- SQL Server 2022 CU15 Developer verificó la misma carga con una cuenta restringida y esperas variables en el tráfico TCP. Los ensayos de carga quedaron incorporados a los trabajos de Oracle y SQL Server de la matriz de CI. [Registro](build/qa-oracle-toolbar-native/sqlserver-checkpoint-native/debian-console.log) · [Matriz](.github/workflows/labs.yml)
+- La repetición de Oracle con demora en TCP completó la carga en 109,9 s. En la misma instancia, la barra de Consulta SQL cambió de esquema al 200 % y la consulta devolvió los datos del esquema seleccionado. El usuario de la prueba solo tenía permiso de lectura sobre la tabla del otro esquema. [Registro](build/qa-oracle-toolbar-native/oracle-checkpoint-network-toolbar/debian-console.log)
+
 ## 0.19.181 · Pestañas SQL independientes
 
 - Cada consulta aparece en la fila principal, junto a las pestañas de proyecto, DevOps y otras herramientas. Conserva el texto, los resultados y las preferencias de lectura al alternar.
 - La prueba de escritorio ejecutó consultas con límites distintos en H2, abrió una herramienta entre ambas y cerró una consulta vacía. También verificó los menús a escala del 200 %. [Prueba](tests/com/nexodb/ui/QueryCommandBarWindowTest.java)
 
 - Se pueden soltar archivos SQL sobre el editor o la fila de pestañas. Se conserva el texto de la consulta anterior y las operaciones de copiar y pegar. [Prueba](tests/com/nexodb/ui/QueryCommandBarWindowTest.java)
-- El importador de respaldos MySQL y MariaDB detecta el desajuste entre tablas creadas y destinos de los INSERT antes de ejecutar. Una instancia MariaDB 12.3 comprobó el rechazo del archivo sintético incoherente y la restauración correcta de 1.205 filas, relaciones y disparadores desde el respaldo original. [Registro](build/qa-flat-sql-tabs-019181/mariadb-backup.log)
+- El importador de respaldos MySQL y MariaDB detecta el desajuste entre tablas creadas y destinos de los INSERT antes de ejecutar. Una instancia MariaDB 12.3 comprobó el rechazo del archivo sintético incoherente y la restauración correcta de 1.205 filas, relaciones y disparadores desde el respaldo original. [Registro](build/qa-flat-sql-tabs-019181/mariadb-candidate-backup.log)
+
+- Windows se actualizó de 0.19.180 a 0.19.181. En Debian x64 y ARM64, los paquetes finales se instalaron, arrancaron con una cuenta de prueba y pasaron la prueba de pestañas y archivos SQL al 200 %. Los paquetes de macOS Intel y Apple Silicon coinciden con el manifiesto y queda pendiente probar su arranque. [Distribución](build/qa-flat-sql-tabs-019181/package-check.log) · [Debian x64](build/qa-linux-x64/run-toolbar-x64-019181/debian-console.log) · [Debian ARM64](build/qa-linux-x64/run-toolbar-arm64-019181/debian-console.log)
 
 ## 0.19.180 · Contexto de Consulta SQL por motor
 

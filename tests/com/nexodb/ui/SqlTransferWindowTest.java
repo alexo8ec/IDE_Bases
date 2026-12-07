@@ -39,10 +39,49 @@ public final class SqlTransferWindowTest {
             SqlTransferDialog dialog=restore.get();equal(true,field(dialog,"start",JButton.class).isEnabled());snapshot(dialog,"sql-import-dark.png");
             field(dialog,"file",JTextField.class).setText(Path.of("build/sql-transfer-native.sql").toAbsolutePath().toString());equal(false,field(dialog,"start",JButton.class).isEnabled());invoke(dialog,"requestClose");
         });
+        verifyEditorBackup(profile);
         SwingUtilities.invokeAndWait(()->{
             FlatLightLaf.setup();QueryPanel panel=new QueryPanel(text->{},busy->{},null);panel.insertSql("SELECT * FROM ct_ventas WHERE YEAR(fecha)=2026;\n");panel.insertSql("ALTER TABLE ejemplo ADD COLUMN nueva INT;\n");panel.setSize(1100,650);layout(panel);image(panel,"query-tabs-light.png");
         });
-        System.out.println("SqlTransferWindowTest: OK (table/trigger preselection, checkbox states, independent connection, preview gate, file changes invalidate review, live captions and both themes)");
+        System.out.println("SqlTransferWindowTest: OK (backup selection, import preview, inconsistent backup stopped in the editor, live captions and both themes)");
+    }
+
+    private static void verifyEditorBackup(ConnectionProfile profile) throws Exception {
+        String backup = Files.readString(Path.of("build/sql-transfer-rename-mismatch.sql"));
+        var panel = new AtomicReference<QueryPanel>();
+        var askedToWrite = new AtomicBoolean();
+        try (var session = JdbcSession.open(profile, new char[0])) {
+            SwingUtilities.invokeAndWait(() -> {
+                var query = new QueryPanel(text -> {}, busy -> {}, null);
+                panel.set(query);
+                setConfirmation(query, (title, message) -> { askedToWrite.set(true); return false; });
+                query.setSession(session);
+                equal(true, query.openNewQuery(backup));
+                field(query, "readOnly", JCheckBox.class).setSelected(false);
+            });
+            try {
+                await(() -> field(panel.get(), "execute", JButton.class).isEnabled());
+                SwingUtilities.invokeAndWait(panel.get()::executeCurrent);
+                await(() -> field(panel.get(), "writeReviewWorker", SwingWorker.class) == null);
+                SwingUtilities.invokeAndWait(() -> {
+                    equal(false, askedToWrite.get());
+                    String messages = field(panel.get(), "messages", JTextArea.class).getText();
+                    equal(true, messages.contains("Respaldo incoherente") && messages.contains("`item`"));
+                });
+            } finally {
+                SwingUtilities.invokeAndWait(panel.get()::disposePanel);
+            }
+        }
+    }
+
+    private static void setConfirmation(QueryPanel panel, java.util.function.BiPredicate<String, String> action) {
+        try {
+            var confirm = QueryPanel.class.getDeclaredField("confirm");
+            confirm.setAccessible(true);
+            confirm.set(panel, action);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
     private static void await(BooleanSupplier condition)throws Exception{long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(15);AtomicBoolean done=new AtomicBoolean();while(System.nanoTime()<deadline){SwingUtilities.invokeAndWait(()->done.set(condition.getAsBoolean()));if(done.get())return;Thread.sleep(30);}throw new AssertionError("UI timed out");}
     private static void snapshot(SqlTransferDialog dialog,String name){Container root=dialog.getContentPane();root.setSize(900,650);layout(root);image(root,name);}

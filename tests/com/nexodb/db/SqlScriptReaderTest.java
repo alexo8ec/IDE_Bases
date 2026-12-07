@@ -29,6 +29,12 @@ public final class SqlScriptReaderTest {
         var error=new java.sql.SQLException("You have an error in your SQL syntax near '' at line 4","42000",1064);var detail=SqlDiagnostic.analyze(error,body.sql(),script,body.offset());equal(10,detail.line());equal(true,detail.precise());if(!detail.suggestion().contains("END IF")||!detail.display().contains("1064"))throw new AssertionError("Missing actionable syntax explanation");
         var selection=SqlDiagnostic.analyze(new java.sql.SQLException("at line 2","42000",1064),"SELECT\n wrong","SELECT 1;\n\nSELECT\n wrong",11);equal(4,selection.line());
         var fallback=SqlDiagnostic.analyze(new java.sql.SQLException("Unknown column 'x'","42S22",1054),"SELECT x","\nSELECT x",1);equal(false,fallback.precise());equal(2,fallback.line());if(!fallback.explanation().contains("columna"))throw new AssertionError("Column explanation missing");
+        String ddlWithForeignKey = "CREATE TABLE child (parent_id INT REFERENCES parent(id))";
+        var foreignKey = SqlDiagnostic.analyze(new java.sql.SQLException("Can't create table (errno: 150 \"Foreign key constraint is incorrectly formed\")", "HY000", 1005), ddlWithForeignKey, ddlWithForeignKey, 0);
+        equal(true, foreignKey.explanation().contains("clave foránea"));
+        equal(true, foreignKey.suggestion().contains("tipos compatibles"));
+        var otherCreateFailure = SqlDiagnostic.analyze(new java.sql.SQLException("Can't create table (errno: 121)", "HY000", 1005), ddlWithForeignKey, ddlWithForeignKey, 0);
+        equal(false, otherCreateFailure.explanation().contains("clave foránea"));
         var changed=SqlDiagnostic.analyze(new java.sql.SQLException("El objeto cambió en el servidor. Vuelve a abrirlo para evitar sobrescribir cambios ajenos."),"ALTER VIEW x AS SELECT 1","ALTER VIEW x AS SELECT 1",0);equal(false,changed.precise());if(!changed.friendly().contains("no sobrescribió")||!changed.friendly().contains("vuelve a abrir"))throw new AssertionError("Concurrent change needs a friendly action");
         String unicode="SELECT '😀';\nBAD";int codePointPosition=unicode.codePointCount(0,unicode.indexOf("BAD"))+1;equal(2,SqlDiagnostic.analyze(new java.sql.SQLException("Position: "+codePointPosition,"42601"),unicode,unicode,0).line());
         verifyNativeBackupNames();
@@ -47,6 +53,15 @@ public final class SqlScriptReaderTest {
             } catch (IOException expected) {
                 if (!expected.getMessage().contains("`sample`") || !expected.getMessage().contains("línea 6")) throw expected;
             }
+            try {
+                SqlImportService.validateEditorBackup("\uFEFF\n" + header + create + insert, DatabaseType.MARIADB);
+                throw new AssertionError("The query editor accepted an inconsistent full backup");
+            } catch (IOException expected) {
+                if (!expected.getMessage().contains("`sample`") || !expected.getMessage().contains("línea 7")) throw expected;
+            }
+            SqlImportService.validateEditorBackup(header + create.replace("sample_", "sample") + insert, DatabaseType.MYSQL);
+            SqlImportService.validateEditorBackup(header + insert, DatabaseType.MARIADB);
+            SqlImportService.validateEditorBackup(create + insert, DatabaseType.MARIADB);
             java.nio.file.Files.writeString(file, header + create.replace("sample_", "sample") + insert);
             equal(2L, SqlImportService.analyze(file, DatabaseType.MYSQL, new SqlTransferControl()).statements());
             java.nio.file.Files.writeString(file, header + insert);
