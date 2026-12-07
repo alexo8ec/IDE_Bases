@@ -23,6 +23,7 @@ SCENARIOS = {
     "devops": "ui.NativePostgresDevOpsConcurrencyTest",
     "backup": "db.NativePostgresBackupRehearsalTest",
     "locks": "db.NativePostgresLockMonitorTest",
+    "search": "ui.NativePostgresDataSearchWindowTest",
 }
 
 

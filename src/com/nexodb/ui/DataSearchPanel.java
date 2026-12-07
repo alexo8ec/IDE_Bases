@@ -32,7 +32,6 @@ import static com.nexodb.util.I18n.tr;
 
 public final class DataSearchPanel extends JPanel {
     private record Match(String table, String count, String detail, String sql) {}
-    private record Advance(int completed, Match match) {}
 
     private final JdbcSession origin;
     private final String database;
@@ -220,12 +219,12 @@ public final class DataSearchPanel extends JPanel {
     private void loadTables(String initial) {
         status(tr("Leyendo objetos…"));
         progress.setIndeterminate(true);
-        cancel.setEnabled(false);
+        control = new SqlTransferControl();
+        SqlTransferControl current = control;
+        cancel.setEnabled(true);
         worker = new SwingWorker<List<SchemaMetadataReader.DbObject>, Void>() {
             @Override protected List<SchemaMetadataReader.DbObject> doInBackground() throws Exception {
-                try (var sibling = origin.openAuxiliary(true)) {
-                    return SchemaMetadataReader.listObjects(sibling, database, schema);
-                }
+                return DataSearch.inReadSession(origin, current, sibling -> SchemaMetadataReader.listObjects(sibling, database, schema));
             }
             @Override protected void done() {
                 if (disposed) return;
@@ -236,7 +235,7 @@ public final class DataSearchPanel extends JPanel {
                     status(tables.getRowCount() == 0 ? tr("No hay tablas disponibles.")
                             : tr("Se muestran hasta 100 coincidencias por tabla. La búsqueda solo lee datos."));
                 } catch (ExecutionException failure) {
-                    status(tr("No se pudo leer el catálogo de búsqueda. Comprueba la conexión."));
+                    reportFailure(current, failure, tr("No se pudo leer el catálogo de búsqueda. Comprueba la conexión."));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 } finally {
@@ -268,30 +267,25 @@ public final class DataSearchPanel extends JPanel {
         progress.setIndeterminate(true);
         cancel.setEnabled(true);
         status(tr("Preparando la búsqueda…"));
-        worker = new SwingWorker<Void, Advance>() {
-            @Override protected Void doInBackground() throws Exception {
-                try (var sibling = origin.openAuxiliary(true)) {
+        worker = new SwingWorker<List<Match>, Integer>() {
+            @Override protected List<Match> doInBackground() throws Exception {
+                return DataSearch.inReadSession(origin, current, sibling -> {
+                    var found = new ArrayList<Match>();
                     var definitions = SchemaMetadataReader.searchColumns(sibling, database, schema, names, current);
                     var quote = sibling.connection().getMetaData().getIdentifierQuoteString();
                     int completed = 0;
                     for (var name : names) {
                         current.check();
                         Match match = scan(sibling, current, quote, name, definitions.get(name), term);
-                        publish(new Advance(++completed, match));
+                        if (match != null) found.add(match);
+                        publish(++completed);
                     }
-                }
-                return null;
+                    return found;
+                });
             }
-            @Override protected void process(List<Advance> updates) {
+            @Override protected void process(List<Integer> updates) {
                 if (disposed || control != current) return;
-                for (Advance update : updates) {
-                    Match match = update.match();
-                    if (match != null) {
-                        rows.add(match);
-                        matches.addRow(new Object[]{match.table(), match.count(), match.detail()});
-                    }
-                }
-                int completed = updates.get(updates.size() - 1).completed();
+                int completed = updates.get(updates.size() - 1);
                 progress.setIndeterminate(false);
                 progress.setValue(completed);
                 if (!current.cancelled()) status(tr("Tablas revisadas %s de %s", completed, names.size()));
@@ -299,12 +293,18 @@ public final class DataSearchPanel extends JPanel {
             @Override protected void done() {
                 if (disposed) return;
                 try {
-                    get();
-                    status(current.cancelled() ? tr("Búsqueda cancelada") : tr("Búsqueda terminada: %s tablas", rows.size()));
-                } catch (ExecutionException failure) {
+                    List<Match> result = get();
                     if (current.cancelled()) status(tr("Búsqueda cancelada"));
-                    else if (failure.getCause() instanceof IllegalArgumentException error) status(tr(error.getMessage()));
-                    else status(tr("La búsqueda se interrumpió. Comprueba la conexión."));
+                    else {
+                        for (Match match : result) {
+                            rows.add(match);
+                            matches.addRow(new Object[]{match.table(), match.count(), match.detail()});
+                        }
+                        progress.setValue(names.size());
+                        status(tr("Búsqueda terminada: %s tablas", rows.size()));
+                    }
+                } catch (ExecutionException failure) {
+                    reportFailure(current, failure, tr("La búsqueda se interrumpió. Comprueba la conexión."));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 } finally {
@@ -352,6 +352,15 @@ public final class DataSearchPanel extends JPanel {
         progress.setIndeterminate(false);
         cancel.setEnabled(false);
         updateScope();
+    }
+
+    private void reportFailure(SqlTransferControl current, ExecutionException failure, String fallback) {
+        Throwable cause = failure.getCause();
+        if (current.cancelled()) status(tr("Búsqueda cancelada"));
+        else if (cause instanceof SQLException sql && ("42501".equals(sql.getSQLState()) || "HY010".equals(sql.getSQLState()))) {
+            status(sql.getMessage());
+        } else if (cause instanceof IllegalArgumentException error) status(tr(error.getMessage()));
+        else status(fallback);
     }
 
     private void cancel() {

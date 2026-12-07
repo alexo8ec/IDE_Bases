@@ -2,13 +2,82 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.*;
+import static com.nexodb.util.I18n.tr;
 
 /** SQLyog-style words, quoted phrases, OR and exclusions, emitted as bound LIKE conditions. */
 public final class DataSearch {
     public record Condition(String sql,List<String> parameters){}
     private record Term(String value,boolean excluded){}
     private DataSearch(){}
+
+    @FunctionalInterface
+    public interface ReadAction<T> {
+        T read(JdbcSession session) throws Exception;
+    }
+
+    /** Keep search off the editor transaction while preserving its effective database identity. */
+    public static <T> T inReadSession(JdbcSession origin, SqlTransferControl control, ReadAction<T> read) throws Exception {
+        control.check();
+        var expected = identity(origin);
+        try (var sibling = origin.openAuxiliary(true); var pin = ManagedConnection.pin(sibling.connection())) {
+            control.check();
+            if (!expected.equals(identity(sibling))) {
+                throw new SQLException(tr("La búsqueda auxiliar usa otra cuenta o rol de base de datos."), "42501");
+            }
+            T result = read.read(sibling);
+            control.check();
+            if (!expected.equals(identity(origin))) {
+                throw new SQLException(tr("La cuenta o el rol cambió durante la búsqueda."), "42501");
+            }
+            return result;
+        }
+    }
+
+    private static List<String> identity(JdbcSession session) throws SQLException {
+        if (session.queryInProgress()) {
+            throw new SQLException(tr("Espera a que termine la consulta activa antes de buscar."), "HY010");
+        }
+        var connection = session.connection();
+        var type = session.profile().type();
+        String sql = switch (type) {
+            case POSTGRESQL -> "SELECT pg_catalog.current_database(), current_user, session_user";
+            case SQLSERVER -> "SELECT DB_NAME(), USER_NAME(), SUSER_SNAME()";
+            case MYSQL, MARIADB -> type == DatabaseType.MARIADB || connection.getMetaData().getDatabaseMajorVersion() >= 8
+                    ? "SELECT DATABASE(), CURRENT_USER(), CURRENT_ROLE()" : "SELECT DATABASE(), CURRENT_USER()";
+            case ORACLE -> """
+                    SELECT SYS_CONTEXT('USERENV', 'CON_NAME'), SYS_CONTEXT('USERENV', 'SESSION_USER'),
+                           SYS_CONTEXT('USERENV', 'CURRENT_USER')
+                    FROM DUAL
+                    """;
+            case H2 -> "SELECT CURRENT_USER";
+            case SQLITE -> null;
+            default -> throw new SQLException(tr("Este motor no admite la búsqueda en una conexión auxiliar."));
+        };
+        if (sql == null) return List.of();
+        var identity = new ArrayList<String>();
+        synchronized (connection) {
+            try (var statement = connection.prepareStatement(sql)) {
+                statement.setQueryTimeout(5);
+                try (var rows = statement.executeQuery()) {
+                    if (!rows.next()) throw new SQLException(tr("No se pudo identificar el usuario activo."));
+                    for (int column = 1; column <= rows.getMetaData().getColumnCount(); column++) {
+                        identity.add(rows.getString(column));
+                    }
+                }
+            }
+            if (type == DatabaseType.ORACLE) {
+                try (var statement = connection.prepareStatement("SELECT ROLE FROM SESSION_ROLES ORDER BY ROLE")) {
+                    statement.setQueryTimeout(5);
+                    try (var roles = statement.executeQuery()) {
+                        while (roles.next()) identity.add(roles.getString(1));
+                    }
+                }
+            }
+        }
+        return identity;
+    }
     public static Condition condition(DatabaseType type,String quote,List<String> columns,String search){
         List<List<Term>> groups=new ArrayList<>();List<Term> group=new ArrayList<>();groups.add(group);
         var matcher=java.util.regex.Pattern.compile("(-?)\"([^\"]+)\"|([^\\s]+)").matcher(search);
