@@ -1,6 +1,6 @@
 # AdisDB
 
-El candidato local **0.19.152** conserva las claves foráneas y únicas al respaldar y restaurar tablas H2. Para recuperar las relaciones omitidas por una versión anterior, genera un respaldo nuevo desde la base original. Los diagramas ER extensos conservan su distribución y permiten localizar tablas con Enter. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
+El candidato local **0.19.153** conserva los disparadores de tablas y vistas de SQLite. También permite ensayar desde la CLI la restauración de un respaldo portátil H2 o SQLite en una base temporal. Para recuperar los disparadores omitidos por una versión anterior, genera un respaldo nuevo desde la base original. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. En el candidato local, la confirmación muestra las tablas y exige escribir el nombre del destino. Si cambia la sesión o el plan, vuelve a preparar la operación. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
 
@@ -26,11 +26,14 @@ Desde la versión 0.19.148, usa Java 17 y el JAR de la aplicación para automati
 ```sh
 java -jar app/nexodb-studio.jar --cli backup create "Perfil de pruebas" "base_pruebas" "respaldos/2026-12-06"
 java -jar app/nexodb-studio.jar --cli backup verify "respaldos/2026-12-06/backup.sql"
+java -jar app/nexodb-studio.jar --cli backup rehearse "respaldos/2026-12-06/backup.sql"
 ```
 
 El perfil se identifica por su ID o por un nombre único. En SQLite usa `main` y en H2 indica el esquema. En PostgreSQL indica la base del perfil y usa el esquema activo de esa conexión. El catálogo y los permisos del perfil determinan qué objetos puede leer el respaldo. El directorio padre debe existir. El comando entrega `backup.sql` y `backup.sql.adisdb.properties` en una carpeta nueva.
 
-Proporciona la contraseña en `ADISDB_BACKUP_PASSWORD` y, cuando corresponda, el secreto SSH en `ADISDB_BACKUP_SSH_SECRET`. Ambos comandos devuelven JSON para su uso en automatizaciones. El código de salida es `0` al completar, `1` ante un fallo o un respaldo inválido y `2` cuando los argumentos son incorrectos. Para restaurar, abre el importador de AdisDB y revisa el archivo y la base de destino.
+Para crear un respaldo, proporciona la contraseña en `ADISDB_BACKUP_PASSWORD` y, cuando corresponda, el secreto SSH en `ADISDB_BACKUP_SSH_SECRET`. Los comandos devuelven JSON para uso en automatizaciones. El código de salida es `0` al completar, `1` ante un fallo o un respaldo inválido y `2` cuando los argumentos son incorrectos.
+
+Usa `rehearse` con respaldos portátiles de estructura y datos H2 o SQLite de procedencia conocida y con su manifiesto. Ejecuta el SQL con el controlador instalado en memoria para H2 o en un archivo temporal para SQLite. Devuelve el número de tablas, vistas y filas restauradas y comprueba en SQLite si quedaron filas huérfanas. El conteo cubre el total de filas. Para comparar valores o restaurar sobre una base elegida, usa el comparador o el importador de AdisDB.
 
 ## Estado histórico · 0.19.130
 

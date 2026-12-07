@@ -18,6 +18,7 @@ public final class BackupCliTest {
 
     public static void main(String[] args) throws Exception {
         System.setProperty("java.util.prefs.PreferencesFactory", ComparisonAndSymbolsTest.MemoryPreferences.class.getName());
+        System.setProperty("adisdb.h2.driver", Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString());
         Path root = Files.createTempDirectory("adisdb-backup-cli-");
         try {
             verify(DatabaseType.H2, Files.createDirectory(root.resolve("h2")), "PUBLIC");
@@ -57,6 +58,24 @@ public final class BackupCliTest {
         var check = cli("backup", "verify", backup.toString());
         equal(0, check.exit());
         equal(true, Json.object(check.out()).get("valid"));
+        var rehearsal = cli("backup", "rehearse", backup.toString());
+        if (rehearsal.exit() != 0) throw new AssertionError(rehearsal.err() + rehearsal.out());
+        var evidence = Json.object(rehearsal.out());
+        equal(true, evidence.get("success"));
+        equal("1", evidence.get("restoredRows").toString());
+        equal(engine.name(), evidence.get("engine"));
+        if (rehearsal.out().contains("Café de prueba") || rehearsal.out().contains(source.jdbcUrl())) {
+            throw new AssertionError("Rehearsal output disclosed backed-up data or connection details");
+        }
+        Path manifest = BackupCatalog.manifest(backup);
+        var originalManifest = Files.readAllBytes(manifest);
+        var alteredDescription = com.nexodb.util.AtomicProperties.read(manifest);
+        alteredDescription.setProperty("rows", "99");
+        com.nexodb.util.AtomicProperties.write(manifest, alteredDescription);
+        var mismatch = cli("backup", "rehearse", backup.toString());
+        equal(1, mismatch.exit());
+        equal(false, Json.object(mismatch.out()).get("success"));
+        Files.write(manifest, originalManifest);
 
         var destination = profile(engine, root, "restored");
         try (var session = JdbcSession.open(destination, new char[0])) {
@@ -81,6 +100,28 @@ public final class BackupCliTest {
         var altered = cli("backup", "verify", backup.toString());
         equal(1, altered.exit());
         equal(false, Json.object(altered.out()).get("valid"));
+        equal(1, cli("backup", "rehearse", backup.toString()).exit());
+        Path nonportable = root.resolve("nonportable.sql");
+        Files.writeString(nonportable, "-- Format: portable-v2\n-- Engine: " + engine + "\n"
+                + (engine == DatabaseType.SQLITE ? "ATTACH DATABASE ':memory:' AS extra;" : "CALL 1;"));
+        BackupCatalog.record(nonportable, "fixture", "fixture", engine, context, 0);
+        var unexpected = cli("backup", "rehearse", nonportable.toString());
+        equal(1, unexpected.exit());
+        if (!unexpected.err().contains("sentencia ajena al respaldo portátil")) throw new AssertionError(unexpected.err());
+        if (engine == DatabaseType.SQLITE) {
+            Path orphan = root.resolve("orphan.sql");
+            Files.writeString(orphan, """
+                    -- Format: portable-v2
+                    -- Engine: SQLite
+                    CREATE TABLE PARENT (ID INTEGER PRIMARY KEY);
+                    CREATE TABLE CHILD (ID INTEGER PRIMARY KEY, PARENT_ID INTEGER REFERENCES PARENT(ID));
+                    INSERT INTO CHILD VALUES (1, 99);
+                    """);
+            BackupCatalog.record(orphan, "fixture", "fixture", engine, context, 1);
+            var violation = cli("backup", "rehearse", orphan.toString());
+            equal(1, violation.exit());
+            if (!violation.err().contains("referencias sin padre")) throw new AssertionError(violation.err());
+        }
         Path badScope = root.resolve("bad-scope");
         equal(1, cli("backup", "create", source.id(), "NO_SUCH_CONTEXT", badScope.toString()).exit());
         equal(false, Files.exists(badScope));

@@ -1,6 +1,6 @@
 # Matriz de paridad profesional
 
-AdisDB 0.19.152 verificó en H2 la restauración de claves compuestas y únicas y el rechazo de un reemplazo con dependencias externas. Quedan los ejercicios automatizados de recuperación, las pruebas en distintas versiones de servidor y la recuperación a un instante. [Matriz de pruebas](TEST_MATRIX.md#019152--integridad-al-restaurar-h2)
+AdisDB 0.19.153 permite ensayar desde la CLI la restauración de respaldos portátiles H2 y SQLite y conserva los disparadores de SQLite. Frente a los flujos de respaldo de Navicat y dbForge, quedan la repetición programada de los ensayos, la restauración automatizada con aprobación de destino, las pruebas en distintas versiones de servidor y la recuperación a un instante. [Matriz de pruebas](TEST_MATRIX.md#019153--disparadores-sqlite-y-ensayos-de-restauración)
 
 AdisDB 0.19.151 conserva la distribución al abrir diagramas ER extensos y permite localizar una tabla desde la lista y exportar la zona visible. Quedan las pruebas de edición, comprensión y rendimiento con diagramas complejos en más sistemas. [Matriz de pruebas](TEST_MATRIX.md#019151--diagramas-er-extensos)
 

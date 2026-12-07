@@ -29,6 +29,7 @@ public final class DiagramCardSizingTest {
                 });
                 JComponent replacement=edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD"));Rectangle before=edt(replacement::getBounds);session.execute("ALTER TABLE child ADD refreshed VARCHAR(20)",10);SwingUtilities.invokeAndWait(()->invoke(panel,"load"));await(()->Boolean.TRUE.equals(invoke(replacement,"hasColumn","REFRESHED")));equal(replacement,edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD")));equal(before,edt(()->((JComponent)field(panel,"cards",Map.class).get("CHILD")).getBounds()));equal(Color.MAGENTA,edt(()->field(field(panel,"cards",Map.class).get("CHILD"),"tint",Color.class)));
                 await(() -> field(panel, "relationshipWorker", SwingWorker.class) == null);
+                SwingUtilities.invokeAndWait(() -> verifyRefreshedColumns(panel, replacement));
                 SwingUtilities.invokeAndWait(() -> {
                     Properties saved = (Properties) invoke(panel, "layoutState");
                     Properties invalid = new Properties();
@@ -69,6 +70,34 @@ public final class DiagramCardSizingTest {
             }finally{SwingUtilities.invokeAndWait(frame::dispose);}
         }
         System.out.println("DiagramCardSizingTest: OK (real edge drag, minimum size, persisted bounds, refresh preserves dimensions, close removes only the diagram card)");System.exit(0);
+    }
+    @SuppressWarnings("unchecked")
+    private static void verifyRefreshedColumns(VisualDatabasePanel panel, JComponent card) {
+        JList<String> columns = (JList<String>) field(card, "columns", JList.class);
+        int index = -1;
+        for (int row = 0; row < columns.getModel().getSize(); row++) {
+            if (columns.getModel().getElementAt(row).equals("REFRESHED")) index = row;
+        }
+        if (index < 0) throw new AssertionError("New column is absent");
+        Rectangle row = columns.getCellBounds(index, index);
+        columns.scrollRectToVisible(row);
+        JPanel canvas = field(panel, "canvas", JPanel.class);
+        Point center = SwingUtilities.convertPoint(columns, 0, row.y + row.height / 2, canvas);
+        Point link = (Point) invoke(card, "anchor", "REFRESHED", true);
+        equal(center.y, link.y);
+        JLabel label = (JLabel) columns.getCellRenderer().getListCellRendererComponent(columns, "REFRESHED", index, false, false);
+        if (!label.getText().contains("(20)")) throw new AssertionError("Refreshed column type is stale: " + label.getText());
+        columns.setSelectedIndex(index);
+        var menuStroke = KeyStroke.getKeyStroke(KeyEvent.VK_F10, InputEvent.SHIFT_DOWN_MASK);
+        Object menuAction = columns.getInputMap(JComponent.WHEN_FOCUSED).get(menuStroke);
+        if (menuAction == null) throw new AssertionError("Column menu is not reachable from the keyboard");
+        columns.getActionMap().get(menuAction).actionPerformed(new ActionEvent(columns, ActionEvent.ACTION_PERFORMED, "menu"));
+        var manager = MenuSelectionManager.defaultManager();
+        try {
+            if (manager.getSelectedPath().length == 0) throw new AssertionError("Column menu did not open");
+        } finally {
+            manager.clearSelectedPath();
+        }
     }
     private static void resize(JComponent card,Point start,Point end){card.dispatchEvent(new MouseEvent(card,MouseEvent.MOUSE_PRESSED,1,MouseEvent.BUTTON1_DOWN_MASK,start.x,start.y,1,false,MouseEvent.BUTTON1));card.dispatchEvent(new MouseEvent(card,MouseEvent.MOUSE_DRAGGED,2,MouseEvent.BUTTON1_DOWN_MASK,end.x,end.y,0,false,MouseEvent.NOBUTTON));card.dispatchEvent(new MouseEvent(card,MouseEvent.MOUSE_RELEASED,3,0,end.x,end.y,1,false,MouseEvent.BUTTON1));}
     private static JButton close(Container c){for(Component item:c.getComponents()){if(item instanceof JButton b&&"close-diagram-table".equals(b.getName()))return b;if(item instanceof Container nested){JButton found=close(nested);if(found!=null)return found;}}return null;}

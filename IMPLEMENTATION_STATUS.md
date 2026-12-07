@@ -1,5 +1,12 @@
 # AdisDB — estado de implementación
 
+## 0.19.153 · Disparadores SQLite y ensayos de restauración
+
+- SQLite escribe los disparadores de las tablas y vistas seleccionadas al final del respaldo, después de las filas y las vistas. El importador mantiene unido el cuerpo `BEGIN … END`, incluso con `CASE`, comentarios y punto y coma dentro de literales.
+- `backup rehearse` comprueba el manifiesto, verifica los bytes del SQL y ensaya la restauración portátil en H2 en memoria o en un archivo SQLite temporal. Informa tablas, vistas, conteo declarado y observado, y verifica claves foráneas de SQLite.
+- Las pruebas usan bases desechables. Quedan los ensayos automatizados en motores de servidor y la recuperación a un instante. [Matriz de pruebas](docs/TEST_MATRIX.md#019153--disparadores-sqlite-y-ensayos-de-restauración)
+- Pasaron la batería de Windows, el arranque del runtime incluido y la actualización local de 0.19.152 a 0.19.153. Se verificaron los seis paquetes con nombres fijos, los SHA-256 y los 18 archivos rastreados de distribución. Los cinco paquetes del actualizador contienen las mismas 1.209 entradas del JAR probado. Quedan por ejecutar el arranque y las pruebas gráficas de este corte en Linux y macOS. [Informe de paquetes](dist/publication-report.json)
+
 ## 0.19.152 · Respaldos estructurales H2
 
 - El escritor conserva claves foráneas simples y compuestas, referencias a restricciones únicas y acciones de actualización y borrado. La definición `UNIQUE` conserva el tratamiento explícito de nulos que publica H2.

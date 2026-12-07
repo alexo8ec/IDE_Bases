@@ -7,18 +7,23 @@ import java.util.regex.*;
 /** Streaming SQL statements, including mysql/SQLyog DELIMITER and quoted routine bodies. */
 public final class SqlScriptReader implements AutoCloseable {
     public record Statement(String sql,int line) {}
+    private static final String SQLITE_TRIVIA = "(?:\\s++|--[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)++";
+    private static final Pattern SQLITE_TRIGGER = Pattern.compile(
+            "CREATE" + SQLITE_TRIVIA + "(?:(?:TEMP|TEMPORARY)" + SQLITE_TRIVIA + ")?TRIGGER\\b",
+            Pattern.CASE_INSENSITIVE);
     private final PushbackReader input;
     private String delimiter=";", dollar;
     private int line=1,state;
     private long offset, statementOffset;
     private boolean lineStart=true,noBackslash;
     private final boolean sqlServerBatches;
+    private final boolean sqliteStatements;
     private final boolean mysqlComments;
     private final java.util.Map<String,Boolean> savedModes=new java.util.HashMap<>();
     public SqlScriptReader(Reader reader){this(reader,null,null);}
     public SqlScriptReader(Reader reader,String sqlMode){this(reader,null,sqlMode);}
     public SqlScriptReader(Reader reader, DatabaseType engine){this(reader,engine,null);}
-    public SqlScriptReader(Reader reader, DatabaseType engine, String sqlMode){input=new PushbackReader(new BufferedReader(reader),256);sqlServerBatches=engine==DatabaseType.SQLSERVER;mysqlComments=engine==null||engine==DatabaseType.MYSQL||engine==DatabaseType.MARIADB;noBackslash=sqlMode!=null&&sqlMode.toUpperCase(java.util.Locale.ROOT).contains("NO_BACKSLASH_ESCAPES");}
+    public SqlScriptReader(Reader reader, DatabaseType engine, String sqlMode){input=new PushbackReader(new BufferedReader(reader),256);sqlServerBatches=engine==DatabaseType.SQLSERVER;sqliteStatements=engine==DatabaseType.SQLITE;mysqlComments=engine==null||engine==DatabaseType.MYSQL||engine==DatabaseType.MARIADB;noBackslash=sqlMode!=null&&sqlMode.toUpperCase(java.util.Locale.ROOT).contains("NO_BACKSLASH_ESCAPES");}
     private boolean follows(String text)throws IOException {
         char[] chars=new char[text.length()];int count=0;
         while(count<chars.length){int read=input.read(chars,count,chars.length-count);if(read<0)break;count+=read;}
@@ -44,6 +49,8 @@ public final class SqlScriptReader implements AutoCloseable {
     }
     public Statement next()throws IOException {
         StringBuilder sql=new StringBuilder();boolean code=false,routineBatch=false;int start=line;long startOffset=offset;
+        boolean sqliteTrigger = false;
+        int firstCode = -1, triggerSeparator = -1;
         for(int value;(value=readChar())!=-1;) {
             char c=(char)value;
             if(c=='\uFEFF'&&line==1&&sql.isEmpty()&&state==0){startOffset=offset;continue;}
@@ -71,11 +78,22 @@ public final class SqlScriptReader implements AutoCloseable {
                     lineStart = false;
                     continue;
                 }
+                if (sqliteStatements && delimiter.equals(";") && firstCode >= 0
+                        && (sqliteTrigger || SQLITE_TRIGGER.matcher(sql).region(firstCode, sql.length()).lookingAt())) {
+                    sqliteTrigger = true;
+                    if (triggerSeparator < 0 || !isSqliteTriggerEnd(sql.substring(triggerSeparator + 1))) {
+                        triggerSeparator = sql.length();
+                        sql.append(c);
+                        lineStart = false;
+                        continue;
+                    }
+                }
                 consume(delimiter.length()-1);lineStart=false;
                 if(code)return finish(sql,start,startOffset);
                 sql.setLength(0);start=line;startOffset=offset;continue;
             }
             if(!code&&!Character.isWhitespace(c)&&state==0)start=line;
+            int currentPosition = sql.length();
             sql.append(c);
             if(state==5){if(c=='\n'||c=='\r')state=0;}
             else if(state==6){if(c=='*'&&follows("/")){consume(1);sql.append('/');state=0;}}
@@ -89,10 +107,15 @@ public final class SqlScriptReader implements AutoCloseable {
                 else if(c=='$'&&delimiter.equals(";")){StringBuilder tag=new StringBuilder("$");int read;while(tag.length()<64&&(read=readChar())!=-1){char t=(char)read;if(t=='$'){tag.append(t);break;}if(!Character.isLetterOrDigit(t)&&t!='_'){input.unread(t);offset--;break;}tag.append(t);}if(tag.length()>1&&tag.charAt(tag.length()-1)=='$'){dollar=tag.toString();sql.append(tag.substring(1));state=7;}else if(tag.length()>1){input.unread(tag.substring(1).toCharArray());offset-=tag.length()-1;}code=true;}
                 else if(!Character.isWhitespace(c))code=true;
             }
+            if (code && firstCode < 0) firstCode = currentPosition;
             if(c=='\n'){line++;lineStart=true;}else if(!Character.isWhitespace(c))lineStart=false;
         }
         if(state!=0&&state!=5)throw new IOException("Comillas o comentario sin cerrar cerca de la línea "+line);
         if(!code)return null;return finish(sql,start,startOffset);
+    }
+    private static boolean isSqliteTriggerEnd(String tail) {
+        var tokens = QueryEditSupport.tokenize(tail, DatabaseType.SQLITE);
+        return tokens.size() == 1 && tokens.get(0).keyword("END");
     }
     private static boolean isSqlServerDefinition(String sql) {
         var tokens = SqlScriptTools.tokens(sql);

@@ -30,6 +30,7 @@ FIXTURES = (
     "db.SshTunnelTest",
     "db.PortableBackupServiceTest",
     "db.H2BackupRelationshipsTest",
+    "db.SqliteBackupTriggersTest",
     "db.BackupCliTest",
     "db.QueryEditIntegrationTest",
     "db.ScheduledMigrationTest",

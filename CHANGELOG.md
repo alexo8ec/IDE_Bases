@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.153 — restauración de disparadores y ensayo de respaldos
+
+- Los respaldos portátiles de SQLite incluyen disparadores de tablas y vistas. La restauración los crea después de cargar las filas históricas.
+- `backup rehearse` valida el manifiesto, restaura en una base temporal H2 o SQLite y contrasta el total de filas. En SQLite también verifica las claves foráneas.
+
 ## 0.19.152 — respaldos H2 con relaciones
 
 - Los respaldos estructurales de H2 conservan claves foráneas simples y compuestas, acciones referenciales y restricciones únicas con su tratamiento de valores nulos.

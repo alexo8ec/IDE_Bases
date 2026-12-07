@@ -104,13 +104,17 @@ public final class PortableBackupService {
                     if (type == DatabaseType.POSTGRESQL) writePostgresRelations(connection, database, tables, out, control);
                     if (type == DatabaseType.SQLSERVER) writeSqlServerRelations(connection, database, tables, out, control);
                     if (type == DatabaseType.H2) writeH2ForeignKeys(connection, database, tables, out, control);
-                    if (type == DatabaseType.SQLITE) writeSqliteAuxiliary(connection, tables, out);
+                    if (type == DatabaseType.SQLITE) writeSqliteAuxiliary(connection, tables, "index", out);
                     for (var view : orderedViews(connection, type, views)) {
                         control.check();
                         String ddl = viewDefinition(connection, type, database, view.name(), oracleOwner);
                         if (ddl.isBlank()) throw new SQLException("No se pudo respaldar la definición de la vista " + view.name() + ".");
                         out.write(ddl.stripTrailing().replaceFirst(";$", "") + ";\n\n");
                         progress.accept(new SqlBackupService.Progress(view.name(), rows, ++completed, total));
+                    }
+                    if (type == DatabaseType.SQLITE) {
+                        writeSqliteAuxiliary(connection, tables, "trigger", out);
+                        writeSqliteAuxiliary(connection, views, "trigger", out);
                     }
                 }
                 if (disableH2ForeignKeys) out.write("SET REFERENTIAL_INTEGRITY TRUE;\n");
@@ -132,6 +136,17 @@ public final class PortableBackupService {
 
     public static SqlImportService.Report restore(Connection connection, DatabaseType type, SqlImportService.Analysis analysis,
                                                    SqlTransferControl control, Consumer<SqlImportService.Progress> progress) throws Exception {
+        return restore(connection, type, analysis, control, progress, item -> {});
+    }
+
+    @FunctionalInterface
+    interface StatementReview {
+        void check(SqlScriptReader.Statement item) throws IOException;
+    }
+
+    static SqlImportService.Report restore(Connection connection, DatabaseType type, SqlImportService.Analysis analysis,
+                                           SqlTransferControl control, Consumer<SqlImportService.Progress> progress,
+                                           StatementReview review) throws Exception {
         if (!supported(type)) throw new IllegalArgumentException("Este motor no admite la restauración SQL portátil.");
         if (!connection.getAutoCommit()) throw new SQLException("La importación requiere una conexión sin transacciones pendientes.");
         if (type == DatabaseType.SQLSERVER && analysis.preview().contains("-- AdisDB portable SQL backup")
@@ -157,6 +172,7 @@ public final class PortableBackupService {
                         control.check();
                         line = item.line();
                         validateScope(item.sql(), type, connection.getCatalog());
+                        review.check(item);
                         try (Statement statement = connection.createStatement()) {
                             control.active(statement);
                             statement.execute(item.sql());
@@ -494,14 +510,15 @@ public final class PortableBackupService {
         }
     }
 
-    private static void writeSqliteAuxiliary(Connection connection, List<SqlBackupService.ObjectInfo> tables,
-                                             Writer writer) throws SQLException, IOException {
+    private static void writeSqliteAuxiliary(Connection connection, List<SqlBackupService.ObjectInfo> objects,
+                                             String objectType, Writer writer) throws SQLException, IOException {
         try (var statement = connection.prepareStatement("""
                 SELECT sql FROM main.sqlite_schema
-                WHERE tbl_name=? AND type='index' AND sql IS NOT NULL ORDER BY name
+                WHERE tbl_name=? AND type=? AND sql IS NOT NULL ORDER BY name
                 """)) {
-            for (var table : tables) {
-                statement.setString(1, table.name());
+            statement.setString(2, objectType);
+            for (var object : objects) {
+                statement.setString(1, object.name());
                 try (var rows = statement.executeQuery()) { while (rows.next()) writer.write(rows.getString(1) + ";\n"); }
             }
         }

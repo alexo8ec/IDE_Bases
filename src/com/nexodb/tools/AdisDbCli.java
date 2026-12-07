@@ -33,6 +33,7 @@ public final class AdisDbCli {
                       compare <recipe.json>
                       backup create <profile> <database-or-schema> <new-directory>
                       backup verify <backup.sql>
+                      backup rehearse <backup.sql>
                       migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]
                       migration plan <ENGINE> <directory> [--require-approval]
                       migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>""");

@@ -1,6 +1,7 @@
 package com.nexodb.tools;
 
 import com.nexodb.db.BackupCatalog;
+import com.nexodb.db.BackupRehearsal;
 import com.nexodb.db.DataComparison;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.SqlBackupService;
@@ -24,8 +25,9 @@ final class BackupCli {
     static int run(String[] args, PrintStream out, PrintStream err) {
         boolean create = args.length == 5 && args[1].equals("create");
         boolean verify = args.length == 3 && args[1].equals("verify");
-        if (!create && !verify) {
-            err.println("Uso: --cli backup create <perfil> <base-o-esquema> <directorio-nuevo> | backup verify <respaldo.sql>");
+        boolean rehearse = args.length == 3 && args[1].equals("rehearse");
+        if (!create && !verify && !rehearse) {
+            err.println("Uso: --cli backup create <perfil> <base-o-esquema> <directorio-nuevo> | backup <verify|rehearse> <respaldo.sql>");
             return 2;
         }
         try {
@@ -35,6 +37,14 @@ final class BackupCli {
                         "bytes", check.size(), "sha256", check.sha256())));
                 return check.valid() ? 0 : 1;
             }
+            if (rehearse) {
+                var check = BackupRehearsal.run(Path.of(args[2]).toAbsolutePath().normalize(), new SqlTransferControl());
+                out.println(Json.stringify(Map.of("success", check.passed(), "engine", check.engine().name(),
+                        "sha256", check.sha256(), "tables", check.tables(), "views", check.views(),
+                        "expectedRows", check.expectedRows(), "restoredRows", check.restoredRows(),
+                        "executedStatements", check.executedStatements())));
+                return check.passed() ? 0 : 1;
+            }
             var profile = profile(args[2]);
             Path target = Path.of(args[4]).toAbsolutePath().normalize();
             if (target.getParent() == null || Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
@@ -43,11 +53,18 @@ final class BackupCli {
             }
             out.println(Json.stringify(create(profile, args[3], target)));
             return 0;
+        } catch (BackupRehearsal.ReviewFailure error) {
+            err.println(Json.stringify(Map.of("success", false, "error", error.getMessage())));
+            return 1;
         } catch (Exception error) {
             // JDBC and filesystem messages can contain URLs, user names or SQL values.
             String state = error instanceof java.sql.SQLException sql ? sql.getSQLState() : null;
-            err.println(Json.stringify(Map.of("success", false, "error", verify ? "No se pudo verificar el respaldo."
-                    : "No se pudo crear el respaldo. Comprueba el perfil, el contexto, los permisos y la carpeta.",
+            String message = switch (args[1]) {
+                case "verify" -> "No se pudo verificar el respaldo.";
+                case "rehearse" -> "No se pudo completar el ensayo. Comprueba el controlador y el contenido del respaldo.";
+                default -> "No se pudo crear el respaldo. Comprueba el perfil, el contexto, los permisos y la carpeta.";
+            };
+            err.println(Json.stringify(Map.of("success", false, "error", message,
                     "sqlState", state == null ? "" : state)));
             return 1;
         }

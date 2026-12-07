@@ -1,5 +1,13 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.153 · Disparadores SQLite y ensayos de restauración
+
+| Flujo | Resultado | Evidencia |
+|---|---|---|
+| Disparadores de tabla y vista | `REAL_ENGINE_VERIFIED` en SQLite JDBC 3.51.0.0 | Se reprodujo la pérdida de disparadores en 0.19.152. El respaldo nuevo restaura `AFTER INSERT` e `INSTEAD OF INSERT`, conserva las filas de auditoría existentes y registra nuevas filas al escribir en la vista restaurada. [Fallo anterior](../build/qa-sqlite-trigger-next/baseline.log) · [Pruebas dirigidas](../build/qa-backup-019153/targeted.log) |
+| Ensayo desde la CLI | `PASSED` en H2 2.4.240 y SQLite JDBC 3.51.0.0 | El respaldo íntegro se restaura y compara el total de filas. Se probó el rechazo de SQL alterado, conteo incorrecto, sentencias ajenas al respaldo y una fila huérfana en SQLite. La salida omite los datos y la URL de conexión. [Prueba sobre el JAR](../build/qa-backup-019153/cli-foreign-keys.log) · [Salida de `java -jar`](../build/qa-backup-019153/cli-smoke/result.json) |
+| Batería y distribución | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones de sistema y arquitectura | La batería pasó en serie después de un fallo de foco al superponer pruebas gráficas. Pasaron el arranque del runtime Windows, la transición 0.19.152 → 0.19.153, los SHA-256 y la comparación de las 1.209 entradas del JAR de los cinco paquetes del actualizador. [Batería](../build/qa-backup-019153/publish.log) · [Verificación](../build/qa-backup-019153/package-check.log) |
+
 ## 0.19.152 · Integridad al restaurar H2
 
 | Escenario | Resultado | Evidencia |

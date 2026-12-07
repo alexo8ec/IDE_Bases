@@ -9,7 +9,7 @@
 | PostgreSQL 16.4 y 16.9 | Docker, índices funcionales con filtro y columnas incluidas, CHECK, JDBC, reconexión, respaldo y restauración | RLS, publicaciones, perfiles TLS/SSH por instalación y matriz completa de permisos |
 | SQL Server 16.00.4145 y 17.0.4025.3 | Docker, índices filtrados con columnas incluidas, CHECK, respaldo y restauración. SQL Server 16.00.4145 verificó la reanudación con identidad y clave compuesta en Docker. SQL Server LocalDB 17 verificó el cierre abrupto del proceso. | Repetir el cierre abrupto en Docker. Ampliar Agent, Query Store, índices especializados y roles restringidos. |
 | Oracle Free 23.5 | Migración, compensación con huella y restauración en Docker verificadas en 0.19.138. La prueba de reanudación de 0.19.142 falló con `ORA-08177`. | Repetir el ensayo en Docker con el bloqueo por lote de 0.19.143 y ampliar las pruebas de privilegios. |
-| H2 / SQLite | Laboratorios locales, respaldo y restauración con datos desechables. SQLite 3.51.0 completó la reanudación entre dos archivos con una clave foránea compuesta. | Variantes de almacenamiento, permisos y cobertura de SQLite WAL/FTS. |
+| H2 / SQLite | Laboratorios locales y ensayos de restauración por CLI en bases desechables. H2 2.4.240 conservó claves compuestas y restricciones únicas. SQLite JDBC 3.51.0.0 conservó disparadores de tablas y vistas y verificó la integridad referencial. | Variantes de almacenamiento, permisos y cobertura de SQLite WAL/FTS. [Pruebas](TEST_MATRIX.md#019153--disparadores-sqlite-y-ensayos-de-restauración) |
 
 [Detalle de los laboratorios](REAL_ENGINE_LABS.md)
 
