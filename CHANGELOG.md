@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.182 — relaciones revisadas, reconexión y comparación
+
+- El diseñador comprueba el destino y la cuenta efectiva antes de crear o eliminar claves foráneas en PostgreSQL y SQL Server. Si una tabla o clave se recrea durante la revisión, se requiere una nueva confirmación.
+- Al editar un perfil, AdisDB conserva las credenciales que no puede leer temporalmente. Reutiliza la sesión cuando el perfil sigue conectado y solicita la contraseña si necesita abrir una nueva.
+- La comparación entre tablas o consultas distingue lecturas parciales por lado y exporta informes HTML sin mostrar valores. La ventana descarta los resultados anteriores si cambia el mapeo.
+- **Nueva base de datos** muestra el servidor, la cuenta y el SQL antes de confirmar el nombre exacto del destino. El monitor de sesiones y las tareas programadas vuelven a comprobar el destino antes de aplicar cambios.
+- Los botones del diseñador de relaciones permanecen accesibles al 200 % y el informe de comparación mantiene visibles sus acciones y resultados.
+
 ## 0.19.181 — pestañas SQL independientes
 
 - Cada consulta aparece en la fila principal de pestañas, junto a las herramientas. El botón **+** abre una consulta o una herramienta.

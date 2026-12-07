@@ -1,5 +1,15 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.182 · Actualización de escritorio
+
+| Escenario | Evidencia |
+|---|---|
+| Transición de Windows 0.19.181 → 0.19.182 | El actualizador sustituyó los archivos en una instalación desechable y comprobó el marcador de versión y el lanzador de destino. El ZIP nuevo arrancó por separado con su runtime incluido. [Transición](../build/qa-release-019182/update-check.log) · [Arranque](../build/qa-release-019182/windows-launch.log) |
+| Manifiesto y paquetes | Se validaron las cinco selecciones por plataforma, SHA-256, tamaño, arquitectura, permisos y el JAR incorporado. El JAR de los paquetes coincide con el de la suite. Respecto al candidato anterior cambian la versión y el historial incorporado. [Paquetes](../build/qa-release-019182/package-check.log) · [Manifiesto final](../build/qa-release-019182/manifest-final-check.log) · [Cotejo](../build/qa-release-019182/build-content-check.log) |
+| Transición de Debian 12 x64 y ARM64 | Un usuario sin privilegios desempaquetó cada `.deb` sobre 0.19.181 en una raíz desechable. La CLI devolvió 0.19.182 con el JAR y el runtime extraídos de la instalación actualizada. [x64](../build/qa-linux-x64/run-update-019182-x64-final/debian-console.log) · [ARM64](../build/qa-linux-x64/run-update-019182-arm64-final/debian-console.log) |
+| Suite de Windows | `test.ps1` terminó con código 0 y comprobó la versión, el historial, el actualizador y las regresiones de la aplicación de escritorio. [Registro](../build/qa-release-019182/windows-suite.log) |
+| macOS Intel y Apple Silicon | Se comprobó el contenido de ambos ZIP. El arranque, la actualización y el Llavero quedan pendientes de ejecución en macOS. |
+
 ## En desarrollo · Creación y eliminación revisadas de claves foráneas en PostgreSQL
 
 | Escenario | Evidencia |

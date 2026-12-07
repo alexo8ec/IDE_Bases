@@ -1,5 +1,10 @@
 # AdisDB — estado de implementación
 
+## 0.19.182 · Actualización de escritorio
+
+- La versión de escritorio incorpora las revisiones de claves foráneas en PostgreSQL y SQL Server, la recuperación de credenciales de conexión y los informes HTML de comparación.
+- El canal de escritorio conserva los nombres fijos de los paquetes para Windows x64, Debian x64 y ARM64, y macOS Intel y Apple Silicon. Las novedades del actualizador se corresponden con esta entrega. [Historial](CHANGELOG.md#019182--relaciones-revisadas-reconexión-y-comparación) · [Matriz de pruebas](docs/TEST_MATRIX.md#019182--actualización-de-escritorio)
+
 ## En desarrollo · Creación y eliminación revisadas de claves foráneas en PostgreSQL
 
 - El diseñador muestra el rol efectivo, el destino y el SQL. La creación compara los identificadores de las tablas y columnas antes y después de aplicar el DDL dentro de la misma transacción. La eliminación adquiere el bloqueo de la tabla hija y comprueba la identidad y los metadatos de la clave antes de borrar la restricción.
