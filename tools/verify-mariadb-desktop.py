@@ -1,4 +1,4 @@
-"""Run desktop scenarios on a fresh Windows MariaDB instance."""
+"""Run desktop scenarios on a fresh Windows MariaDB or MySQL instance."""
 import argparse
 import os
 from pathlib import Path
@@ -6,6 +6,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -14,9 +15,30 @@ WINDOWLESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SCENARIOS = {
     "editor": "NativeMariaDbEditorCancellationTest",
     "diagram": "NativeMariaDbCatalogRelationshipTest",
+    "sync": "NativeMysqlRowSynchronizationTest",
 }
 
-def exercise(bin_dir, app, driver, test, libraries, scenario):
+def server_commands(bin_dir, folder, data, port, password, engine):
+    if engine == "mysql":
+        init = folder / "init.sql"
+        account = "'adisdb_fixture'@'127.0.0.1'"
+        init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
+                        f"GRANT ALL ON adisdb_sync.* TO {account};\n"
+                        f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
+                        f"GRANT SHUTDOWN ON *.* TO {account};\n", encoding="ascii")
+        base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
+                f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
+        return (base + ["--initialize-insecure"],
+                base + ["--no-monitor", "--skip-name-resolve", "--mysqlx=OFF",
+                        "--bind-address=127.0.0.1", f"--port={port}", "--skip-log-bin", f"--init-file={init}"],
+                "adisdb_fixture", "ssl-mode=REQUIRED\n")
+    return ([bin_dir / "mysql_install_db.exe", f"--datadir={data}", f"--port={port}", f"--password={password}"],
+            [bin_dir / "mysqld.exe", f"--defaults-file={data / 'my.ini'}", f"--basedir={bin_dir.parent}",
+             f"--datadir={data}", "--bind-address=127.0.0.1", f"--port={port}", f"--log-error={folder / 'server.log'}"],
+            "root", "")
+
+
+def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb"):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
     with tempfile.TemporaryDirectory(prefix="adisdb-maria-editor-") as tmp:
@@ -30,46 +52,53 @@ def exercise(bin_dir, app, driver, test, libraries, scenario):
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
-        bootstrap = subprocess.run([bin_dir / "mysql_install_db.exe", f"--datadir={data}",
-                                    f"--port={port}", f"--password={password}"], capture_output=True,
-                                   timeout=65, creationflags=WINDOWLESS)
+        initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine)
+        bootstrap = subprocess.run(initialize, capture_output=True, timeout=90, creationflags=WINDOWLESS)
         if bootstrap.returncode:
             raise RuntimeError(bootstrap.stderr.decode(errors="replace").replace(password, "[REDACTED]"))
         client = folder / "fixture-client.ini"
-        client.write_text(f"[client]\nuser=root\npassword={password}\nhost=127.0.0.1\nport={port}\nprotocol=TCP\n",
+        client.write_text(f"[client]\nuser={user}\npassword={password}\nhost=127.0.0.1\nport={port}\nprotocol=TCP\n{tls}",
                           encoding="ascii")
         log_path = folder / "server.log"
-        server = subprocess.Popen([bin_dir / "mysqld.exe", f"--defaults-file={data / 'my.ini'}",
-                                   f"--basedir={bin_dir.parent}", f"--datadir={data}",
-                                   "--bind-address=127.0.0.1", f"--port={port}", f"--log-error={log_path}"],
-                                  creationflags=WINDOWLESS)
+        admin = [bin_dir / "mysqladmin.exe", f"--defaults-file={client}"]
+        if engine == "mysql":
+            admin.append("--no-login-paths")
+        server = subprocess.Popen(start, creationflags=WINDOWLESS)
         try:
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 25
             while time.monotonic() < deadline:
                 if server.poll() is not None:
                     raise RuntimeError("The disposable MariaDB process stopped early")
                 try:
-                    with socket.create_connection(("127.0.0.1", port), 0.2):
+                    if subprocess.run(admin + ["status"], capture_output=True, timeout=3,
+                                      creationflags=WINDOWLESS).returncode == 0:
                         break
-                except OSError:
-                    time.sleep(0.15)
+                except subprocess.TimeoutExpired:
+                    pass
+                time.sleep(0.2)
             else:
                 raise TimeoutError("The disposable MariaDB process did not start")
             env = dict(os.environ, ADISDB_MARIA_EDITOR_PASSWORD=password, APPDATA=str(folder), LOCALAPPDATA=str(folder))
-            headless = "-Djava.awt.headless=true" if scenario == "editor" else "-Djava.awt.headless=false"
+            headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
+            package = "db" if scenario == "sync" else "ui"
             attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless,
                                       "-Dflatlaf.uiScale=2",
                                       "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
-                                      "com.nexodb.ui." + SCENARIOS[scenario],
-                                      str(port), folder, driver], capture_output=True, timeout=45, cwd=folder,
+                                      f"com.nexodb.{package}." + SCENARIOS[scenario],
+                                      str(port), folder, driver, engine], capture_output=True, timeout=75, cwd=folder,
                                      env=env, creationflags=WINDOWLESS)
             print(attempt.stdout.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), end="")
             if attempt.returncode:
                 raise RuntimeError(attempt.stderr.decode("utf-8", errors="replace").replace(password, "[REDACTED]"))
+        except Exception:
+            if log_path.is_file():
+                print(log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+                      .replace(password, "[REDACTED]"), file=sys.stderr)
+            raise
         finally:
             if server.poll() is None:
                 try:
-                    shutdown = subprocess.run([bin_dir / "mysqladmin.exe", f"--defaults-file={client}", "shutdown"],
+                    shutdown = subprocess.run(admin + ["shutdown"],
                                               capture_output=True, timeout=15, creationflags=WINDOWLESS)
                     if not shutdown.returncode:
                         server.wait(25)
@@ -91,9 +120,13 @@ if __name__ == "__main__":
     parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
     parser.add_argument("--test-source", type=Path)
     parser.add_argument("--scenario", choices=SCENARIOS, default="editor")
+    parser.add_argument("--engine", choices=("mariadb", "mysql"), default="mariadb")
     args = parser.parse_args()
     if os.name != "nt" or not shutil.which("javac"):
-        parser.error("Windows MariaDB and the Java compiler are required")
-    source = args.test_source or ROOT / "tests" / "com" / "nexodb" / "ui" / (SCENARIOS[args.scenario] + ".java")
+        parser.error("Windows database binaries and the Java compiler are required")
+    if args.engine == "mysql" and args.scenario != "sync":
+        parser.error("MySQL is supported for the synchronization scenario")
+    package = "db" if args.scenario == "sync" else "ui"
+    source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
-             source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario)
+             source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine)

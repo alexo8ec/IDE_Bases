@@ -10,6 +10,7 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.nio.file.*;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.*;
@@ -47,12 +48,17 @@ public final class ComparisonWindowTest {
             await(()->field(dialog,"lastComparison",Object.class)!=null);
             SwingUtilities.invokeAndWait(()->{
                 DefaultTableModel model=field(dialog,"model",DefaultTableModel.class);
-                equal(1,model.getRowCount());equal("beta",model.getValueAt(0,1));
+                equal(2, model.getRowCount());
+                equal("beta", model.getValueAt(0,1));
+                equal("Igual", model.getValueAt(0,2));
+                equal("beta", model.getValueAt(1,1));
+                equal("Sin revisar", model.getValueAt(1,2));
+                equal("No se pudieron leer los índices de esta tabla. (SQLSTATE 42000)", model.getValueAt(1,3));
                 dialog.addNotify();dialog.validate();
                 try {snapshot(dialog,"comparison-selected-only.png");}catch(Exception error){throw new RuntimeException(error);}
             });
         }finally{SwingUtilities.invokeAndWait(dialog::dispose);}
-        System.out.println("ComparisonWindowTest: OK (real checkbox picker; only checked table compared)");
+        System.out.println("ComparisonWindowTest: OK (only checked table compared; index access denied preserves column results)");
     }
     private static JdbcSession endpoint(String id)throws Exception {
         return MetadataFixture.session(id,DatabaseType.MYSQL,(proxy,method,args)->switch(method.getName()) {
@@ -61,6 +67,9 @@ public final class ComparisonWindowTest {
             case "getColumns" -> MetadataFixture.rows(new String[]{"TABLE_NAME","COLUMN_NAME","TYPE_NAME","COLUMN_SIZE","DECIMAL_DIGITS","NULLABLE","COLUMN_DEF","IS_AUTOINCREMENT","ORDINAL_POSITION"},
                     new Object[]{"alpha","id","INT",10,0,0,null,"NO",1},new Object[]{"beta","id","INT",10,0,0,null,"NO",1});
             default -> throw new AssertionError(method.getName());
+        }, (proxy, method, args) -> {
+            if (method.getName().equals("createStatement")) throw new SQLException("Fixture: catalog access denied", "42000");
+            throw new AssertionError("Unexpected database operation: " + method.getName());
         });
     }
     private static <T>T field(Object object,String name,Class<T> type){try{Field f=object.getClass().getDeclaredField(name);f.setAccessible(true);return type.cast(f.get(object));}catch(Exception e){throw new RuntimeException(e);}}

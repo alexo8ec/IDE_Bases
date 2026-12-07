@@ -1,0 +1,62 @@
+package com.nexodb.ui;
+
+import com.formdev.flatlaf.util.UIScale;
+import com.nexodb.util.AppSettings;
+import javax.swing.JButton;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import javax.swing.text.StyleConstants;
+import java.awt.Rectangle;
+import java.nio.file.Files;
+import java.util.Locale;
+
+public final class AppearanceZoomTest {
+    public static void main(String[] args) throws Exception {
+        var directory = Files.createTempDirectory("adisdb-zoom-test-");
+        var settings = directory.resolve("settings.properties");
+        System.setProperty("nexodb.settingsFile", settings.toString());
+        try {
+            AppSettings.put("theme", "light");
+            if (args.length > 0) AppSettings.put("ui.zoom", args[0]);
+            boolean mac = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("mac");
+            int expectedZoom = args.length == 0 || args[0].equals("invalid") ? (mac ? 90 : 100)
+                    : Integer.parseInt(args[0]);
+            SwingUtilities.invokeAndWait(() -> verify(expectedZoom));
+            System.out.println("AppearanceZoomTest: OK (" + expectedZoom + "%)");
+        } finally {
+            Files.deleteIfExists(settings);
+            Files.delete(directory);
+        }
+    }
+
+    private static void verify(int expectedZoom) {
+        ThemeManager.initialize();
+        if (Math.abs(UIScale.getZoomFactor() - expectedZoom / 100f) > 0.01f)
+            throw new AssertionError("Unexpected application zoom: " + UIScale.getZoomFactor());
+        var button = new JButton("Zoom");
+        int originalSize = button.getFont().getSize();
+        var editor = new SqlEditorPane();
+        int editorSize = StyleConstants.getFontSize(editor.getStyle("default"));
+        if (editorSize != Math.round(14 * expectedZoom / 100f))
+            throw new AssertionError("SQL editor did not receive the application zoom: " + editorSize);
+        if (ThemeManager.isMac() || expectedZoom != 100) {
+            if (!button.getFont().equals(UIManager.getLookAndFeelDefaults().getFont("defaultFont")))
+                throw new AssertionError("Swing components are overriding the zoomed look-and-feel font");
+        } else if (originalSize != 13) {
+            throw new AssertionError("The default desktop font changed");
+        }
+        ThemeManager.select("dark");
+        if (new JButton().getFont().getSize() != originalSize)
+            throw new AssertionError("The chosen zoom changed with the theme");
+        ThemeManager.saveInterfaceZoom("100");
+        if (!AppSettings.get("ui.zoom", "").equals("100"))
+            throw new AssertionError("Zoom was not persisted");
+        var area = new Rectangle(-1440, 25, 1440, 800);
+        var oversized = new Rectangle(-1500, 0, 1800, 1000);
+        if (!MainFrame.fitWindowBounds(oversized, area).equals(area))
+            throw new AssertionError("An oversized window did not fit a secondary monitor");
+        var normal = new Rectangle(-1200, 45, 900, 670);
+        if (!MainFrame.fitWindowBounds(normal, area).equals(normal))
+            throw new AssertionError("A valid window was moved");
+    }
+}

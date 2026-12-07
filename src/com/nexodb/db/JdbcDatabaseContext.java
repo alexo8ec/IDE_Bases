@@ -135,10 +135,7 @@ public final class JdbcDatabaseContext {
         DatabaseType type = session.profile().type();
         switch (type) {
             case MYSQL, MARIADB -> {
-                if (!selected.equals(queryName(connection, "SELECT DATABASE()"))) {
-                    changeContext(connection, "USE " + quote(selected, type));
-                }
-                verifyTaskTarget(selected, queryName(connection, "SELECT DATABASE()"));
+                selectMysqlTaskCatalog(connection, selected, type);
             }
             case SQLSERVER -> {
                 if (!selected.equals(queryName(connection, "SELECT DB_NAME()"))) {
@@ -151,6 +148,31 @@ public final class JdbcDatabaseContext {
             case H2 -> selectH2Schema(connection, selected);
             case SQLITE -> verifySqliteTaskFile(connection, selected);
             default -> ensure(connection, type, selected);
+        }
+    }
+
+    private static void selectMysqlTaskCatalog(Connection connection, String selected, DatabaseType type)
+            throws SQLException {
+        String current = queryName(connection, "SELECT DATABASE()");
+        if (selected.equals(current)) return;
+        SQLException catalogFailure = null;
+        try {
+            // Connector/J tracks the catalog independently of a raw USE executed on a Statement.
+            connection.setCatalog(selected);
+        } catch (SQLException failure) {
+            if (failure.getSQLState() != null && failure.getSQLState().startsWith("08")) throw failure;
+            catalogFailure = failure;
+        }
+        try {
+            current = queryName(connection, "SELECT DATABASE()");
+            if (!selected.equals(current)) {
+                changeContext(connection, "USE " + quote(selected, type));
+                current = queryName(connection, "SELECT DATABASE()");
+            }
+            verifyTaskTarget(selected, current);
+        } catch (SQLException failure) {
+            if (catalogFailure != null) failure.addSuppressed(catalogFailure);
+            throw failure;
         }
     }
 

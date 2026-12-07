@@ -30,16 +30,20 @@ final class PreferencesDialog {
             String shell = selected(general, "theme", ThemeManager.preference());
             String editor = selected(general, "editor.theme", ThemeManager.editorPreference());
             String language = selected(general, "language", AppSettings.get("language", "es"));
+            String zoom = selected(general, "ui.zoom", ThemeManager.interfaceZoomPreference());
+            boolean zoomChanged = !zoom.equals(ThemeManager.interfaceZoomPreference());
+            if (zoomChanged) ThemeManager.saveInterfaceZoom(zoom);
             AppSettings.put("language", language);
             UiLanguage.change(language);
             ThemeManager.selectEditorTheme(editor);
             dialog.dispose();
-            if (!ThemeManager.preference().equals(shell) && owner instanceof MainFrame frame) {
+            boolean themeChanged = !ThemeManager.preference().equals(shell);
+            if ((themeChanged || zoomChanged) && owner instanceof MainFrame frame) {
+                if (themeChanged) ThemeManager.saveForRestart(shell);
                 int restart = JOptionPane.showConfirmDialog(DialogPosition.owner(owner),
-                        tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),
+                        tr("¿Reiniciar AdisDB ahora para aplicar los cambios de apariencia?"),
                         tr("Reiniciar AdisDB"), JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
                 if (restart == JOptionPane.YES_OPTION) {
-                    ThemeManager.saveForRestart(shell);
                     SwingUtilities.invokeLater(frame::restartApplication);
                 }
             }
@@ -63,6 +67,9 @@ final class PreferencesDialog {
                 new Option("light", "Claro"), new Option("dark", "Oscuro")}, ThemeManager.preference()), 3);
         addRow(page, "Tema del editor SQL", combo("editor.theme", new Option[]{new Option("workspace", "Tema de la aplicación"),
                 new Option("light", "Claro"), new Option("dark", "Oscuro")}, ThemeManager.editorPreference()), 4);
+        addRow(page, "Zoom de la aplicación", combo("ui.zoom", new Option[]{new Option("80", "80%"),
+                new Option("90", "90%"), new Option("100", "100%"), new Option("110", "110%"),
+                new Option("125", "125%"), new Option("150", "150%")}, ThemeManager.interfaceZoomPreference()), 5);
         return page;
     }
     private static JPanel gitPage(){JPanel page=page(tr("Todas las configuraciones > Control de código fuente > Configuración de Git"),tr("Configuración global de Git"));JTextField location=text("git.defaultLocation",AppSettings.get("git.defaultLocation",Path.of(System.getProperty("user.home","."),"source","repos").toString()));JButton browse=new JButton();browse.setIcon(IconFactory.of(IconFactory.Kind.FOLDER,15));browse.setToolTipText(tr("Seleccionar carpeta de repositorios"));browse.addActionListener(e->{JFileChooser chooser=new JFileChooser(location.getText());chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);if(chooser.showOpenDialog(page)==JFileChooser.APPROVE_OPTION)location.setText(chooser.getSelectedFile().toPath().toString());});JPanel path=new JPanel(new BorderLayout(4,0));path.add(location,BorderLayout.CENTER);path.add(browse,BorderLayout.EAST);addRow(page,tr("Ubicación predeterminada"),path,2);addRow(page,tr("Nombre de usuario Git"),text("git.userName",AppSettings.get("git.userName","")),3);addRow(page,tr("Correo electrónico Git"),text("git.userEmail",AppSettings.get("git.userEmail","")),4);addRow(page,tr("Rama predeterminada"),text("git.defaultBranch",AppSettings.get("git.defaultBranch","main")),5);addCheck(page,tr("Activar automáticamente varios repositorios"),"git.autoActivate",true,6);addCheck(page,tr("Cerrar espacios que no sean Git al abrir un repositorio"),"git.closeNonGit",true,7);addCheck(page,tr("Aplicar commit a los cambios después de merge"),"git.commitAfterMerge",true,8);addCheck(page,tr("Permitir push --force-with-lease"),"git.forceWithLease",false,9);addCheck(page,tr("Abrir el explorador al abrir un repositorio Git"),"git.openExplorer",true,10);addCheck(page,tr("Cargar automáticamente el proyecto al abrir un repositorio"),"git.autoLoadProject",true,11);addCheck(page,tr("Restaurar la ventana Git al reiniciar"),"git.restoreWindow",false,12);page.putClientProperty("git.location",location);return page;}

@@ -1,5 +1,20 @@
 # AdisDB — estado de implementación
 
+## 0.19.184 · Sincronización recurrente y comparación de esquemas
+
+- **Tareas programadas → Programar sincronización** usa un mapeo guardado y una aprobación ligada a la receta, las cuentas y las definiciones de ambas tablas. Una ejecución completa puede insertar y actualizar hasta 200 filas en MySQL o MariaDB. Los bloqueos transitorios admiten nuevos intentos y una escritura interrumpida requiere revisión.
+- La sincronización manual admite eliminar filas elegidas que solo existen en el destino. Exige un mapeo de todas las columnas, claves foráneas activas y una confirmación adicional.
+- **Comparar esquemas** muestra índices nativos y definiciones de rutinas MySQL y MariaDB. Si el servidor rechaza una lectura de índices, muestra **Sin revisar** para esa tabla y conserva el resultado de columnas. [Guía de uso](docs/DATA_COMPARE.md)
+- Quedan la reconciliación bidireccional, la sincronización de tablas de mayor volumen y la comparación completa de vistas, disparadores y eventos. Los cambios de rutinas ya existentes requieren revisión manual. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md) · [Pruebas de la entrega](docs/TEST_MATRIX.md#019184--sincronización-recurrente-y-comparación-de-esquemas)
+
+## 0.19.183 · Candidato de escritorio
+
+- **Preferencias → Idioma y apariencia → Zoom de la aplicación** guarda un ajuste de 80 % a 150 % para el próximo arranque. macOS usa el 90 % inicial y la fuente del sistema. El editor adapta el tamaño del texto. La ventana principal se ajusta al área útil del monitor al abrir o recuperar un espacio de trabajo.
+- **Comparación → Comparar tablas o consultas → Sincronizar filas** prepara inserciones y actualizaciones de filas elegidas en una tabla InnoDB de MySQL o MariaDB. Comprueba que la lectura fue completa y que el mapeo selecciona toda la clave primaria de destino. Vuelve a comprobar origen, destino y cuenta antes de confirmar la transacción, y verifica los valores escritos.
+- MySQL 8.4.13 y MariaDB 10.4.32 en instancias temporales confirmaron claves compuestas, mapeo de columnas, deriva del origen y destino, reversión ante una colisión, cancelación y restauración de un respaldo de tarea a otra base. La prueba de MySQL abrió una sesión sin catálogo inicial y verificó que la comparación y el restaurador seleccionan la base revisada. Queda probar la interfaz en macOS. [Matriz de pruebas](docs/TEST_MATRIX.md#019183--zoom-y-sincronización-selectiva)
+- La cobertura estimada frente a SQLyog en los cinco flujos evaluados es de 8/10. Las tareas reutilizables aún no aplican la sincronización selectiva, y faltan eliminaciones revisadas, manejo de conflictos y pruebas de reconexión del flujo recurrente. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md)
+- Los paquetes de escritorio y sus manifiestos quedaron en los archivos rastreados de `dist`. [Manifiesto](dist/update-manifest.json) · [Sumas](dist/SHA256SUMS.txt)
+
 ## 0.19.182 · Actualización de escritorio
 
 - La versión de escritorio incorpora las revisiones de claves foráneas en PostgreSQL y SQL Server, la recuperación de credenciales de conexión y los informes HTML de comparación.

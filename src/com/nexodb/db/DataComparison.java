@@ -47,7 +47,13 @@ public final class DataComparison {
         }
 
         private Map<String, Object> encode() {
-            return Map.of("profile", profile, "database", database, "schema", schema, "table", table, "query", query);
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("profile", profile);
+            fields.put("database", database);
+            fields.put("schema", schema);
+            fields.put("table", table);
+            fields.put("query", query);
+            return fields;
         }
     }
 
@@ -55,6 +61,14 @@ public final class DataComparison {
         public Column {
             source = required(source);
             target = required(target);
+        }
+
+        private Map<String, Object> encode() {
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("source", source);
+            fields.put("target", target);
+            fields.put("key", key);
+            return fields;
         }
     }
 
@@ -71,9 +85,15 @@ public final class DataComparison {
         }
 
         public String text() {
-            return Json.stringify(Map.of("format", "adisdb-comparison-1", "source", source.encode(), "target", target.encode(),
-                    "limit", limit, "includeValues", includeValues, "columns", columns.stream().map(c -> Map.of("source", c.source(), "target", c.target(),
-                            "key", c.key())).toList())) + "\n";
+            // The scheduler must compute the same approval fingerprint in a new JVM.
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("format", "adisdb-comparison-1");
+            fields.put("source", source.encode());
+            fields.put("target", target.encode());
+            fields.put("limit", limit);
+            fields.put("includeValues", includeValues);
+            fields.put("columns", columns.stream().map(Column::encode).toList());
+            return Json.stringify(fields) + "\n";
         }
 
         public void save(Path file) throws IOException { SqlFiles.write(file, text()); }
@@ -211,6 +231,38 @@ public final class DataComparison {
             throws IOException, SQLException {
         var left = read(recipe.source(), source, recipe, true, control);
         var right = read(recipe.target(), target, recipe, false, control);
+        return differences(recipe, left, right, control);
+    }
+
+    public record Review(Result result, MysqlRowSynchronization.Plan synchronization) {}
+
+    public static Review review(Recipe recipe, JdbcSession source, JdbcSession target, SqlTransferControl control)
+            throws IOException, SQLException {
+        return review(recipe, source, target, control, false);
+    }
+
+    public static Review review(Recipe recipe, JdbcSession source, JdbcSession target, SqlTransferControl control,
+                                boolean includeDeletions) throws IOException, SQLException {
+        var left = read(recipe.source(), source, recipe, true, control);
+        try (var pin = ManagedConnection.pin(target.connection())) {
+            var right = read(recipe.target(), target, recipe, false, control);
+            var result = differences(recipe, left, right, control);
+            var plan = result.partial() || !MysqlRowSynchronization.supports(recipe, source, target) ? null
+                    : MysqlRowSynchronization.plan(recipe, target, left.rows(), right.rows(),
+                            result.missing() + result.changed(), includeDeletions);
+            return new Review(result, plan);
+        }
+    }
+
+    static Map<List<Object>, List<Object>> synchronizationSource(Recipe recipe, JdbcSession source,
+                                                                 SqlTransferControl control)
+            throws SQLException, IOException {
+        var snapshot = read(recipe.source(), source, recipe, true, control);
+        if (snapshot.partial()) throw new SQLException("El origen supera el límite. Vuelve a comparar antes de sincronizar.");
+        return snapshot.rows();
+    }
+
+    private static Result differences(Recipe recipe, Snapshot left, Snapshot right, SqlTransferControl control) {
         var sample = new ArrayList<Difference>();
         int[] changedCounts = new int[recipe.columns().size()];
         int missing = 0, additional = 0, changed = 0;
@@ -346,7 +398,7 @@ public final class DataComparison {
         return indexes;
     }
 
-    private static Object value(ResultSet rows, int index) throws SQLException {
+    static Object value(ResultSet rows, int index) throws SQLException {
         int type = rows.getMetaData().getColumnType(index);
         if (type == Types.CLOB || type == Types.BLOB || type == Types.NCLOB || type == Types.SQLXML
                 || type == Types.LONGVARBINARY || type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR)
@@ -370,23 +422,4 @@ public final class DataComparison {
         return text;
     }
 
-    private static long retainedSize(Object value) {
-        if (value instanceof String text) return 32L + text.length();
-        if (value instanceof Binary binary) return 64L + binary.encoded().length();
-        if (value instanceof BigDecimal number) return 64L + number.precision();
-        return 64L;
-    }
-
-    private static void add(List<Difference> sample, String state, List<Object> key, String source, String target,
-                            String left, String right) {
-        if (sample.size() < MAX_SAMPLE) sample.add(new Difference(state, key.stream().map(DataComparison::display).toList(),
-                source, target, left, right));
-    }
-
-    private static String display(Object value) {
-        if (value == Null.VALUE) return "(NULL)";
-        String text = value.toString();
-        return text.length() > 240 ? text.substring(0, 240) + "…" : text;
-    }
-}
-
+    private static long retainedSize(Ob

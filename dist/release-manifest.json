@@ -1,24 +1,24 @@
 {
   "product": "AdisDB",
-  "version": "0.19.182",
+  "version": "0.19.183",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
   "installer": {
     "file": "AdisDB-setup.exe",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "de20e29ba874f5075022f20b3fdf84654387c707975bdc32af96ae73d94b1c48"
+    "sha256": "e1f69e01e029c21a22c0c0cb87f4af3b38192d8645138660ac6c5256c49db908"
   },
   "portable": {
     "file": "AdisDB-win64.zip",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "62bf799ad44bd1640ec08d8b20ce82ecb2f274de87b385f2e02a1d8412c49556"
+    "sha256": "65affad878ff93c2340be88a32cc650b0b05bcff7af095cd7e5b684250f4a047"
   },
   "signing": {
     "required": false,
     "certificateConfigured": false,
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "de20e29ba874f5075022f20b3fdf84654387c707975bdc32af96ae73d94b1c48",
+      "sha256": "e1f69e01e029c21a22c0c0cb87f4af3b38192d8645138660ac6c5256c49db908",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -28,7 +28,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "7d0a75a4b90a7689802169b0ad36fd27860a3ae99d3c07536752b15b776c679f",
+      "sha256": "f08f764a61dbeb6c2dbe2c4bf4568a568769bd776e49d9c57677f1032445dece",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -38,7 +38,7 @@
     },
     "taskLauncher": {
       "file": "AdisDB Tasks.exe",
-      "sha256": "cbcbf80cab821ad7b9d8b91e3e5f250890aa1d3ee3b0ac813d5c85e938b10010",
+      "sha256": "5d1f05795681cbcfe2b4e4fd851d030575571f1f9ba43c18c1d3af5a02cc6fa5",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -50,28 +50,28 @@
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "62bf799ad44bd1640ec08d8b20ce82ecb2f274de87b385f2e02a1d8412c49556",
-      "sizeBytes": 40617423
+      "sha256": "65affad878ff93c2340be88a32cc650b0b05bcff7af095cd7e5b684250f4a047",
+      "sizeBytes": 40640200
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "938a7d7348d5ffe4aaf4eb9637dcf1d9b299890f44c19b5b932fd5ce86442b68",
-      "sizeBytes": 62072310
+      "sha256": "638cd815f3236ed1f4587c732e5c4a28a2dcd1787389849073ad97b363655fbf",
+      "sizeBytes": 62095622
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "a37cda5d4177320a2305cb449e2cbe08a4e36f9ced87f9579d50f80ee39ea1e4",
-      "sizeBytes": 61453308
+      "sha256": "3b97d6a84ac49084c04a46d58fb485af1ef37e2670b23fb0e04d3d07cc11e78c",
+      "sizeBytes": 61476260
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "30eacc769f53963e5b9056df3da80300f032390d5b0dd8d235bba498d4a154c0",
-      "sizeBytes": 53593988
+      "sha256": "27c64ca9e0433c4a1bdb987aba9c01a8d9116e6e1a79d75914200855099e22df",
+      "sizeBytes": 53617066
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "8ec16c76cb2a9bd4adcf16ad7929b36dbf24827b430de0eebb6270f9ad589682",
-      "sizeBytes": 58752298
+      "sha256": "2b2decc5ab0abcfa0b8620c48c857ffe5b125c2c36a943ff9655dd7e6f6d2945",
+      "sizeBytes": 58775376
     }
   },
   "android": {
@@ -82,6 +82,5 @@
     "size": 7110587,
     "notes": "AdisDB Android 0.18.33: compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion.",
     "channel": "STABLE"
-  },
-  "notes": "• PostgreSQL y SQL Server comprueban el destino y la cuenta antes de crear o eliminar claves foráneas.\n• Los perfiles conservan las claves guardadas y reutilizan las sesiones activas. Si falta la contraseña para reconectar, AdisDB la solicita.\n• La comparación de tablas y consultas identifica lecturas parciales y genera informes HTML.\n• El diseñador de relaciones mantiene sus botones visibles al 200 %."
+  }
 }

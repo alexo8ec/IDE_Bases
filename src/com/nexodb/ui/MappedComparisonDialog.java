@@ -4,6 +4,7 @@ import static com.nexodb.util.I18n.tr;
 
 import com.nexodb.db.DataComparison;
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.MysqlRowSynchronization;
 import com.nexodb.db.SqlTransferControl;
 import java.awt.BorderLayout;
 import java.awt.Dialog;
@@ -27,7 +28,8 @@ final class MappedComparisonDialog extends CenteredDialog {
         @Override public String toString() { return value.profile().name(); }
     }
 
-    private record Reviewed(DataComparison.Recipe recipe, DataComparison.Result result) {}
+    private record Reviewed(DataComparison.Recipe recipe, DataComparison.Result result,
+                            MysqlRowSynchronization.Plan synchronization) {}
 
     private static final class Input {
         final JComboBox<Session> profile;
@@ -180,14 +182,17 @@ final class MappedComparisonDialog extends CenteredDialog {
     private final JTable differences = new JTable(details);
     private final JSpinner limit = new JSpinner(new SpinnerNumberModel(5_000, 1, 20_000, 500));
     private final JCheckBox includeValues = new JCheckBox(tr("Incluir claves y valores de muestra en JSON"));
+    private final JCheckBox reviewDeletions = new JCheckBox(tr("Revisar filas que solo existen en el destino"));
     private final JLabel status = new JLabel(tr("Introduce los nombres exactos de las columnas o sus alias."));
     private final JButton run = new JButton(tr("Comparar")), stop = new JButton(tr("Cancelar comparación"));
     private final JButton open = new JButton(tr("Abrir receta…")), save = new JButton(tr("Guardar receta…"));
     private final JButton saveReport = new JButton(tr("Guardar informe HTML…"));
+    private final JButton synchronize = new JButton(tr("Sincronizar filas…"));
     private SqlTransferControl control;
     private Reviewed reviewed;
     private long revision;
     private boolean savingReport;
+    private boolean synchronizing;
 
     MappedComparisonDialog(Window owner, JdbcSession active, List<JdbcSession> sessions) {
         super(owner, tr("Comparar tablas o consultas"), Dialog.ModalityType.APPLICATION_MODAL);
@@ -226,12 +231,15 @@ final class MappedComparisonDialog extends CenteredDialog {
         options.add(new JLabel(tr("Filas por lado")));
         options.add(limit);
         options.add(includeValues);
+        reviewDeletions.setToolTipText(tr("Las eliminaciones requieren mapear todas las columnas del destino y una confirmación adicional."));
+        messages.add(reviewDeletions);
         messages.add(options);
         footer.add(messages, BorderLayout.NORTH);
         var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         actions.add(open);
         actions.add(save);
         actions.add(saveReport);
+        actions.add(synchronize);
         actions.add(run);
         actions.add(stop);
         footer.add(actions, BorderLayout.SOUTH);
@@ -240,16 +248,20 @@ final class MappedComparisonDialog extends CenteredDialog {
         open.addActionListener(e -> openRecipe());
         save.addActionListener(e -> saveRecipe());
         saveReport.addActionListener(e -> saveReport());
+        synchronize.addActionListener(e -> synchronize());
         run.addActionListener(e -> start());
         stop.addActionListener(e -> cancel());
         stop.setEnabled(false);
         saveReport.setEnabled(false);
+        synchronize.setEnabled(false);
+        synchronize.setToolTipText(tr("Compara dos tablas MySQL o MariaDB completas con la clave primaria del destino."));
         mapping.addRow(new Object[]{"", "", true});
         left.watch(this::invalidateResult);
         right.watch(this::invalidateResult);
         mapping.addTableModelListener(e -> invalidateResult());
         columns.addPropertyChangeListener("tableCellEditor", e -> { if (columns.isEditing()) invalidateResult(); });
         limit.addChangeListener(e -> invalidateResult());
+        reviewDeletions.addActionListener(e -> invalidateResult());
         watchText(((JSpinner.DefaultEditor) limit.getEditor()).getTextField(), this::invalidateResult);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setContentPane(root);
@@ -276,6 +288,7 @@ final class MappedComparisonDialog extends CenteredDialog {
         reviewed = null;
         details.setRowCount(0);
         saveReport.setEnabled(false);
+        synchronize.setEnabled(false);
     }
 
     private boolean commitMapping() { return !columns.isEditing() || columns.getCellEditor().stopCellEditing(); }
@@ -328,6 +341,7 @@ final class MappedComparisonDialog extends CenteredDialog {
             var requested = recipe();
             var origin = left.selected();
             var destination = right.selected();
+            boolean includeDeletions = reviewDeletions.isSelected();
             var cancellation = new SqlTransferControl();
             invalidateResult();
             long request = revision;
@@ -335,10 +349,12 @@ final class MappedComparisonDialog extends CenteredDialog {
             for (var button : List.of(run, open, save)) button.setEnabled(false);
             stop.setEnabled(true);
             status.setText(tr("Leyendo y comparando los resultados…"));
-            new SwingWorker<DataComparison.Result, Void>() {
-                @Override protected DataComparison.Result doInBackground() throws Exception {
+            new SwingWorker<DataComparison.Review, Void>() {
+                @Override protected DataComparison.Review doInBackground() throws Exception {
                     try (var source = origin.openAuxiliary(true); var target = destination.openAuxiliary(true)) {
-                        return DataComparison.compare(requested, source, target, cancellation);
+                        return destination.profile().readOnly()
+                                ? new DataComparison.Review(DataComparison.compare(requested, source, target, cancellation), null)
+                                : DataComparison.review(requested, source, target, cancellation, includeDeletions);
                     }
                 }
 
@@ -348,15 +364,17 @@ final class MappedComparisonDialog extends CenteredDialog {
                     stop.setEnabled(false);
                     if (!isDisplayable() || request != revision) return;
                     try {
-                        var result = get();
+                        var review = get();
+                        var result = review.result();
                         if (cancellation.cancelled()) {
                             status.setText(tr("Comparación cancelada."));
                             return;
                         }
                         for (var item : result.differences()) details.addRow(new Object[]{item.state(), String.join(" / ", item.key()),
                                 item.sourceColumn(), item.targetColumn(), item.sourceValue(), item.targetValue()});
-                        reviewed = new Reviewed(requested, result);
+                        reviewed = new Reviewed(requested, result, review.synchronization());
                         saveReport.setEnabled(!savingReport);
+                        synchronize.setEnabled(review.synchronization() != null);
                         reviewTabs.setSelectedIndex(1);
                         status.setText(result.summary());
                     } catch (Exception failure) {
@@ -366,6 +384,102 @@ final class MappedComparisonDialog extends CenteredDialog {
                 }
             }.execute();
         } catch (Exception failure) { error(failure); }
+    }
+
+    private void synchronize() {
+        var current = reviewed;
+        if (current == null || current.synchronization() == null || synchronizing) return;
+        var plan = current.synchronization();
+        var origin = left.selected();
+        var destination = right.selected();
+        var items = new DefaultTableModel(new Object[]{tr("Aplicar"), tr("Acción"), tr("Clave"), tr("Columnas")}, 0) {
+            @Override public Class<?> getColumnClass(int column) { return column == 0 ? Boolean.class : String.class; }
+            @Override public boolean isCellEditable(int row, int column) { return column == 0; }
+        };
+        for (var change : plan.changes()) items.addRow(new Object[]{false,
+                tr(switch (change.operation()) {
+                    case INSERT -> "Insertar";
+                    case UPDATE -> "Actualizar";
+                    case DELETE -> "Eliminar";
+                }),
+                String.join(" / ", change.key()), String.join(", ", change.fields().stream().map(MysqlRowSynchronization.Field::column).toList())});
+        var table = new JTable(items);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.getColumnModel().getColumn(0).setMaxWidth(80);
+        var values = new JTextArea(5, 40);
+        values.setEditable(false);
+        values.setLineWrap(true);
+        values.setWrapStyleWord(true);
+        table.getSelectionModel().addListSelectionListener(event -> {
+            int row = table.getSelectedRow();
+            if (row < 0) return;
+            var change = plan.changes().get(row);
+            values.setText(change.fields().stream().map(field -> field.column() + "   " + field.before()
+                    + " → " + field.after()).collect(java.util.stream.Collectors.joining("\n")));
+            values.setCaretPosition(0);
+        });
+        table.setRowSelectionInterval(0, 0);
+        var grid = new JScrollPane(table);
+        grid.setPreferredSize(new java.awt.Dimension(540, 180));
+        var review = new JPanel(new BorderLayout(0, 6));
+        var heading = new JPanel(new GridLayout(0, 1, 0, 4));
+        heading.add(new JLabel(destination.profile().name() + " · " + plan.target() + " · " + plan.account()));
+        heading.add(new JLabel(tr("Marca las filas que quieres aplicar. Se muestran %s de %s cambios.",
+                plan.changes().size(), plan.total())));
+        heading.add(new JLabel(tr("La base aplica sus restricciones y disparadores.")));
+        review.add(heading, BorderLayout.NORTH);
+        review.add(grid, BorderLayout.CENTER);
+        review.add(new JScrollPane(values), BorderLayout.SOUTH);
+        if (JOptionPane.showConfirmDialog(this, review, tr("Sincronizar filas"), JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION || current != reviewed) return;
+        if (table.isEditing() && !table.getCellEditor().stopCellEditing()) return;
+        var selected = new ArrayList<Integer>();
+        for (int i = 0; i < items.getRowCount(); i++) if (Boolean.TRUE.equals(items.getValueAt(i, 0))) selected.add(i);
+        if (selected.isEmpty()) {
+            status.setText(tr("Marca al menos una fila para sincronizar."));
+            return;
+        }
+        long deletions = selected.stream().filter(index -> plan.changes().get(index).operation()
+                == MysqlRowSynchronization.Operation.DELETE).count();
+        if (deletions > 0 && !Confirmations.ask(this, "Confirmar eliminaciones",
+                tr("Se eliminarán %s filas de %s. Las claves foráneas y los disparadores pueden afectar filas relacionadas.",
+                        deletions, plan.target()))) return;
+        var cancellation = new SqlTransferControl();
+        control = cancellation;
+        synchronizing = true;
+        for (var button : List.of(run, open, save, synchronize)) button.setEnabled(false);
+        stop.setText(tr("Cancelar sincronización"));
+        stop.setEnabled(true);
+        status.setText(tr("Verificando y sincronizando las filas elegidas…"));
+        new SwingWorker<MysqlRowSynchronization.Result, Void>() {
+            @Override protected MysqlRowSynchronization.Result doInBackground() throws Exception {
+                try (var source = origin.openAuxiliary(true); var writer = destination.openAuxiliary(false)) {
+                    return MysqlRowSynchronization.apply(plan, selected, source, writer, cancellation);
+                }
+            }
+
+            @Override protected void done() {
+                control = null;
+                synchronizing = false;
+                if (!isDisplayable()) return;
+                for (var button : List.of(run, open, save)) button.setEnabled(true);
+                stop.setText(tr("Cancelar comparación"));
+                stop.setEnabled(false);
+                invalidateResult();
+                try {
+                    var result = get();
+                    status.setText(tr("Insertadas %s, actualizadas %s, eliminadas %s. Vuelve a comparar.",
+                            result.inserted(), result.updated(), result.deleted()));
+                } catch (ExecutionException failure) {
+                    if (failure.getCause() instanceof java.util.concurrent.CancellationException)
+                        status.setText(tr("Sincronización cancelada. Vuelve a comparar."));
+                    else status.setText(tr("Sincronización detenida. %s", failure.getCause().getMessage()));
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    status.setText(tr("La revisión se interrumpió. Vuelve a comparar."));
+                }
+            }
+        }.execute();
     }
 
     private void saveReport() {

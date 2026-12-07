@@ -1,35 +1,35 @@
 {
-  "version": "0.19.182",
+  "version": "0.19.183",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "62bf799ad44bd1640ec08d8b20ce82ecb2f274de87b385f2e02a1d8412c49556",
-  "sizeBytes": 40617423,
-  "notes": "• PostgreSQL y SQL Server comprueban el destino y la cuenta antes de crear o eliminar claves foráneas.\n• Los perfiles conservan las claves guardadas y reutilizan las sesiones activas. Si falta la contraseña para reconectar, AdisDB la solicita.\n• La comparación de tablas y consultas identifica lecturas parciales y genera informes HTML.\n• El diseñador de relaciones mantiene sus botones visibles al 200 %.",
+  "sha256": "65affad878ff93c2340be88a32cc650b0b05bcff7af095cd7e5b684250f4a047",
+  "notes": "AdisDB 0.19.183: En macOS la interfaz usa la fuente del sistema y abre con un zoom inicial del 90 %. Preferencias → Idioma y apariencia permite guardar un zoom de 80 % a 150 %. El editor SQL acompaña el cambio y la ventana recuperada se ajusta al área útil de la pantalla. Comparar tablas o consultas → Sincronizar filas permite elegir altas y actualizaciones de un par de tablas MySQL o MariaDB. Se exige una comparación completa y la clave primaria de la tabla InnoDB de destino. AdisDB vuelve a comprobar las filas elegidas y verifica el resultado antes de confirmar la transacción. Las comparaciones y tareas pueden seleccionar el catálogo de una conexión MySQL abierta sin base predeterminada.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "62bf799ad44bd1640ec08d8b20ce82ecb2f274de87b385f2e02a1d8412c49556",
-      "sizeBytes": 40617423
+      "sha256": "65affad878ff93c2340be88a32cc650b0b05bcff7af095cd7e5b684250f4a047",
+      "sizeBytes": 40640200
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "938a7d7348d5ffe4aaf4eb9637dcf1d9b299890f44c19b5b932fd5ce86442b68",
-      "sizeBytes": 62072310
+      "sha256": "638cd815f3236ed1f4587c732e5c4a28a2dcd1787389849073ad97b363655fbf",
+      "sizeBytes": 62095622
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "a37cda5d4177320a2305cb449e2cbe08a4e36f9ced87f9579d50f80ee39ea1e4",
-      "sizeBytes": 61453308
+      "sha256": "3b97d6a84ac49084c04a46d58fb485af1ef37e2670b23fb0e04d3d07cc11e78c",
+      "sizeBytes": 61476260
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "30eacc769f53963e5b9056df3da80300f032390d5b0dd8d235bba498d4a154c0",
-      "sizeBytes": 53593988
+      "sha256": "27c64ca9e0433c4a1bdb987aba9c01a8d9116e6e1a79d75914200855099e22df",
+      "sizeBytes": 53617066
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "8ec16c76cb2a9bd4adcf16ad7929b36dbf24827b430de0eebb6270f9ad589682",
-      "sizeBytes": 58752298
+      "sha256": "2b2decc5ab0abcfa0b8620c48c857ffe5b125c2c36a943ff9655dd7e6f6d2945",
+      "sizeBytes": 58775376
     }
-  }
+  },
+  "sizeBytes": 40640200
 }

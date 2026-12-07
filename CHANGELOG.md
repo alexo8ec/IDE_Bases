@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.184 — sincronización recurrente y comparación nativa de esquemas
+
+- **Tareas programadas → Programar sincronización** permite reutilizar una receta de tablas MySQL o MariaDB. AdisDB comprueba la definición, la cuenta y las conexiones aprobadas antes de escribir. Reintenta bloqueos transitorios y pausa una ejecución cuyo resultado requiere revisión.
+- La sincronización manual permite revisar filas presentes solo en el destino y eliminarlas tras una confirmación adicional. Se exige comparar todos los datos mapeados y verificar la fila completa antes de borrarla.
+- **Comparar esquemas** muestra diferencias de índices nativos y redacta el SQL para añadirlos o sustituirlos. La comparación de bases completas muestra las definiciones de procedimientos y funciones que difieren.
+
+## 0.19.183 — escala de escritorio y sincronización selectiva
+
+- En macOS la interfaz usa la fuente del sistema y abre con un zoom inicial del 90 %. **Preferencias → Idioma y apariencia** permite guardar un zoom de 80 % a 150 %. El editor SQL acompaña el cambio y la ventana recuperada se ajusta al área útil de la pantalla.
+- **Comparar tablas o consultas → Sincronizar filas** permite elegir altas y actualizaciones de un par de tablas MySQL o MariaDB. Se exige una comparación completa y la clave primaria de la tabla InnoDB de destino. AdisDB vuelve a comprobar las filas elegidas y verifica el resultado antes de confirmar la transacción.
+- Las comparaciones y tareas pueden seleccionar el catálogo de una conexión MySQL abierta sin base predeterminada.
+
 ## 0.19.182 — relaciones revisadas, reconexión y comparación
 
 - El diseñador comprueba el destino y la cuenta efectiva antes de crear o eliminar claves foráneas en PostgreSQL y SQL Server. Si una tabla o clave se recrea durante la revisión, se requiere una nueva confirmación.

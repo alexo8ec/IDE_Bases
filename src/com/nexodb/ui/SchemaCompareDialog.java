@@ -5,6 +5,8 @@ import static com.nexodb.util.I18n.tr;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.MetadataCatalog;
 import com.nexodb.db.MigrationArtifactService;
+import com.nexodb.db.MysqlIndexComparison;
+import com.nexodb.db.RoutineTransfer;
 import com.nexodb.db.SchemaMetadataReader;
 import com.nexodb.db.SchemaMetadataReader.SchemaDef;
 import com.nexodb.db.SchemaMetadataReader.DbObject;
@@ -170,6 +172,29 @@ public final class SchemaCompareDialog extends CenteredDialog {
         results.getColumnModel().getColumn(2).setPreferredWidth(140);
         results.getColumnModel().getColumn(3).setPreferredWidth(430);
         results.getColumnModel().getColumn(2).setCellRenderer(new StatusRenderer());
+        results.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent event) {
+                int row = results.rowAtPoint(event.getPoint());
+                if (event.getClickCount() == 2 && row >= 0) showDifference(row);
+            }
+        });
+        results.getInputMap().put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "show-difference");
+        results.getActionMap().put("show-difference", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) {
+                int row = results.getSelectedRow();
+                if (row >= 0) showDifference(row);
+            }
+        });
+    }
+
+    private void showDifference(int row) {
+        var details = new JTextArea(String.valueOf(results.getValueAt(row, 3)), 20, 76);
+        details.setEditable(false);
+        details.setCaretPosition(0);
+        var scroll = new JScrollPane(details);
+        var area = getGraphicsConfiguration().getBounds();
+        scroll.setPreferredSize(new Dimension(Math.min(740, area.width - 85), Math.min(440, area.height - 125)));
+        JOptionPane.showMessageDialog(this, scroll, String.valueOf(results.getValueAt(row, 1)), JOptionPane.INFORMATION_MESSAGE);
     }
 
     @Override public void dispose() { disposed = true; if (databaseSelector != null) databaseSelector.close(); super.dispose(); }
@@ -279,6 +304,8 @@ public final class SchemaCompareDialog extends CenteredDialog {
         Set<String> objectKeys = new LinkedHashSet<>();
         objectKeys.addAll(left.objects().keySet());
         objectKeys.addAll(right.objects().keySet());
+        boolean nativeIndexes = MysqlIndexComparison.supports(sourceSession.profile().type(), targetSession.profile().type());
+        int tableCount = 0;
         for (String key : objectKeys) {
             DbObject sourceObject = left.objects().get(key);
             DbObject targetObject = right.objects().get(key);
@@ -297,8 +324,56 @@ public final class SchemaCompareDialog extends CenteredDialog {
                 continue;
             }
             compareColumns(sourceObject, targetObject, targetSession, targetName, differences, script);
+            if (nativeIndexes && ++tableCount <= 200) {
+                compareIndexes(sourceSession, sourceName, sourceObject.name(), targetSession, targetName,
+                        targetObject.name(), differences, script);
+            }
         }
+        if (tableCount > 200) {
+            differences.add(new Difference(tr("Índices"), tr("Cobertura parcial"), tr("Sin revisar"),
+                    tr("Selecciona hasta 200 tablas para comprobar todos sus índices.")));
+        }
+        if (nativeIndexes && selected == null) compareRoutines(sourceSession, sourceName, targetSession, targetName, differences, script);
         return new Comparison(differences, script.toString());
+    }
+
+    private void compareRoutines(JdbcSession source, String sourceDatabase, JdbcSession target, String targetDatabase,
+                                 List<Difference> differences, StringBuilder script) {
+        try (var left = source.openAuxiliary(true); var right = target.openAuxiliary(true)) {
+            var comparison = RoutineTransfer.compareMysql(left, sourceDatabase, right, targetDatabase);
+            for (var change : comparison.differences()) {
+                String state = tr(!change.detail().isBlank() ? "Sin revisar"
+                        : !change.inSource() ? "Solo visible en destino" : !change.inTarget() ? "Solo visible en origen" : "Diferente");
+                String detail = change.detail().isBlank() ? tr("Definición de origen") + "\n" + change.sourceSql() + "\n\n"
+                        + tr("Definición de destino") + "\n" + change.targetSql() : change.detail();
+                differences.add(new Difference(tr(change.kind().name().equals("PROCEDURE") ? "Procedimiento" : "Función"),
+                        change.name(), state, detail));
+                if (!change.draft().isBlank()) script.append('\n').append(change.draft());
+            }
+            if (comparison.partial()) differences.add(new Difference(tr("Rutinas"), tr("Cobertura parcial"), tr("Sin revisar"),
+                    tr("Se revisaron hasta 100 procedimientos y 100 funciones.")));
+        } catch (Exception failure) {
+            differences.add(new Difference(tr("Rutinas"), "", tr("Sin revisar"), failure.getMessage()));
+        }
+    }
+
+    private void compareIndexes(JdbcSession source, String sourceDatabase, String sourceTable,
+                                JdbcSession target, String targetDatabase, String targetTable,
+                                List<Difference> differences, StringBuilder script) {
+        try {
+            for (var change : MysqlIndexComparison.compare(source, sourceDatabase, sourceTable, target, targetDatabase, targetTable)) {
+                String status = tr(change.source() == null ? "Solo en destino" : change.target() == null ? "Solo en origen" : "Diferente");
+                String detail = change.sql().isBlank() ? tr("Requiere revisión del DDL")
+                        : change.sql();
+                differences.add(new Difference(tr("Índice"), targetTable + "." + change.name(), status, detail));
+                if (!change.sql().isBlank()) script.append(change.sql()).append('\n');
+            }
+        } catch (SQLException failure) {
+            String message = tr("No se pudieron leer los índices de esta tabla.");
+            String state = failure.getSQLState();
+            if (state != null && state.matches("[0-9A-Z]{5}")) message += " (SQLSTATE " + state + ")";
+            differences.add(new Difference(tr("Índices"), targetTable, tr("Sin revisar"), message));
+        }
     }
 
     private void compareColumns(DbObject sourceTable, DbObject targetTable, JdbcSession targetSession, String targetDatabase,

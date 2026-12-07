@@ -96,6 +96,7 @@ def regressions(build):
             tests / "db" / "ComparisonAndSymbolsTest.java",
             tests / "db" / "NativePostgresDiagramForeignKeysTest.java",
             tests / "ui" / "AppearanceTest.java",
+            tests / "ui" / "AppearanceZoomTest.java",
             tests / "ui" / "DiagramToolbarTest.java",
             tests / "ui" / "ButtonContrastTest.java",
         ]
@@ -114,6 +115,10 @@ def regressions(build):
                                 "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
                                 "-Dnexodb.test.h2Jar=" + str(build / "h2-test.jar"), "-cp", classpath,
                                 "com.nexodb.ui." + test], cwd=ROOT, check=True, timeout=45)
+        for zoom in ([], ["80"], ["125"], ["invalid"]):
+            subprocess.run([java, "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+                            "-Dnexodb.disableDraftPersistence=true", "-cp", classpath,
+                            "com.nexodb.ui.AppearanceZoomTest", *zoom], cwd=ROOT, check=True, timeout=45)
 
 
 def graphical_regressions(build):

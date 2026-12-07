@@ -203,6 +203,7 @@ public final class MainFrame extends JFrame {
         setMinimumSize(new Dimension(980, 680));
         setSize(1320, 840);
         setLocationRelativeTo(null);
+        fitMacWindow();
         queryPanel.setDatabaseChangeConsumer(database -> {
             if (!objectSearch.getText().isBlank()) searchObjects();
         });
@@ -497,6 +498,21 @@ public final class MainFrame extends JFrame {
         return new Rectangle(bounds.x + insets.left, bounds.y + insets.top,
                 bounds.width - insets.left - insets.right,
                 bounds.height - insets.top - insets.bottom);
+    }
+
+    private void fitMacWindow() {
+        if (!ThemeManager.isMac()) return;
+        Rectangle area = usableScreenBounds();
+        setMinimumSize(new Dimension(Math.min(900, area.width), Math.min(610, area.height)));
+        setBounds(fitWindowBounds(getBounds(), area));
+    }
+
+    static Rectangle fitWindowBounds(Rectangle window, Rectangle area) {
+        int width = Math.min(window.width, area.width);
+        int height = Math.min(window.height, area.height);
+        int x = Math.max(area.x, Math.min(window.x, area.x + area.width - width));
+        int y = Math.max(area.y, Math.min(window.y, area.y + area.height - height));
+        return new Rectangle(x, y, width, height);
     }
 
     private void showUpdateDetails(UpdateService.UpdateInfo update) {
@@ -1631,6 +1647,7 @@ public final class MainFrame extends JFrame {
         queryPanel.setEditorSplit(layout.editorSplit());
         if (layout.windowWidth() > 0 && layout.windowHeight() > 0) setSize(layout.windowWidth(), layout.windowHeight());
         if (layout.windowX() >= 0 && layout.windowY() >= 0) setLocation(layout.windowX(), layout.windowY()); else setLocationRelativeTo(null);
+        fitMacWindow();
         setExtendedState(layout.maximized() ? Frame.MAXIMIZED_BOTH : Frame.NORMAL);
         if (normalized) SwingUtilities.invokeLater(() -> { if (mainSplit != null && explorerVisible && floatingExplorer == null) { explorerWidth = defaultExplorerWidth(); mainSplit.setDividerLocation(explorerWidth); } });
         if (layout.navigatorTab() >= 0 && layout.navigatorTab() < navigator.getTabCount()) navigator.setSelectedIndex(layout.navigatorTab());
@@ -5322,7 +5339,7 @@ public final class MainFrame extends JFrame {
             } else launchJavaFallback();
             System.exit(0);
         } catch (Exception error) {
-            JOptionPane.showMessageDialog(null, tr("No se pudo reiniciar AdisDB. Ábrelo nuevamente para aplicar el tema."), tr("Reiniciar AdisDB"), JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(null, tr("No se pudo reiniciar AdisDB. Ábrelo nuevamente para aplicar la apariencia."), tr("Reiniciar AdisDB"), JOptionPane.WARNING_MESSAGE);
         }
     }
     private static void launchJavaFallback() throws IOException {

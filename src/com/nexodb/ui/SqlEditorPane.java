@@ -7,6 +7,7 @@ import javax.swing.text.*;
 import javax.swing.undo.*;
 import java.awt.event.*;
 import java.awt.*;
+import com.formdev.flatlaf.util.UIScale;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.SqlFormatter;
 import com.nexodb.util.SqlKeywordHelp;
@@ -85,7 +86,8 @@ public final class SqlEditorPane extends JTextPane {
         ToolTipManager.sharedInstance().registerComponent(this);document.addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){clearErrors();}public void removeUpdate(DocumentEvent e){clearErrors();}public void changedUpdate(DocumentEvent e){}});
         defaultStyle = addStyle("default", null);
         StyleConstants.setFontFamily(defaultStyle,Font.MONOSPACED);
-        StyleConstants.setFontSize(defaultStyle,14);
+        int editorFontSize = Math.round(14 * UIScale.getZoomFactor());
+        StyleConstants.setFontSize(defaultStyle, editorFontSize);
         StyleConstants.setBold(defaultStyle, false);
         StyleConstants.setItalic(defaultStyle, false);
         keywordStyle = addStyle("keyword", defaultStyle);

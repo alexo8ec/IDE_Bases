@@ -1,6 +1,7 @@
 package com.nexodb.ui;
 
 import com.formdev.flatlaf.*;
+import com.formdev.flatlaf.util.UIScale;
 import com.nexodb.util.AppSettings;
 import javax.swing.*;
 import javax.swing.plaf.ColorUIResource;
@@ -13,6 +14,9 @@ import java.util.Locale;
 import java.util.concurrent.*;
 
 public final class ThemeManager {
+    private static final java.util.Set<String> INTERFACE_ZOOM_LEVELS =
+            java.util.Set.of("80", "90", "100", "110", "125", "150");
+    private static final boolean MAC = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
     private static volatile String preference = AppSettings.get("theme", "system");
     private static String editorPreference = AppSettings.get("editor.theme", "workspace");
     private static volatile boolean systemDark;
@@ -22,6 +26,9 @@ public final class ThemeManager {
     private ThemeManager() {}
 
     public static void initialize() {
+        // FlatLaf zoom changes logical dimensions. Java's display transform continues to handle Retina pixels.
+        if (!MAC) FlatLaf.setPreferredFontFamily("Segoe UI");
+        UIScale.setZoomFactor(Integer.parseInt(interfaceZoomPreference()) / 100f);
         systemDark = detectSystemDark();
         apply();
         watcher.scheduleWithFixedDelay(() -> {
@@ -34,6 +41,17 @@ public final class ThemeManager {
         }, 15, 15, TimeUnit.SECONDS);
     }
     public static String preference() { return preference; }
+    static boolean isMac() { return MAC; }
+    static String interfaceZoomPreference() {
+        String platformDefault = MAC ? "90" : "100";
+        String saved = AppSettings.get("ui.zoom", platformDefault);
+        return INTERFACE_ZOOM_LEVELS.contains(saved) ? saved : platformDefault;
+    }
+
+    static void saveInterfaceZoom(String value) {
+        if (!INTERFACE_ZOOM_LEVELS.contains(value)) throw new IllegalArgumentException(value);
+        AppSettings.put("ui.zoom", value);
+    }
     /** Stores a preference for the next launch without changing the current UI. */
     static void saveForRestart(String value) {
         if (!java.util.Set.of("light", "dark", "system").contains(value)) throw new IllegalArgumentException(value);
@@ -119,7 +137,9 @@ public final class ThemeManager {
         Color workspace = workspace(), toolbar = chrome(), border = seam();
         Color hover = color(0xE7EBF9, 0x313349), pressed = color(0xDCE1F5, 0x3C405A);
         Color selection = color(0xE0E4FA, 0x39395B), inactiveSelection = color(0xE7EAF5, 0x2C2E3D);
-        UIManager.put("defaultFont", new FontUIResource("Segoe UI", Font.PLAIN, 13));
+        // Keep the established desktop font at 100% outside macOS. Explicit zoom uses FlatLaf's scaled font.
+        UIManager.put("defaultFont", !MAC && UIScale.getZoomFactor() == 1f
+                ? new FontUIResource("Segoe UI", Font.PLAIN, 13) : null);
         uiColor("Component.accentColor", accent);
         uiColor("Component.borderColor", border);
         UIManager.put("Button.margin",new Insets(5,9,5,9));

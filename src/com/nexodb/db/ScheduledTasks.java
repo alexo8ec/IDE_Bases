@@ -18,7 +18,7 @@ import java.util.function.*;
  */
 public final class ScheduledTasks implements AutoCloseable {
     public enum Kind {
-        BACKUP, REPORT, SQL, MIGRATION, COMPARISON
+        BACKUP, REPORT, SQL, MIGRATION, COMPARISON, SYNCHRONIZATION
     }
 
     public record Task(String id, String name, String profile, String database, Kind kind, String script, String hash,
@@ -65,6 +65,18 @@ public final class ScheduledTasks implements AutoCloseable {
 
         public List<String> tables() { return tables; }
         public RelatedMigrationRecipe.Mode mode() { return mode; }
+    }
+
+    public static final class SynchronizationReview {
+        private final Task task;
+        private final String originHash;
+        private final MigrationApproval approval;
+
+        private SynchronizationReview(Task task, String originHash, MigrationApproval approval) {
+            this.task = task;
+            this.originHash = originHash;
+            this.approval = approval;
+        }
     }
 
     @FunctionalInterface
@@ -287,6 +299,26 @@ public final class ScheduledTasks implements AutoCloseable {
         put(task, signature(source), new MigrationApproval(target.id(), signature(target), task.hash()));
     }
 
+    public SynchronizationReview reviewSynchronization(Task task, char[] sourcePassword, char[] targetPassword)
+            throws Exception {
+        if (task.kind() != Kind.SYNCHRONIZATION) throw new IllegalArgumentException("La tarea no es una sincronización.");
+        var recipe = comparisonRecipe(task);
+        var source = requireProfile(recipe.source().profile());
+        var target = requireProfile(recipe.target().profile());
+        try (var reader = open(DataComparison.readOnly(source), sourcePassword.clone());
+             var writer = open(target, targetPassword.clone())) {
+            var scope = MysqlRowSynchronization.scope(recipe, reader, writer);
+            return new SynchronizationReview(task, signature(source),
+                    new MigrationApproval(target.id(), signature(target), scope));
+        }
+    }
+
+    public synchronized void putSynchronization(Task task, SynchronizationReview review) throws IOException {
+        if (task.kind() != Kind.SYNCHRONIZATION || review == null || !review.task.equals(task))
+            throw new IllegalArgumentException("Revisa la sincronización antes de guardarla.");
+        put(task, review.originHash, review.approval);
+    }
+
     public MigrationReview reviewMigration(Task task, char[] sourcePassword, char[] destinationPassword) throws Exception {
         if (task.kind() != Kind.MIGRATION) throw new IllegalArgumentException("La tarea no es una migración.");
         var recipe = ScheduledMigration.recipe(task);
@@ -309,7 +341,9 @@ public final class ScheduledTasks implements AutoCloseable {
         put(task, review.originHash, review.approval);
     }
 
-    private static boolean usesDestination(Kind kind) { return kind == Kind.MIGRATION || kind == Kind.COMPARISON; }
+    private static boolean usesDestination(Kind kind) {
+        return kind == Kind.MIGRATION || kind == Kind.COMPARISON || kind == Kind.SYNCHRONIZATION;
+    }
 
     private static DataComparison.Recipe comparisonRecipe(Task task) throws IOException {
         var recipe = DataComparison.load(Path.of(task.script()), task.hash());
@@ -664,6 +698,19 @@ public final class ScheduledTasks implements AutoCloseable {
                                 status += " No se pudo guardar el informe de ejecución.";
                             }
                         }
+                        case SYNCHRONIZATION -> {
+                            var result = executeSynchronization(task, session, control);
+                            incomplete = result.incomplete();
+                            status = result.status();
+                            Path path = folder.resolve(prefix + "-sincronizacion.json");
+                            try {
+                                SqlFiles.write(path, Json.stringify(result.report()) + "\n");
+                                output = path.toString();
+                            } catch (IOException error) {
+                                reportSaved = false;
+                                status += " No se pudo guardar el informe de ejecución.";
+                            }
+                        }
                     }
                 }
                 success = !incomplete;
@@ -682,6 +729,9 @@ public final class ScheduledTasks implements AutoCloseable {
                                 + " · línea " + failure.line() + ".";
                 } else if (closed)
                     status = "Interrumpida al cerrar AdisDB. Queda pendiente para que el ejecutor externo la reintente.";
+                else if (task.kind() == Kind.SYNCHRONIZATION && cause instanceof SQLException sql)
+                    status = "La sincronización se detuvo. SQLSTATE " + Objects.toString(sql.getSQLState(), "—")
+                            + ", código " + sql.getErrorCode() + ". Revisa el destino y vuelve a comparar.";
                 else if (task.kind() == Kind.MIGRATION && control.cancelled())
                     status = "Cancelada por el usuario. " + Objects.toString(error.getMessage(), "");
                 else
@@ -723,7 +773,7 @@ public final class ScheduledTasks implements AutoCloseable {
         if (!signature(requireProfile(task.profile())).equals(signatures.get(id))) {
             throw new IOException("La conexión de origen cambió antes de escribir. Vuelve a revisar la tarea.");
         }
-        if (task.kind() == Kind.MIGRATION) {
+        if (usesDestination(task.kind())) {
             MigrationApproval approval = migrations.get(id);
             if (approval == null || !signature(requireProfile(approval.destination())).equals(approval.destinationHash())) {
                 throw new IOException("La conexión de destino cambió antes de escribir. Vuelve a revisar la tarea.");
@@ -757,6 +807,72 @@ public final class ScheduledTasks implements AutoCloseable {
             return ScheduledMigration.run(recipe, reader, writer, approval.scope(), checkpointFolder, control,
                     checkpoint -> beginWrite(task, checkpoint));
         }
+    }
+
+    private record SynchronizationResult(int inserted, int updated, int attempts, boolean incomplete, String status) {
+        Map<String, Object> report() {
+            return Map.of("inserted", inserted, "updated", updated, "attempts", attempts, "incomplete", incomplete);
+        }
+    }
+
+    private SynchronizationResult executeSynchronization(Task task, JdbcSession reader, SqlTransferControl control)
+            throws Exception {
+        var recipe = comparisonRecipe(task);
+        var destination = reviewedDestination(task, recipe.target().profile());
+        String approvedScope;
+        synchronized (this) { approvedScope = migrations.get(task.id()).scope(); }
+        try (var sourcePin = ManagedConnection.pin(reader.connection())) {
+            for (int attempt = 1; ; attempt++) {
+                control.check();
+                boolean committed = false;
+                char[] secret = password(ScheduledTaskSecrets.destinationKey(task.id()), destination.id());
+                try (var writer = open(destination, secret);
+                     var targetPin = ManagedConnection.pin(writer.connection());
+                     var targetReader = writer.openAuxiliary(true)) {
+                    checkSynchronizationScope(recipe, reader, writer, approvedScope);
+                    try (var statement = writer.connection().createStatement()) {
+                        statement.setQueryTimeout(5);
+                        statement.execute("SET SESSION innodb_lock_wait_timeout = 5");
+                    }
+                    var comparison = DataComparison.review(recipe, reader, targetReader, control);
+                    if (comparison.result().partial())
+                        return new SynchronizationResult(0, 0, attempt, true,
+                                "Lectura incompleta. Revisa el límite de la receta antes de sincronizar.");
+                    if (comparison.result().missing() + comparison.result().changed() == 0)
+                        return new SynchronizationResult(0, 0, attempt, false, "Las filas de origen ya coinciden.");
+                    var plan = comparison.synchronization();
+                    if (plan == null || plan.total() != plan.changes().size())
+                        return new SynchronizationResult(0, 0, attempt, true,
+                                "El lote supera las 200 filas o cambió la tabla. Revisa la comparación.");
+                    var rows = java.util.stream.IntStream.range(0, plan.changes().size()).boxed().toList();
+                    var write = MysqlRowSynchronization.apply(plan, rows, reader, writer, control, () -> {
+                        checkSynchronizationScope(recipe, reader, writer, approvedScope);
+                        comparisonRecipe(task);
+                        beginWrite(task, null);
+                    });
+                    committed = true;
+                    return new SynchronizationResult(write.inserted(), write.updated(), attempt, false,
+                            "Sincronización verificada. Insertadas " + write.inserted()
+                                    + ", actualizadas " + write.updated() + " · intentos " + attempt + ".");
+                } catch (SQLException failure) {
+                    if (committed || attempt >= 3 || !retryableSynchronizationLock(failure)) throw failure;
+                    control.check();
+                    Thread.sleep(200L * attempt);
+                }
+            }
+        }
+    }
+
+    private static void checkSynchronizationScope(DataComparison.Recipe recipe, JdbcSession source,
+                                                  JdbcSession target, String expected) throws SQLException, IOException {
+        if (!expected.equals(MysqlRowSynchronization.scope(recipe, source, target)))
+            throw new IOException("Cambió la cuenta o la definición de una tabla. Vuelve a revisar la tarea.");
+    }
+
+    private static boolean retryableSynchronizationLock(SQLException failure) {
+        String state = failure.getSQLState();
+        return ("40001".equals(state) || "HY000".equals(state))
+                && (failure.getErrorCode() == 1213 || failure.getErrorCode() == 1205);
     }
 
     private ConnectionProfile reviewedDestination(Task task, String expected) {

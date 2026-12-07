@@ -1,5 +1,17 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.183 · Zoom y sincronización selectiva
+
+| Escenario | Evidencia |
+|---|---|
+| Zoom en Windows | Prueba de 80 % y 125 %, recuperación al valor predeterminado con una preferencia inválida, conservación al cambiar de tema y tamaño de la fuente SQL. La prueba de geometría comprueba el recorte a un monitor secundario. La ventana de revisión de IA pasó al 200 % con el JAR final. [Prueba de escala](../tests/com/nexodb/ui/AppearanceZoomTest.java) · [Prueba gráfica](../build/qa-release-019183/zoom-ai-200.log) |
+| Suite de Windows | `test.ps1` completó con código 0. Las entradas del JAR de la suite coincidieron con las del JAR empaquetado. [Suite](../build/qa-release-019183/windows-suite.log) · [Cotejo](../build/qa-release-019183/zoom-ai-200.log) |
+| MariaDB 10.4.32 y JDBC 3.5.11 | En una instancia temporal se aplicaron dos filas elegidas con claves compuestas, Unicode y binarios. Se conservaron las filas sin elegir. Se comprobó que la deriva, la cancelación, el motor no transaccional y una comparación incompleta impiden la escritura. Una colisión de clave única revirtió la actualización previa del mismo lote. [Prueba](../tests/com/nexodb/db/NativeMysqlRowSynchronizationTest.java) · [Registro](../build/qa-release-019183/mariadb-sync.log) |
+| MySQL 8.4.13 y Connector/J 26.10.0 | El mismo recorrido pasó con un usuario limitado a las bases del ensayo y una sesión abierta sin catálogo. Se verificó el cambio de catálogo en el servidor y la reversión ante conflictos. [Registro](../build/qa-release-019183/mysql-sync.log) |
+| Tareas y recuperación en MySQL y MariaDB | Tres ejecuciones por motor produjeron respaldos verificables con retención de dos. Una tarea de SQL restauró en otra base y después rechazó el archivo modificado. [MySQL](../build/qa-release-019183/mysql-sync.log) · [MariaDB](../build/qa-release-019183/mariadb-sync.log) |
+| macOS | La matriz de escritorio incluye el caso predeterminado y los zooms explícitos. Queda ejecutar el paquete con una pantalla Retina real y comprobar el diseño en Intel y Apple Silicon. |
+| Artefactos de escritorio | Cinco paquetes con nombres fijos, sumas SHA-256 y el mismo JAR. El instalador y el arranque del paquete Windows se verificaron en este equipo. Linux x64/ARM64 y macOS Intel/Apple Silicon aprobaron la comprobación de arquitectura, permisos, integridad y dependencias. [Paquetes](../build/qa-release-019183/package-check.log) · [Arranque Windows](../build/qa-release-019183/windows-launch.log) · [Manifiesto](../dist/update-manifest.json) |
+
 ## 0.19.182 · Actualización de escritorio
 
 | Escenario | Evidencia |

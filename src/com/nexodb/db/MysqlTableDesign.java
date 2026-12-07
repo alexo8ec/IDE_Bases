@@ -50,18 +50,7 @@ public final class MysqlTableDesign {
                     columns.add(new Column(name,type.group(1).toUpperCase(Locale.ROOT),Objects.toString(type.group(2),""),"NO".equals(r.getString("IS_NULLABLE")),full.toLowerCase(Locale.ROOT).contains("unsigned"),extra.toLowerCase(Locale.ROOT).contains("auto_increment"),full.toLowerCase(Locale.ROOT).contains("zerofill"),defaultExpression(raw,noBackslash),onUpdate,Objects.toString(r.getString("COLUMN_COMMENT"),""),generated,expression,Objects.toString(r.getString("CHARACTER_SET_NAME"),""),Objects.toString(r.getString("COLLATION_NAME"),""),extra.toUpperCase(Locale.ROOT).contains("INVISIBLE"),unsupported));
                 }}
             }
-            record IndexHead(String name,String kind,String method,String comment,boolean invisible,String unsupported){}
-            Map<IndexHead,SortedMap<Integer,IndexColumn>> indexes=new LinkedHashMap<>();
-            try(Statement s=c.createStatement();ResultSet r=s.executeQuery("SHOW INDEX FROM "+qualified(database,table))){while(r.next()){
-                String name=r.getString("Key_name"),method=r.getString("Index_type"),column=r.getString("Column_name");
-                String kind=name.equals("PRIMARY")?"PRIMARY":Set.of("FULLTEXT","SPATIAL","RTREE").contains(method.toUpperCase(Locale.ROOT))?(method.equalsIgnoreCase("FULLTEXT")?"FULLTEXT":"SPATIAL"):r.getBoolean("Non_unique")?"INDEX":"UNIQUE";
-                String unsupported=column==null?"expression":"";
-                // Preserve exotic index clauses by refusing an incomplete rewrite of them.
-                for(String part:bodyDefinitions(ddl,noBackslash))if(part.contains(quote(name))&&Pattern.compile("(?i)\\b(WITH PARSER|KEY_BLOCK_SIZE|IGNORED|ENGINE_ATTRIBUTE)\\b").matcher(part).find())unsupported="extended options";
-                IndexHead head=new IndexHead(name,kind,method,optional(r,"Index_comment"),"NO".equalsIgnoreCase(optional(r,"Visible")),unsupported);
-                indexes.computeIfAbsent(head,k->new TreeMap<>()).put(r.getInt("Seq_in_index"),new IndexColumn(Objects.toString(column,optional(r,"Expression")),optional(r,"Sub_part"),"D".equals(optional(r,"Collation"))?"DESC":"ASC"));
-            }}
-            List<Index> indexList=indexes.entrySet().stream().map(e->new Index(e.getKey().name,e.getKey().kind,new ArrayList<>(e.getValue().values()),e.getKey().method,e.getKey().comment,e.getKey().invisible,e.getKey().unsupported)).toList();
+            List<Index> indexList=readIndexes(c,database,table,ddl,noBackslash);
             Options options;
             try(PreparedStatement s=c.prepareStatement("SELECT ENGINE,TABLE_COLLATION,TABLE_COMMENT,AUTO_INCREMENT,ROW_FORMAT,CREATE_OPTIONS FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?")){
                 s.setString(1,database);s.setString(2,table);try(ResultSet r=s.executeQuery()){if(!r.next())throw new SQLException(tr("No se encontró la tabla."));String collation=r.getString(2),settings=Objects.toString(r.getString(6),"");options=new Options(r.getString(1),collation.substring(0,collation.indexOf('_')),collation,Objects.toString(r.getString(3),""),Objects.toString(r.getString(4),""),r.getString(5).toUpperCase(Locale.ROOT),option(settings,"avg_row_length"),option(settings,"max_rows"),option(settings,"min_rows"),option(settings,"checksum"),option(settings,"delay_key_write"));}
@@ -71,6 +60,45 @@ public final class MysqlTableDesign {
             return new Snapshot(database,table,ddl,columns,indexList,ForeignKeyDefinition.read(c,session.profile().type(),database,table),options,engines,collations,noBackslash);
         }
     }
+
+    static List<Index> readIndexes(Connection connection, String database, String table, String ddl,
+                                   boolean noBackslash) throws SQLException {
+        record IndexHead(String name, String kind, String method, String comment, boolean invisible) {}
+        var indexes = new LinkedHashMap<IndexHead, SortedMap<Integer, IndexColumn>>();
+        var unsupported = new HashMap<String, String>();
+        var clauses = bodyDefinitions(ddl, noBackslash);
+        var extended = Pattern.compile("(?i)\\b(WITH PARSER|KEY_BLOCK_SIZE|IGNORED|ENGINE_ATTRIBUTE)\\b");
+        try (var statement = connection.createStatement()) {
+            statement.setQueryTimeout(15);
+            try (var rows = statement.executeQuery("SHOW INDEX FROM " + qualified(database, table))) {
+                while (rows.next()) {
+                    String name = rows.getString("Key_name");
+                    String method = rows.getString("Index_type");
+                    String column = rows.getString("Column_name");
+                    String kind = switch (method.toUpperCase(Locale.ROOT)) {
+                        case "FULLTEXT" -> "FULLTEXT";
+                        case "SPATIAL", "RTREE" -> "SPATIAL";
+                        default -> name.equals("PRIMARY") ? "PRIMARY" : rows.getBoolean("Non_unique") ? "INDEX" : "UNIQUE";
+                    };
+                    if (column == null) unsupported.put(name, "expression");
+                    var head = new IndexHead(name, kind, method, optional(rows, "Index_comment"),
+                            "NO".equalsIgnoreCase(optional(rows, "Visible")));
+                    indexes.computeIfAbsent(head, key -> new TreeMap<>()).put(rows.getInt("Seq_in_index"),
+                            new IndexColumn(Objects.toString(column, optional(rows, "Expression")), optional(rows, "Sub_part"),
+                                    "D".equals(optional(rows, "Collation")) ? "DESC" : "ASC"));
+                }
+            }
+        }
+        return indexes.entrySet().stream().map(entry -> {
+            var index = entry.getKey();
+            boolean special = clauses.stream()
+                    .anyMatch(clause -> clause.contains(quote(index.name())) && extended.matcher(clause).find());
+            return new Index(index.name(), index.kind(), new ArrayList<>(entry.getValue().values()),
+                    index.method(), index.comment(), index.invisible(),
+                    special ? "extended options" : unsupported.getOrDefault(index.name(), ""));
+        }).toList();
+    }
+
     private static String option(String options,String key){Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=(\\d+)").matcher(options);return m.find()?m.group(1):"";}
     public static Map<String,String> columnDefinitions(String ddl,boolean noBackslash){
         Map<String,String> result=new LinkedHashMap<>();for(String part:bodyDefinitions(ddl,noBackslash))if(part.startsWith("`")){
