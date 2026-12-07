@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Candidato local 0.19.180.** Consulta SQL usa la barra superior, conserva las opciones de lectura por pestaña y presenta la base, esquema o archivo según el motor. [Matriz de pruebas](docs/TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
+**Candidato local 0.19.181.** Las consultas SQL comparten una fila de pestañas con las herramientas. Consulta SQL usa la barra superior, conserva las opciones de lectura por pestaña y presenta la base, esquema o archivo según el motor. [Matriz de pruebas](docs/TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 

@@ -127,4 +127,12 @@ public final class DataSearchWindowTest {
     private static <T> T edt(Callable<T> task) throws Exception {
         var future = new FutureTask<>(task);
         SwingUtilities.invokeLater(future);
-        return future.get(Integer.getInteger(
+        return future.get(Integer.getInteger("adisdb.test.windowTimeoutSeconds", 20), TimeUnit.SECONDS);
+    }
+
+    private static <T> T field(DataSearchPanel panel, String name, Class<T> type) throws Exception {
+        var field = DataSearchPanel.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return type.cast(field.get(panel));
+    }
+}

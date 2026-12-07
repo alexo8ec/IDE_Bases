@@ -1,5 +1,7 @@
 # Matriz de paridad profesional
 
+AdisDB 0.19.181 presenta las consultas y las herramientas en la misma fila. El ensayo alternó documentos con resultados y opciones distintos y verificó el cierre individual. [Matriz de pruebas](TEST_MATRIX.md#019181--pestañas-sql-independientes)
+
 AdisDB 0.19.180 identifica el motor activo en la barra de consulta y adapta el selector a bases, esquemas o archivos. Los ensayos comprobaron el destino de la consulta con MySQL, MariaDB, PostgreSQL, SQL Server LocalDB, H2 y SQLite. [Matriz de pruebas](TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
 
 AdisDB 0.19.179 usa una sola barra de contexto para Consulta SQL y conserva las opciones de lectura por documento. A escala alta agrupa los controles secundarios en menús y deja disponibles las acciones de conexión. Quedan validaciones con operadores y pruebas de escritorio en más entornos. [Matriz de pruebas](TEST_MATRIX.md#019179--barra-de-contexto-de-consulta-sql)

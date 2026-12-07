@@ -1,5 +1,17 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.181 · Pestañas SQL independientes
+
+| Flujo | Verificación |
+|---|---|
+| Barra y editor | Una fila contiene consultas y herramientas. Se comprobó que el editor ocupa el contenido de la pestaña seleccionada. |
+| Estado de las consultas | Dos consultas H2 con límites distintos conservan opciones y resultados al alternar. También se comprobó que la cuadrícula de la primera sigue activa después de volver. |
+| Cierre y escala | Se cerró una consulta vacía con su propio botón. Las pestañas vecinas conservaron sus resultados y los controles siguieron accesibles al 200 %. |
+
+[Prueba de escritorio](../tests/com/nexodb/ui/QueryCommandBarWindowTest.java)
+
+La prueba de escritorio verifica archivos SQL con nombres Unicode, extensiones en mayúsculas, archivos ya abiertos, varios archivos y conservación del texto anterior. En Debian x64 un gesto real de arrastre con la lista de archivos de Java abrió una consulta nueva. [Registro](../build/qa-linux-x64/run-native-drag-019181/debian-console.log) En MariaDB 12.3 se generó un respaldo de prueba, se rechazó una copia con el nombre alterado en CREATE TABLE y se restauró su original con las relaciones y los disparadores. [Prueba](../tests/com/nexodb/db/SqlTransferIntegrationTest.java) · [Registro](../build/qa-flat-sql-tabs-019181/mariadb-backup.log)
+
 ## 0.19.180 · Barra de consulta por motor
 
 | Motor | Escenario verificado |
@@ -9,7 +21,7 @@
 | SQL Server LocalDB 17.0.4025.3 | Cambió de `master` al catálogo de prueba y `DB_NAME()` verificó dónde se ejecutó la consulta. [Registro](../build/qa-query-engine-019180/sqlserver-toolbar.log) |
 | PostgreSQL 16.9 | Con TLS se identificó la base de la conexión y se conservó al intentar elegir otro nombre desde el editor. La consulta se ejecutó en el contexto original. [Registro](../build/qa-query-engine-019180/postgres-toolbar.log) |
 | H2 y SQLite | Dos esquemas H2 devolvieron valores distintos en tablas homónimas. Se abrió SQLite como archivo fijo y la consulta leyó su propia fila. [Prueba](../tests/com/nexodb/ui/QueryEngineToolbarWindowTest.java) |
-| Oracle | El selector usa el esquema actual del servidor. La prueba nativa prepara dos esquemas y coteja el valor leído y la caché JDBC. |
+| Oracle | Queda pendiente el ensayo con dos esquemas. El laboratorio agotó su tiempo al cargar la imagen de Oracle Free antes de abrir el servidor. [Registro](../build/qa-oracle-toolbar-native/oracle-offline-default/debian-console.log) |
 
 En Windows se probó la actualización desde 0.19.179 y se repitieron el cambio de idioma y el diseño al 200 % con el JAR final. El manifiesto y las huellas se verificaron para Windows x64, Debian x64 y ARM64 y macOS Intel y Apple Silicon. [Verificación de distribución](../build/qa-query-engine-019180/package-check.log)
 

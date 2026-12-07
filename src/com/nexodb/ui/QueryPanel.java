@@ -66,7 +66,10 @@ public final class QueryPanel extends JPanel {
     private SqlEditorPane editor;
     private SwingWorker<List<SqlSemanticInspection.Finding>, Void> sqlInspectionWorker;
     private SwingWorker<SqlRoutineSignatures.Resolution, Void> routineSignatureWorker;
-    private final JTabbedPane queryTabs = new SafeTabbedPane();
+    private final JTabbedPane queryTabs;
+    private final boolean workspaceMode;
+    private final CardLayout editorCards = new CardLayout();
+    private final JPanel editorPages = new JPanel(editorCards);
     private final List<SqlEditorPane> queryEditors = new ArrayList<>();
     private static final class DocumentState {
         JdbcSession requiredSession;
@@ -78,6 +81,8 @@ public final class QueryPanel extends JPanel {
         int maxRows = 1000;
         int number;
         final JLabel label=new JLabel();
+        SqlEditorSearchPanel editorView;
+        JComponent tab;
         final QueryOutput output=new QueryOutput();
     }
     private static final class QueryOutput {
@@ -195,8 +200,14 @@ public final class QueryPanel extends JPanel {
     public QueryPanel(Consumer<String> statusConsumer, Consumer<Boolean> busyConsumer) {
         this(statusConsumer,busyConsumer,SqlDraftStore.configured());
     }
-    QueryPanel(Consumer<String> statusConsumer,Consumer<Boolean> busyConsumer,SqlDraftStore drafts) {
+    QueryPanel(Consumer<String> statusConsumer, Consumer<Boolean> busyConsumer, SqlDraftStore drafts) {
+        this(statusConsumer, busyConsumer, drafts, null);
+    }
+
+    QueryPanel(Consumer<String> statusConsumer, Consumer<Boolean> busyConsumer, SqlDraftStore drafts, JTabbedPane workspaceTabs) {
         super(new BorderLayout());
+        workspaceMode = workspaceTabs != null;
+        queryTabs = workspaceMode ? workspaceTabs : new SafeTabbedPane();
         this.statusConsumer = statusConsumer;
         this.busyConsumer = busyConsumer;
         this.drafts=drafts;
@@ -208,10 +219,10 @@ public final class QueryPanel extends JPanel {
         setBorder(new EmptyBorder(0, 7, 5, 7));
         configureCompletionPopup();
         add(buildToolbar(), BorderLayout.NORTH);
-        JPanel queries=new JPanel(new BorderLayout());editorHost=new JPanel(new BorderLayout());editorHost.add(queryTabs,BorderLayout.CENTER);queries.add(editorHost,BorderLayout.CENTER);
+        JPanel queries=new JPanel(new BorderLayout());editorHost=new JPanel(new BorderLayout());editorHost.add(editorBody(),BorderLayout.CENTER);queries.add(editorHost,BorderLayout.CENTER);
         // Wrapping avoids the JDK scroll-tab lifecycle race when the theme
         // is rebuilt while a detached query workspace is being previewed.
-        queryTabs.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
+        if (!workspaceMode) queryTabs.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
         queryTabs.putClientProperty("JTabbedPane.tabType", "card");
         UiLanguage.tooltip(newQueryButton,UiLanguage.key("Crear consulta o abrir una herramienta"));newQueryButton.setFocusable(false);newQueryButton.setMargin(new Insets(3,10,3,10));
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
@@ -246,7 +257,7 @@ public final class QueryPanel extends JPanel {
                 activeQuery=workspace.activeTab();
             });
         }catch(Exception error){statusConsumer.accept(tr("No se pudo recuperar el borrador SQL."));}
-        finally{if(queryEditors.isEmpty())addQuery("");editor=queryEditors.get(activeQuery);queryTabs.setSelectedIndex(activeQuery);changingQuery=false;restoringDraft=false;}
+        finally{if(queryEditors.isEmpty())addQuery("");editor=queryEditors.get(activeQuery);showActiveQuery();changingQuery=false;restoringDraft=false;}
         showQueryOutput();
     }
 
@@ -285,7 +296,11 @@ public final class QueryPanel extends JPanel {
         info.output.tabs.addChangeListener(event -> {
             if (event.getSource() == outputTabs) updateSelectedResult();
         });
-        UiLanguage.addTab(queryTabs,new Object[]{UiLanguage.key("Consulta")," ",number},IconFactory.of(IconFactory.Kind.SQL,14),new SqlEditorSearchPanel(pane));
+        info.editorView = editorViewWithFileDrop(pane);
+        info.tab = workspaceMode ? new JPanel(new BorderLayout()) : info.editorView;
+        if (workspaceMode) editorPages.add(info.editorView, Integer.toString(number));
+        UiLanguage.addTab(queryTabs, new Object[]{UiLanguage.key("Consulta"), " ", number},
+                IconFactory.of(IconFactory.Kind.SQL, 14), info.tab);
         JPanel label=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));label.setOpaque(false);
         info.label.setIcon(IconFactory.of(IconFactory.Kind.SQL, 13));
         info.label.setIconTextGap(5);
@@ -293,7 +308,7 @@ public final class QueryPanel extends JPanel {
         JButton close = UiDesign.tabClose("Cerrar consulta");
         close.addActionListener(event -> closeQuery(pane));
         label.add(close);
-        queryTabs.setTabComponentAt(queryEditors.size()-1,label);
+        queryTabs.setTabComponentAt(queryTabs.indexOfComponent(info.tab), label);
         pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();if(pane==QueryPanel.this.editor){syncSplitPreview();updateActions();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
         pane.onUndoStateChanged(this::updateEditorActions);
         pane.addCaretListener(event -> {
@@ -304,14 +319,70 @@ public final class QueryPanel extends JPanel {
         return pane;
     }
     private boolean canChangeQuery(){return !fileBusy&&!savingResult&&!queryRunning&&externalBusy==0&&finishResultEditing()&&!savingResult;}
-    private void changeQuery(){
-        if(changingQuery||queryTabs.getSelectedIndex()<0)return;
-        int selected=queryTabs.getSelectedIndex();if(selected==activeQuery)return;
-        if(!canChangeQuery()){changingQuery=true;try{queryTabs.setSelectedIndex(activeQuery);}finally{changingQuery=false;}return;}
+    private JComponent editorBody() {
+        return workspaceMode ? editorPages : queryTabs;
+    }
+
+    private SqlEditorPane selectedQueryEditor() {
+        Component selected = queryTabs.getSelectedComponent();
+        for (SqlEditorPane pane : queryEditors) {
+            if (documents.get(pane).tab == selected) return pane;
+        }
+        return null;
+    }
+
+    boolean workspaceQuerySelected() {
+        return workspaceMode && selectedQueryEditor() != null;
+    }
+
+    private void placeActiveEditor() {
+        if (!workspaceMode) return;
+        DocumentState document = documents.get(editor);
+        editorCards.show(editorPages, Integer.toString(document.number));
+        if (getParent() == document.tab) return;
+        Container previous = getParent();
+        // Both pages live in the same window. A lightweight move keeps the result
+        // components displayable and preserves their prefetches and edit state.
+        document.tab.setComponentZOrder(this, 0);
+        if (previous != null) {
+            previous.revalidate();
+            previous.repaint();
+        }
+        document.tab.revalidate();
+        document.tab.repaint();
+    }
+
+    void showActiveQuery() {
+        placeActiveEditor();
+        queryTabs.setSelectedComponent(documents.get(editor).tab);
+    }
+
+    private void selectQuery(SqlEditorPane pane) {
+        queryTabs.setSelectedComponent(documents.get(pane).tab);
+    }
+
+    private void changeQuery() {
+        if (changingQuery) return;
+        SqlEditorPane selected = selectedQueryEditor();
+        if (selected == null || selected == editor) return;
+        if (!canChangeQuery()) {
+            changingQuery = true;
+            try { showActiveQuery(); } finally { changingQuery = false; }
+            return;
+        }
         saveQueryOptions();
-        editor=queryEditors.get(selected);activeQuery=selected;completionGeneration++;completionTimer.stop();completionPopup.setVisible(false);syncSplitPreview();
+        editor = selected;
+        activeQuery = queryEditors.indexOf(selected);
+        placeActiveEditor();
+        completionGeneration++;
+        completionTimer.stop();
+        completionPopup.setVisible(false);
+        syncSplitPreview();
         restoreQueryOptions();
-        showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();
+        showQueryOutput();
+        scheduleDraft();
+        updateEditorActions();
+        editor.requestFocusInWindow();
     }
     private void closeQuery(SqlEditorPane pane){
         if(!canChangeQuery())return;
@@ -323,17 +394,29 @@ public final class QueryPanel extends JPanel {
     }
     private void removeQuery(SqlEditorPane pane){
         int index=queryEditors.indexOf(pane);if(index<0||!canChangeQuery())return;
-        QueryOutput closing = documents.get(pane).output;
-        if (!resultPanels(closing.tabs).allMatch(QueryResultPanel::mayDiscardChanges)) return;
+        DocumentState closing = documents.get(pane);
+        if (!resultPanels(closing.output.tabs).allMatch(QueryResultPanel::mayDiscardChanges)) return;
         saveQueryOptions();
-        changingQuery=true;
-        SqlEditorPane previous=editor;boolean active=pane==previous;
-        try{queryEditors.remove(index);documents.remove(pane);queryTabs.removeTabAt(index);if(queryEditors.isEmpty())addQuery("");activeQuery=active?Math.min(index,queryEditors.size()-1):queryEditors.indexOf(previous);editor=queryEditors.get(activeQuery);queryTabs.setSelectedIndex(activeQuery);}
-        finally{changingQuery=false;}
+        boolean queryVisible = selectedQueryEditor() != null;
+        changingQuery = true;
+        try {
+            queryEditors.remove(index);
+            documents.remove(pane);
+            if (queryEditors.isEmpty()) addQuery("");
+            activeQuery = pane == editor ? Math.min(index, queryEditors.size() - 1) : queryEditors.indexOf(editor);
+            editor = queryEditors.get(activeQuery);
+            placeActiveEditor();
+            if (queryVisible) showActiveQuery();
+            queryTabs.remove(closing.tab);
+            if (workspaceMode) editorPages.remove(closing.editorView);
+        } finally {
+            changingQuery = false;
+        }
         restoreQueryOptions();
+        syncSplitPreview();
         showQueryOutput();
-        closing.clearResults();
-        outputHost.remove(closing.tabs);
+        closing.output.clearResults();
+        outputHost.remove(closing.output.tabs);
         scheduleDraft();
     }
     private void scheduleDraft(){if(drafts!=null&&!restoringDraft){draftDirty=true;draftTimer.restart();}}
@@ -393,7 +476,7 @@ public final class QueryPanel extends JPanel {
         if(!canChangeQuery())return false;
         saveQueryOptions();
         changingQuery=true;
-        try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;queryTabs.setSelectedIndex(activeQuery);editor.setCaretPosition(0);syncSplitPreview();}
+        try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;showActiveQuery();editor.setCaretPosition(0);syncSplitPreview();}
         finally{changingQuery=false;}
         restoreQueryOptions();
         completionGeneration++;completionPopup.setVisible(false);showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
@@ -509,7 +592,7 @@ public final class QueryPanel extends JPanel {
         DocumentState d=documents.get(pane);if(d==null)return;String mark=isDirty(pane)?" *":"";
         String name=d.path!=null?d.path.getFileName().toString():d.title;
         if(name.isBlank())UiLanguage.text(d.label,UiLanguage.key("Consulta")," ",d.number,mark);else UiLanguage.text(d.label,name,mark);
-        int index=queryEditors.indexOf(pane);if(index>=0){queryTabs.setTitleAt(index,d.label.getText());queryTabs.setToolTipTextAt(index,d.path==null?d.label.getText():d.path.toString());}
+        int index=queryTabs.indexOfComponent(d.tab);if(index>=0){queryTabs.setTitleAt(index,d.label.getText());queryTabs.setToolTipTextAt(index,d.path==null?d.label.getText():d.path.toString());}
         updateEditorActions();
     }
     private JMenuItem menuItem(JPopupMenu menu,String caption,IconFactory.Kind icon,String key,Runnable action){
@@ -763,7 +846,7 @@ public final class QueryPanel extends JPanel {
             if (index < 0) return;
             var found = findings.get(table.convertRowIndexToModel(table.getSelectedRow()));
             int offset = start + found.start();
-            queryTabs.setSelectedIndex(index);
+            selectQuery(pane);
             pane.goToError(found.issue().line(), offset - document.getElement(document.getElementIndex(offset)).getStartOffset() + 1);
             pane.select(offset, start + found.end());
         } finally {
@@ -774,9 +857,38 @@ public final class QueryPanel extends JPanel {
     public void renameCurrentQuery(){DocumentState d=documents.get(editor);String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre de la consulta:"),d.title);if(name!=null&&!name.isBlank()){d.title=name.trim();refreshTitle(editor);scheduleDraft();}}
     private JFileChooser sqlChooser(){JFileChooser chooser=new JFileChooser();chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(tr("Archivo SQL"),"sql"));DocumentState d=documents.get(editor);if(d!=null&&d.path!=null)chooser.setSelectedFile(d.path.toFile());return chooser;}
     public void openSqlFile(){if(!canChangeQuery())return;JFileChooser chooser=sqlChooser();if(chooser.showOpenDialog(DialogPosition.owner(this))==JFileChooser.APPROVE_OPTION)openSqlPath(chooser.getSelectedFile().toPath());}
-    void openSqlPath(Path path){fileOperation(()->SqlFiles.read(path),loaded->{openSqlLoaded(loaded);statusConsumer.accept(tr("Archivo SQL abierto: ")+loaded.path());});}
+    private SqlEditorSearchPanel editorViewWithFileDrop(SqlEditorPane pane) {
+        var view = new SqlEditorSearchPanel(pane);
+        acceptSqlFilesOn(view, () -> {});
+        acceptSqlFilesOn(pane, () -> {});
+        return view;
+    }
+
+    void acceptSqlFilesOn(JComponent surface, Runnable showWorkspace) {
+        surface.setTransferHandler(new SqlFileTransferHandler(surface.getTransferHandler(), paths -> {
+            if (disposed || !canChangeQuery()) {
+                statusConsumer.accept(tr("Espera a que termine la operación actual para abrir archivos SQL."));
+                return false;
+            }
+            showWorkspace.run();
+            openNextSqlFile(paths.iterator());
+            return true;
+        }));
+    }
+
+    void openSqlPath(Path path) {
+        openNextSqlFile(List.of(path).iterator());
+    }
+
+    private void openNextSqlFile(java.util.Iterator<Path> paths) {
+        if (disposed || !paths.hasNext()) return;
+        Path path = paths.next();
+        fileOperation(() -> SqlFiles.read(path), loaded -> {
+            if (openSqlLoaded(loaded)) statusConsumer.accept(tr("Archivo SQL abierto: ") + loaded.path());
+        }, () -> openNextSqlFile(paths));
+    }
     boolean openSqlLoaded(SqlFiles.Loaded loaded){
-        for(SqlEditorPane pane:queryEditors){DocumentState d=documents.get(pane);if(loaded.path().equals(d.path)){queryTabs.setSelectedIndex(queryEditors.indexOf(pane));return true;}}
+        for(SqlEditorPane pane:queryEditors){DocumentState d=documents.get(pane);if(loaded.path().equals(d.path)){selectQuery(pane);return true;}}
         if(!openNewQuery(loaded.text()))return false;DocumentState d=documents.get(editor);d.path=loaded.path();d.savedHash=SqlFiles.hash(editor.getText());d.diskHash=loaded.diskHash();refreshTitle(editor);scheduleDraft();return true;
     }
     public void saveSqlFile(boolean saveAs){if(editor!=null)saveSql(editor,saveAs,()->{});}
@@ -799,8 +911,29 @@ public final class QueryPanel extends JPanel {
     void markSaved(SqlEditorPane pane,Path path,String text,String diskHash){DocumentState d=documents.get(pane);d.path=path.toAbsolutePath();d.savedHash=SqlFiles.hash(text);d.diskHash=diskHash;refreshTitle(pane);scheduleDraft();}
     private <T> void fileOperation(java.util.concurrent.Callable<T> operation,Consumer<T> success){fileOperation(operation,success,()->{});}
     private <T> void fileOperation(java.util.concurrent.Callable<T> operation,Consumer<T> success,Runnable finished){
-        if(fileBusy)return;fileBusy=true;updateEditorActions();busyConsumer.accept(true);
-        new SwingWorker<T,Void>(){protected T doInBackground()throws Exception{return operation.call();}protected void done(){fileBusy=false;try{success.accept(get());}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this),rootCause(error).getMessage(),tr("Archivo SQL"),JOptionPane.ERROR_MESSAGE);}finally{finished.run();busyConsumer.accept(false);updateEditorActions();}}}.execute();
+        if (fileBusy || disposed) return;
+        fileBusy = true;
+        updateEditorActions();
+        busyConsumer.accept(true);
+        new SwingWorker<T, Void>() {
+            @Override protected T doInBackground() throws Exception {
+                return operation.call();
+            }
+
+            @Override protected void done() {
+                fileBusy = false;
+                try {
+                    if (!disposed) success.accept(get());
+                } catch (Exception error) {
+                    JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this),
+                            rootCause(error).getMessage(), tr("Archivo SQL"), JOptionPane.ERROR_MESSAGE);
+                } finally {
+                    busyConsumer.accept(false);
+                    updateEditorActions();
+                    finished.run();
+                }
+            }
+        }.execute();
     }
     public void showHistory(){
         var entries=history.entries();javax.swing.table.DefaultTableModel model=new javax.swing.table.DefaultTableModel(new Object[]{tr("Fecha"),tr("Conexión"),tr("Base"),"ms",tr("Filas"),tr("Estado")},0){public boolean isCellEditable(int r,int c){return false;}};
@@ -909,7 +1042,7 @@ public final class QueryPanel extends JPanel {
         styleAction(splitEditorButton, IconFactory.Kind.DIAGRAM, tr("Dividir el editor SQL para comparar la consulta activa"));
         splitEditorButton.addActionListener(event -> toggleEditorSplit());
         find.addActionListener(event -> {
-            if (queryTabs.getSelectedComponent() instanceof SqlEditorSearchPanel search) search.openSearch();
+            if (editor != null) documents.get(editor).editorView.openSearch();
         });
         execute.addActionListener(e -> executeSql());
         format.addActionListener(e -> formatSql());
@@ -1258,7 +1391,7 @@ public final class QueryPanel extends JPanel {
                 splitPreview.setDialect(session == null ? DatabaseType.GENERIC : session.profile().type());
             }
             syncSplitPreview();
-            editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, queryTabs, new SqlEditorSearchPanel(splitPreview));
+            editorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, editorBody(), editorViewWithFileDrop(splitPreview));
             editorSplit.setResizeWeight(0.62);
             editorSplit.setDividerLocation(0.62);
             editorHost.removeAll();
@@ -1267,7 +1400,7 @@ public final class QueryPanel extends JPanel {
             splitEditorButton.setToolTipText(tr("Cerrar la vista dividida del editor SQL"));
         } else {
             editorHost.removeAll();
-            editorHost.add(queryTabs, BorderLayout.CENTER);
+            editorHost.add(editorBody(), BorderLayout.CENTER);
             splitEditorButton.setText(tr("Dividir editor"));
             splitEditorButton.setToolTipText(tr("Dividir el editor SQL para comparar la consulta activa"));
         }
@@ -1573,7 +1706,7 @@ public final class QueryPanel extends JPanel {
         if (!namespace.catalog().isBlank()) return namespace.catalog();
         return selected.isBlank() ? namespace.schema() : selected;
     }
-    private void locateError(SqlEditorPane target,String snapshot,com.nexodb.db.SqlDiagnostic diagnostic){if(!queryEditors.contains(target))return;if(!target.documentText().equals(snapshot)){statusConsumer.accept(tr("El texto cambió desde la ejecución; la posición del error corresponde a la versión ejecutada."));return;}int index=queryEditors.indexOf(target);queryTabs.setSelectedIndex(index);target.goToError(diagnostic.line(),diagnostic.column());}
+    private void locateError(SqlEditorPane target,String snapshot,com.nexodb.db.SqlDiagnostic diagnostic){if(!queryEditors.contains(target))return;if(!target.documentText().equals(snapshot)){statusConsumer.accept(tr("El texto cambió desde la ejecución; la posición del error corresponde a la versión ejecutada."));return;}selectQuery(target);target.goToError(diagnostic.line(),diagnostic.column());}
     private void addDiagnosticTab(String title,com.nexodb.db.SqlDiagnostic diagnostic,Runnable locate){int messagesIndex=outputTabs.indexOfComponent(messagesScroll);outputTabs.insertTab(uniqueTabName(title),IconFactory.of(IconFactory.Kind.INFO,16),new SqlErrorPanel(diagnostic,locate),null,Math.max(0,messagesIndex));}
 
     private void recordHistory(JdbcSession origin,String database,String sql,long millis,long rows,String error){try{history.add(new QueryHistoryStore.Entry(java.time.Instant.now(),origin.profile().name(),database,sql,millis,rows,error==null?"":error));}catch(Exception failure){SwingUtilities.invokeLater(()->statusConsumer.accept(tr("No se pudo guardar el historial SQL.")));}}

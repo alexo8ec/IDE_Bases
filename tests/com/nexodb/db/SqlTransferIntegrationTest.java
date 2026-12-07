@@ -48,6 +48,17 @@ public final class SqlTransferIntegrationTest {
                 Path file=artifacts.resolve("sql-transfer-full.sql");
                 var report=SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects,new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA,true,false,true,true,true),file,new SqlTransferControl(),p->{});
                 equal(1208L,report.rows());connection.setAutoCommit(true);
+                Path inconsistent = artifacts.resolve("sql-transfer-rename-mismatch.sql");
+                String script = Files.readString(file);
+                String renamed = script.replaceFirst("CREATE TABLE `item`", "CREATE TABLE `item_renamed`");
+                if (renamed.equals(script)) throw new AssertionError("Expected the server table name in the generated backup");
+                Files.writeString(inconsistent, renamed);
+                try {
+                    SqlImportService.analyze(inconsistent, DatabaseType.MARIADB, new SqlTransferControl());
+                    throw new AssertionError("The renamed DDL was accepted with INSERT statements for the old table");
+                } catch (java.io.IOException expected) {
+                    if (!expected.getMessage().contains("`item`")) throw expected;
+                }
                 var analysis=SqlImportService.analyze(file,new SqlTransferControl());equal(Set.of("nexodb_transfer_source"),analysis.databases());
                 SqlImportService.restore(connection,analysis,new SqlImportService.Options("nexodb_transfer_target",true,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
                 verify(connection,"nexodb_transfer_target",text,bytes);

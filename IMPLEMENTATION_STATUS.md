@@ -1,5 +1,13 @@
 # AdisDB — estado de implementación
 
+## 0.19.181 · Pestañas SQL independientes
+
+- Cada consulta aparece en la fila principal, junto a las pestañas de proyecto, DevOps y otras herramientas. Conserva el texto, los resultados y las preferencias de lectura al alternar.
+- La prueba de escritorio ejecutó consultas con límites distintos en H2, abrió una herramienta entre ambas y cerró una consulta vacía. También verificó los menús a escala del 200 %. [Prueba](tests/com/nexodb/ui/QueryCommandBarWindowTest.java)
+
+- Se pueden soltar archivos SQL sobre el editor o la fila de pestañas. Se conserva el texto de la consulta anterior y las operaciones de copiar y pegar. [Prueba](tests/com/nexodb/ui/QueryCommandBarWindowTest.java)
+- El importador de respaldos MySQL y MariaDB detecta el desajuste entre tablas creadas y destinos de los INSERT antes de ejecutar. Una instancia MariaDB 12.3 comprobó el rechazo del archivo sintético incoherente y la restauración correcta de 1.205 filas, relaciones y disparadores desde el respaldo original. [Registro](build/qa-flat-sql-tabs-019181/mariadb-backup.log)
+
 ## 0.19.180 · Contexto de Consulta SQL por motor
 
 - La barra muestra el motor detectado por JDBC y el contexto de la sesión. El selector ofrece esquemas en H2 y Oracle, catálogos en MySQL, MariaDB y SQL Server y un contexto fijo en PostgreSQL y SQLite. La base diferente de PostgreSQL se abre desde el Explorador.

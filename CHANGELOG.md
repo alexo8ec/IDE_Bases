@@ -1,10 +1,20 @@
 # Changelog
 
+## 0.19.181 — pestañas SQL independientes
+
+- Cada consulta aparece en la fila principal de pestañas, junto a las herramientas. El botón **+** abre una consulta o una herramienta.
+- Al alternar consultas se recuperan el texto, los resultados, el límite de filas y el modo de solo lectura de cada una. Al activar una herramienta vuelven las acciones generales de la ventana.
+- Cerrar una consulta conserva las demás pestañas y solicita guardar el SQL editado.
+
+- Arrastrar archivos .sql al editor o a la fila de pestañas los abre como consultas independientes. Si un archivo ya está abierto, se vuelve a su pestaña.
+- La revisión de importación de MySQL y MariaDB detecta respaldos de AdisDB que crean una tabla con un nombre y cargan los datos con otro.
+
 ## 0.19.180 — barra de consulta por motor
 
 - La barra superior identifica el motor y muestra el contexto que corresponde a la conexión. MySQL, MariaDB y SQL Server muestran la base, Oracle y H2 muestran el esquema, y SQLite muestra el archivo.
 - PostgreSQL muestra la base de la conexión activa. Para usar otra, ábrela desde el Explorador de objetos. La barra ofrece los controles de transacción según las capacidades del controlador.
 - En H2, el selector y la ejecución respetan el esquema JDBC. En Oracle, el esquema seleccionado se verifica contra el servidor antes de ejecutar.
+- Los botones de selección de tablas en **Buscar datos** conservan su texto al estrechar el panel con escala del 200 %.
 
 ## 0.19.179 — barra superior de consulta
 

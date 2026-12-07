@@ -9,6 +9,8 @@ import java.sql.*;
 import java.util.*;
 import java.util.function.Consumer;
 
+import static com.nexodb.util.I18n.tr;
+
 /** Reviews and executes SQL files without invoking a shell or mysql client commands. */
 public final class SqlImportService {
     public record Analysis(Path file,String sha256,long bytes,long statements,long destructive,Set<String> databases,String preview) {}
@@ -32,7 +34,10 @@ public final class SqlImportService {
         StringBuilder preview=new StringBuilder();MessageDigest digest=MessageDigest.getInstance("SHA-256");
         try (var input = new DigestInputStream(Files.newInputStream(file), digest);
              var decoded = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
-            readSourceHeader(decoded, databases);
+            boolean checkBackupTables = readSourceHeader(decoded, databases)
+                    && (type == null || SqlBackupService.supported(type));
+            Set<String> createdTables = new HashSet<>();
+            Map<String, Integer> dataTargets = new LinkedHashMap<>();
             try (var reader = new SqlScriptReader(decoded, type)) {
                 for (var statement = reader.next(); statement != null; statement = reader.next()) {
                     control.check();
@@ -44,6 +49,14 @@ public final class SqlImportService {
                         if (database != null) databases.add(database);
                         databases.addAll(SqlScriptTools.referencedDatabases(sql));
                     }
+                    if (checkBackupTables) {
+                        String table = SqlScriptTools.createdMysqlTable(sql);
+                        if (table != null) createdTables.add(table);
+                        else {
+                            String target = SqlScriptTools.insertedMysqlTable(sql);
+                            if (target != null) dataTargets.putIfAbsent(target, statement.line());
+                        }
+                    }
                     if (preview.length() < 12_000) {
                         preview.append("-- Línea ").append(statement.line()).append('\n');
                         preview.append(sql, 0, Math.min(sql.length(), Math.max(0, 12_000 - preview.length())))
@@ -51,11 +64,19 @@ public final class SqlImportService {
                     }
                 }
             }
+            if (!createdTables.isEmpty()) {
+                for (var data : dataTargets.entrySet()) {
+                    if (!createdTables.contains(data.getKey())) {
+                        throw new IOException(tr("Respaldo incoherente. La línea %s inserta datos en %s, pero el archivo no crea esa tabla. Recupera el respaldo original o genéralo de nuevo.",
+                                data.getValue(), SqlBackupService.quote(data.getKey())));
+                    }
+                }
+            }
         }
         return new Analysis(file,HexFormat.of().formatHex(digest.digest()),Files.size(file),statements,destructive,Collections.unmodifiableSet(databases),preview.toString());
     }
 
-    private static void readSourceHeader(BufferedReader input, Set<String> databases) throws IOException {
+    private static boolean readSourceHeader(BufferedReader input, Set<String> databases) throws IOException {
         // The header and preview must come from the same bytes as the digest.
         char[] header = new char[64 * 1024];
         input.mark(header.length + 1);
@@ -66,7 +87,9 @@ public final class SqlImportService {
             count += read;
         }
         input.reset();
-        for (String line : new String(header, 0, count).split("\\R", 21)) {
+        String rawHeader = new String(header, 0, count);
+        if (rawHeader.startsWith("\uFEFF")) rawHeader = rawHeader.substring(1);
+        for (String line : rawHeader.split("\\R", 21)) {
             if (!line.startsWith("-- NEXODB-DATABASE: ")) continue;
             try {
                 databases.add(new String(Base64.getDecoder().decode(line.substring(20).trim()), StandardCharsets.UTF_8));
@@ -74,6 +97,7 @@ public final class SqlImportService {
                 throw new IOException("Identificador de base no válido en el respaldo.", error);
             }
         }
+        return rawHeader.startsWith("-- AdisDB SQL backup");
     }
 
     public static Report restore(Connection connection,Analysis analysis,Options options,SqlTransferControl control,Consumer<Progress> progress)throws Exception {

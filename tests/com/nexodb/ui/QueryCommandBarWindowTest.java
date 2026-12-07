@@ -7,10 +7,16 @@ import com.nexodb.model.DatabaseType;
 import com.nexodb.util.I18n;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -36,11 +42,14 @@ public final class QueryCommandBarWindowTest {
                 var window = new MainFrame();
                 window.setSize(1450, 850);
                 window.setVisible(true);
-                field(window, "queryPanel", QueryPanel.class).setSession(session);
+                var activate = MainFrame.class.getDeclaredMethod("activateSession", JdbcSession.class);
+                activate.setAccessible(true);
+                activate.invoke(window, session);
                 return window;
             });
             try {
                 verify(frame, args.length == 0 ? null : Path.of(args[0]));
+                verifyFileDrop(frame, session, settings);
             } finally {
                 edt(() -> {
                     field(frame, "scheduledTasks", com.nexodb.db.ScheduledTasks.class).close();
@@ -49,7 +58,7 @@ public final class QueryCommandBarWindowTest {
                 });
             }
         }
-        System.out.println("QueryCommandBarWindowTest: OK (global toolbar, active tab, per-query limit and read-only state, overflow and retained global actions)");
+        System.out.println("QueryCommandBarWindowTest: OK (global toolbar, flat SQL and tool tabs, retained results, independent close, file drops and compact actions)");
         System.exit(0);
     }
 
@@ -72,6 +81,9 @@ public final class QueryCommandBarWindowTest {
             maximum.setValue(1);
             require(SwingUtilities.isDescendingFrom(bar, main), "SQL toolbar is outside the global bar");
             require(!SwingUtilities.isDescendingFrom(bar, query), "The query area still has its own command row");
+            require(tabs == workspace && workspace.getTabCount() == 2, "The SQL tabs are not in the main tab strip");
+            require(query.getParent() == workspace.getSelectedComponent() && query.isShowing(),
+                    "The selected SQL tab does not contain the editor");
             require(more.isShowing() && connections.isShowing(), "The global entries are unavailable");
             return null;
         });
@@ -80,7 +92,11 @@ public final class QueryCommandBarWindowTest {
         awaitResult(query, 1);
         edt(() -> {
             readOnly.setSelected(false);
+            workspace.addTab("Herramienta de prueba", new JPanel());
+            workspace.setSelectedIndex(2);
+            require(!bar.isShowing(), "SQL commands remained visible outside a query");
             require(query.openNewQuery("SELECT id FROM toolbar_rows WHERE id >= 2 ORDER BY id;"), "Could not open second query");
+            require(workspace.getSelectedIndex() == 3 && bar.isShowing(), "The new query did not open beside the tool");
             require(readOnly.isSelected(), "A new tab inherited permission to modify data");
             maximum.setValue(2);
             execute.doClick(0);
@@ -91,7 +107,10 @@ public final class QueryCommandBarWindowTest {
             tabs.setSelectedIndex(1);
             require(Integer.valueOf(1).equals(maximum.getValue()) && !readOnly.isSelected() && count(query) == 1,
                     "Switching tabs lost local options or results");
-            tabs.setSelectedIndex(2);
+            var firstGrid = field(query, "outputTabs", JTabbedPane.class).getSelectedComponent();
+            require(firstGrid instanceof QueryResultPanel && !field(firstGrid, "disposed", Boolean.class),
+                    "Moving the SQL editor disposed the first result");
+            tabs.setSelectedIndex(3);
             require(Integer.valueOf(2).equals(maximum.getValue()) && readOnly.isSelected() && count(query) == 2,
                     "The second tab did not keep its own options and grid");
             if (output != null) image(frame, output.resolve("wide.png"));
@@ -108,14 +127,85 @@ public final class QueryCommandBarWindowTest {
                     "The connections menu lost global actions");
             MenuSelectionManager.defaultManager().clearSelectedPath();
             if (output != null) image(frame, output.resolve("compact.png"));
-            var recovery = new JPanel();
-            workspace.addTab("Herramienta de prueba", recovery);
-            workspace.setSelectedComponent(recovery);
-            require(!bar.isShowing(), "SQL commands remained visible outside a query");
-            workspace.setSelectedComponent(query);
-            require(bar.isShowing() && count(query) == 2, "Returning to the query lost the toolbar or result");
+            workspace.setSelectedIndex(2);
+            require(!bar.isShowing(), "The tool lost its general controls after changing tabs");
+            require(query.openNewQuery(""), "Could not make a blank document from a tool");
+            var header = (JPanel) workspace.getTabComponentAt(workspace.getSelectedIndex());
+            for (Component part : header.getComponents()) {
+                if (part instanceof JButton close) close.doClick(0);
+            }
+            require(workspace.getTabCount() == 4 && workspace.getSelectedIndex() == 3,
+                    "Closing a single query removed or selected the wrong workspace tab");
+            require(bar.isShowing() && query.isShowing() && count(query) == 2,
+                    "Closing a query lost the previous document's toolbar or result");
             return null;
         });
+    }
+
+    private static void verifyFileDrop(MainFrame frame, JdbcSession session, Path folder) throws Exception {
+        var query = field(frame, "queryPanel", QueryPanel.class);
+        var workspace = field(frame, "workspaceTabs", JTabbedPane.class);
+        Path first = Files.writeString(folder.resolve("revisión SQL.SQL"), "INSERT INTO toolbar_rows VALUES (99);");
+        Path second = Files.writeString(folder.resolve("consulta dos.sql"), "SELECT 5;");
+        Path ignored = Files.writeString(folder.resolve("notas.txt"), "No abrir");
+        int before = edt(workspace::getTabCount);
+        var previous = edt(() -> query.currentProjectQuery().pane());
+        String original = edt(previous::getText);
+
+        edt(() -> {
+            TransferHandler editorDrop = previous.getTransferHandler();
+            require(editorDrop != null, "The SQL editor has no drop handler");
+            var clipboard = new Clipboard("editor SQL fixture");
+            previous.select(0, 6);
+            editorDrop.exportToClipboard(previous, clipboard, TransferHandler.COPY);
+            require(original.substring(0, 6).equals(clipboard.getData(DataFlavor.stringFlavor)),
+                    "The SQL file handler changed text copying");
+            require(!editorDrop.importData(new TransferHandler.TransferSupport(previous, fileList(ignored))),
+                    "A non-SQL file was accepted");
+            require(editorDrop.importData(new TransferHandler.TransferSupport(previous, fileList(first))),
+                    "Dropping a SQL file on the editor was rejected");
+            return null;
+        });
+        await(() -> edt(() -> workspace.getTabCount() == before + 1));
+        var firstTab = edt(workspace::getSelectedComponent);
+        edt(() -> {
+            require(query.currentProjectQuery().path().equals(first.toRealPath()), "The dropped file lost its name");
+            require(query.currentSql().contains("VALUES (99)"), "The dropped SQL was not opened");
+            require(original.equals(previous.getText()), "Dropping a file changed the original query");
+            var drop = workspace.getTransferHandler();
+            require(drop.importData(new TransferHandler.TransferSupport(workspace, fileList(first, second, ignored))),
+                    "Dropping files on the tab strip was rejected");
+            return null;
+        });
+        await(() -> edt(() -> workspace.getTabCount() == before + 2));
+        edt(() -> {
+            require(query.currentProjectQuery().path().equals(second.toRealPath()), "The second SQL file was skipped");
+            workspace.setSelectedComponent(firstTab);
+            require(query.currentProjectQuery().path().equals(first.toRealPath()), "An open file tab was replaced");
+            var active = query.currentProjectQuery().pane();
+            active.setCaretPosition(active.getDocument().getLength());
+            require(active.getTransferHandler().importData(new TransferHandler.TransferSupport(active, new StringSelection(" -- pasted"))),
+                    "The SQL file handler changed plain text paste");
+            require(active.getText().endsWith(" -- pasted"), "Plain text paste produced unexpected SQL");
+            return null;
+        });
+        require(session.execute("SELECT id FROM toolbar_rows WHERE id = 99", 10).rows().isEmpty(),
+                "The imported SQL was executed automatically");
+    }
+
+    private static Transferable fileList(Path... files) {
+        return new Transferable() {
+            @Override public DataFlavor[] getTransferDataFlavors() {
+                return new DataFlavor[]{DataFlavor.javaFileListFlavor};
+            }
+            @Override public boolean isDataFlavorSupported(DataFlavor flavor) {
+                return DataFlavor.javaFileListFlavor.equals(flavor);
+            }
+            @Override public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException {
+                if (!isDataFlavorSupported(flavor)) throw new UnsupportedFlavorException(flavor);
+                return java.util.Arrays.stream(files).map(Path::toFile).toList();
+            }
+        };
     }
 
     private static int count(QueryPanel query) throws Exception {

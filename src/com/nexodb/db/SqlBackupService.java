@@ -143,6 +143,10 @@ public final class SqlBackupService {
                     if(label.equalsIgnoreCase("sql_mode"))mode=Objects.toString(r.getString(i),"");
                 }
                 if(ddl==null||ddl.isBlank())throw new SQLException("Sin permiso para leer la definición de "+object.name());
+                if (object.kind() == Kind.TABLE && !object.name().equals(SqlScriptTools.createdMysqlTable(ddl))) {
+                    throw new SQLException("El servidor devolvió un CREATE TABLE con otro nombre para "
+                            + quote(object.name()) + ". Vuelve a cargar los objetos antes de generar el respaldo.");
+                }
                 if(omitDefiner)ddl=SqlScriptTools.withoutDefiner(ddl);
                 return new Definition(object,ddl,mode);
             }

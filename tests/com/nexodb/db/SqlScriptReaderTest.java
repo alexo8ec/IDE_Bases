@@ -31,8 +31,33 @@ public final class SqlScriptReaderTest {
         var fallback=SqlDiagnostic.analyze(new java.sql.SQLException("Unknown column 'x'","42S22",1054),"SELECT x","\nSELECT x",1);equal(false,fallback.precise());equal(2,fallback.line());if(!fallback.explanation().contains("columna"))throw new AssertionError("Column explanation missing");
         var changed=SqlDiagnostic.analyze(new java.sql.SQLException("El objeto cambió en el servidor. Vuelve a abrirlo para evitar sobrescribir cambios ajenos."),"ALTER VIEW x AS SELECT 1","ALTER VIEW x AS SELECT 1",0);equal(false,changed.precise());if(!changed.friendly().contains("no sobrescribió")||!changed.friendly().contains("vuelve a abrir"))throw new AssertionError("Concurrent change needs a friendly action");
         String unicode="SELECT '😀';\nBAD";int codePointPosition=unicode.codePointCount(0,unicode.indexOf("BAD"))+1;equal(2,SqlDiagnostic.analyze(new java.sql.SQLException("Position: "+codePointPosition,"42601"),unicode,unicode,0).line());
+        verifyNativeBackupNames();
         System.out.println("SqlScriptReaderTest: OK (SQLyog editor scripts, directives, SQL modes, exact source mapping and diagnostic explanations)");
     }
+    private static void verifyNativeBackupNames() throws Exception {
+        var file = java.nio.file.Files.createTempFile("adisdb-backup-table-names-", ".sql");
+        String header = "-- AdisDB SQL backup · prueba\n-- NEXODB-DATABASE: Zml4dHVyZQ==\n";
+        String create = "DELIMITER ;;\nCREATE TABLE IF NOT EXISTS `fixture`.`sample_` (id INT PRIMARY KEY);;\nDELIMITER ;\n";
+        String insert = "INSERT INTO `sample` (id) VALUES (1);\n";
+        try {
+            java.nio.file.Files.writeString(file, header + create + insert);
+            try {
+                SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl());
+                throw new AssertionError("A renamed CREATE TABLE was accepted with rows for the old table");
+            } catch (IOException expected) {
+                if (!expected.getMessage().contains("`sample`") || !expected.getMessage().contains("línea 6")) throw expected;
+            }
+            java.nio.file.Files.writeString(file, header + create.replace("sample_", "sample") + insert);
+            equal(2L, SqlImportService.analyze(file, DatabaseType.MYSQL, new SqlTransferControl()).statements());
+            java.nio.file.Files.writeString(file, header + insert);
+            equal(1L, SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl()).statements());
+            java.nio.file.Files.writeString(file, create + insert);
+            equal(2L, SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl()).statements());
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
     private static List<String> read(String text)throws Exception{List<String> result=new ArrayList<>();try(SqlScriptReader reader=new SqlScriptReader(new StringReader(text))){SqlScriptReader.Statement s;while((s=reader.next())!=null)result.add(s.sql());}return result;}
     private static List<String> read(String text,DatabaseType engine)throws Exception{List<String> result=new ArrayList<>();try(SqlScriptReader reader=new SqlScriptReader(new StringReader(text),engine)){SqlScriptReader.Statement s;while((s=reader.next())!=null)result.add(s.sql());}return result;}
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError("Expected ["+expected+"] got ["+actual+"]");}

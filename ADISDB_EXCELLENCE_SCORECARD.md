@@ -1,6 +1,6 @@
 # AdisDB — evaluación de excelencia
 
-**Corte local 0.19.180.** La barra de Consulta SQL presenta el motor y el contexto activo. Las pruebas nativas comprobaron bases en MySQL, MariaDB, SQL Server LocalDB y PostgreSQL, esquemas en H2 y archivos SQLite. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
+**Corte local 0.19.181.** Las consultas usan la fila principal de pestañas y conservan sus resultados y opciones al alternar. La barra de Consulta SQL presenta el motor y el contexto activo. Las pruebas nativas comprobaron bases en MySQL, MariaDB, SQL Server LocalDB y PostgreSQL, esquemas en H2 y archivos SQLite. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## Método
 

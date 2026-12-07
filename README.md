@@ -1,6 +1,6 @@
 # AdisDB
 
-En el candidato local **0.19.180**, **Consulta SQL** usa la barra superior de la ventana para dejar más espacio al editor. La barra identifica el motor y muestra la base, el esquema o el archivo activo. Cada pestaña conserva su límite de filas y su modo de solo lectura. En ventanas estrechas, **Más acciones** mantiene disponibles las opciones de edición y ejecución. [Estado de implementación](IMPLEMENTATION_STATUS.md)
+En el candidato local **0.19.181**, las consultas SQL comparten la fila de pestañas con las demás herramientas. Sus acciones están en la barra superior para dejar más espacio al editor. La barra identifica el motor y muestra la base, el esquema o el archivo activo. Cada pestaña conserva su límite de filas y su modo de solo lectura. En ventanas estrechas, **Más acciones** mantiene disponibles las opciones de edición y ejecución. [Estado de implementación](IMPLEMENTATION_STATUS.md)
 
 Database DevOps muestra la base y el esquema comparados. En PostgreSQL, pulsa **Comparar ahora** después de cambiar el esquema de la sesión. En SQL Server, elige el esquema al abrir DevOps. Puedes abrir pestañas independientes para otros esquemas de la misma base. Si cancelas la lectura, la interfaz queda disponible y se conserva el resultado anterior. Desplaza el área central o arrastra el separador para ver el selector de cambios y la revisión de **Tres vías**. **Diseñar migración** y **Validar sandbox** quedan en el pie.
 

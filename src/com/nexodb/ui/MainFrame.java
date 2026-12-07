@@ -30,6 +30,7 @@ import com.nexodb.util.StoredObjectFormatStore;
 import com.nexodb.util.BackgroundOperations;
 import com.nexodb.util.AppSettings;
 import com.nexodb.util.WorkspaceLayoutStore;
+import com.nexodb.util.SqlDraftStore;
 import com.nexodb.tools.SqlProjectService;
 import java.util.function.Consumer;
 
@@ -131,7 +132,9 @@ public final class MainFrame extends JFrame {
     private final JLabel status = UiLanguage.text(new JLabel(tr("Listo")), UiLanguage.key("Listo"));
     private final NotificationBadgeButton notificationButton = new NotificationBadgeButton();
     private final JProgressBar busyBar = new SmoothProgressBar();
-    private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy);
+    private final JTabbedPane workspaceTabs = new SafeTabbedPane();
+    private final QueryPanel queryPanel = new QueryPanel(this::setStatus, this::setBusy,
+            SqlDraftStore.configured(), workspaceTabs);
     private final Set<JdbcSession> tableMaintenanceInProgress = new HashSet<>();
     private final JTabbedPane navigator = new JTabbedPane();
     private final JPanel navigatorBody = new JPanel(new CardLayout());
@@ -142,7 +145,6 @@ public final class MainFrame extends JFrame {
     private JToggleButton objectsToggle;
     private boolean connectionsVisible = true;
     private boolean objectsVisible = true;
-    private final JTabbedPane workspaceTabs = new SafeTabbedPane();
     private JPanel workspaceHost;
     private JPanel toolbarModes;
     private JPanel mainToolbarSurface;
@@ -265,8 +267,6 @@ public final class MainFrame extends JFrame {
         navigator.setMinimumSize(new Dimension(250, 0));
         navigator.setPreferredSize(new Dimension(310, 0));
 
-        UiLanguage.addTab(workspaceTabs, new Object[]{UiLanguage.key("Consulta SQL")}, IconFactory.of(IconFactory.Kind.SQL, 16), queryPanel);
-        workspaceTabs.setTabComponentAt(0, workspaceHeader());
         workspaceTabs.putClientProperty("JTabbedPane.tabType", "card");
         workspaceTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         workspaceTabs.addChangeListener(e -> refreshToolbarContext());
@@ -276,6 +276,8 @@ public final class MainFrame extends JFrame {
         workspaceEmpty = buildWorkspaceEmpty();
         workspaceHost.add(workspaceTabs, "workspace");
         workspaceHost.add(workspaceEmpty, "empty");
+        queryPanel.acceptSqlFilesOn(workspaceTabs, () -> setWorkspaceVisible(true));
+        queryPanel.acceptSqlFilesOn(workspaceEmpty, () -> setWorkspaceVisible(true));
         mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorerShell, workspaceHost);
         explorerShell.setMinimumSize(new Dimension(260, 0));
         workspaceHost.setMinimumSize(new Dimension(420, 0));
@@ -688,9 +690,14 @@ public final class MainFrame extends JFrame {
         JButton open = new JButton(tr("Abrir área de trabajo"), IconFactory.of(IconFactory.Kind.CONNECT, 16));
         JButton create = new JButton(tr("Nueva consulta"), IconFactory.of(IconFactory.Kind.ADD, 16));
         open.addActionListener(e -> setWorkspaceVisible(true));
-        create.addActionListener(e -> { setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
+        create.addActionListener(e -> openNewWorkspaceQuery());
         actions.add(open); actions.add(create); card.add(actions, c);
         panel.add(card); return panel;
+    }
+
+    private void openNewWorkspaceQuery() {
+        setWorkspaceVisible(true);
+        queryPanel.openNewQuery("");
     }
 
     private JButton createRepositorySelector() {
@@ -715,7 +722,7 @@ public final class MainFrame extends JFrame {
     }
 
     private boolean queryToolbarActive() {
-        return workspaceTabs.isVisible() && workspaceTabs.getSelectedComponent() == queryPanel;
+        return workspaceTabs.isVisible() && queryPanel.workspaceQuerySelected();
     }
 
     private void refreshToolbarContext() {
@@ -805,17 +812,6 @@ public final class MainFrame extends JFrame {
         LinkedHashSet<String> paths = new LinkedHashSet<>(); paths.add(value);
         for (String raw : AppSettings.get("sqlProject.recentPaths", "").split("\\|")) if (!raw.isBlank() && !raw.equalsIgnoreCase(value)) paths.add(raw);
         AppSettings.put("sqlProject.recentPaths", paths.stream().limit(12).collect(java.util.stream.Collectors.joining("|")));
-    }
-
-    private Component workspaceHeader() {
-        JPanel tab = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        tab.setOpaque(false);
-        tab.add(UiLanguage.text(new JLabel(tr("Consulta SQL"), IconFactory.of(IconFactory.Kind.SQL, 14), JLabel.LEADING),
-                UiLanguage.key("Consulta SQL")));
-        JButton close = UiDesign.tabClose("Cerrar área de trabajo");
-        close.addActionListener(e -> setWorkspaceVisible(false));
-        tab.add(close);
-        return tab;
     }
 
     /** VS Code-style explorer shell: a compact vertical handle controls the navigator. */
@@ -1341,7 +1337,7 @@ public final class MainFrame extends JFrame {
         file.add(connect);
         file.add(disconnect);
         file.addSeparator();
-        file.add(toolMenuItem("Nueva consulta",IconFactory.Kind.ADD,KeyEvent.VK_T,KeyEvent.CTRL_DOWN_MASK,()->{setWorkspaceVisible(true);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery("");}));
+        file.add(toolMenuItem("Nueva consulta",IconFactory.Kind.ADD,KeyEvent.VK_T,KeyEvent.CTRL_DOWN_MASK,this::openNewWorkspaceQuery));
         file.add(toolMenuItem("Abrir archivo SQL…",IconFactory.Kind.FOLDER,KeyEvent.VK_O,KeyEvent.CTRL_DOWN_MASK,queryPanel::openSqlFile));
         file.add(toolMenuItem("Guardar consulta SQL…",IconFactory.Kind.SAVE,KeyEvent.VK_S,KeyEvent.CTRL_DOWN_MASK,()->queryPanel.saveSqlFile(false)));
         file.add(toolMenuItem("Guardar SQL como…",IconFactory.Kind.SAVE,KeyEvent.VK_S,KeyEvent.CTRL_DOWN_MASK|KeyEvent.SHIFT_DOWN_MASK,()->queryPanel.saveSqlFile(true)));
@@ -1423,7 +1419,7 @@ public final class MainFrame extends JFrame {
         query.setIcon(IconFactory.of(IconFactory.Kind.SQL, 16));
         JMenuItem newQuery=UiLanguage.text(new JMenuItem(tr("Nueva consulta"),IconFactory.of(IconFactory.Kind.ADD)),UiLanguage.key("Nueva consulta"));
         newQuery.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N,KeyEvent.CTRL_DOWN_MASK));
-        newQuery.addActionListener(e->{setWorkspaceVisible(true);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery("");});
+        newQuery.addActionListener(e -> openNewWorkspaceQuery());
         query.add(newQuery);query.addSeparator();
         query.add(toolMenuItem("Constructor visual de consultas",IconFactory.Kind.TABLE,KeyEvent.VK_K,KeyEvent.CTRL_DOWN_MASK,()->openQueryTool("builder")));
         query.add(toolMenuItem("Diseñador de esquemas",IconFactory.Kind.SCHEMA,KeyEvent.VK_D,KeyEvent.CTRL_DOWN_MASK|KeyEvent.ALT_DOWN_MASK,()->openQueryTool("designer")));
@@ -1483,7 +1479,7 @@ public final class MainFrame extends JFrame {
         JMenuItem workspaceOpen = UiLanguage.text(new JMenuItem(tr("Abrir área de trabajo"), IconFactory.of(IconFactory.Kind.SQL)), UiLanguage.key("Abrir área de trabajo"));
         workspaceOpen.addActionListener(e -> setWorkspaceVisible(true));
         JMenuItem workspaceNew = UiLanguage.text(new JMenuItem(tr("Nueva área de trabajo"), IconFactory.of(IconFactory.Kind.ADD)), UiLanguage.key("Nueva área de trabajo"));
-        workspaceNew.addActionListener(e -> { setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
+        workspaceNew.addActionListener(e -> openNewWorkspaceQuery());
         JMenuItem preferences = UiLanguage.text(new JMenuItem(com.nexodb.util.I18n.tr("Idioma y apariencia…"), IconFactory.of(IconFactory.Kind.SETTINGS)), UiLanguage.key("Idioma y apariencia…"));
         preferences.addActionListener(e -> PreferencesDialog.show(this));
         JMenuItem saveWorkspace = UiLanguage.text(new JMenuItem(tr("Guardar espacio de trabajo…"), IconFactory.of(IconFactory.Kind.SAVE)), UiLanguage.key("Guardar espacio de trabajo…"));
@@ -1561,7 +1557,7 @@ public final class MainFrame extends JFrame {
                 command("Conexión", "Desconectar", "Cerrar sesión activa", IconFactory.Kind.DISCONNECT, this::disconnect),
                 command("Explorador", "Mostrar u ocultar explorador", "Ctrl+B", IconFactory.Kind.OBJECTS, this::toggleExplorer),
                 command("Explorador", "Actualizar objetos", "Bases, esquemas y tablas", IconFactory.Kind.REFRESH, this::refreshObjects),
-                command("Consulta", "Nueva consulta", "Ctrl+N", IconFactory.Kind.ADD, () -> { workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); }),
+                command("Consulta", "Nueva consulta", "Ctrl+N", IconFactory.Kind.ADD, this::openNewWorkspaceQuery),
                 command("Consulta", "Ejecutar consulta", "F5", IconFactory.Kind.PLAY, queryPanel::executeCurrent),
                 command("Consulta", "Cancelar consulta", "Esc", IconFactory.Kind.STOP, queryPanel::cancelCurrent),
                 command("Consulta", "Dividir editor", "Comparar la consulta activa en paralelo", IconFactory.Kind.DIAGRAM, () -> queryPanel.setEditorSplit(!queryPanel.isEditorSplit())),
@@ -1695,7 +1691,7 @@ public final class MainFrame extends JFrame {
     private void openDataLineage(){if(!requireDatabase())return;if(session.profile().type()==DatabaseType.MONGODB||session.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El linaje requiere un motor relacional reconocido."));return;}JdbcSession origin=session;String database=queryPanel.activeDatabase();for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel panel&&panel.origin()==origin&&panel.database().equalsIgnoreCase(database)){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Linaje")+" · "+database,new DataLineagePanel(origin,database));}
     private void openMigrations(){
         // MigrationPanel discovers currently open sessions when the review dialog is opened.
-        if(!requireDatabase())return;if(!com.nexodb.db.MigrationService.supported(session.profile().type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Las migraciones versionadas requieren un motor SQL relacional reconocido."));return;}JdbcSession origin=session;for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel panel&&panel.origin()==origin){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Migraciones")+" · "+session.profile().name(),new MigrationPanel(origin,sql->{activateSession(origin);workspaceTabs.setSelectedIndex(0);queryPanel.openNewQuery(sql);}));
+        if(!requireDatabase())return;if(!com.nexodb.db.MigrationService.supported(session.profile().type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Las migraciones versionadas requieren un motor SQL relacional reconocido."));return;}JdbcSession origin=session;for(Component component:workspaceTabs.getComponents())if(component instanceof MigrationPanel panel&&panel.origin()==origin){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Migraciones")+" · "+session.profile().name(),new MigrationPanel(origin,sql->{activateSession(origin);queryPanel.showActiveQuery();queryPanel.openNewQuery(sql);}));
     }
     private void openDatabaseDevOps() {
         if (!requireDatabase()) return;
@@ -1806,7 +1802,7 @@ public final class MainFrame extends JFrame {
         if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr(create?"Selecciona la carpeta donde crear el proyecto":"Abrir proyecto SQL"));String last=AppSettings.get("sqlProject.lastPath","");if(!last.isBlank()){Path previous=Path.of(last),folder=Files.isDirectory(previous)?previous:previous.getParent();if(folder!=null&&Files.isDirectory(folder))chooser.setCurrentDirectory(folder.toFile());}
         if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path selected=chooser.getSelectedFile().toPath();try{SqlProjectService service;if(create){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del proyecto SQL:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\"))throw new java.io.IOException(tr("Escribe un nombre de proyecto sin rutas."));Path root=selected.resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta del proyecto ya existe y no está vacía."));service=SqlProjectService.create(root,name);}else service=SqlProjectService.open(selected);openSqlProjectService(service);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Proyecto SQL"),JOptionPane.ERROR_MESSAGE);}
     }
-    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);updateRepositorySelector();return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);}, () -> session, this::openDefinition);addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());rememberRepository(service.root());updateRepositorySelector();}
+    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);updateRepositorySelector();return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{queryPanel.showActiveQuery();queryPanel.openSqlPath(path);}, () -> session, this::openDefinition);addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());rememberRepository(service.root());updateRepositorySelector();}
     private static boolean nonEmptyDirectory(Path path)throws java.io.IOException{if(!Files.isDirectory(path))return false;try(var entries=Files.list(path)){return entries.findAny().isPresent();}}
     private void openManual(){for(Component component:workspaceTabs.getComponents())if(component instanceof HelpManualPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Manual de uso"),new HelpManualPanel());}
     private void updateOperationsIndicator(){if(!SwingUtilities.isEventDispatchThread()){SwingUtilities.invokeLater(this::updateOperationsIndicator);return;}int active=BackgroundOperations.activeCount(),queued=BackgroundOperations.queuedCount();operationsButton.setText(Integer.toString(active));UiLanguage.tooltip(operationsButton,UiLanguage.caption(active==0?tr("Sin operaciones en segundo plano"):tr("Operaciones activas: ")+active+(queued>0?tr(" · En espera: ")+queued:"")));}
@@ -1879,9 +1875,7 @@ public final class MainFrame extends JFrame {
     private void openVisualQuery(JdbcSession target, VisualNamespace namespace, String sql) {
         activateSession(target);
         if (namespace.requiredCatalog() != null) queryPanel.selectDatabase(namespace.requiredCatalog());
-        if (queryPanel.openScopedQuery(sql, target, namespace.requiredCatalog())) {
-            workspaceTabs.setSelectedIndex(0);
-        }
+        queryPanel.openScopedQuery(sql, target, namespace.requiredCatalog());
     }
     private void openReports(){
         if(!LicenseGate.ensure(this))return;
@@ -1905,7 +1899,7 @@ public final class MainFrame extends JFrame {
     }
     private void openAiDraft(String sql, AiAssistantPanel.ContextSelection scope) {
         if (scope == null || scope.session() == null) {
-            if (queryPanel.openNewQuery(sql)) workspaceTabs.setSelectedIndex(0);
+            queryPanel.openNewQuery(sql);
             return;
         }
         JdbcSession source = scope.session();
@@ -1918,15 +1912,15 @@ public final class MainFrame extends JFrame {
         activateSession(source);
         queryPanel.selectDatabase(scope.database());
         String requiredDatabase = scope.database().isBlank() ? null : scope.database();
-        if (queryPanel.openScopedQuery(sql, source, requiredDatabase)) workspaceTabs.setSelectedIndex(0);
+        queryPanel.openScopedQuery(sql, source, requiredDatabase);
     }
     private void openPlan(){
         if(!LicenseGate.ensure(this))return;if(session==null||!session.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta primero una base de datos."));return;}JdbcSession origin=session;
-        var panel=new ExecutionPlanPanel(origin,queryPanel.analysisSql(),busy->{queryPanel.setExternalBusy(busy);setBusy(busy);},sql->{if(origin.isOpen())activateSession(origin);if(queryPanel.openNewQuery(sql))workspaceTabs.setSelectedIndex(0);});
+        var panel=new ExecutionPlanPanel(origin,queryPanel.analysisSql(),busy->{queryPanel.setExternalBusy(busy);setBusy(busy);},sql->{if(origin.isOpen())activateSession(origin);queryPanel.openNewQuery(sql);});
         panel.setAiHandler((query,rawPlan)->{if(origin.isOpen())activateSession(origin);openAi(query,rawPlan);});addToolTab(tr("Plan de ejecución"),panel);
     }
     private void openTasks(com.nexodb.db.ScheduledTasks.Kind kind){
-        ScheduledTasksPanel panel=null;for(int i=1;i<workspaceTabs.getTabCount();i++)if(workspaceTabs.getComponentAt(i) instanceof ScheduledTasksPanel found){panel=found;break;}
+        ScheduledTasksPanel panel=null;for(int i=0;i<workspaceTabs.getTabCount();i++)if(workspaceTabs.getComponentAt(i) instanceof ScheduledTasksPanel found){panel=found;break;}
         if(panel==null){panel=new ScheduledTasksPanel(scheduledTasks,profileStore::load,session==null?"":session.profile().id(),queryPanel.activeDatabase(),sessions::get);addToolTab(tr("Tareas programadas"),panel);}else workspaceTabs.setSelectedComponent(panel);
         if(kind!=null)panel.create(kind);
     }
@@ -3660,7 +3654,7 @@ public final class MainFrame extends JFrame {
                 addMenu(menu, tr("Explorar MongoDB nativo"), IconFactory.Kind.DATABASE,
                         e -> openNativeDataExplorer(target));
             }
-            addMenu(menu, tr("Nueva consulta"), IconFactory.Kind.SQL, e -> { activateSession(target); setWorkspaceVisible(true); workspaceTabs.setSelectedIndex(0); queryPanel.openNewQuery(""); });
+            addMenu(menu, tr("Nueva consulta"), IconFactory.Kind.SQL, e -> { activateSession(target); openNewWorkspaceQuery(); });
             addMenu(menu, tr("Nueva base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target));
             addMenu(menu,tr("Respaldo SQL…"),IconFactory.Kind.EXPORT,e->transferSql(false,target,null));
             addMenu(menu,tr("Importar / restaurar SQL…"),IconFactory.Kind.DATABASE,e->transferSql(true,target,null));
@@ -3983,7 +3977,7 @@ public final class MainFrame extends JFrame {
                     definition.sql(), StoredObjectService.namespace(item), namespace.strip(), name.strip());
             if (!target.isOpen()) throw new IllegalStateException("La conexión de destino se cerró.");
             activateSession(target);
-            workspaceTabs.setSelectedIndex(0);
+            queryPanel.showActiveQuery();
             if (queryPanel.openScopedQuery(sql, target)) setStatus("Rutina preparada para revisión · " + destination);
         });
     }
@@ -4224,7 +4218,7 @@ public final class MainFrame extends JFrame {
         selectObjectDatabase(target, item);
         setWorkspaceVisible(true);
         String context = (target.profile().name() + " · " + objectNamespace(target, item)).replaceAll("[\\r\\n]", " ");
-        if (queryPanel.openScopedQuery("-- " + context + "\n" + sql, target)) workspaceTabs.setSelectedIndex(0);
+        queryPanel.openScopedQuery("-- " + context + "\n" + sql, target);
     }
 
     private void openObjectSearch(JdbcSession target, SchemaItem item) {
@@ -4249,10 +4243,7 @@ public final class MainFrame extends JFrame {
                                 required = namespace.database();
                             }
                             if (required != null) queryPanel.selectDatabase(required);
-                            if (queryPanel.openScopedQuery(sql, target, required)) {
-                                workspaceTabs.setSelectedIndex(0);
-                                queryPanel.executeCurrent();
-                            }
+                            if (queryPanel.openScopedQuery(sql, target, required)) queryPanel.executeCurrent();
                         })));
     }
 
@@ -4744,7 +4735,7 @@ public final class MainFrame extends JFrame {
     private TableWorkbenchPanel openTable(JdbcSession target, SchemaItem item, int section, boolean newTab) {
         if (target == null || !target.isOpen()) return null;
         selectObjectDatabase(target,item);
-        for (int i = 1; i < workspaceTabs.getTabCount(); i++) {
+        for (int i = 0; i < workspaceTabs.getTabCount(); i++) {
             Component component = workspaceTabs.getComponentAt(i);
             if (!newTab && component instanceof TableWorkbenchPanel panel && panel.session() == target && panel.item().equals(item)) {
                 panel.selectSection(section);
@@ -4810,7 +4801,7 @@ public final class MainFrame extends JFrame {
 
     private void insertTemplate(String sql) {
         setWorkspaceVisible(true);
-        workspaceTabs.setSelectedIndex(0);
+        queryPanel.showActiveQuery();
         queryPanel.insertSql(sql);
     }
 
@@ -4824,7 +4815,7 @@ public final class MainFrame extends JFrame {
         }
         activateSession(target);
         queryPanel.selectDatabase(database);
-        workspaceTabs.setSelectedIndex(0);
+        queryPanel.showActiveQuery();
         setStatus(new Object[]{UiLanguage.key("Base activa: "), database});
     }
 

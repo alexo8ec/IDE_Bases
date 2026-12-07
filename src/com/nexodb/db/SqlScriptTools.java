@@ -8,9 +8,13 @@ final class SqlScriptTools {
     record Token(String text,int start,int end,boolean name) {boolean is(String word){return text.equalsIgnoreCase(word);}}
     record RoutineDependencies(String sql, int remapped, List<String> external, int unresolvedDynamic) {}
     private SqlScriptTools() {}
-    static List<Token> tokens(String sql){
+    static List<Token> tokens(String sql) {
+        return tokens(sql, Integer.MAX_VALUE);
+    }
+
+    private static List<Token> tokens(String sql, int limit) {
         List<Token> result=new ArrayList<>();boolean executable=false;
-        for(int i=0;i<sql.length();){
+        for(int i=0;i<sql.length() && result.size()<limit;){
             char c=sql.charAt(i);int start=i;
             if(Character.isWhitespace(c)||c=='\uFEFF'){i++;continue;}
             if(executable&&sql.startsWith("*/",i)){executable=false;i+=2;continue;}
@@ -35,6 +39,29 @@ final class SqlScriptTools {
         }
         return result;
     }
+    static String createdMysqlTable(String sql) {
+        var header = tokens(sql, 8);
+        if (header.size() < 3 || !header.get(0).is("CREATE") || !header.get(1).is("TABLE")) return null;
+        int name = header.get(2).is("IF") && header.size() > 5 && header.get(3).is("NOT")
+                && header.get(4).is("EXISTS") ? 5 : 2;
+        return tableName(header, name);
+    }
+
+    static String insertedMysqlTable(String sql) {
+        var header = tokens(sql, 5);
+        if (header.size() < 3 || !header.get(0).is("INSERT") || !header.get(1).is("INTO")) return null;
+        return tableName(header, 2);
+    }
+
+    private static String tableName(List<Token> header, int index) {
+        Token first = header.get(index);
+        if (!first.name()) return null;
+        if (index + 2 < header.size() && header.get(index + 1).is(".") && header.get(index + 2).name()) {
+            return header.get(index + 2).text();
+        }
+        return first.text();
+    }
+
     static String databaseDirective(String sql){
         List<Token> tokens=tokens(sql);if(tokens.size()>1&&tokens.get(0).is("USE")&&tokens.get(1).name())return tokens.get(1).text();
         if(tokens.size()>2&&tokens.get(0).is("CREATE")&&(tokens.get(1).is("DATABASE")||tokens.get(1).is("SCHEMA"))){int index=2;if(tokens.get(index).is("IF"))index+=3;return index<tokens.size()&&tokens.get(index).name()?tokens.get(index).text():null;}
