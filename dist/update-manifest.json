@@ -1,8 +1,35 @@
 {
   "version": "0.19.181",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.181-win64.zip",
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
   "sha256": "db968620c0379b11f7bf942143740f28bae9e6de63b88be04a9669bddac0ccc8",
-  "sizeBytes": 40564506,
-  "notes": "AdisDB 0.19.181: Cada consulta aparece en la fila principal de pestañas, junto a las herramientas. El botón + abre una consulta o una herramienta. Al alternar consultas se recuperan el texto, los resultados, el límite de filas y el modo de solo lectura de cada una. Al activar una herramienta vuelven las acciones generales de la ventana. Cerrar una consulta conserva las demás pestañas y solicita guardar el SQL editado. Arrastrar archivos .sql al editor o a la fila de pestañas los abre como consultas independientes. Si un archivo ya está abierto, se vuelve a su pestaña."
+  "notes": "AdisDB 0.19.181: La revisión de respaldos MySQL y MariaDB detecta referencias a tablas con nombres incoherentes antes de importar. Los archivos .sql se pueden arrastrar para abrirlos en pestañas independientes. Cada consulta conserva sus resultados y opciones al cambiar de pestaña.",
+  "platforms": {
+    "windows-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
+      "sha256": "db968620c0379b11f7bf942143740f28bae9e6de63b88be04a9669bddac0ccc8",
+      "sizeBytes": 40564506
+    },
+    "linux-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
+      "sha256": "5f4b451902da7b155bd88c222b59ceafca60792d76d8aaf626f134169f977f2d",
+      "sizeBytes": 62018380
+    },
+    "linux-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
+      "sha256": "90e2fd8c9f6e714df6d4c50e14ea2d9eb66bb2f260e74b88a94cab973b84c1c7",
+      "sizeBytes": 61401050
+    },
+    "macos-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
+      "sha256": "a11149dc2c4dbc71ed2b182e3266928359d0239b8f58967ce4458e2db45a60b4",
+      "sizeBytes": 53540852
+    },
+    "macos-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
+      "sha256": "7aa320388fcebfa9d2f752389ddf4f74a8f53b9f6162bd22ca0a7ca8a19aa397",
+      "sizeBytes": 58699161
+    }
+  },
+  "sizeBytes": 40564506
 }
