@@ -9,6 +9,12 @@ import java.awt.*;
 
 /** Consistent semantic action icons and toolbar spacing, independent of the selected language. */
 public final class UiDesign {
+    static JPanel controlGroup(int gap, Component... controls) {
+        JPanel group = new JPanel(new FlowLayout(FlowLayout.LEADING, gap, 0));
+        group.setOpaque(false);
+        for (Component control : controls) group.add(control);
+        return group;
+    }
     private static final String PRIMARY = "adisdb-primary";
     private UiDesign(){}
 

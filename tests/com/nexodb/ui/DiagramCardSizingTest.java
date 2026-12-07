@@ -28,6 +28,42 @@ public final class DiagramCardSizingTest {
                     invoke(card,"setTint",Color.MAGENTA);Properties state=(Properties)invoke(panel,"layoutState");Rectangle bounds=card.getBounds();equal(""+bounds.width,state.getProperty("0.width"));equal(""+bounds.height,state.getProperty("0.height"));equal("ff00ff",state.getProperty("0.color"));invoke(panel,"restoreLayout",state);equal(bounds,((JComponent)field(panel,"cards",Map.class).get("CHILD")).getBounds());equal(Color.MAGENTA,field(field(panel,"cards",Map.class).get("CHILD"),"tint",Color.class));
                 });
                 JComponent replacement=edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD"));Rectangle before=edt(replacement::getBounds);session.execute("ALTER TABLE child ADD refreshed VARCHAR(20)",10);SwingUtilities.invokeAndWait(()->invoke(panel,"load"));await(()->Boolean.TRUE.equals(invoke(replacement,"hasColumn","REFRESHED")));equal(replacement,edt(()->(JComponent)field(panel,"cards",Map.class).get("CHILD")));equal(before,edt(()->((JComponent)field(panel,"cards",Map.class).get("CHILD")).getBounds()));equal(Color.MAGENTA,edt(()->field(field(panel,"cards",Map.class).get("CHILD"),"tint",Color.class)));
+                await(() -> field(panel, "relationshipWorker", SwingWorker.class) == null);
+                SwingUtilities.invokeAndWait(() -> {
+                    Properties saved = (Properties) invoke(panel, "layoutState");
+                    Properties invalid = new Properties();
+                    invalid.putAll(saved);
+                    invalid.setProperty("1.x", "malformado");
+                    try {
+                        invoke(panel, "restoreLayout", invalid);
+                        throw new AssertionError("Malformed file was accepted");
+                    } catch (RuntimeException rejected) {
+                        if (!(rejected.getCause() instanceof InvocationTargetException invocation)
+                                || !(invocation.getCause() instanceof NumberFormatException)) throw rejected;
+                    }
+                    equal(replacement, field(panel, "cards", Map.class).get("CHILD"));
+                    equal(saved, invoke(panel, "layoutState"));
+                    int generation = field(panel, "relationshipLoadGeneration", Integer.class);
+                    saved.setProperty("0.y", "30100");
+                    invoke(panel, "restoreLayout", saved);
+                    equal(generation + 1, field(panel, "relationshipLoadGeneration", Integer.class));
+                    equal(30100, ((JComponent) field(panel, "cards", Map.class).get("CHILD")).getY());
+                });
+                await(() -> field(panel, "foreignKeys", Map.class).size() == 1);
+                SwingUtilities.invokeAndWait(() -> {
+                    JList<?> tables = field(panel, "tables", JList.class);
+                    tables.setSelectedValue("CHILD", true);
+                    tables.getActionMap().get("show-tables").actionPerformed(new ActionEvent(tables, 0, "show"));
+                });
+                SwingUtilities.invokeAndWait(() -> {
+                    JScrollPane canvasScroll = field(panel, "canvasScroll", JScrollPane.class);
+                    JComponent focused = (JComponent) field(panel, "cards", Map.class).get("CHILD");
+                    equal(30100, focused.getY());
+                    equal(2, field(panel, "cards", Map.class).size());
+                    if (!canvasScroll.getViewport().getViewRect().intersects(focused.getBounds())) {
+                        throw new AssertionError("Enter did not reveal the card");
+                    }
+                });
                 SwingUtilities.invokeAndWait(()->{JComponent parent=(JComponent)field(panel,"cards",Map.class).get("PARENT");JButton close=close(parent);if(close==null)throw new AssertionError("Missing corner close button");close.doClick();equal(false,field(panel,"cards",Map.class).containsKey("PARENT"));});
                 equal(1,session.execute("SELECT * FROM parent",10).rows().size());equal(1,session.execute("SELECT * FROM child",10).rows().size());
             }finally{SwingUtilities.invokeAndWait(frame::dispose);}

@@ -6,8 +6,14 @@ import java.awt.*;
 public final class WrapLayout extends FlowLayout {
     public WrapLayout(){super(FlowLayout.LEFT,5,4);}
     @Override public Dimension preferredLayoutSize(Container target) {
+        int available = target.getWidth();
+        if (available <= 0 && target.getParent() != null) available = target.getParent().getWidth();
+        return preferredLayoutSize(target, available);
+    }
+
+    public Dimension preferredLayoutSize(Container target, int available) {
         synchronized(target.getTreeLock()) {
-            int available=target.getWidth();Container parent=target.getParent();if(available<=0&&parent!=null)available=parent.getWidth();if(available<=0)available=1000;
+            if(available<=0)available=1000;
             Insets insets=target.getInsets();int limit=Math.max(1,available-insets.left-insets.right-2*getHgap());
             int width=0,height=getVgap(),rowWidth=0,rowHeight=0;
             for(Component child:target.getComponents())if(child.isVisible()) {

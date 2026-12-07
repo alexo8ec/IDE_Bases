@@ -1,35 +1,8 @@
 {
-  "version": "0.19.149",
+  "version": "0.19.152",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "45da998eba7fa84217892461324b77fe1d04d3ff5de06c7fd06bde5f763cd039",
-  "notes": "AdisDB 0.19.149: El explorador y el área de trabajo tienen superficies diferenciadas, encabezados más legibles y pestañas con iconos por función. El menú fijo Más acciones permite acceder a exportación, informes y expansión de resultados cuando hay poco espacio. La barra inferior muestra la línea y columna del cursor. El editor SQL puede seguir el tema de la aplicación o usar un tema claro u oscuro independiente desde Idioma y apariencia.",
-  "platforms": {
-    "windows-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "45da998eba7fa84217892461324b77fe1d04d3ff5de06c7fd06bde5f763cd039",
-      "sizeBytes": 40297871
-    },
-    "linux-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "19f9d16d58513ff963821cbd068dcdb438ed5bac379b51f6536c0ee37155699b",
-      "sizeBytes": 61752742
-    },
-    "linux-arm64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "27a602e0bd7eac6ebce85717ad036e974a1d9b322cf965596a5a8d326807ff83",
-      "sizeBytes": 61136906
-    },
-    "macos-x64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "ac7c3415655592870746b9d229d89f3f05ff890a4bf740e753759a734222aab8",
-      "sizeBytes": 53274228
-    },
-    "macos-arm64": {
-      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "7c5baf3d066c4d03df02ff215bf4435e0febd0a9ac73eeb4ef5a00e1859af371",
-      "sizeBytes": 58432538
-    }
-  },
-  "sizeBytes": 40297871
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.152-win64.zip",
+  "sha256": "60bb702ac2857c7d26cf3a951b2df5744e5b71fb5f2d9c5886b2065d06691287",
+  "sizeBytes": 40305747,
+  "notes": "AdisDB 0.19.152: Los respaldos estructurales de H2 conservan claves foráneas simples y compuestas, acciones referenciales y restricciones únicas con su tratamiento de valores nulos. Al restaurar tablas con dependencias entre sí, H2 procesa el reemplazo como un grupo. Si una tabla ajena al respaldo las referencia, H2 conserva el grupo y rechaza el reemplazo."
 }

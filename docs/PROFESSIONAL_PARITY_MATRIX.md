@@ -1,5 +1,11 @@
 # Matriz de paridad profesional
 
+AdisDB 0.19.152 verificó en H2 la restauración de claves compuestas y únicas y el rechazo de un reemplazo con dependencias externas. Quedan los ejercicios automatizados de recuperación, las pruebas en distintas versiones de servidor y la recuperación a un instante. [Matriz de pruebas](TEST_MATRIX.md#019152--integridad-al-restaurar-h2)
+
+AdisDB 0.19.151 conserva la distribución al abrir diagramas ER extensos y permite localizar una tabla desde la lista y exportar la zona visible. Quedan las pruebas de edición, comprensión y rendimiento con diagramas complejos en más sistemas. [Matriz de pruebas](TEST_MATRIX.md#019151--diagramas-er-extensos)
+
+AdisDB 0.19.150 mantiene el menú principal y las acciones del editor visibles en ventanas compactas y deja espacio para los resultados al aumentar el escalado. El recorrido se verificó en Windows. Quedan la comprobación gráfica en Linux y macOS y las pruebas de modelado complejo. [Matriz de pruebas](TEST_MATRIX.md#019150--consultas-en-ventanas-compactas)
+
 El diseño de AdisDB 0.19.149 incorpora superficies diferenciadas, controles adaptables y la opción de cambiar la apariencia del editor SQL de forma independiente. La separación entre apariencia del editor y de la aplicación toma como referencia el flujo de personalización de Visual Studio 2026. [Referencia de diseño](https://devblogs.microsoft.com/visualstudio/a-first-look-at-the-all%E2%80%91new-ux-in-visual-studio-2026/)
 
 En 0.19.148, la creación de respaldos y la verificación SHA-256 ya se pueden automatizar desde la CLI. Se usa el mismo formato de respaldo que el programador. Frente a SQLyog, Navicat y dbForge quedan la restauración automatizada con aprobación del destino, la recuperación a un instante y la sincronización con reglas de conflicto. [Matriz de pruebas](TEST_MATRIX.md#019148--respaldo-y-verificación-por-cli)

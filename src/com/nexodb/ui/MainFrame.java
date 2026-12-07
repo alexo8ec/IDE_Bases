@@ -1248,7 +1248,16 @@ public final class MainFrame extends JFrame {
     }
 
     private JMenuBar buildMenu() {
-        JMenuBar bar = new JMenuBar();
+        var menuLayout = new com.nexodb.reporting.ui.WrapLayout();
+        menuLayout.setHgap(0);
+        menuLayout.setVgap(0);
+        JMenuBar bar = new JMenuBar() {
+            @Override public Dimension getPreferredSize() {
+                if (getLayout() != menuLayout) return super.getPreferredSize();
+                return menuLayout.preferredLayoutSize(this, Math.max(0, MainFrame.this.getRootPane().getWidth()));
+            }
+        };
+        bar.setLayout(menuLayout);
         JMenu file = UiLanguage.text(new JMenu(tr("Archivo")), UiLanguage.key("Archivo"));
         file.setIcon(IconFactory.of(IconFactory.Kind.FOLDER, 16));
         JMenuItem newConnection = UiLanguage.text(new JMenuItem(tr("Nueva conexión…")), UiLanguage.key("Nueva conexión…"));
@@ -1454,6 +1463,26 @@ public final class MainFrame extends JFrame {
         bar.add(ai);
         bar.add(view);
         bar.add(help);
+        Runnable placeMenu = () -> {
+            int contentWidth = getRootPane().getWidth();
+            if (contentWidth <= 0) contentWidth = getWidth();
+            int menuWidth = menuLayout.preferredLayoutSize(bar, Integer.MAX_VALUE).width;
+            int titleSpace = com.formdev.flatlaf.util.UIScale.scale(245);
+            boolean embedded = menuWidth + titleSpace <= contentWidth;
+            String property = com.formdev.flatlaf.FlatClientProperties.MENU_BAR_EMBEDDED;
+            if (!Boolean.valueOf(embedded).equals(getRootPane().getClientProperty(property))) {
+                getRootPane().putClientProperty(property, embedded);
+            }
+            bar.revalidate();
+        };
+        addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) { placeMenu.run(); }
+        });
+        // Menu captions can change at runtime when the UI language changes.
+        for (Component component : bar.getComponents()) {
+            component.addPropertyChangeListener("text", event -> SwingUtilities.invokeLater(placeMenu));
+        }
+        SwingUtilities.invokeLater(placeMenu);
         return bar;
     }
 

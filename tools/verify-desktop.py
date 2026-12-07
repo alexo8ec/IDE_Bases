@@ -29,6 +29,7 @@ FIXTURES = (
     "db.ManagedConnectionTest",
     "db.SshTunnelTest",
     "db.PortableBackupServiceTest",
+    "db.H2BackupRelationshipsTest",
     "db.BackupCliTest",
     "db.QueryEditIntegrationTest",
     "db.ScheduledMigrationTest",
@@ -70,7 +71,12 @@ def regressions(build):
             build / "h2-test.jar", build / "sqlite-test.jar",
         ))
         tests = ROOT / "tests" / "com" / "nexodb"
-        sources = [tests / "MetadataFixture.java", tests / "db" / "ComparisonAndSymbolsTest.java"]
+        sources = [
+            tests / "MetadataFixture.java",
+            tests / "db" / "ComparisonAndSymbolsTest.java",
+            tests / "ui" / "AppearanceTest.java",
+            tests / "ui" / "ButtonContrastTest.java",
+        ]
         sources.extend(tests / (name.replace(".", "/") + ".java") for name in FIXTURES)
         subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                         "-d", directory, *map(str, sources)], cwd=ROOT, check=True)
@@ -80,6 +86,10 @@ def regressions(build):
                             "-Dadisdb.sqlite.driver=" + str(build / "sqlite-test.jar"),
                             "-Dnexodb.test.h2Jar=" + str(build / "h2-test.jar"),
                             "-cp", classpath, "com.nexodb." + test], cwd=ROOT, check=True)
+        for scale in ("1", "1.25", "1.5", "2"):
+            subprocess.run(["java", "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+                            "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
+                            "-cp", classpath, "com.nexodb.ui.AppearanceTest"], cwd=ROOT, check=True, timeout=45)
 
 
 def package_smoke(dist):

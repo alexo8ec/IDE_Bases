@@ -14,6 +14,7 @@ import com.nexodb.db.SqlWriteReview;
 import com.nexodb.db.SqlSemanticInspection;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.reporting.ui.ReportDesignerPanel;
+import com.nexodb.reporting.ui.WrapLayout;
 import com.nexodb.util.DataExporter;
 import com.nexodb.util.SqlText;
 import com.nexodb.util.SqlDraftStore;
@@ -197,7 +198,19 @@ public final class QueryPanel extends JPanel {
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
         JPanel tabActions=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));tabActions.setOpaque(false);tabActions.add(newQueryButton);queryTabs.putClientProperty("JTabbedPane.trailingComponent",tabActions);
         queryTabs.addChangeListener(event->changeQuery());
-        querySplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, queries, outputHost);
+        querySplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, queries, outputHost) {
+            @Override public void doLayout() {
+                if (outputTabs != null && outputTabs.getSelectedComponent() instanceof QueryResultPanel result) {
+                    int tabHeight = outputTabs.getFontMetrics(outputTabs.getFont()).getHeight()
+                            + com.formdev.flatlaf.util.UIScale.scale(18);
+                    int available = getHeight() - getInsets().bottom - getDividerSize();
+                    int editorMinimum = com.formdev.flatlaf.util.UIScale.scale(105);
+                    int maximum = Math.max(editorMinimum, available - result.minimumGridHeight() - tabHeight);
+                    if (available > editorMinimum && getDividerLocation() > maximum) setDividerLocation(maximum);
+                }
+                super.doLayout();
+            }
+        };
         querySplit.setResizeWeight(0.55);
         querySplit.setDividerLocation(350);
         add(querySplit, BorderLayout.CENTER);
@@ -745,9 +758,10 @@ public final class QueryPanel extends JPanel {
     }
 
     private JComponent buildToolbar() {
-        JToolBar toolbar = new JToolBar();
-        toolbar.setFloatable(false);
-        toolbar.setBorder(new EmptyBorder(7, 2, 7, 2));
+        WrapLayout layout = new WrapLayout();
+        JPanel toolbar = new JPanel(layout);
+        toolbar.setOpaque(false);
+        toolbar.setName("sqlCommandGroups");
         styleAction(execute, IconFactory.Kind.PLAY, tr("Ejecutar selección o todas las sentencias (F5 o Ctrl+Enter)"));
         UiDesign.primaryAction(execute, IconFactory.Kind.PLAY);
         styleAction(cancel, IconFactory.Kind.STOP, tr("Cancelar la consulta en ejecución (Esc)"));
@@ -775,21 +789,17 @@ public final class QueryPanel extends JPanel {
         UiLanguage.tooltip(saveSqlButton,UiLanguage.key("Guardar consulta SQL (Ctrl+S)"));saveSqlButton.addActionListener(e->saveSqlFile(false));
         UiLanguage.tooltip(undoButton,UiLanguage.key("Deshacer (Ctrl+Z)"));undoButton.addActionListener(e->undoCurrent());
         UiLanguage.tooltip(redoButton,UiLanguage.key("Rehacer (Ctrl+Y)"));redoButton.addActionListener(e->redoCurrent());
-        for(JButton button:List.of(openSqlButton,saveSqlButton,undoButton,redoButton)){button.putClientProperty("JButton.buttonType","toolBarButton");toolbar.add(button);}toolbar.addSeparator();
-        // FlatLaf paints direct toolbar children as flat buttons, including primary actions.
-        JPanel executeSlot = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0)) {
-            @Override public Dimension getMaximumSize() { return getPreferredSize(); }
-        };
-        executeSlot.setOpaque(false);
-        executeSlot.add(execute);
-        toolbar.add(executeSlot);
-        toolbar.add(cancel);
+        for (JButton button : List.of(openSqlButton, saveSqlButton, undoButton, redoButton)) {
+            button.putClientProperty("JButton.buttonType", "toolBarButton");
+        }
+        JPanel files = UiDesign.controlGroup(0, openSqlButton, saveSqlButton, undoButton, redoButton);
+        toolbar.add(UiDesign.controlGroup(3, execute, cancel));
         readOnly.addActionListener(e->{
             if(!readOnly.isSelected()&&(session==null||session.profile().readOnly()||!confirm.test("Habilitar cambios",tr("La conexión podrá ejecutar instrucciones que modifican datos o estructura. Cada ejecución de cambios pedirá confirmación. ¿Habilitar cambios?")+"\n"+session.profile().name())))readOnly.setSelected(true);
             if(readOnly.isSelected())for(int i=0;i<outputTabs.getTabCount();i++)if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel)panel.resetReadOnly();updateActions();
         });
-        toolbar.addSeparator();
-        toolbar.add(UiLanguage.text(new JLabel(tr("Base: ")), UiLanguage.key("Base: ")));
+        JLabel databaseLabel = UiLanguage.label("Base: ");
+        databaseLabel.setLabelFor(database);
         database.setPrototypeDisplayValue("base_de_datos_XX");
         database.setMaximumSize(new Dimension(175, 30));
         database.setEnabled(false);
@@ -803,15 +813,13 @@ public final class QueryPanel extends JPanel {
             }
         });
         database.addActionListener(e -> changeDatabase());
-        toolbar.add(database);
+        toolbar.add(UiDesign.controlGroup(2, databaseLabel, database));
         toolbar.add(readOnly);
-        toolbar.addSeparator();
-        toolbar.add(limitRows);limitRows.addActionListener(e->maxRows.setEnabled(limitRows.isSelected()));UiLanguage.tooltip(limitRows,UiLanguage.key("Sin marcar: leer todas las filas que devuelva el SQL. Se respeta LIMIT o TOP del texto."));
-        toolbar.add(maxRows);
-        toolbar.addSeparator();
-        toolbar.add(autoCommit);
-        toolbar.add(commit);
-        toolbar.add(rollback);
+        limitRows.addActionListener(e->maxRows.setEnabled(limitRows.isSelected()));
+        UiLanguage.tooltip(limitRows,UiLanguage.key("Sin marcar: leer todas las filas que devuelva el SQL. Se respeta LIMIT o TOP del texto."));
+        toolbar.add(UiDesign.controlGroup(2, limitRows, maxRows));
+        toolbar.add(UiDesign.controlGroup(2, autoCommit, commit, rollback));
+        toolbar.add(files);
         expandResults.setText(tr("Expandir resultados"));
         expandResults.setFocusable(false);
         expandResults.setMargin(new Insets(5, 8, 5, 8));
@@ -822,7 +830,6 @@ public final class QueryPanel extends JPanel {
         progress.setMaximumSize(new Dimension(120, 16));
         progress.setVisible(false);
         toolbar.add(progress);
-        toolbar.add(Box.createHorizontalGlue());
         JButton more = UiLanguage.button("Más acciones");
         more.setIcon(IconFactory.of(IconFactory.Kind.DOWN, 15));
         more.setHorizontalTextPosition(SwingConstants.LEADING);
@@ -841,31 +848,25 @@ public final class QueryPanel extends JPanel {
             addToolbarCommand(popup, resultsExpanded ? "Reducir resultados" : "Expandir resultados", expandResults);
             popup.show(more, more.getWidth() - popup.getPreferredSize().width, more.getHeight());
         });
-        JPanel actionDock = new JPanel(new GridBagLayout());
+        JPanel actionDock = new JPanel(new FlowLayout(FlowLayout.LEADING, 3, 4));
         actionDock.setOpaque(false);
         actionDock.add(more);
-        actionDock.setBorder(new EmptyBorder(0, 3, 0, 3));
-        JScrollPane strip = new JScrollPane(toolbar, JScrollPane.VERTICAL_SCROLLBAR_NEVER,
-                JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
+        JPanel commands = commandBar = new JPanel(new BorderLayout()) {
             @Override public Dimension getPreferredSize() {
-                Dimension size = super.getPreferredSize();
-                Insets insets = QueryPanel.this.getInsets();
-                int available = QueryPanel.this.getWidth() - insets.left - insets.right
-                        - actionDock.getPreferredSize().width;
-                if (available > 0 && toolbar.getPreferredSize().width > available)
-                    size.height += getHorizontalScrollBar().getPreferredSize().height;
-                return size;
+                Insets insets = getInsets();
+                Dimension dockSize = actionDock.getPreferredSize();
+                Insets panelInsets = QueryPanel.this.getInsets();
+                int width = QueryPanel.this.getWidth() - panelInsets.left - panelInsets.right;
+                int available = width - insets.left - insets.right - dockSize.width;
+                Dimension controls = layout.preferredLayoutSize(toolbar, available);
+                return new Dimension(controls.width + dockSize.width + insets.left + insets.right,
+                        Math.max(controls.height, dockSize.height) + insets.top + insets.bottom);
             }
         };
-        strip.setBorder(BorderFactory.createEmptyBorder());
-        strip.getHorizontalScrollBar().setPreferredSize(new Dimension(48, 8));
-        strip.getHorizontalScrollBar().setUnitIncrement(32);
-        JPanel commands = commandBar = new JPanel(new BorderLayout());
         commands.setBackground(ThemeManager.chrome());
         commands.setName("sqlCommandBar");
-        strip.setName("sqlCommandStrip");
         more.setName("sqlMoreActions");
-        commands.add(strip, BorderLayout.CENTER);
+        commands.add(toolbar, BorderLayout.CENTER);
         commands.add(actionDock, BorderLayout.EAST);
         return commands;
     }

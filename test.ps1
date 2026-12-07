@@ -225,6 +225,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de paginacion fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.PortableBackupServiceTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de respaldos SQL multimotor fallaron.' }
+    & java '-Djava.awt.headless=true' "-Dnexodb.test.h2Jar=$projectRoot/build/h2-test.jar" -cp $testClasspath com.nexodb.db.H2BackupRelationshipsTest
+    if ($LASTEXITCODE -ne 0) { throw 'La restauración de relaciones y constraints H2 falló.' }
     $backupCliSqlite = Join-Path $projectRoot 'build/sqlite-test.jar'
     $backupCliOptions = @('-Djava.awt.headless=true', "-Dnexodb.test.h2Jar=$projectRoot/build/h2-test.jar")
     if (Test-Path -LiteralPath $backupCliSqlite) { $backupCliOptions += "-Dadisdb.sqlite.driver=$backupCliSqlite" }
@@ -270,6 +272,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'La prueba de relaciones con arrastre fallo.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.DiagramCardSizingTest
     if ($LASTEXITCODE -ne 0) { throw 'La prueba de tamano y cierre del diagrama fallo.' }
+    & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.LargeDiagramRestoreTest
+    if ($LASTEXITCODE -ne 0) { throw 'La prueba de reapertura de diagramas grandes fallo.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.QueryEditIntegrationTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de escritura y transacciones fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.JoinEditIntegrationTest

@@ -47,6 +47,7 @@ public final class PortableBackupService {
                 : objects.stream().filter(o -> o.kind() == SqlBackupService.Kind.VIEW).toList();
         boolean structure = options.mode() != SqlBackupService.Mode.DATA;
         boolean data = options.mode() != SqlBackupService.Mode.STRUCTURE;
+        boolean disableH2ForeignKeys = type == DatabaseType.H2 && !structure && options.disableForeignKeys();
         int total = tables.size() + views.size();
         if (total == 0) throw new IllegalArgumentException("Selecciona al menos una tabla o vista.");
 
@@ -68,7 +69,7 @@ public final class PortableBackupService {
             try (Writer out = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
                 out.write("-- AdisDB portable SQL backup · " + Instant.now() + "\n-- Format: portable-v2\n-- Engine: " + type + "\n\n");
                 if (type == DatabaseType.SQLSERVER) out.write(IndexTransfer.SQL_SERVER_INDEX_OPTIONS + "\n");
-                if (type == DatabaseType.H2 && options.disableForeignKeys()) out.write("SET REFERENTIAL_INTEGRITY FALSE;\n");
+                if (disableH2ForeignKeys) out.write("SET REFERENTIAL_INTEGRITY FALSE;\n");
                 if (type == DatabaseType.POSTGRESQL) {
                     String scope = schema(connection, database);
                     if (scope != null) {
@@ -79,11 +80,18 @@ public final class PortableBackupService {
                 if (structure) {
                     if (options.drop()) {
                         writeDrops(connection, type, database, orderedViews(connection, type, views), "VIEW", out);
-                        writeDrops(connection, type, database, tables, "TABLE", out);
+                        if (type == DatabaseType.H2) {
+                            writeH2TableDrops(connection, database, tables, out);
+                        } else {
+                            writeDrops(connection, type, database, tables, "TABLE", out);
+                        }
                     }
+                    Map<String, List<String>> uniqueConstraints = type == DatabaseType.H2
+                            ? h2UniqueConstraints(connection, schema(connection, database)) : Map.of();
                     for (var table : tables) {
                         control.check();
-                        out.write(createTable(connection, type, database, table.name(), oracleOwner) + ";\n\n");
+                        out.write(createTable(connection, type, database, table.name(), oracleOwner,
+                                uniqueConstraints.getOrDefault(table.name(), List.of())) + ";\n\n");
                         if (!data) progress.accept(new SqlBackupService.Progress(table.name(), rows, ++completed, total));
                     }
                 }
@@ -95,6 +103,7 @@ public final class PortableBackupService {
                 if (structure) {
                     if (type == DatabaseType.POSTGRESQL) writePostgresRelations(connection, database, tables, out, control);
                     if (type == DatabaseType.SQLSERVER) writeSqlServerRelations(connection, database, tables, out, control);
+                    if (type == DatabaseType.H2) writeH2ForeignKeys(connection, database, tables, out, control);
                     if (type == DatabaseType.SQLITE) writeSqliteAuxiliary(connection, tables, out);
                     for (var view : orderedViews(connection, type, views)) {
                         control.check();
@@ -104,7 +113,7 @@ public final class PortableBackupService {
                         progress.accept(new SqlBackupService.Progress(view.name(), rows, ++completed, total));
                     }
                 }
-                if (type == DatabaseType.H2 && options.disableForeignKeys()) out.write("SET REFERENTIAL_INTEGRITY TRUE;\n");
+                if (disableH2ForeignKeys) out.write("SET REFERENTIAL_INTEGRITY TRUE;\n");
                 out.write("\n-- Backup complete\n");
             }
             control.check();
@@ -217,8 +226,16 @@ public final class PortableBackupService {
         }
     }
 
+    private static void writeH2TableDrops(Connection connection, String database, List<SqlBackupService.ObjectInfo> tables,
+                                          Writer writer) throws SQLException, IOException {
+        List<String> names = new ArrayList<>();
+        for (var table : tables) names.add(qualified(connection, DatabaseType.H2, database, table.name()));
+        // H2 validates dependencies for the entire group before dropping any table.
+        if (!names.isEmpty()) writer.write("DROP TABLE IF EXISTS " + String.join(", ", names) + " RESTRICT;\n");
+    }
+
     private static String createTable(Connection connection, DatabaseType type, String database,
-                                      String table, String oracleOwner) throws SQLException {
+                                      String table, String oracleOwner, List<String> uniqueConstraints) throws SQLException {
         if (type == DatabaseType.SQLITE) {
             try (var statement = connection.prepareStatement("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?")) {
                 statement.setString(1, table);
@@ -267,7 +284,74 @@ public final class PortableBackupService {
             definitions.addAll(CheckTransfer.read(connection, type, item, connection, type,
                     type == DatabaseType.SQLSERVER ? "[" : "\"", Map.of(), TransferCompatibilityPolicy.Mode.STRICT).clauses());
         }
+        definitions.addAll(uniqueConstraints);
         return tableDdl(connection, type, database, table, definitions);
+    }
+
+    private static Map<String, List<String>> h2UniqueConstraints(Connection connection, String scope) throws SQLException {
+        record Constraint(String table, String name, String nullsDistinct) {}
+        Map<Constraint, List<String>> columns = new LinkedHashMap<>();
+        try (var statement = connection.prepareStatement("""
+                SELECT c.*, k.COLUMN_NAME AS KEY_COLUMN
+                FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS c
+                JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+                  ON k.CONSTRAINT_CATALOG=c.CONSTRAINT_CATALOG
+                 AND k.CONSTRAINT_SCHEMA=c.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME=c.CONSTRAINT_NAME
+                WHERE c.TABLE_SCHEMA=? AND c.CONSTRAINT_TYPE='UNIQUE'
+                ORDER BY c.TABLE_NAME, c.CONSTRAINT_NAME, k.ORDINAL_POSITION
+                """)) {
+            statement.setString(1, scope);
+            try (var rows = statement.executeQuery()) {
+                int nullsColumn = 0;
+                var metadata = rows.getMetaData();
+                for (int i = 1; i <= metadata.getColumnCount(); i++) {
+                    if ("NULLS_DISTINCT".equalsIgnoreCase(metadata.getColumnLabel(i))) nullsColumn = i;
+                }
+                while (rows.next()) {
+                    var key = new Constraint(rows.getString("TABLE_NAME"), rows.getString("CONSTRAINT_NAME"),
+                            nullsColumn == 0 ? null : rows.getString(nullsColumn));
+                    columns.computeIfAbsent(key, ignored -> new ArrayList<>())
+                            .add(quote(DatabaseType.H2, rows.getString("KEY_COLUMN")));
+                }
+            }
+        }
+        Map<String, List<String>> definitions = new HashMap<>();
+        for (var entry : columns.entrySet()) {
+            var key = entry.getKey();
+            String nullMode = switch (Objects.toString(key.nullsDistinct(), "")) {
+                case "" -> "";
+                case "YES" -> " NULLS DISTINCT";
+                case "NO" -> " NULLS NOT DISTINCT";
+                case "ALL" -> " NULLS ALL DISTINCT";
+                default -> throw new SQLException("No se reconoce el tratamiento de NULL de la restricción " + key.name());
+            };
+            definitions.computeIfAbsent(key.table(), ignored -> new ArrayList<>())
+                    .add("CONSTRAINT " + quote(DatabaseType.H2, key.name()) + " UNIQUE" + nullMode
+                            + " (" + String.join(", ", entry.getValue()) + ")");
+        }
+        return definitions;
+    }
+
+    private static void writeH2ForeignKeys(Connection connection, String database,
+                                           List<SqlBackupService.ObjectInfo> tables, Writer out,
+                                           SqlTransferControl control) throws SQLException, IOException {
+        var type = DatabaseType.H2;
+        String scope = schema(connection, database);
+        for (var table : tables) {
+            control.check();
+            for (var key : ForeignKeyDefinition.read(connection, type, scope, table.name())) {
+                String child = quote(type, table.name());
+                String parent = quote(type, key.parentTable());
+                if (key.parentDatabase() != null && !key.parentDatabase().equals(scope)) {
+                    parent = quote(type, key.parentDatabase()) + "." + parent;
+                }
+                String localColumns = String.join(", ", key.columns().stream().map(pair -> quote(type, pair.local())).toList());
+                String parentColumns = String.join(", ", key.columns().stream().map(pair -> quote(type, pair.referenced())).toList());
+                out.write("ALTER TABLE " + child + " ADD CONSTRAINT " + quote(type, key.name())
+                        + " FOREIGN KEY (" + localColumns + ") REFERENCES " + parent + " (" + parentColumns + ")"
+                        + " ON DELETE " + key.onDelete() + " ON UPDATE " + key.onUpdate() + ";\n");
+            }
+        }
     }
 
     private static String postgresTable(Connection connection, String database, String table) throws SQLException {

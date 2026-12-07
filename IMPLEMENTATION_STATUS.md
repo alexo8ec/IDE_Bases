@@ -1,5 +1,26 @@
 # AdisDB — estado de implementación
 
+## 0.19.152 · Respaldos estructurales H2
+
+- El escritor conserva claves foráneas simples y compuestas, referencias a restricciones únicas y acciones de actualización y borrado. La definición `UNIQUE` conserva el tratamiento explícito de nulos que publica H2.
+- Las relaciones se crean después de cargar las filas. Si el respaldo incluye reemplazo, H2 valida como grupo las tablas seleccionadas y rechaza eliminarlas cuando una tabla externa las referencia. Los respaldos con estructura dejan intacto el ajuste global de integridad referencial.
+- Se probó el respaldo y la restauración en H2 2.4.240 con una base de origen y otra de destino desechables. Pasaron las referencias cíclicas, la protección de una tabla externa, las cascadas y el rechazo de huérfanos. Los respaldos anteriores requieren regenerarse para recuperar claves omitidas. [Matriz de pruebas](docs/TEST_MATRIX.md)
+
+## 0.19.151 · Apertura y navegación en diagramas ER extensos
+
+- El diseñador valida la distribución antes de reemplazar el diagrama abierto. En un archivo grande prepara las tarjetas por lotes y mantiene el diagrama anterior visible hasta completar la carga.
+- Se conservan posiciones, tamaños, colores y cuadrícula, incluidas las tarjetas fuera del antiguo límite de coordenadas. Las relaciones se leen una vez por apertura y el progreso de una lectura anterior queda aislado.
+- Desde la lista de tablas, Enter y doble clic desplazan el lienzo a la tarjeta. La zona visible se puede exportar como PNG. Si la imagen supera los límites de tamaño, se reduce proporcionalmente.
+- En Windows, un diagrama H2 de 1.002 tablas y 501 claves foráneas recuperó sus propiedades y procesó eventos de interfaz durante la carga. La batería de Windows y la actualización local de 0.19.150 a 0.19.151 pasaron. Los seis paquetes y sus manifiestos quedaron con nombres fijos en los 18 archivos de distribución rastreados por Git. Quedan las pruebas gráficas nativas de Linux y macOS. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Informe de paquetes](dist/publication-report.json)
+
+## 0.19.150 · Consultas con menos espacio y escalado
+
+- Si falta ancho, el menú principal sale de la barra de título y usa las filas necesarias. Las acciones de consulta se reorganizan sin desplazamiento horizontal y conservan agrupados el selector de base, el límite de filas y las opciones de transacción con sus controles respectivos.
+- El paginador mantiene cada etiqueta junto a su control y Diagnóstico se puede enfocar y abrir con el teclado. El divisor de consultas reserva espacio para la cuadrícula al crecer las barras.
+- En Windows pasaron cuatro recorridos con H2 desechable. Se comprobó que el menú, las acciones y el paginador permanecen visibles entre 1024 y 1500 píxeles y que la cuadrícula conserva al menos dos filas en esos escenarios. La prueba de componentes cubre cuatro escalas de FlatLaf y se incorporó a la matriz de escritorio. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- Pasaron la batería completa de Windows y la prueba de transición 0.19.149 → 0.19.150. Los seis paquetes y sus manifiestos están en los 18 archivos de distribución rastreados por Git. Los cinco paquetes del actualizador contienen las mismas 1 201 entradas del JAR probado. [Informe de paquetes](dist/publication-report.json) · [Registro](build/qa-workbench-019150/package-check.log)
+- Pendientes de experiencia visual y modelado: recorridos gráficos en Linux y macOS, recorrido con alta densidad y distintas alturas de ventana, y escenarios de edición y lectura de diagramas complejos. [Evaluación](ADISDB_EXCELLENCE_SCORECARD.md)
+
 ## 0.19.149 · Espacio de trabajo y apariencia
 
 - El explorador y el área de trabajo quedan en paneles delimitados. Los encabezados, iconos de pestaña y estados de selección distinguen el área de edición de las herramientas.

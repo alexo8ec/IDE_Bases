@@ -1,5 +1,30 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.152 · Integridad al restaurar H2
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Claves y restricciones | `REAL_ENGINE_VERIFIED` en H2 2.4.240 | `H2BackupRelationshipsTest` restaura una clave compuesta y otra que referencia una restricción única en un esquema de nombre distinto. Comprueba semántica de nulos, datos huérfanos y cascadas. [Fallo reproducido en 0.19.151](../build/qa-backup-relations-next/baseline.log) · [Prueba dirigida](../build/qa-backup-019152/targeted.log) |
+| Reemplazo con dependencias | `REAL_ENGINE_VERIFIED` en H2 2.4.240 | Un vínculo externo bloquea el reemplazo del grupo y las tablas y filas siguen presentes. Al quitar esa referencia en el laboratorio, se restaura el grupo y se recupera la relación cíclica. |
+| Respaldo lógico y CLI | `PASSED` | Pasaron `PortableBackupServiceTest` y `BackupCliTest` con H2 y SQLite desechables. La batería de escritorio incorpora la prueba de relaciones H2. [Pruebas dirigidas](../build/qa-backup-019152/targeted.log) |
+
+## 0.19.151 · Diagramas ER extensos
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Reapertura de un diagrama extenso | `UI_VERIFIED` en Windows | `LargeDiagramRestoreTest` guarda y vuelve a abrir un diagrama de H2 2.4.240 con 1.002 tablas y 501 claves foráneas. Comprueba las propiedades completas, las coordenadas más allá de 20.000, una sola carga de relaciones y eventos de la interfaz durante la apertura. [Reproducción del fallo en 0.19.150](../build/qa-modeling-next/baseline.log) · [Prueba sobre el JAR de 0.19.151](../build/qa-modeling-019151/exports.log) |
+| Archivo malformado y navegación | `UI_VERIFIED` en Windows | `DiagramCardSizingTest` rechaza una coordenada malformada sin perder el diagrama abierto y pulsa Enter para localizar una tarjeta lejana. Se comprueba que la tarjeta mantiene sus coordenadas y aparece en el área visible. [Registro de la batería](../build/qa-modeling-019151/publish.log) |
+| Exportación de la zona visible | `UI_VERIFIED` en Windows | Con la tabla `ER_1001` visible se generó una imagen de 1187 × 683 que contiene la tarjeta. Se abrieron los PNG/JPG generados y se comprobó el PDF de una página y el límite de 12 millones de píxeles para la imagen del diagrama completo. [Captura](../build/qa-modeling-019151/diagrama.png) · [Registro](../build/qa-modeling-019151/exports.log) |
+| Distribución del candidato | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones de sistema y arquitectura | Los cinco paquetes del actualizador contienen las mismas 1.203 entradas del JAR probado. Pasaron SHA-256, selección por plataforma, arranque con el Java incluido en Windows y transición local desde 0.19.150. [Registro](../build/qa-modeling-019151/package-check.log) · [Paquetes](../dist/publication-report.json) |
+
+## 0.19.150 · Consultas en ventanas compactas
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Adaptación del área de consultas | `PASSED` en Windows | `AppearanceTest` verifica el cambio entre 630 y 1600 píxeles, los controles completos, el tema mixto y la traducción en vivo en español e inglés. Comprueba la escala efectiva de FlatLaf al 100 %, 125 %, 150 % y 200 %. `verify-desktop.py` ejecuta la misma prueba de componentes en la matriz de escritorio. [Registro local](../build/qa-workbench-019150/appearance-verified.log) |
+| Menús, paginación y filas visibles | `UI_VERIFIED` en Windows | Cuatro ventanas con H2 desechable a 1024, 1080, 1360 y 1500 píxeles. Pasaron los menús, el acceso a Expandir resultados, las acciones y la paginación. La cuadrícula mostró al menos dos filas en los cuatro casos, con escalado efectivo de hasta 150 %. [Registro gráfico](../build/qa-workbench-019150/graphical-final.log) |
+| Distribución del candidato | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones de sistema y arquitectura | Pasaron la batería completa y la selección de instalador por plataforma mediante el manifiesto. Coinciden los SHA-256 y las 1 201 entradas del JAR en los cinco paquetes del actualizador. Arrancó el ZIP de Windows con su Java incluido y se ensayó la transición local 0.19.149 → 0.19.150. [Registro](../build/qa-workbench-019150/package-check.log) · [Paquetes](../dist/publication-report.json) |
+
 ## 0.19.149 · Espacio de trabajo
 
 | Escenario | Resultado | Evidencia |

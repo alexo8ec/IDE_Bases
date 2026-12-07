@@ -2,6 +2,7 @@ package com.nexodb.ui;
 
 import com.nexodb.util.I18n;
 import com.nexodb.util.AppSettings;
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.nio.file.*;
@@ -30,6 +31,10 @@ public final class AppearanceTest {
         SwingUtilities.invokeAndWait(() -> {
             try {
                 ThemeManager.select("light");
+                String requestedScale = System.getProperty("flatlaf.uiScale");
+                if (requestedScale != null && Math.abs(Float.parseFloat(requestedScale) - UIScale.getUserScaleFactor()) > 0.01f) {
+                    throw new AssertionError("FlatLaf did not apply the requested test scale");
+                }
                 QueryPanel panel = new QueryPanel(text -> {}, busy -> {});
                 UiDesign.enhance(panel);
                 JButton execute = field(panel, "execute", JButton.class);
@@ -69,24 +74,45 @@ public final class AppearanceTest {
                 editor.setCaretPosition(sql.indexOf('\n') + 3);
                 var position = field(panel, "editorPosition", JLabel.class);
                 if (!position.getText().equals("Ln 2 · Col 3")) throw new AssertionError(position.getText());
-                JPanel commands = (JPanel) ((BorderLayout) panel.getLayout()).getLayoutComponent(BorderLayout.NORTH);
-                panel.setSize(690, 630);
-                layout(panel);
-                var dock = (JPanel) ((BorderLayout) commands.getLayout()).getLayoutComponent(BorderLayout.EAST);
-                JButton more = (JButton) dock.getComponent(0);
-                if (!more.getText().equals("More actions") || !more.isFocusable()
-                        || !commands.getBounds().contains(SwingUtilities.convertRectangle(dock, more.getBounds(), panel))) {
-                    throw new AssertionError("The secondary action menu is outside the workspace");
-                }
-                I18n.initialize("es");
+                assertToolbarLayout(panel, "More actions");
+                UiLanguage.change("es", panel);
                 if (!I18n.tr("Guardar y conectar").equals("Guardar y conectar")) throw new AssertionError("Spanish not restored");
+                assertToolbarLayout(panel, "Más acciones");
                 panel.removeNotify();
             } catch (Exception error) { throw new RuntimeException(error); }
         });
-        System.out.println("AppearanceTest: OK");
+        System.out.println("AppearanceTest: OK (scale " + UIScale.getUserScaleFactor() + ")");
         Files.delete(preferences.resolve("settings.properties"));
         Files.delete(preferences);
         System.clearProperty("nexodb.settingsFile");
+    }
+
+    private static void assertToolbarLayout(QueryPanel panel, String menuText) {
+        JPanel commands = (JPanel) ((BorderLayout) panel.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+        var dock = (JPanel) ((BorderLayout) commands.getLayout()).getLayoutComponent(BorderLayout.EAST);
+        JButton more = (JButton) dock.getComponent(0);
+        if (!more.getText().equals(menuText) || !more.isFocusable()) throw new AssertionError("Missing action menu");
+        int wideHeight = 0;
+        for (int width : new int[]{1600, 630, 900, 1600}) {
+            panel.setSize(width, 630);
+            layout(panel);
+            assertControlsFit(commands, commands);
+            if (wideHeight == 0) wideHeight = commands.getHeight();
+            if (width == 630 && commands.getHeight() <= wideHeight) throw new AssertionError("Toolbar did not wrap");
+            if (width == 1600 && commands.getHeight() != wideHeight) throw new AssertionError("Toolbar retained compact height");
+        }
+    }
+
+    private static void assertControlsFit(Container group, JPanel toolbar) {
+        for (Component child : group.getComponents()) {
+            if (!child.isVisible()) continue;
+            Rectangle bounds = SwingUtilities.convertRectangle(group, child.getBounds(), toolbar);
+            if (bounds.isEmpty() || !new Rectangle(toolbar.getSize()).contains(bounds)) {
+                throw new AssertionError(child.getClass().getSimpleName() + " clipped at " + toolbar.getSize() + ": " + bounds);
+            }
+            if (child instanceof JPanel panel) assertControlsFit(panel, toolbar);
+            if (child instanceof JScrollPane) throw new AssertionError("Unexpected horizontal scroll in toolbar");
+        }
     }
 
     private static void assertEditorTheme(SqlEditorPane editor, JButton execute) throws Exception {

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.19.152 — respaldos H2 con relaciones
+
+- Los respaldos estructurales de H2 conservan claves foráneas simples y compuestas, acciones referenciales y restricciones únicas con su tratamiento de valores nulos.
+- Al restaurar tablas con dependencias entre sí, H2 procesa el reemplazo como un grupo. Si una tabla ajena al respaldo las referencia, H2 conserva el grupo y rechaza el reemplazo.
+
+## 0.19.151 — diagramas ER extensos
+
+- Reabre diagramas de más de mil tablas y conserva la posición, el tamaño, el color y la cuadrícula. Si el archivo tiene un error de formato, el diagrama abierto sigue visible.
+- Reconstruye las tarjetas por lotes con indicador de progreso y consulta las relaciones una vez al terminar.
+- Pulsa Enter o haz doble clic en una tabla de la lista para localizarla en el lienzo. Exporta el diagrama completo o guarda la zona visible como PNG.
+
+## 0.19.150 — consultas en pantallas compactas
+
+- La barra de consultas se distribuye en filas según el ancho disponible. Ejecutar, la selección de base y Más acciones siguen visibles.
+- Cuando falta espacio en la barra de título, el menú principal ocupa su propia fila y se distribuye en más filas si hace falta.
+- Los controles de paginación mantienen juntas sus etiquetas y opciones. El diagnóstico de rendimiento se puede abrir con el teclado.
+- El divisor del editor reserva espacio para los resultados cuando las barras ocupan más altura por el ancho o el escalado.
+
 ## 0.19.149 — espacio de trabajo y tema del editor SQL
 
 - El explorador y el área de trabajo tienen superficies diferenciadas, encabezados más legibles y pestañas con iconos por función.
