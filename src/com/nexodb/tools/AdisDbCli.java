@@ -27,9 +27,10 @@ public final class AdisDbCli {
             return 0;
         }
         if (args.length == 0 || (args.length == 1 && args[0].equals("help"))) {
-            out.println("AdisDB CLI\n  version\n  migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]\n  migration plan <ENGINE> <directory> [--require-approval]\n  migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>");
+            out.println("AdisDB CLI\n  version\n  compare <recipe.json>\n  migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]\n  migration plan <ENGINE> <directory> [--require-approval]\n  migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>");
             return 0;
         }
+        if (args[0].equals("compare")) return compare(args, out, err);
         if (args.length >= 2 && args[0].equals("migration") && args[1].equals("promote")) {
             if (args.length != 7) {
                 err.println("Uso: --cli migration promote <ENGINE> <directorio> <ambiente> <destino> <confirmación>");
@@ -108,6 +109,38 @@ public final class AdisDbCli {
             err.println(Json.stringify(Map.of("success", false, "error",
                     java.util.Objects.toString(error.getMessage(), error.getClass().getSimpleName()))));
             return 1;
+        }
+    }
+
+    private static int compare(String[] args, PrintStream out, PrintStream err) {
+        if (args.length != 2) {
+            err.println("Uso: --cli compare <receta.json>");
+            return 2;
+        }
+        try {
+            var recipe = com.nexodb.db.DataComparison.load(Path.of(args[1]));
+            var profiles = new com.nexodb.util.ProfileStore().load();
+            var source = profiles.stream().filter(profile -> profile.id().equals(recipe.source().profile())).findFirst().orElseThrow();
+            var target = profiles.stream().filter(profile -> profile.id().equals(recipe.target().profile())).findFirst().orElseThrow();
+            try (var left = openComparison(source, "SOURCE"); var right = openComparison(target, "TARGET")) {
+                var result = com.nexodb.db.DataComparison.compare(recipe, left, right, new com.nexodb.db.SqlTransferControl());
+                out.print(result.report(recipe.includeValues()));
+                return result.partial() ? 4 : 0;
+            }
+        } catch (Exception failure) {
+            err.println("No se pudo comparar: " + java.util.Objects.toString(failure.getMessage(), failure.getClass().getSimpleName()));
+            return 1;
+        }
+    }
+
+    private static com.nexodb.db.JdbcSession openComparison(com.nexodb.model.ConnectionProfile profile, String side) throws Exception {
+        char[] password = System.getenv().getOrDefault("ADISDB_COMPARE_" + side + "_PASSWORD", "").toCharArray();
+        char[] sshSecret = System.getenv().getOrDefault("ADISDB_COMPARE_" + side + "_SSH_SECRET", "").toCharArray();
+        try {
+            return com.nexodb.db.JdbcSession.open(com.nexodb.db.DataComparison.readOnly(profile), password, sshSecret, ignored -> {});
+        } finally {
+            java.util.Arrays.fill(password, (char) 0);
+            java.util.Arrays.fill(sshSecret, (char) 0);
         }
     }
 

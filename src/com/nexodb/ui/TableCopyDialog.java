@@ -35,6 +35,7 @@ public final class TableCopyDialog extends CenteredDialog {
     private final JCheckBox replace = UiLanguage.text(new JCheckBox(tr("Reemplazar la tabla si ya existe"), false), UiLanguage.key("Reemplazar la tabla si ya existe"));
     private final JComboBox<DataMode> dataMode = new JComboBox<>(DataMode.values());
     private final JComboBox<TransferCompatibilityPolicy.Mode> compatibility = new JComboBox<>(TransferCompatibilityPolicy.Mode.values());
+    private final JCheckBox includeParents = new JCheckBox(tr("Incluir tablas padre y conservar las relaciones"));
     private final JCheckBox includeDependents = new JCheckBox(tr("Incluir también las tablas que dependen de la seleccionada"));
     private final JComboBox<Mode> migrationMode = new JComboBox<>(Mode.values());
     private final JButton loadRecipe = new JButton(tr("Abrir tarea…"));
@@ -48,6 +49,8 @@ public final class TableCopyDialog extends CenteredDialog {
     private final Runnable completed;
     private final boolean duplicate;
     private final boolean related;
+    private final List<SchemaItem> batchTables;
+    private final boolean batch;
     private int destinationRequest;
     private RelatedMigrationRecipe activeRecipe;
     private String requestedNamespace;
@@ -64,16 +67,29 @@ public final class TableCopyDialog extends CenteredDialog {
 
     TableCopyDialog(Window owner, JdbcSession source, SchemaItem sourceTable,
                     List<JdbcSession> sessions, Runnable completed, boolean duplicate, boolean related) {
-        super(owner, tr(related ? "Migrar tablas relacionadas" : "Copiar tabla a otra base"),
+        this(owner, source, List.of(sourceTable), sessions, completed, duplicate, related, false);
+    }
+
+    TableCopyDialog(Window owner, JdbcSession source, List<SchemaItem> tables,
+                    List<JdbcSession> sessions, Runnable completed) {
+        this(owner, source, tables, sessions, completed, false, false, true);
+    }
+
+    private TableCopyDialog(Window owner, JdbcSession source, List<SchemaItem> tables, List<JdbcSession> sessions,
+                            Runnable completed, boolean duplicate, boolean related, boolean batch) {
+        super(owner, tr(batch ? "Copiar tablas a otra base" : related ? "Migrar tablas relacionadas" : "Copiar tabla a otra base"),
                 related ? ModalityType.MODELESS : ModalityType.APPLICATION_MODAL);
-        UiLanguage.title(this, UiLanguage.key(related ? "Migrar tablas relacionadas" : "Copiar tabla a otra base"));
+        UiLanguage.title(this, UiLanguage.key(batch ? "Copiar tablas a otra base"
+                : related ? "Migrar tablas relacionadas" : "Copiar tabla a otra base"));
         this.source = source;
-        this.sourceTable = sourceTable;
+        this.sourceTable = tables.get(0);
+        this.batchTables = List.copyOf(tables);
+        this.batch = batch;
         this.completed = completed == null ? () -> {} : completed;
         this.duplicate = duplicate;
         this.related = related;
         for (JdbcSession session : sessions) {
-            if (session != null && session.isOpen() && (!related || RelatedTableMigration.supports(session.profile().type()))) {
+            if (session != null && session.isOpen() && (!(related || batch) || RelatedTableMigration.supports(session.profile().type()))) {
                 targetConnection.addItem(new SessionOption(session));
             }
         }
@@ -102,10 +118,11 @@ public final class TableCopyDialog extends CenteredDialog {
     private JComponent build() {
         JPanel root = new JPanel(new BorderLayout(12, 12));
         root.setBorder(new EmptyBorder(18, 20, 16, 20));
-        String heading = related ? tr("Migrar ") : tr("Copiar ");
+        String heading = batch && batchTables.size() > 1 ? tr("Copiar %s tablas", batchTables.size())
+                : (related ? tr("Migrar ") : tr("Copiar ")) + sourceTable.qualifiedName();
         String description = related ? tr("Revisa las tablas relacionadas antes de copiar o comparar sus filas.")
                 : tr("El origen no se modifica. Selecciona otra base o conexión como destino.");
-        JLabel title = new JLabel("<html><b style='font-size:14px'>" + heading + html(sourceTable.qualifiedName())
+        JLabel title = new JLabel("<html><b style='font-size:14px'>" + html(heading)
                 + "</b><br>" + description + "</html>",
                 IconFactory.of(IconFactory.Kind.TABLE, 32), JLabel.LEFT);
         title.setIconTextGap(12);
@@ -122,10 +139,19 @@ public final class TableCopyDialog extends CenteredDialog {
             scope.add(includeDependents);
             row(form, gc, tr("Alcance"), scope);
             row(form, gc, tr("Operación"), migrationMode);
+        } else if (batch) {
+            var names = new JTextArea(String.join("\n", batchTables.stream().map(SchemaItem::qualifiedName).toList()),
+                    Math.min(6, batchTables.size()), 30);
+            names.setEditable(false);
+            names.setCaretPosition(0);
+            row(form, gc, tr("Tablas seleccionadas"), new JScrollPane(names));
+            row(form, gc, tr("Opciones"), copyData);
+            row(form, gc, tr("Política de compatibilidad"), compatibility);
         } else {
             row(form, gc, tr("Nombre de la tabla"), targetName);
             JPanel options = new JPanel(new GridLayout(0, 1, 3, 3));
             options.add(copyStructure); options.add(copyData); options.add(replace);
+            if (!duplicate && RelatedTableMigration.supports(source.profile().type())) options.add(includeParents);
             row(form, gc, tr("Opciones"), options);
             row(form, gc, tr("Modo de datos"), dataMode);
             row(form, gc, tr("Política de compatibilidad"), compatibility);
@@ -141,12 +167,11 @@ public final class TableCopyDialog extends CenteredDialog {
         verify.setIcon(IconFactory.of(IconFactory.Kind.TEST, 16));
         close.setIcon(IconFactory.of(IconFactory.Kind.CANCEL, 16));
         copy.setBackground(IconFactory.BLUE); copy.setForeground(Color.WHITE);
-        if (related) {
-            UiLanguage.text(copy, UiLanguage.key("Revisar plan…"));
-            cancel.setVisible(false);
-            actions.add(loadRecipe);
-            actions.add(cancel);
-        } else actions.add(verify);
+        cancel.setVisible(false);
+        actions.add(cancel);
+        if (related || batch) UiLanguage.text(copy, UiLanguage.key(batch ? "Revisar copia…" : "Revisar plan…"));
+        if (related) actions.add(loadRecipe);
+        else if (!batch) actions.add(verify);
         actions.add(copy); actions.add(close); footer.add(actions, BorderLayout.SOUTH);
         root.add(footer, BorderLayout.SOUTH);
         return root;
@@ -161,8 +186,16 @@ public final class TableCopyDialog extends CenteredDialog {
         targetConnection.addActionListener(e -> loadDatabases());
         if (related) targetDatabase.addActionListener(e -> copy.setEnabled(
                 targetDatabase.getSelectedItem() != null && !progress.isVisible()));
-        copyStructure.addActionListener(e -> replace.setEnabled(!duplicate && copyStructure.isSelected()));
-        copy.addActionListener(e -> { if (related) reviewMigration(); else startCopy(); });
+        copyStructure.addActionListener(e -> updateCopyOptions());
+        includeParents.addActionListener(e -> {
+            if (includeParents.isSelected()) replace.setSelected(false);
+            updateCopyOptions();
+        });
+        copy.addActionListener(e -> {
+            if (related) reviewMigration();
+            else if (batch || includeParents.isSelected()) reviewRelatedCopy();
+            else startCopy();
+        });
         verify.addActionListener(e -> verifyCopy());
         close.addActionListener(e -> dispose());
         loadRecipe.addActionListener(e -> loadMigrationRecipe());
@@ -194,6 +227,7 @@ public final class TableCopyDialog extends CenteredDialog {
         copy.setEnabled(false);
         verify.setEnabled(false);
         if (target == null) return;
+        updateCopyOptions();
         UiLanguage.text(state, UiLanguage.key("Cargando bases de "), target.profile().name(), "…");
         new SwingWorker<List<String>, Void>() {
             @Override protected List<String> doInBackground() throws Exception {
@@ -228,6 +262,7 @@ public final class TableCopyDialog extends CenteredDialog {
                     copy.setEnabled(related ? targetDatabase.getSelectedItem() != null
                             : targetDatabase.getSelectedItem() != null && !target.profile().readOnly());
                     verify.setEnabled(targetDatabase.getSelectedItem() != null);
+                    updateCopyOptions();
                     if (target.profile().readOnly()) UiLanguage.text(state, UiLanguage.key("La conexión de destino está configurada como solo lectura."));
                 } catch (Exception error) {
                     UiLanguage.text(state, UiLanguage.key("No se pudieron cargar las bases del destino."));
@@ -283,6 +318,58 @@ public final class TableCopyDialog extends CenteredDialog {
     }
 
     private record MigrationReview(RelatedTablePlan plan, List<RelatedRowTransfer.ColumnMapping> columns) {}
+
+    private void reviewRelatedCopy() {
+        JdbcSession target = target();
+        String namespace = (String) targetDatabase.getSelectedItem();
+        if (target == null || namespace == null || namespace.isBlank() || !LicenseGate.ensure(this)) return;
+        if (!batch && !sourceTable.name().equals(targetName.getText().trim())) {
+            warn(tr("La copia con relaciones conserva el nombre de las tablas. Usa el nombre de origen."));
+            return;
+        }
+        boolean withData = copyData.isSelected();
+        var policy = (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem();
+        setRunning(true, tr("Leyendo tablas y claves foráneas…"));
+        new SwingWorker<RelatedTableMigration.CopyScope, Void>() {
+            @Override protected RelatedTableMigration.CopyScope doInBackground() throws Exception {
+                try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = target.openAuxiliary(false)) {
+                    return RelatedTableMigration.reviewCopy(reader, writer, namespace, batchTables, withData, policy);
+                }
+            }
+
+            @Override protected void done() {
+                setRunning(false, "");
+                try {
+                    var scope = get();
+                    var summary = new StringBuilder(target.profile().name()).append(" · ").append(namespace)
+                            .append("\n").append(tr("Política de compatibilidad")).append(" · ").append(tr(policy.toString()));
+                    if (!scope.newTables().isEmpty()) {
+                        summary.append("\n\n").append(tr("Tablas que se crearán")).append("\n");
+                        scope.newTables().forEach(table -> summary.append(table.label()).append('\n'));
+                    }
+                    if (!scope.existing().isEmpty()) {
+                        summary.append("\n").append(tr(withData ? "Tablas donde se añadirán solo las filas faltantes"
+                                : "Tablas existentes que se reutilizarán")).append("\n");
+                        scope.existing().forEach(table -> summary.append(table.label()).append('\n'));
+                    }
+                    if (!scope.missingKeys().isEmpty()) {
+                        summary.append("\n").append(tr("Claves foráneas que se crearán")).append("\n");
+                        scope.missingKeys().forEach(key -> summary.append(key.child().label())
+                                .append(" → ").append(key.parent().label()).append('\n'));
+                    }
+                    if (!withData) summary.append("\n").append(tr("Se copiará solo la estructura."));
+                    if (!Confirmations.ask(TableCopyDialog.this, "Revisar copia", summary.toString())) {
+                        state.setText(tr("Copia cancelada."));
+                        return;
+                    }
+                    runMigration(target, (reader, writer, progress) -> RelatedTableMigration.runCopy(
+                            reader, writer, batchTables, scope, migrationCancelled::get, progress));
+                } catch (Exception error) {
+                    migrationError(error);
+                }
+            }
+        }.execute();
+    }
 
     private void reviewMigration() {
         JdbcSession target = target();
@@ -444,6 +531,20 @@ public final class TableCopyDialog extends CenteredDialog {
     }
 
     private void runMigration(JdbcSession target, String namespace, boolean dependents, RelatedTablePlan reviewed) {
+        runMigration(target, (reader, writer, progress) -> {
+            RelatedTablePlan plan = RelatedTablePlan.read(reader, sourceTable, dependents);
+            if (!reviewed.equals(plan)) throw new SQLException(tr("Las relaciones de origen cambiaron. Vuelve a revisar el plan."));
+            return RelatedTableMigration.run(reader, writer, namespace, plan, migrationCancelled::get, progress);
+        });
+    }
+
+    @FunctionalInterface
+    private interface MigrationOperation {
+        RelatedTableMigration.Report run(JdbcSession reader, JdbcSession writer,
+                                         java.util.function.Consumer<String> progress) throws Exception;
+    }
+
+    private void runMigration(JdbcSession target, MigrationOperation operation) {
         migrationCancelled.set(false);
         cancel.setVisible(true);
         cancel.setEnabled(true);
@@ -452,10 +553,7 @@ public final class TableCopyDialog extends CenteredDialog {
             @Override protected RelatedTableMigration.Report doInBackground() throws Exception {
                 try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = target.openAuxiliary(false)) {
                     RelatedTableMigration.startSourceSnapshot(reader);
-                    RelatedTablePlan plan = RelatedTablePlan.read(reader, sourceTable, dependents);
-                    if (!reviewed.equals(plan)) throw new SQLException(tr("Las relaciones de origen cambiaron. Vuelve a revisar el plan."));
-                    return RelatedTableMigration.run(reader, writer, namespace, plan,
-                            migrationCancelled::get, message -> publish(message));
+                    return operation.run(reader, writer, this::publish);
                 }
             }
 
@@ -468,7 +566,7 @@ public final class TableCopyDialog extends CenteredDialog {
                 setRunning(false, "");
                 try {
                     RelatedTableMigration.Report report = get();
-                    String totals = tr("Tablas") + " · " + report.tables() + "    " + tr("Filas") + " · " + report.rows()
+                    String totals = tr("Tablas nuevas") + " · " + report.tables() + "    " + tr("Filas") + " · " + report.rows()
                             + "    " + tr("Claves foráneas") + " · " + report.keys();
                     state.setText(totals);
                     completed.run();
@@ -506,20 +604,54 @@ public final class TableCopyDialog extends CenteredDialog {
         if (source == target && copyNamespace(source.profile().type(), sourceTable).equalsIgnoreCase(database) && sourceTable.name().equalsIgnoreCase(name)) {
             warn(tr("El origen y el destino son la misma tabla.")); return;
         }
-        if(!LicenseGate.ensure(this)||!Confirmations.ask(this,"Copiar tabla",source.profile().name()+" · "+sourceTable.name()+" → "+target.profile().name()+" · "+database+"."+name+"\n"+tr("Estructura: ")+copyStructure.isSelected()+" · "+tr("Datos: ")+copyData.isSelected()+" · "+tr("Reemplazar: ")+replace.isSelected()+"\n"+tr("¿Iniciar la copia con estas opciones?")))return;
-        setRunning(true, tr("Copiando tabla…"));
-        new SwingWorker<CopyReport, Integer>() {
-            @Override protected CopyReport doInBackground() throws Exception {
-                if (duplicate) {
-                    try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = target.openAuxiliary(false)) {
-                        return copyTable(reader, sourceTable, writer, database, name, true, copyData.isSelected(),
-                                false, false, (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
-                    }
-                }
-                return copyTable(source, sourceTable, target, database, name, copyStructure.isSelected(), copyData.isSelected(),
-                        replace.isSelected(), dataMode.getSelectedItem() == DataMode.MISSING_ONLY,
-                        (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
+        if (!LicenseGate.ensure(this)) return;
+        boolean structure = duplicate || copyStructure.isSelected();
+        var request = new Request(database, name, structure, copyData.isSelected(), structure && replace.isSelected(),
+                !duplicate && dataMode.getSelectedItem() == DataMode.MISSING_ONLY,
+                (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
+        setRunning(true, tr("Revisando origen y destino…"));
+        new SwingWorker<Review, Void>() {
+            @Override protected Review doInBackground() throws Exception {
+                return review(source, sourceTable, target, request, duplicate);
             }
+
+            @Override protected void done() {
+                try {
+                    var reviewed = get();
+                    String summary = source.profile().name() + " · " + sourceTable.qualifiedName() + " → "
+                            + target.profile().name() + " · " + reviewed.target()
+                            + "\n" + tr("Estructura") + " · " + tr(request.structure() ? "Sí" : "No")
+                            + "   " + tr("Datos") + " · " + tr(request.data() ? "Sí" : "No")
+                            + "\n" + tr("Política de compatibilidad") + " · " + tr(request.compatibility().toString());
+                    if (request.data())
+                        summary += "\n" + tr(request.missingOnly() && !reviewed.replacesTable()
+                                ? "Solo filas faltantes" : "Insertar todas las filas");
+                    if (reviewed.replacesTable())
+                        summary += "\n" + tr("Se reemplazará la tabla existente y su contenido.");
+                    String confirmation;
+                    if (reviewed.replacesTable())
+                        confirmation = Confirmations.requestTarget(TableCopyDialog.this, "Copiar tabla", summary, reviewed.target());
+                    else confirmation = Confirmations.ask(TableCopyDialog.this, "Copiar tabla", summary) ? reviewed.target() : null;
+                    if (confirmation == null) {
+                        setRunning(false, tr("Copia cancelada."));
+                        return;
+                    }
+                    runReviewedCopy(reviewed, confirmation);
+                } catch (Exception failure) {
+                    setRunning(false, tr("Revisa las opciones de la copia."));
+                    showCopyError(failure);
+                }
+            }
+        }.execute();
+    }
+
+    private void runReviewedCopy(Review reviewed, String confirmation) {
+        setRunning(true, tr("Copiando tabla…"));
+        new SwingWorker<CopyReport, Void>() {
+            @Override protected CopyReport doInBackground() throws Exception {
+                return reviewed.execute(confirmation);
+            }
+
             @Override protected void done() {
                 setRunning(false, "");
                 try {
@@ -537,12 +669,21 @@ public final class TableCopyDialog extends CenteredDialog {
                                 tr("Advertencias de compatibilidad"), JOptionPane.WARNING_MESSAGE);
                     }
                 } catch (Exception error) {
-                    Throwable cause = error.getCause() == null ? error : error.getCause();
-                    UiLanguage.text(state, UiLanguage.key("No se pudo copiar la tabla."));
-                    JOptionPane.showMessageDialog(DialogPosition.owner(TableCopyDialog.this), cause.getMessage(), tr("Error al copiar"), JOptionPane.ERROR_MESSAGE);
+                    UiLanguage.text(state, UiLanguage.key("Revisa el estado de la copia."));
+                    showCopyError(error);
                 }
             }
         }.execute();
+    }
+
+    private void showCopyError(Exception exception) {
+        Throwable failure = exception instanceof java.util.concurrent.ExecutionException && exception.getCause() != null
+                ? exception.getCause() : exception;
+        var message = new StringBuilder(java.util.Objects.toString(failure.getMessage(), failure.getClass().getSimpleName()));
+        for (var cleanup : failure.getSuppressed())
+            if (cleanup.getMessage() != null) message.append('\n').append(cleanup.getMessage());
+        JOptionPane.showMessageDialog(DialogPosition.owner(this), message.toString(), tr("Error al copiar"),
+                JOptionPane.ERROR_MESSAGE);
     }
 
     private void setRunning(boolean running, String text) {
@@ -552,10 +693,22 @@ public final class TableCopyDialog extends CenteredDialog {
         loadRecipe.setEnabled(!running);
         setDefaultCloseOperation(running ? DO_NOTHING_ON_CLOSE : DISPOSE_ON_CLOSE);
         targetConnection.setEnabled(!running && !duplicate); targetDatabase.setEnabled(!running && !duplicate); targetName.setEnabled(!running);
-        copyStructure.setEnabled(!running && !duplicate); copyData.setEnabled(!running); dataMode.setEnabled(!running && !duplicate);
+        copyStructure.setEnabled(!running && !duplicate); copyData.setEnabled(!running);
         compatibility.setEnabled(!running);
-        replace.setEnabled(!running && !duplicate && copyStructure.isSelected());
+        updateCopyOptions();
         if (!text.isBlank()) state.setText(text);
+    }
+
+    private void updateCopyOptions() {
+        JdbcSession target = target();
+        boolean idle = !progress.isVisible();
+        boolean available = !duplicate && target != null && copyStructure.isSelected()
+                && RelatedTableMigration.supports(source.profile().type()) && RelatedTableMigration.supports(target.profile().type());
+        if (!available) includeParents.setSelected(false);
+        includeParents.setEnabled(idle && available);
+        replace.setEnabled(idle && !duplicate && copyStructure.isSelected() && !includeParents.isSelected());
+        dataMode.setEnabled(idle && !duplicate && !includeParents.isSelected());
+        verify.setEnabled(idle && targetDatabase.getSelectedItem() != null && !includeParents.isSelected());
     }
 
     private void verifyCopy() {

@@ -1,0 +1,178 @@
+package com.nexodb.db;
+
+import com.nexodb.model.ConnectionProfile;
+import com.nexodb.model.DatabaseType;
+import com.nexodb.tools.SqlProjectService;
+import com.nexodb.util.SqlFiles;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
+public final class ComparisonAndSymbolsTest {
+    public static void main(String[] args) throws Exception {
+        System.setProperty("java.util.prefs.PreferencesFactory", MemoryPreferences.class.getName());
+        Path directory = Files.createTempDirectory("adisdb-compare-symbols-");
+        try {
+            verifyIndex(Files.createDirectory(directory.resolve("project")));
+            verifyComparison(directory);
+            System.out.println("ComparisonAndSymbolsTest: OK (table/query mapping, columns, scheduling, redaction, guarded rename)");
+        } finally {
+            try (var files = Files.walk(directory)) {
+                for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
+            }
+        }
+    }
+
+    private static void verifyComparison(Path directory) throws Exception {
+        var source = profile(directory, "source");
+        var target = profile(directory, "target");
+        try (var left = JdbcSession.open(source, new char[0]); var right = JdbcSession.open(target, new char[0])) {
+            left.execute("CREATE TABLE CLIENTS(ID INT PRIMARY KEY, LABEL VARCHAR(35), AMOUNT DECIMAL(8,2))", 1);
+            left.execute("INSERT INTO CLIENTS VALUES(1,'Before',10.25),(2,'Absent',9)", 1);
+            right.execute("CREATE TABLE CUSTOMERS(CODE INT PRIMARY KEY, NAME VARCHAR(35), BALANCE DECIMAL(10,4))", 1);
+            right.execute("INSERT INTO CUSTOMERS VALUES(1,'After',10.25),(3,'Extra',7)", 1);
+        }
+        var leftSide = new DataComparison.Source(source.id(), "PUBLIC", "", "CLIENTS", "");
+        var rightSide = new DataComparison.Source(target.id(), "PUBLIC", "", "",
+                "SELECT CODE AS K, NAME AS VALUE_TEXT, BALANCE AS VALUE_NUM FROM CUSTOMERS ORDER BY CODE DESC");
+        var columns = List.of(new DataComparison.Column("ID", "K", true),
+                new DataComparison.Column("LABEL", "VALUE_TEXT", false), new DataComparison.Column("AMOUNT", "VALUE_NUM", false));
+        var recipe = new DataComparison.Recipe(leftSide, rightSide, columns, 20, false);
+        Path file = directory.resolve("compare.json");
+        recipe.save(file);
+        equal(recipe, DataComparison.load(file));
+        var storeProfiles = new com.nexodb.util.ProfileStore();
+        storeProfiles.save(source);
+        storeProfiles.save(target);
+        var output = new java.io.ByteArrayOutputStream();
+        var errors = new java.io.ByteArrayOutputStream();
+        int exit = com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString()},
+                new java.io.PrintStream(output), new java.io.PrintStream(errors));
+        if (exit != 0) throw new AssertionError(errors.toString(java.nio.charset.StandardCharsets.UTF_8));
+        equal(true, output.toString(java.nio.charset.StandardCharsets.UTF_8).contains("VALUE_TEXT"));
+
+
+        try (var left = JdbcSession.open(DataComparison.readOnly(source), new char[0]);
+             var right = JdbcSession.open(DataComparison.readOnly(target), new char[0])) {
+            var result = DataComparison.compare(recipe, left, right, new SqlTransferControl());
+            equal(1, result.changed());
+            equal(1, result.additional());
+            equal(1, result.missing());
+            var changed = result.differences().stream().filter(row -> row.state().equals("Modificada")).toList();
+            equal(1, changed.size());
+            equal("Before", changed.get(0).sourceValue());
+            equal("After", changed.get(0).targetValue());
+            equal("VALUE_TEXT", changed.get(0).targetColumn());
+            if (result.report(false).contains("Before") || !result.report(true).contains("Before"))
+                throw new AssertionError("Report redaction changed");
+            var limited = DataComparison.compare(new DataComparison.Recipe(leftSide, rightSide, columns, 1, false),
+                    left, right, new SqlTransferControl());
+            equal(true, limited.partial());
+            equal(0, limited.missing());
+            equal(0, limited.additional());
+            var invalid = new DataComparison.Source(target.id(), "PUBLIC", "", "", "SELECT * FROM CUSTOMERS; DELETE FROM CUSTOMERS");
+            try {
+                DataComparison.compare(new DataComparison.Recipe(leftSide, invalid, columns, 20, false),
+                        left, right, new SqlTransferControl());
+                throw new AssertionError("Multiple statements were accepted");
+            } catch (java.io.IOException expected) {}
+        }
+        var profiles = Map.of(source.id(), source, target.id(), target);
+        var store = directory.resolve("tasks.properties");
+        var task = new ScheduledTasks.Task("compare", "Compare", source.id(), "PUBLIC", ScheduledTasks.Kind.COMPARISON,
+                file.toString(), SqlFiles.diskHash(file), directory.toString(), 0, Instant.now().minusSeconds(1), true, 0);
+        try (var scheduler = new ScheduledTasks(store, profiles::get, id -> new char[0], ignored -> {}, false)) {
+            scheduler.putComparison(task);
+        }
+        try (var scheduler = new ScheduledTasks(store, profiles::get, id -> new char[0], ignored -> {}, false)) {
+            equal(1, scheduler.runDue());
+            equal(true, scheduler.awaitIdle(Duration.ofSeconds(15)));
+            var state = scheduler.state(task.id());
+            if (!state.status().startsWith("Comparación completa")) throw new AssertionError(state);
+            var report = Files.readString(Path.of(state.output()));
+            equal(false, report.contains("Before"));
+            equal(true, report.contains("VALUE_TEXT"));
+            recipe.save(file);
+            scheduler.enable(task.id(), true);
+            Files.writeString(file, recipe.text() + "\n");
+            equal(true, scheduler.runNow(task.id()));
+            equal(true, scheduler.awaitIdle(Duration.ofSeconds(15)));
+            equal(true, scheduler.state(task.id()).status().contains("receta de comparación cambió"));
+        }
+    }
+
+    private static void verifyIndex(Path directory) throws Exception {
+        var project = SqlProjectService.create(directory, "Symbols");
+        Path declarations = Path.of("tables.sql");
+        Path references = Path.of("views.sql");
+        project.write(declarations, "CREATE TABLE sales.clients (id INTEGER);\nCREATE TABLE archive.clients (id INTEGER);\n");
+        project.write(references, "CREATE VIEW sales.active AS SELECT c.id FROM sales.clients c;\n"
+                + "SELECT * FROM archive.clients;\nSELECT 'sales.clients';\n-- sales.clients\n");
+        var type = DatabaseType.POSTGRESQL;
+        var index = SqlProjectSymbols.index(project, type);
+        var selection = index.hits().stream().filter(hit -> hit.declaration() && hit.name().equals("sales.clients")).findFirst().orElseThrow();
+        var changes = index.rename(selection, "customers", type);
+        equal(2, changes.size());
+        project.write(references, project.read(references).text() + "-- edited externally\n");
+        try {
+            SqlProjectSymbols.apply(project, changes);
+            throw new AssertionError("Stale rename preview was accepted");
+        } catch (java.io.IOException expected) {}
+        equal(true, project.read(declarations).text().contains("sales.clients"));
+        index = SqlProjectSymbols.index(project, type);
+        var updated = index.hits().stream().filter(hit -> hit.declaration() && hit.name().equals("sales.clients")).findFirst().orElseThrow();
+        SqlProjectSymbols.apply(project, index.rename(updated, "customers", type));
+        String text = project.read(references).text();
+        equal(true, text.contains("FROM sales.\"customers\" c"));
+        equal(true, text.contains("archive.clients"));
+        equal(true, text.contains("'sales.clients'"));
+        equal(true, text.contains("-- sales.clients"));
+        project.write(declarations, "CREATE TABLE sales.\"quoted\" (id INT);");
+        project.write(references, "SELECT * FROM sales.quoted;");
+        index = SqlProjectSymbols.index(project, type);
+        var quoted = index.hits().stream().filter(SqlProjectSymbols.Hit::declaration).findFirst().orElseThrow();
+        SqlProjectSymbols.apply(project, index.rename(quoted, "CamelCase", type));
+        equal(true, project.read(declarations).text().contains("sales.\"CamelCase\""));
+        equal(true, project.read(references).text().contains("sales.\"CamelCase\""));
+
+    }
+
+    private static ConnectionProfile profile(Path directory, String name) {
+        String driver = Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString();
+        return new ConnectionProfile(name, name, DatabaseType.H2, "", 0, "PUBLIC", "sa",
+                "jdbc:h2:file:" + directory.resolve(name).toAbsolutePath(), "org.h2.Driver", driver, false);
+    }
+
+    public static final class MemoryPreferences implements java.util.prefs.PreferencesFactory {
+        private final java.util.prefs.Preferences root = new PreferencesNode(null, "");
+        @Override public java.util.prefs.Preferences userRoot() { return root; }
+        @Override public java.util.prefs.Preferences systemRoot() { return root; }
+    }
+
+    private static final class PreferencesNode extends java.util.prefs.AbstractPreferences {
+        private final Map<String, String> values = new java.util.HashMap<>();
+        private final Map<String, PreferencesNode> children = new java.util.HashMap<>();
+
+        PreferencesNode(PreferencesNode parent, String name) { super(parent, name); }
+        @Override protected void putSpi(String key, String value) { values.put(key, value); }
+        @Override protected String getSpi(String key) { return values.get(key); }
+        @Override protected void removeSpi(String key) { values.remove(key); }
+        @Override protected void removeNodeSpi() { ((PreferencesNode) parent()).children.remove(name()); }
+        @Override protected String[] keysSpi() { return values.keySet().toArray(String[]::new); }
+        @Override protected String[] childrenNamesSpi() { return children.keySet().toArray(String[]::new); }
+        @Override protected PreferencesNode childSpi(String name) {
+            return children.computeIfAbsent(name, child -> new PreferencesNode(this, child));
+        }
+        @Override protected void syncSpi() {}
+        @Override protected void flushSpi() {}
+    }
+
+    private static void equal(Object expected, Object actual) {
+        if (!java.util.Objects.equals(expected, actual)) throw new AssertionError(expected + " != " + actual);
+    }
+}
+

@@ -22,8 +22,8 @@ public final class TableCopyStagingTest {
             verifyPostgresMigration(Integer.parseInt(args[1]), Path.of(args[2]).toRealPath(), Path.of(args[3]).toRealPath());
             return;
         }
-        if (args.length == 3 && "--mariadb".equals(args[0])) {
-            verifyMariaDb(Integer.parseInt(args[1]), Path.of(args[2]).toRealPath());
+        if (args.length == 3 && ("--mariadb".equals(args[0]) || "--mariadb-batch".equals(args[0]))) {
+            verifyMariaDb(Integer.parseInt(args[1]), Path.of(args[2]).toRealPath(), "--mariadb-batch".equals(args[0]));
             return;
         }
         if (args.length == 3 && "--mysql".equals(args[0])) {
@@ -45,8 +45,36 @@ public final class TableCopyStagingTest {
                 sql.execute("INSERT INTO items VALUES (9, 'anterior', 99)");
             }
             var table = new SchemaItem(SchemaItem.Kind.TABLE, null, "PUBLIC", "ITEMS", "");
-            var report = TableCopyService.copyTable(source, table, target, "PUBLIC", "ITEMS", true, true, true, false,
-                    TransferCompatibilityPolicy.Mode.STRICT);
+            var request = replacement("ITEMS");
+            var changed = TableCopyService.review(source, table, target, request, false);
+            expectSqlError(() -> changed.execute("otra tabla"), "confirmación");
+            try (var concurrent = target.openAuxiliary(false); var sql = concurrent.connection().createStatement()) {
+                sql.execute("CREATE INDEX reviewed_drift ON PUBLIC.ITEMS(qty)");
+            }
+            expectSqlError(() -> changed.execute(changed.target()), "cambió desde la revisión");
+            assertOriginal(target);
+
+            var affected = TableCopyService.review(source, table, target, replacement("APPEARED"), false);
+            try (var sql = target.connection().createStatement()) {
+                sql.execute("CREATE TABLE PUBLIC.APPEARED(ID INT PRIMARY KEY)");
+                sql.execute("INSERT INTO PUBLIC.APPEARED VALUES (71)");
+            }
+            expectSqlError(() -> affected.execute(affected.target()), "cambió desde la revisión");
+            try (var sql = target.connection().createStatement(); var rows = sql.executeQuery("SELECT ID FROM PUBLIC.APPEARED")) {
+                if (!rows.next() || rows.getInt(1) != 71 || rows.next()) throw new AssertionError("Changed target was overwritten");
+            }
+
+            verifyStagingDrift(source, table, target);
+            assertOriginal(target);
+
+            var reviewed = TableCopyService.review(source, table, target, request, false);
+            target.setAutoCommit(false);
+            expectSqlError(() -> reviewed.execute(reviewed.target()), "transacción");
+            target.rollback();
+            target.setAutoCommit(true);
+            var approved = TableCopyService.review(source, table, target, request, false);
+            var report = approved.execute(approved.target());
+            expectSqlError(() -> approved.execute(approved.target()), "solo se puede usar una vez");
             if (!report.warnings().stream().anyMatch(value -> value.contains("staging")))
                 throw new AssertionError("No se informó el reemplazo protegido por staging");
             try (var indexes = target.connection().getMetaData().getIndexInfo(null, "PUBLIC", "ITEMS", false, true)) {
@@ -71,8 +99,11 @@ public final class TableCopyStagingTest {
             source.setAutoCommit(false);
             source.execute("INSERT INTO PUBLIC.ITEMS VALUES (3, 'pendiente', 30)", 1);
             try (JdbcSession reader = source.openAuxiliary(true); JdbcSession writer = source.openAuxiliary(false)) {
-                var duplicate = TableCopyService.copyTable(reader, table, writer, "PUBLIC", "ITEMS_COPY",
-                        true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT);
+                expectSqlError(() -> TableCopyService.review(reader, table, writer, replacement("ITEMS"), false),
+                        "misma tabla");
+                var review = TableCopyService.review(source, table, source, new TableCopyService.Request("PUBLIC", "ITEMS_COPY",
+                        true, true, false, false, TransferCompatibilityPolicy.Mode.STRICT), true);
+                var duplicate = review.execute(review.target());
                 if (duplicate.inserted() != 2 || source.getAutoCommit()) {
                     throw new AssertionError("La copia debe leer solo filas confirmadas y preservar la transacción de la consulta");
                 }
@@ -91,8 +122,72 @@ public final class TableCopyStagingTest {
             verifyReferences(source, target);
         }
         verifyRelatedMigration();
+        try (JdbcSession reader = JdbcSession.open(profile("batch-source"), new char[0]);
+             JdbcSession writer = JdbcSession.open(profile("batch-target"), new char[0])) {
+            verifyBatchCopy(reader, writer, "PUBLIC", "PUBLIC");
+        }
         verifyReusableTask();
-        System.out.println("TableCopyStagingTest: OK (reemplazo H2 y duplicado aislado)");
+        System.out.println("TableCopyStagingTest: OK (revisión de destino, reemplazo H2, cambios durante staging y duplicado aislado)");
+    }
+
+    private static TableCopyService.Request replacement(String name) {
+        return new TableCopyService.Request("PUBLIC", name, true, true, true, false, TransferCompatibilityPolicy.Mode.STRICT);
+    }
+
+    private static void assertOriginal(JdbcSession target) throws Exception {
+        try (var statement = target.connection().createStatement();
+             var rows = statement.executeQuery("SELECT ID FROM PUBLIC.ITEMS")) {
+            if (!rows.next() || rows.getInt(1) != 9 || rows.next())
+                throw new AssertionError("The original destination was replaced or modified");
+        }
+    }
+
+    /** Change the destination from a second session once the copy has created its staging table. */
+    private static void verifyStagingDrift(JdbcSession source, SchemaItem item, JdbcSession target) throws Exception {
+        try (var concurrent = target.openAuxiliary(false)) {
+            var changed = new java.util.concurrent.atomic.AtomicBoolean();
+            var physical = target.connection();
+            var proxy = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                    TableCopyStagingTest.class.getClassLoader(), new Class<?>[]{java.sql.Connection.class},
+                    (owner, method, args) -> {
+                        if (method.getName().equals("close")) return null;
+                        Object result = invoke(physical, method, args);
+                        if (!(result instanceof Statement statement) || !method.getName().equals("createStatement")) return result;
+                        return java.lang.reflect.Proxy.newProxyInstance(TableCopyStagingTest.class.getClassLoader(),
+                                new Class<?>[]{Statement.class}, (self, operation, parameters) -> {
+                                    Object output = invoke(statement, operation, parameters);
+                                    if (operation.getName().equals("executeUpdate") && parameters != null
+                                            && parameters[0] instanceof String ddl && ddl.startsWith("CREATE TABLE")
+                                            && ddl.contains("__adisdb_stage_") && changed.compareAndSet(false, true)) {
+                                        try (var ddlSession = concurrent.connection().createStatement()) {
+                                            ddlSession.execute("CREATE INDEX late_review_drift ON PUBLIC.ITEMS(label)");
+                                        }
+                                    }
+                                    return output;
+                                });
+                    });
+            var constructor = JdbcSession.class.getDeclaredConstructor(ConnectionProfile.class, java.sql.Connection.class,
+                    java.net.URLClassLoader.class);
+            constructor.setAccessible(true);
+            try (var wrapped = constructor.newInstance(target.profile(), proxy, null)) {
+                var review = TableCopyService.review(source, item, wrapped, replacement("ITEMS"), false);
+                expectSqlError(() -> review.execute(review.target()), "cambió desde la revisión");
+            }
+            if (!changed.get()) throw new AssertionError("The concurrent change did not run during staging");
+            try (var sql = target.connection().createStatement();
+                 var rows = sql.executeQuery("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='PUBLIC'")) {
+                while (rows.next()) {
+                    String name = rows.getString(1).toLowerCase(java.util.Locale.ROOT);
+                    if (name.contains("__adisdb_stage_") || name.contains("__adisdb_backup_"))
+                        throw new AssertionError("The refused replacement left a staging table: " + name);
+                }
+            }
+        }
+    }
+
+    private static Object invoke(Object target, java.lang.reflect.Method method, Object[] args) throws Throwable {
+        try { return method.invoke(target, args); }
+        catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
     }
 
     private static void verifyReusableTask() throws Exception {
@@ -171,6 +266,12 @@ public final class TableCopyStagingTest {
                     throw new IllegalStateException("El servidor no pertenece al laboratorio PostgreSQL.");
                 System.out.println("PostgreSQL " + result.getString(2));
             }
+            var alternate = new ConnectionProfile("migration-pg-alternate", "PostgreSQL de prueba alternativo",
+                    engine, "127.0.0.1", port, "postgres", "qa", profile.jdbcUrl() + "&ApplicationName=copy-review",
+                    engine.driverClass(), driver.toString(), false);
+            try (JdbcSession secondProfile = JdbcSession.open(alternate, password)) {
+                verifyPostgresReplacement(postgres, secondProfile);
+            }
             try (var sql = h2.connection().createStatement()) {
                 sql.execute("CREATE TABLE parent(id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY)");
                 sql.execute("CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id BIGINT REFERENCES parent(id), received DATE, label VARCHAR(80))");
@@ -218,6 +319,71 @@ public final class TableCopyStagingTest {
             java.util.Arrays.fill(password, '\0');
         }
         System.out.println("TableCopyStagingTest: OK (H2 → PostgreSQL → H2, fecha, identidad, clave foránea y reanudación)");
+    }
+
+    private static void verifyPostgresReplacement(JdbcSession postgres, JdbcSession secondProfile) throws Exception {
+        String table = "t".repeat(63);
+        String destination = "copy_target." + table;
+        try (var setup = postgres.connection().createStatement();
+             JdbcSession reader = postgres.openAuxiliary(true);
+             JdbcSession writer = secondProfile.openAuxiliary(false);
+             JdbcSession concurrent = postgres.openAuxiliary(false);
+             var competingSql = concurrent.connection().createStatement()) {
+            setup.execute("CREATE SCHEMA copy_origin");
+            setup.execute("CREATE SCHEMA copy_target");
+            setup.execute("CREATE TABLE copy_origin.sample(id INT PRIMARY KEY, label VARCHAR(20))");
+            setup.execute("CREATE TABLE " + destination + "(id INT PRIMARY KEY, label VARCHAR(20))");
+            setup.execute("INSERT INTO copy_origin.sample VALUES(1,'nuevo')");
+            setup.execute("INSERT INTO " + destination + " VALUES(9,'original')");
+            var source = new SchemaItem(SchemaItem.Kind.TABLE, "postgres", "copy_origin", "sample", "");
+            var request = new TableCopyService.Request("copy_target", table, true, true, true, false,
+                    TransferCompatibilityPolicy.Mode.STRICT);
+            var sameTable = new TableCopyService.Request("copy_origin", "sample", true, true, true, false,
+                    TransferCompatibilityPolicy.Mode.STRICT);
+            expectSqlError(() -> TableCopyService.review(reader, source, writer, sameTable, false), "misma tabla");
+
+            var busy = TableCopyService.review(reader, source, writer, request, false);
+            concurrent.connection().setAutoCommit(false);
+            try {
+                competingSql.execute("LOCK TABLE " + destination + " IN ROW SHARE MODE");
+                expectSqlState(() -> busy.execute(busy.target()), "55P03");
+            } finally {
+                concurrent.connection().rollback();
+                concurrent.connection().setAutoCommit(true);
+            }
+            assertPostgresReplacementState(setup, writer, destination, "original");
+
+            setup.execute("CREATE VIEW copy_target.dependent AS SELECT id FROM " + destination);
+            var dependent = TableCopyService.review(reader, source, writer, request, false);
+            expectSqlState(() -> dependent.execute(dependent.target()), "2BP01");
+            assertPostgresReplacementState(setup, writer, destination, "original");
+            if (!"9".equals(scalar(setup, "SELECT id FROM copy_target.dependent")))
+                throw new AssertionError("El objeto dependiente cambió tras revertir el reemplazo");
+            setup.execute("DROP VIEW copy_target.dependent");
+
+            var approved = TableCopyService.review(reader, source, writer, request, false);
+            if (approved.execute(approved.target()).inserted() != 1)
+                throw new AssertionError("La copia aprobada no transfirió la fila");
+            assertPostgresReplacementState(setup, writer, destination, "nuevo");
+        }
+        System.out.println("TableCopyStagingTest: OK (reemplazo PostgreSQL, bloqueo, reversión y nombre de 63 caracteres)");
+    }
+
+    private static void assertPostgresReplacementState(Statement sql, JdbcSession writer,
+                                                       String destination, String expectedLabel) throws Exception {
+        if (!writer.connection().getAutoCommit() || !expectedLabel.equals(scalar(sql, "SELECT label FROM " + destination))
+                || !"1".equals(scalar(sql, "SELECT count(*) FROM pg_tables WHERE schemaname = 'copy_target'"))) {
+            throw new AssertionError("Estado del destino incorrecto o tablas provisionales sin limpiar");
+        }
+    }
+
+    private static void expectSqlState(ThrowingSql action, String state) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError("Se esperaba SQLSTATE " + state);
+        } catch (java.sql.SQLException expected) {
+            if (!state.equals(expected.getSQLState())) throw expected;
+        }
     }
 
     private static void verifyRelatedMigration() throws Exception {
@@ -368,7 +534,110 @@ public final class TableCopyStagingTest {
                 file.toString(), "", "jdbc:sqlite:" + file, "org.sqlite.JDBC", driver.toString(), false);
     }
 
-    private static void verifyMariaDb(int port, Path expectedDirectory) throws Exception {
+    private static void verifyBatchCopy(JdbcSession source, JdbcSession target, String from, String to) throws Exception {
+        boolean mysql = source.profile().type() == DatabaseType.MARIADB || source.profile().type() == DatabaseType.MYSQL;
+        String parent = mysql ? "batch_catalog" : "BATCH_CATALOG";
+        String child = mysql ? "batch_assets" : "BATCH_ASSETS";
+        String note = mysql ? "batch_notes" : "BATCH_NOTES";
+        String extras = mysql ? "batch_extras" : "BATCH_EXTRAS";
+        String engine = mysql ? " ENGINE=InnoDB" : "";
+        String parentDdl = "CREATE TABLE " + parent
+                + "(tenant INT, kind INT, label VARCHAR(20), PRIMARY KEY(tenant,kind))" + engine;
+        String childDdl = "CREATE TABLE " + child + "(id INT PRIMARY KEY,tenant INT,kind INT";
+        String foreignKey = ", FOREIGN KEY (tenant,kind) REFERENCES " + parent + "(tenant,kind) ON DELETE CASCADE";
+        String noteDdl = "CREATE TABLE " + note + "(id INT PRIMARY KEY)";
+        String extrasDdl = "CREATE TABLE " + extras + "(id INT PRIMARY KEY, tenant INT, kind INT" + foreignKey + ")" + engine;
+        var seed = new SchemaItem(SchemaItem.Kind.TABLE, mysql ? from : null, mysql ? null : from, child, "");
+        var independent = new SchemaItem(SchemaItem.Kind.TABLE, seed.catalog(), seed.schema(), note, "");
+        var lateKey = new SchemaItem(SchemaItem.Kind.TABLE, seed.catalog(), seed.schema(), extras, "");
+        var seeds = java.util.List.of(seed, independent);
+        var strict = TransferCompatibilityPolicy.Mode.STRICT;
+        try (var origin = source.connection().createStatement(); var destination = target.connection().createStatement()) {
+            origin.execute(parentDdl);
+            String temporal = mysql ? ", updated_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)" : "";
+            origin.execute(childDdl + temporal + foreignKey + ")" + engine);
+            origin.execute(noteDdl + engine);
+            origin.execute(extrasDdl);
+            origin.execute("INSERT INTO " + parent + " VALUES (7,1,'source'),(7,2,'new')");
+            origin.execute("INSERT INTO " + child + "(id,tenant,kind) VALUES(11,7,1),(12,7,2)");
+            origin.execute("INSERT INTO " + note + " VALUES(21)");
+            origin.execute("INSERT INTO " + extras + " VALUES(31,7,2)");
+            destination.execute(parentDdl);
+            destination.execute("INSERT INTO " + parent + " VALUES(7,1,'keep')");
+
+            var reviewed = RelatedTableMigration.reviewCopy(source, target, to, seeds, true, strict);
+            if (reviewed.existing().size() != 1 || reviewed.newTables().size() != 2 || reviewed.missingKeys().size() != 1)
+                throw new AssertionError(reviewed);
+            destination.execute(noteDdl + engine);
+            try (var writer = target.openAuxiliary(false)) {
+                expectSqlError(() -> RelatedTableMigration.runCopy(source, writer, seeds, reviewed, () -> false, m -> {}),
+                        "cambiaron");
+            }
+            destination.execute("DROP TABLE " + note);
+            try (var writer = target.openAuxiliary(false)) {
+                var result = RelatedTableMigration.runCopy(source, writer, seeds, reviewed, () -> false, m -> {});
+                if (result.tables() != 2 || result.rows() != 4 || result.keys() != 1) throw new AssertionError(result);
+            }
+            if (!"keep".equals(scalar(destination, "SELECT label FROM " + parent + " WHERE kind=1")))
+                throw new AssertionError("Se reemplazó una fila anterior");
+            expectSqlError(() -> destination.execute("INSERT INTO " + child + "(id,tenant,kind) VALUES(13,7,99)"), "foreign key");
+            if (mysql && !com.nexodb.db.MysqlTableDesign.ddl(target.connection(), to, child)
+                    .toLowerCase(java.util.Locale.ROOT).contains("on update current_timestamp(6)"))
+                throw new AssertionError("Se perdió ON UPDATE de updated_at");
+
+            destination.execute("CREATE TABLE " + extras + "(id INT PRIMARY KEY,tenant INT,kind INT)" + engine);
+            var more = java.util.List.of(seed, independent, lateKey);
+            var retry = RelatedTableMigration.reviewCopy(source, target, to, more, true, strict);
+            if (retry.newTables().size() != 0 || retry.missingKeys().size() != 1
+                    || !retry.missingKeys().get(0).child().name().equals(extras)) throw new AssertionError(retry);
+            try (var writer = target.openAuxiliary(false)) {
+                var result = RelatedTableMigration.runCopy(source, writer, more, retry, () -> false, m -> {});
+                if (result.rows() != 1 || result.tables() != 0 || result.keys() != 2) throw new AssertionError(result);
+            }
+            expectSqlError(() -> destination.execute("INSERT INTO " + extras + " VALUES(32,7,99)"), "foreign key");
+            var again = RelatedTableMigration.reviewCopy(source, target, to, more, true, strict);
+            if (!again.missingKeys().isEmpty()) throw new AssertionError("Se repetirían las restricciones: " + again);
+            try (var writer = target.openAuxiliary(false)) {
+                var result = RelatedTableMigration.runCopy(source, writer, more, again, () -> false, m -> {});
+                if (result.rows() != 0 || result.tables() != 0) throw new AssertionError(result);
+            }
+
+            String provisional = mysql ? "batch_new" : "BATCH_NEW";
+            origin.execute("CREATE TABLE " + provisional + "(id INT PRIMARY KEY)" + engine);
+            origin.execute("INSERT INTO " + provisional + " VALUES(91)");
+            origin.execute("INSERT INTO " + parent + " VALUES(7,3,'valid'),(7,4,'invalid')");
+            destination.execute("ALTER TABLE " + parent + " ADD CONSTRAINT batch_valid CHECK(label <> 'invalid')");
+            var invalid = java.util.List.of(seed, new SchemaItem(SchemaItem.Kind.TABLE, seed.catalog(), seed.schema(), provisional, ""));
+            var mustFail = RelatedTableMigration.reviewCopy(source, target, to, invalid, true, strict);
+            try (var writer = target.openAuxiliary(false)) {
+                expectSqlError(() -> RelatedTableMigration.runCopy(source, writer, invalid, mustFail, () -> false, m -> {}),
+                        "batch_valid");
+            }
+            if (!"2".equals(scalar(destination, "SELECT count(*) FROM " + parent))
+                    || TableCopyService.tableExists(target, to, provisional))
+                throw new AssertionError("La copia fallida dejó tablas o filas nuevas");
+
+            String lateParent = mysql ? "batch_late_parent" : "BATCH_LATE_PARENT";
+            String priorChild = mysql ? "batch_prior_child" : "BATCH_PRIOR_CHILD";
+            String priorDdl = "CREATE TABLE " + priorChild + "(id INT PRIMARY KEY, parent_id INT";
+            origin.execute("CREATE TABLE " + lateParent + "(id INT PRIMARY KEY)" + engine);
+            origin.execute(priorDdl + ", FOREIGN KEY (parent_id) REFERENCES " + lateParent + "(id))" + engine);
+            origin.execute("INSERT INTO " + lateParent + " VALUES(4)");
+            origin.execute("INSERT INTO " + priorChild + " VALUES(5,4)");
+            destination.execute(priorDdl + ")" + engine);
+            destination.execute("INSERT INTO " + priorChild + " VALUES(5,4)");
+            var dependencies = java.util.List.of(new SchemaItem(SchemaItem.Kind.TABLE, seed.catalog(), seed.schema(), priorChild, ""));
+            var lateParentPlan = RelatedTableMigration.reviewCopy(source, target, to, dependencies, true, strict);
+            try (var writer = target.openAuxiliary(false)) {
+                var result = RelatedTableMigration.runCopy(source, writer, dependencies, lateParentPlan, () -> false, m -> {});
+                if (result.rows() != 1 || result.tables() != 1 || result.keys() != 1) throw new AssertionError(result);
+            }
+            expectSqlError(() -> destination.execute("INSERT INTO " + priorChild + " VALUES(6,99)"), "foreign key");
+        }
+        System.out.println("TableCopyStagingTest: OK (selección múltiple, padre existente, clave compuesta y copia repetida)");
+    }
+
+    private static void verifyMariaDb(int port, Path expectedDirectory, boolean batchOnly) throws Exception {
         if (port <= 1024 || port == 3306) throw new IllegalArgumentException("Usa el puerto aislado de pruebas");
         String suffix = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
         String from = "adisdb_from_" + suffix, to = "adisdb_to_" + suffix;
@@ -387,6 +656,8 @@ public final class TableCopyStagingTest {
                      JdbcSession target = JdbcSession.open(mariaDb(port, to), new char[0]);
                      var original = source.connection().createStatement();
                      var copied = target.connection().createStatement()) {
+                    verifyBatchCopy(source, target, from, to);
+                    if (batchOnly) return;
                     original.execute("CREATE TABLE notes(id INT PRIMARY KEY,label VARCHAR(40) NOT NULL, UNIQUE KEY ux_label(label(3))) ENGINE=InnoDB");
                     original.execute("INSERT INTO notes VALUES (1,'abc-first')");
                     TableCopyService.copyTable(source, new SchemaItem(SchemaItem.Kind.TABLE, from, null, "notes", ""),

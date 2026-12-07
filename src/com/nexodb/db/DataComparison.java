@@ -1,0 +1,311 @@
+package com.nexodb.db;
+
+import com.nexodb.model.DatabaseType;
+import com.nexodb.model.ConnectionProfile;
+import com.nexodb.util.Json;
+import com.nexodb.util.SqlFiles;
+import java.io.IOException;
+import java.io.StringReader;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** Read-only comparison of two explicitly mapped tables or SELECT results. */
+public final class DataComparison {
+    private static final int MAX_ROWS = 20_000;
+    private static final int MAX_VALUE = 65_536;
+    private static final int MAX_SAMPLE = 200;
+    private static final int MAX_FILE = 512 * 1024;
+    private static final long MAX_VALUE_CHARS = 4_000_000;
+    private static final int MAX_FIELDS = 256;
+
+    private DataComparison() {}
+
+    public record Source(String profile, String database, String schema, String table, String query) {
+        public Source {
+            profile = required(profile);
+            database = required(database);
+            schema = Objects.requireNonNull(schema).trim();
+            table = Objects.requireNonNull(table).trim();
+            query = Objects.requireNonNull(query).trim();
+            if (table.isEmpty() == query.isEmpty()) throw new IllegalArgumentException("Indica una tabla o una consulta SELECT.");
+            if (query.length() > 120_000) throw new IllegalArgumentException("La consulta supera el tamaño admitido.");
+        }
+
+        private Map<String, Object> encode() {
+            return Map.of("profile", profile, "database", database, "schema", schema, "table", table, "query", query);
+        }
+    }
+
+    public record Column(String source, String target, boolean key) {
+        public Column {
+            source = required(source);
+            target = required(target);
+        }
+    }
+
+    public record Recipe(Source source, Source target, List<Column> columns, int limit, boolean includeValues) {
+        public Recipe {
+            Objects.requireNonNull(source);
+            Objects.requireNonNull(target);
+            columns = List.copyOf(columns);
+            if (limit < 1 || limit > MAX_ROWS) throw new IllegalArgumentException("El límite debe estar entre 1 y " + MAX_ROWS + ".");
+            if (columns.size() > MAX_FIELDS || columns.stream().noneMatch(Column::key)
+                    || new HashSet<>(columns.stream().map(Column::source).toList()).size() != columns.size()
+                    || new HashSet<>(columns.stream().map(Column::target).toList()).size() != columns.size())
+                throw new IllegalArgumentException("Marca una clave y asigna cada columna una sola vez.");
+        }
+
+        public String text() {
+            return Json.stringify(Map.of("format", "adisdb-comparison-1", "source", source.encode(), "target", target.encode(),
+                    "limit", limit, "includeValues", includeValues, "columns", columns.stream().map(c -> Map.of("source", c.source(), "target", c.target(),
+                            "key", c.key())).toList())) + "\n";
+        }
+
+        public void save(Path file) throws IOException { SqlFiles.write(file, text()); }
+    }
+
+    public record Difference(String state, List<String> key, String sourceColumn, String targetColumn,
+                             String sourceValue, String targetValue) {}
+    public record Result(int sourceRows, int targetRows, int missing, int additional, int changed, boolean partial,
+                         List<Difference> differences) {
+        public Result { differences = List.copyOf(differences); }
+
+        public String report(boolean includeValues) {
+            Map<String, Object> report = new LinkedHashMap<>();
+            report.put("sourceRows", sourceRows);
+            report.put("targetRows", targetRows);
+            report.put("missing", missing);
+            report.put("additional", additional);
+            report.put("changed", changed);
+            report.put("partial", partial);
+            report.put("details", differences.stream().map(item -> includeValues
+                    ? Map.of("state", item.state(), "key", item.key(), "sourceColumn", item.sourceColumn(),
+                            "targetColumn", item.targetColumn(), "sourceValue", item.sourceValue(), "targetValue", item.targetValue())
+                    : Map.of("state", item.state(), "sourceColumn", item.sourceColumn(), "targetColumn", item.targetColumn())).toList());
+            return Json.stringify(report) + "\n";
+        }
+    }
+
+    public static ConnectionProfile readOnly(ConnectionProfile profile) {
+        return ScheduledMigration.access(profile, true);
+    }
+
+    private record Snapshot(Map<List<Object>, List<Object>> rows, boolean partial) {}
+    private enum Null { VALUE }
+    private record Binary(String encoded) {
+        @Override public String toString() { return encoded; }
+    }
+
+
+    public static Recipe load(Path path) throws IOException { return load(path, null); }
+
+    public static Recipe load(Path path, String expectedHash) throws IOException {
+        byte[] bytes;
+        try (var input = Files.newInputStream(path)) { bytes = input.readNBytes(MAX_FILE + 1); }
+        if (bytes.length > MAX_FILE) throw new IOException("La receta de comparación supera el tamaño admitido.");
+        if (expectedHash != null && !SqlFiles.hash(bytes).equals(expectedHash))
+            throw new IOException("La receta de comparación cambió. Revisa y guarda de nuevo la tarea.");
+        try {
+            var data = Json.object(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            if (!"adisdb-comparison-1".equals(data.get("format"))) throw new IllegalArgumentException();
+            var columns = new ArrayList<Column>();
+            for (Object value : (List<?>) data.get("columns")) {
+                var column = (Map<?, ?>) value;
+                columns.add(new Column(string(column, "source"), string(column, "target"), Boolean.TRUE.equals(column.get("key"))));
+            }
+            int limit = new BigDecimal(data.get("limit").toString()).intValueExact();
+            return new Recipe(source(data.get("source")), source(data.get("target")), columns, limit, Boolean.TRUE.equals(data.get("includeValues")));
+        } catch (RuntimeException error) {
+            throw new IOException("La receta de comparación no es válida.", error);
+        }
+    }
+
+    private static Source source(Object value) {
+        Map<?, ?> item = (Map<?, ?>) value;
+        return new Source(string(item, "profile"), string(item, "database"), string(item, "schema"),
+                string(item, "table"), string(item, "query"));
+    }
+
+    private static String string(Map<?, ?> data, String key) { return (String) data.get(key); }
+
+    private static String required(String text) {
+        if (text == null || text.isBlank() || text.indexOf(0) >= 0) throw new IllegalArgumentException("Completa los campos obligatorios.");
+        return text;
+    }
+
+    public static Result compare(Recipe recipe, JdbcSession source, JdbcSession target, SqlTransferControl control)
+            throws IOException, SQLException {
+        var left = read(recipe.source(), source, recipe, true, control);
+        var right = read(recipe.target(), target, recipe, false, control);
+        var sample = new ArrayList<Difference>();
+        int missing = 0, additional = 0, changed = 0;
+        for (var item : left.rows().entrySet()) {
+            control.check();
+            var match = right.rows().get(item.getKey());
+            if (match == null) {
+                if (!right.partial()) {
+                    missing++;
+                    add(sample, "Faltante", item.getKey(), "", "", "", "");
+                }
+                continue;
+            }
+            if (item.getValue().equals(match)) continue;
+            changed++;
+            for (int i = 0; i < recipe.columns().size(); i++) {
+                Object before = item.getValue().get(i), after = match.get(i);
+                if (Objects.equals(before, after)) continue;
+                Column column = recipe.columns().get(i);
+                add(sample, "Modificada", item.getKey(), column.source(), column.target(), display(before), display(after));
+            }
+        }
+        if (!left.partial()) {
+            for (var key : right.rows().keySet()) {
+                control.check();
+                if (!left.rows().containsKey(key)) {
+                    additional++;
+                    add(sample, "Adicional", key, "", "", "", "");
+                }
+            }
+        }
+        return new Result(left.rows().size(), right.rows().size(), missing, additional, changed,
+                left.partial() || right.partial(), sample);
+    }
+
+    private static Snapshot read(Source side, JdbcSession session, Recipe recipe, boolean left, SqlTransferControl control)
+            throws SQLException, IOException {
+        if (!session.profile().readOnly() || !side.profile().equals(session.profile().id()))
+            throw new SQLException("La comparación requiere una sesión dedicada de solo lectura para cada conexión.");
+        DatabaseType engine = session.profile().type();
+        if (engine == DatabaseType.MONGODB || engine == DatabaseType.GENERIC)
+            throw new SQLException("Selecciona un motor SQL compatible con la comparación.");
+        String sql = query(side, engine, recipe.columns(), left);
+        control.check();
+        Map<List<Object>, List<Object>> snapshot = new LinkedHashMap<>();
+        var connection = session.connection();
+        try (var pin = ManagedConnection.pin(connection)) {
+            if (!connection.getAutoCommit())
+                throw new SQLException("La sesión de comparación ya tiene una transacción abierta.");
+            JdbcDatabaseContext.selectTaskTarget(session, side.database());
+            connection.setAutoCommit(false);
+            try (var statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+                control.active(statement);
+                switch (engine) {
+                    case MYSQL, MARIADB -> statement.execute("START TRANSACTION READ ONLY");
+                    case POSTGRESQL, ORACLE -> statement.execute("SET TRANSACTION READ ONLY");
+                    default -> { /* JDBC read-only session and SELECT validation. */ }
+                }
+                statement.setMaxRows(recipe.limit() + 1);
+                statement.setQueryTimeout(60);
+                try (var rows = statement.executeQuery(sql)) {
+                    int[] indexes = mappedColumns(rows, recipe.columns(), left);
+                    long bytes = 0;
+                    while (rows.next()) {
+                        control.check();
+                        if (snapshot.size() == recipe.limit()) return new Snapshot(snapshot, true);
+                        var keys = new ArrayList<Object>();
+                        var values = new ArrayList<Object>();
+                        for (int col = 0; col < indexes.length; col++) {
+                            Object value = value(rows, indexes[col]);
+                            bytes += value instanceof String text ? text.length() + 32L : 64L;
+                            if (bytes > MAX_VALUE_CHARS) throw new SQLException("El resultado supera el presupuesto de memoria. Reduce el límite o las columnas.");
+                            values.add(value);
+                            if (recipe.columns().get(col).key()) {
+                                if (value == Null.VALUE) throw new SQLException("La clave de comparación contiene NULL.");
+                                keys.add(value);
+                            }
+                        }
+                        if (snapshot.putIfAbsent(List.copyOf(keys), List.copyOf(values)) != null)
+                            throw new SQLException("La clave de comparación se repite en un resultado.");
+                    }
+                }
+            } finally {
+                control.active(null);
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+        }
+        return new Snapshot(snapshot, false);
+    }
+
+    private static String query(Source source, DatabaseType type, List<Column> columns, boolean left) throws IOException {
+        if (!source.table().isBlank()) {
+            var projection = columns.stream().map(c -> JdbcDatabaseContext.quote(left ? c.source() : c.target(), type)).toList();
+            var table = JdbcDatabaseContext.quote(source.table(), type);
+            if (!source.schema().isEmpty()) table = JdbcDatabaseContext.quote(source.schema(), type) + "." + table;
+            return "SELECT " + String.join(", ", projection) + " FROM " + table;
+        }
+        try (var reader = new SqlScriptReader(new StringReader(source.query()), type)) {
+            var sql = reader.next();
+            if (sql != null && reader.next() == null) {
+                var tokens = SqlScriptTools.tokens(sql.sql());
+                if (!tokens.isEmpty() && (tokens.get(0).is("SELECT") || tokens.get(0).is("WITH"))
+                        && SqlExecutionPolicy.readOnly(sql.sql())) return sql.sql();
+            }
+        }
+        throw new IOException("Cada lado admite una sola consulta SELECT de solo lectura.");
+    }
+
+    private static int[] mappedColumns(ResultSet rows, List<Column> columns, boolean left) throws SQLException {
+        var metadata = rows.getMetaData();
+        Map<String, Integer> positions = new HashMap<>();
+        for (int i = 1; i <= metadata.getColumnCount(); i++) {
+            String label = metadata.getColumnLabel(i);
+            positions.merge(label, i, (a, b) -> 0);
+        }
+        int[] indexes = new int[columns.size()];
+        for (int i = 0; i < columns.size(); i++) {
+            String label = left ? columns.get(i).source() : columns.get(i).target();
+            int index = positions.getOrDefault(label, 0);
+            if (index == 0) throw new SQLException("La columna falta o su alias es ambiguo: " + label);
+            indexes[i] = index;
+        }
+        return indexes;
+    }
+
+    private static Object value(ResultSet rows, int index) throws SQLException {
+        int type = rows.getMetaData().getColumnType(index);
+        if (type == Types.CLOB || type == Types.BLOB || type == Types.NCLOB || type == Types.SQLXML
+                || type == Types.LONGVARBINARY || type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR)
+            throw new SQLException("Excluye las columnas de objetos grandes del mapeo.");
+        Object value = rows.getObject(index);
+        if (value == null) return Null.VALUE;
+        if (value instanceof Number number) {
+            try { return new BigDecimal(number.toString()).stripTrailingZeros(); }
+            catch (NumberFormatException ignored) { return number.toString(); }
+        }
+        if (value instanceof byte[] data) {
+            if (data.length > MAX_VALUE) throw new SQLException("El valor binario supera el tamaño admitido.");
+            return new Binary(Base64.getEncoder().encodeToString(data));
+        }
+        if (value instanceof Boolean flag) return flag;
+        String text = rows.getString(index);
+        if (text == null) return Null.VALUE;
+        if (text.length() > MAX_VALUE) throw new SQLException("Un valor supera el tamaño admitido.");
+        return text;
+    }
+
+    private static void add(List<Difference> sample, String state, List<Object> key, String source, String target,
+                            String left, String right) {
+        if (sample.size() < MAX_SAMPLE) sample.add(new Difference(state, key.stream().map(DataComparison::display).toList(),
+                source, target, left, right));
+    }
+
+    private static String display(Object value) {
+        if (value == Null.VALUE) return "(NULL)";
+        String text = value.toString();
+        return text.length() > 240 ? text.substring(0, 240) + "…" : text;
+    }
+}
+

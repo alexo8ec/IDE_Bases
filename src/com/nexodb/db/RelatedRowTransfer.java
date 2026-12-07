@@ -184,7 +184,11 @@ public final class RelatedRowTransfer {
                     }
                     beforeWrite.ready(journal.report());
                     if (SqlBackupService.supported(target.profile().type())) execute(destination, "SET SESSION foreign_key_checks = 1");
-                    destination.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+                    boolean oracle = target.profile().type() == DatabaseType.ORACLE;
+                    // Oracle can raise ORA-08177 for a freshly initialized data block under SERIALIZABLE.
+                    // Keep key checks stable with transaction-scoped write exclusion on the target table.
+                    destination.setTransactionIsolation(oracle ? Connection.TRANSACTION_READ_COMMITTED
+                            : Connection.TRANSACTION_SERIALIZABLE);
                     destination.setAutoCommit(false);
                     var copies = new ArrayList<Comparison>();
                     for (int i = 0; i < mappings.size(); i++) {
@@ -200,6 +204,13 @@ public final class RelatedRowTransfer {
                             journal.confirmed(table, rows);
                             progress.accept(tr("Lote confirmado") + " · " + mapping.table().label() + " · " + rows);
                         }));
+                    }
+                    if (oracle) {
+                        var tables = mappings.stream().map(mapping -> mapping.table().name()).distinct().sorted().toList();
+                        for (String table : tables) {
+                            check(cancelled);
+                            lockOracleTable(destination, qualified(target, namespace, table), control);
+                        }
                     }
                     var verified = new ArrayList<Comparison>();
                     for (int i = 0; i < mappings.size(); i++) {
@@ -421,6 +432,8 @@ public final class RelatedRowTransfer {
                 .map(index -> quote(map.columns().get(index).target().name(), targetQuote) + "=?").toList());
         String lookupFrom = " FROM " + destination + " WHERE " + predicate;
         String parameters = String.join(",", java.util.Collections.nCopies(map.columns().size(), "?"));
+        boolean lockBatches = batchCommit != null && target.profile().type() == DatabaseType.ORACLE;
+        if (lockBatches) lockOracleTable(target.connection(), destination, control);
         long originalCount;
         try (var statement = target.connection().createStatement()) {
             active(control, statement);
@@ -459,6 +472,7 @@ public final class RelatedRowTransfer {
                 } while (window.size() < limit && scanNext(control, scan, rows));
 
                 Match[] matches = lookupMatches(lookup, groupedLookup, lookupBatchSize, target, map, window, control, cancelled);
+                boolean committedBatch = false;
                 for (int slot = 0; slot < window.size(); slot++) {
                     check(cancelled);
                     Object[] values = window.get(slot);
@@ -472,6 +486,7 @@ public final class RelatedRowTransfer {
                                 active(control, write);
                                 flush(write, pending, cancelled, batchCommit);
                                 pending = 0;
+                                committedBatch = true;
                             }
                         }
                     } else if (match == Match.EQUAL) matching++;
@@ -482,6 +497,10 @@ public final class RelatedRowTransfer {
                     }
                 }
                 hasRow = window.size() == limit && scanNext(control, scan, rows);
+                if (hasRow && lockBatches && committedBatch) {
+                    check(cancelled);
+                    lockOracleTable(target.connection(), destination, control);
+                }
             }
             if (pending > 0) {
                 active(control, write);
@@ -493,6 +512,16 @@ public final class RelatedRowTransfer {
         long extra = originalCount - matching - different;
         if (extra < 0) throw error("Las claves de origen colisionan con la comparación del destino", map.table());
         return new Comparison(map.table(), matching, missing, different, extra, insertMissing ? missing : 0, examples);
+    }
+
+    private static void lockOracleTable(Connection connection, String qualifiedTable, SqlTransferControl control)
+            throws SQLException {
+        try (var guard = connection.createStatement()) {
+            active(control, guard);
+            guard.execute("LOCK TABLE " + qualifiedTable + " IN SHARE ROW EXCLUSIVE MODE NOWAIT");
+        } finally {
+            active(control, null);
+        }
     }
 
     private static int lookupBatchSize(JdbcSession target, Mapping mapping) {

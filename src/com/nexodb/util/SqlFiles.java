@@ -27,7 +27,11 @@ public final class SqlFiles {
     public static Path withExtension(Path path){return path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".sql")?path:path.resolveSibling(path.getFileName()+".sql");}
     public static String diskHash(Path path)throws IOException{try{MessageDigest digest=MessageDigest.getInstance("SHA-256");try(InputStream input=Files.newInputStream(path)){byte[] block=new byte[65536];int count;while((count=input.read(block))!=-1)digest.update(block,0,count);}return HexFormat.of().formatHex(digest.digest());}catch(NoSuchAlgorithmException error){throw new AssertionError(error);}}
     public static String write(Path path,String text)throws IOException{
-        path=path.toAbsolutePath();byte[] bytes=text.getBytes(StandardCharsets.UTF_8);if(bytes.length>MAX_BYTES)throw new IOException("El archivo SQL supera 16 MB.");
+        return writeBytes(path, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String writeBytes(Path path, byte[] bytes) throws IOException {
+        path=path.toAbsolutePath();if(bytes.length>MAX_BYTES)throw new IOException("El archivo SQL supera 16 MB.");
         Path temp=Files.createTempFile(path.getParent(),".nexodb-sql-",".tmp");
         try{Files.write(temp,bytes);try{Files.move(temp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException error){Files.move(temp,path,StandardCopyOption.REPLACE_EXISTING);}return hash(bytes);}finally{Files.deleteIfExists(temp);}
     }

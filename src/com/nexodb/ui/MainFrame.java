@@ -1316,6 +1316,7 @@ public final class MainFrame extends JFrame {
         compareData.addActionListener(e -> compareData());
         comparison.add(compareSchemas);
         comparison.add(compareData);
+        comparison.add(toolMenuItem("Comparar tablas o consultas…", IconFactory.Kind.COMPARE, 0, 0, this::compareMappedData));
 
         JMenu query = UiLanguage.text(new JMenu(tr("Consulta")), UiLanguage.key("Consulta"));
         query.setIcon(IconFactory.of(IconFactory.Kind.SQL, 16));
@@ -1594,7 +1595,7 @@ public final class MainFrame extends JFrame {
         if(!LicenseGate.ensure(this))return;JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);chooser.setDialogTitle(tr(create?"Selecciona la carpeta donde crear el proyecto":"Abrir proyecto SQL"));String last=AppSettings.get("sqlProject.lastPath","");if(!last.isBlank()){Path previous=Path.of(last),folder=Files.isDirectory(previous)?previous:previous.getParent();if(folder!=null&&Files.isDirectory(folder))chooser.setCurrentDirectory(folder.toFile());}
         if(chooser.showOpenDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;Path selected=chooser.getSelectedFile().toPath();try{SqlProjectService service;if(create){String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del proyecto SQL:"),"proyecto-sql");if(name==null)return;name=name.trim();if(name.isBlank()||name.contains("/")||name.contains("\\"))throw new java.io.IOException(tr("Escribe un nombre de proyecto sin rutas."));Path root=selected.resolve(name);if(nonEmptyDirectory(root))throw new java.io.IOException(tr("La carpeta del proyecto ya existe y no está vacía."));service=SqlProjectService.create(root,name);}else service=SqlProjectService.open(selected);openSqlProjectService(service);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Proyecto SQL"),JOptionPane.ERROR_MESSAGE);}
     }
-    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);updateRepositorySelector();return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);});addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());rememberRepository(service.root());updateRepositorySelector();}
+    private void openSqlProjectService(SqlProjectService service){for(Component component:workspaceTabs.getComponents())if(component instanceof SqlProjectPanel project&&project.root().equals(service.root())){workspaceTabs.setSelectedComponent(component);updateRepositorySelector();return;}SqlProjectPanel panel=new SqlProjectPanel(service,path->{workspaceTabs.setSelectedIndex(0);queryPanel.openSqlPath(path);}, () -> session, this::openDefinition);addToolTab(tr("Proyecto SQL")+" · "+service.name(),panel);AppSettings.put("sqlProject.lastPath",service.root().toString());rememberRepository(service.root());updateRepositorySelector();}
     private static boolean nonEmptyDirectory(Path path)throws java.io.IOException{if(!Files.isDirectory(path))return false;try(var entries=Files.list(path)){return entries.findAny().isPresent();}}
     private void openManual(){for(Component component:workspaceTabs.getComponents())if(component instanceof HelpManualPanel){workspaceTabs.setSelectedComponent(component);return;}addToolTab(tr("Manual de uso"),new HelpManualPanel());}
     private void updateOperationsIndicator(){if(!SwingUtilities.isEventDispatchThread()){SwingUtilities.invokeLater(this::updateOperationsIndicator);return;}int active=BackgroundOperations.activeCount(),queued=BackgroundOperations.queuedCount();operationsButton.setText(Integer.toString(active));UiLanguage.tooltip(operationsButton,UiLanguage.caption(active==0?tr("Sin operaciones en segundo plano"):tr("Operaciones activas: ")+active+(queued>0?tr(" · En espera: ")+queued:"")));}
@@ -3354,7 +3355,7 @@ public final class MainFrame extends JFrame {
             addMenu(menu, tr("Usar esta base en una consulta"), IconFactory.Kind.DATABASE,
                     e -> activateDatabase(target, item));
             if (relational) {
-                addMenu(menu, tr("Copiar una tabla a otra base…"), IconFactory.Kind.COMPARE,
+                addMenu(menu, tr("Copiar tablas a otra base…"), IconFactory.Kind.COMPARE,
                         e -> chooseTableToCopy(target, item));
             } else {
                 addMenu(menu, tr("Explorar MongoDB nativo"), IconFactory.Kind.DATABASE,
@@ -3826,7 +3827,7 @@ public final class MainFrame extends JFrame {
         boolean writable = !target.profile().readOnly();
         boolean userDatabase = ExplorerSql.userDatabase(objectNamespace(target, database));
         if (mysql) addMenu(menu, tr("Copiar base a otro servidor o base…"), IconFactory.Kind.COPY, e -> copyDatabase(target, database)).setEnabled(userDatabase);
-        addMenu(menu, tr("Copiar una tabla a otra base…"), IconFactory.Kind.COMPARE, e -> chooseTableToCopy(target, database));
+        addMenu(menu, tr("Copiar tablas a otra base…"), IconFactory.Kind.COMPARE, e -> chooseTableToCopy(target, database));
         if (mysql || type == DatabaseType.SQLSERVER || type == DatabaseType.POSTGRESQL || type == DatabaseType.SNOWFLAKE) {
             addMenu(menu, tr("Crear base de datos…"), IconFactory.Kind.DATABASE, e -> createDatabase(target)).setEnabled(writable);
         }
@@ -4347,10 +4348,24 @@ public final class MainFrame extends JFrame {
                         JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this), tr("La base no contiene tablas."), tr("Copiar tabla"), JOptionPane.INFORMATION_MESSAGE);
                         return;
                     }
-                    SchemaItem selected = (SchemaItem) JOptionPane.showInputDialog(DialogPosition.owner(MainFrame.this),
-                            tr("Selecciona la tabla que deseas copiar:"), tr("Copiar tabla a otra base"),
-                            JOptionPane.PLAIN_MESSAGE, IconFactory.of(IconFactory.Kind.TABLE, 28), tables.toArray(), tables.get(0));
-                    if (selected != null) copyTable(source, selected);
+                    if (!com.nexodb.db.RelatedTableMigration.supports(source.profile().type())) {
+                        SchemaItem selected = (SchemaItem) JOptionPane.showInputDialog(DialogPosition.owner(MainFrame.this),
+                                tr("Selecciona la tabla que deseas copiar:"), tr("Copiar tabla a otra base"),
+                                JOptionPane.PLAIN_MESSAGE, IconFactory.of(IconFactory.Kind.TABLE, 28), tables.toArray(), tables.get(0));
+                        if (selected != null) copyTable(source, selected);
+                        return;
+                    }
+                    var options = new ArrayList<ComparisonObjectChooser.Item>();
+                    for (int i = 0; i < tables.size(); i++)
+                        options.add(new ComparisonObjectChooser.Item(Integer.toString(i), tables.get(i).qualifiedName()));
+                    ComparisonObjectChooser.chooseForCopy(MainFrame.this, options).ifPresent(keys -> {
+                        var selection = new ArrayList<SchemaItem>();
+                        for (int i = 0; i < tables.size(); i++)
+                            if (keys.contains(Integer.toString(i))) selection.add(tables.get(i));
+                        new TableCopyDialog(MainFrame.this, source, selection, new ArrayList<>(sessions.values()), () -> {
+                            for (JdbcSession open : new ArrayList<>(sessions.values())) if (open.isOpen()) refreshConnectionObjects(open);
+                        }).showDialog();
+                    });
                 } catch (Exception error) {
                     showError(tr("No se pudieron cargar las tablas"), rootCause(error));
                 }
@@ -4770,6 +4785,17 @@ public final class MainFrame extends JFrame {
             return;
         }
         new SchemaCompareDialog(this, session, new ArrayList<>(sessions.values()), this::insertTemplate, schemaChoices).showDialog();
+    }
+
+    private void compareMappedData() {
+        var active = session;
+        var available = sessions.values().stream().filter(JdbcSession::supportsReadOnlySibling).filter(JdbcSession::isOpen).toList();
+        if (active == null || available.isEmpty()) {
+            JOptionPane.showMessageDialog(this, tr("Conecta primero una base de datos."), tr("Comparar datos"),
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        new MappedComparisonDialog(this, available.contains(active) ? active : available.get(0), available).setVisible(true);
     }
 
     private void compareData() {

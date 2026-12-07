@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.19.145 — copia de varias tablas con relaciones
+
+- Desde el Explorador, marca una o varias tablas de una base y revisa qué dependencias se incluirán antes de copiar.
+- La copia crea las tablas faltantes, añade solo filas con claves primarias nuevas en las tablas existentes y conserva las relaciones equivalentes. También incorpora las claves foráneas faltantes cuando el motor puede añadirlas.
+- Las copias con relaciones conservan los nombres de origen y mantienen activas las comprobaciones de integridad. El diálogo individual ofrece incluir tablas padre.
+
+## 0.19.144 — revisión de copia y reemplazo protegido
+
+- El diálogo de copia fija la tabla, las opciones y las sesiones al revisar. Pide escribir el destino exacto al reemplazar una tabla y rechaza cambios en el destino antes de copiar o promover la tabla provisional.
+- PostgreSQL intercambia los nombres y elimina el respaldo dentro de una sola transacción. Si el destino está ocupado o cambia antes del intercambio, la tabla existente se conserva.
+- La auditoría registra la aprobación, los bloqueos y los fallos que requieren recuperación. Una tabla provisional se limpia únicamente después de confirmar que la operación la creó.
+
+## 0.19.143 — comparación reutilizable y símbolos SQL
+
+- Compara dos tablas o dos consultas SELECT con mapeos explícitos y diferencias por fila y columna. Guarda la receta y ejecútala desde el diálogo, el programador o la CLI.
+- Busca tablas y vistas en archivos SQL y en el catálogo activo. Navega al símbolo y revisa el renombrado de referencias calificadas antes de guardarlo. El editor consulta las firmas de funciones que expone el controlador.
+- En las copias reanudables hacia Oracle, cada lote protege las comprobaciones de clave con un bloqueo de escritura sobre la tabla de destino. El laboratorio comprueba la pérdida abrupta del ejecutor después de un commit en MySQL y SQL Server.
+
 ## 0.19.142 — consultas agrupadas en migraciones reanudables
 
 - PostgreSQL y H2 consultan hasta 50 claves por solicitud durante la copia reanudable y su verificación. Los lotes de escritura siguen confirmando hasta 250 filas.

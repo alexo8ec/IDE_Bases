@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -22,10 +23,21 @@ import static com.nexodb.util.I18n.tr;
 /** Creates tables, loads data, then validates the complete set of foreign keys. */
 public final class RelatedTableMigration {
     private static final TransferCompatibilityPolicy.Mode MODE = TransferCompatibilityPolicy.Mode.COMPATIBLE;
-    private record Constraint(Table child, String name, String clause) {}
+    private record Constraint(Table child, Table parent, String name, String clause) {}
 
     public record Report(int tables, int keys, long rows, List<String> warnings) {
         public Report { warnings = List.copyOf(warnings); }
+    }
+
+    public record CopyScope(String namespace, RelatedTablePlan source, List<Table> existing,
+                            List<ForeignKey> missingKeys, boolean withData, TransferCompatibilityPolicy.Mode compatibility) {
+        public CopyScope {
+            existing = List.copyOf(existing);
+            missingKeys = List.copyOf(missingKeys);
+        }
+        public List<Table> newTables() {
+            return source.tables().stream().filter(table -> !existing.contains(table)).toList();
+        }
     }
 
     private RelatedTableMigration() {}
@@ -48,87 +60,203 @@ public final class RelatedTableMigration {
     }
 
     public static void verifyDestination(JdbcSession target, String namespace, RelatedTablePlan plan) throws SQLException {
+        List<Table> existing = existingTables(target, namespace, plan);
+        if (!existing.isEmpty())
+            throw new SQLException(tr("Ya existe una tabla en el destino: ") + existing.get(0).name()
+                    + ". " + tr("Selecciona otra base o esquema para migrar estas tablas."));
+        constraints(target, namespace, plan.keys());
+    }
+
+    public static CopyScope reviewCopy(JdbcSession source, JdbcSession target, String namespace, List<SchemaItem> seeds,
+                                       boolean withData, TransferCompatibilityPolicy.Mode compatibility) throws Exception {
+        RelatedTablePlan plan = RelatedTablePlan.read(source, seeds, false);
+        List<Table> existing = existingTables(target, namespace, plan);
+        var sourceContext = JdbcWriteContext.read(source, source.profile().type());
+        for (Table table : plan.tables())
+            rejectSelfCopy(source, table.item(), target,
+                    new Request(namespace, table.name(), true, withData, false, true, compatibility), sourceContext.namespace());
+
+        Map<Table, List<ForeignKey>> presentKeys = new LinkedHashMap<>();
+        Map<Table, Table> targetTables = new LinkedHashMap<>();
+        for (Table table : existing) {
+            SchemaItem found = target.profile().type() == DatabaseType.SQLITE
+                    ? new Table(null, null, table.name()).item() : findJdbcTable(target, namespace, table.name());
+            if (found == null) throw new SQLException(tr("El destino cambió durante la revisión."));
+            if (withData) {
+                List<String> key = primaryKeys(source, table.item());
+                if (key.isEmpty() || !key.equals(primaryKeys(target, found)))
+                    throw new SQLException(tr("Para añadir filas, la clave primaria debe coincidir en la tabla %s.", table.label()));
+                requireTransactionalTable(target, namespace, found.name());
+            }
+            targetTables.put(table, new Table(found.catalog(), found.schema(), found.name()));
+            presentKeys.put(table, RelatedTablePlan.copyTargetKeys(target, found));
+        }
+
+        var missing = new ArrayList<ForeignKey>();
+        for (ForeignKey key : plan.keys()) {
+            Table parent = targetTables.get(key.parent());
+            var matches = presentKeys.getOrDefault(key.child(), List.of()).stream()
+                    .filter(found -> parent != null && parent.equals(found.parent()) && key.columns().equals(found.columns())).toList();
+            if (matches.stream().anyMatch(found -> sameRules(key, found, target.profile().type()))) continue;
+            if (!matches.isEmpty()) throw new SQLException(tr("La relación de %s con %s ya existe con otras reglas.",
+                    key.child().label(), key.parent().label()));
+            if (target.profile().type() == DatabaseType.SQLITE && existing.contains(key.child()))
+                throw new SQLException(tr("SQLite requiere reconstruir %s para añadir su clave foránea. Selecciona otro destino.",
+                        key.child().label()));
+            missing.add(key);
+        }
+        var scope = new CopyScope(namespace, plan, existing, missing, withData, compatibility);
+        constraints(target, namespace, missing);
+        return scope;
+    }
+
+    private static boolean sameRules(ForeignKey source, ForeignKey target, DatabaseType type) {
+        return equivalentRule(source.onDelete(), type) == equivalentRule(target.onDelete(), type)
+                && equivalentRule(source.onUpdate(), type) == equivalentRule(target.onUpdate(), type)
+                && source.deferrability() == target.deferrability();
+    }
+
+    private static int equivalentRule(int rule, DatabaseType type) {
+        if (rule == DatabaseMetaData.importedKeyRestrict && (type == DatabaseType.MYSQL || type == DatabaseType.MARIADB
+                || type == DatabaseType.SQLSERVER || type == DatabaseType.H2)) return DatabaseMetaData.importedKeyNoAction;
+        return rule;
+    }
+
+    private static void requireTransactionalTable(JdbcSession target, String namespace, String table) throws SQLException {
+        if (!MysqlCopyTemporal.supports(target.profile().type())) return;
+        try (var sql = target.connection().prepareStatement(
+                "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?")) {
+            sql.setString(1, namespace);
+            sql.setString(2, table);
+            try (var rows = sql.executeQuery()) {
+                if (!rows.next() || !"InnoDB".equalsIgnoreCase(rows.getString(1)))
+                    throw new SQLException(tr("La tabla %s debe usar InnoDB para añadir filas en una copia con relaciones.", table));
+            }
+        }
+    }
+
+    private static List<Table> existingTables(JdbcSession target, String namespace, RelatedTablePlan plan) throws SQLException {
         DatabaseType type = target.profile().type();
         if (!supports(type)) throw new SQLException(tr("El motor de destino aún no admite la migración de relaciones."));
         if (target.profile().readOnly() || target.getReadOnly()) throw new SQLException(tr("La conexión de destino es de solo lectura."));
         if (type == DatabaseType.SQLITE && !"main".equalsIgnoreCase(namespace))
             throw new SQLException(tr("Selecciona la base principal de SQLite como destino."));
         var names = new HashSet<String>();
+        var existing = new ArrayList<Table>();
         for (Table table : plan.tables()) {
             String identity = type == DatabaseType.POSTGRESQL || type == DatabaseType.H2 || type == DatabaseType.ORACLE
                     ? table.name() : table.name().toLowerCase(Locale.ROOT);
             if (!names.add(identity)) throw new SQLException(tr("Dos tablas de origen tienen el mismo nombre en el destino: ") + table.name());
-            if (tableExists(target, namespace, table.name()))
-                throw new SQLException(tr("Ya existe una tabla en el destino: ") + table.name()
-                        + ". " + tr("Selecciona otra base o esquema para migrar estas tablas."));
+            if (tableExists(target, namespace, table.name())) existing.add(table);
         }
-        constraints(target, namespace, plan);
+        return existing;
     }
 
     public static Report run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                       BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
         verifyDestination(target, namespace, plan);
+        return migrate(source, target, new CopyScope(namespace, plan, List.of(), plan.keys(), true, MODE), cancelled, progress);
+    }
+
+    public static Report runCopy(JdbcSession source, JdbcSession target, List<SchemaItem> seeds, CopyScope reviewed,
+                                 BooleanSupplier cancelled, Consumer<String> progress) throws Exception {
+        if (!reviewed.equals(reviewCopy(source, target, reviewed.namespace(), seeds, reviewed.withData(), reviewed.compatibility())))
+            throw new SQLException(tr("Las relaciones o las tablas existentes cambiaron. Vuelve a revisar la copia."));
+        return migrate(source, target, reviewed, cancelled, progress);
+    }
+
+    private static Report migrate(JdbcSession source, JdbcSession target, CopyScope scope,
+                                  BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
+        String namespace = scope.namespace();
+        RelatedTablePlan plan = scope.source();
+        var compatibility = scope.compatibility();
         DatabaseType type = target.profile().type();
         boolean sqlite = type == DatabaseType.SQLITE;
         boolean transactionalDdl = sqlite || type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER;
+        boolean merging = !scope.existing().isEmpty();
         if (!target.connection().getAutoCommit()) throw new SQLException(tr("La migración necesita una conexión de destino independiente."));
         if (type == DatabaseType.SQLSERVER) target.connection().setCatalog(namespace);
-        List<Constraint> constraints = constraints(target, namespace, plan);
+        List<Constraint> constraints = constraints(target, namespace, scope.missingKeys());
         Map<Table, List<ColumnDef>> definitions = new LinkedHashMap<>();
+        Map<Table, Map<String, MysqlCopyTemporal>> temporal = new LinkedHashMap<>();
         for (Table table : plan.tables()) {
             checkCancelled(cancelled);
             List<ColumnDef> columns = columns(source, table.item());
             if (columns.isEmpty()) throw new SQLException(tr("No se encontraron columnas visibles en ") + table.label());
             definitions.put(table, columns);
+            temporal.put(table, MysqlCopyTemporal.read(source, table.item(), target, columns));
         }
 
         var created = new ArrayList<Table>();
         var installed = new ArrayList<Constraint>();
         var warnings = new ArrayList<String>();
-        long rows = 0;
+        long rows = 0, skipped = 0;
+        boolean rowTransaction = false;
+        if (temporal.values().stream().flatMap(table -> table.values().stream()).anyMatch(MysqlCopyTemporal::legacyDate)) {
+            MysqlCopyTemporal.allowLegacyDates(target.connection(), target.connection());
+            warnings.add(tr("Las fechas cero de MySQL se admitieron en la conexión dedicada de la copia."));
+        }
         if (sqlite) execute(target, "PRAGMA foreign_keys = ON");
         if (type == DatabaseType.MYSQL || type == DatabaseType.MARIADB)
             execute(target, "SET SESSION foreign_key_checks = 1");
         if (transactionalDdl) target.connection().setAutoCommit(false);
         try {
             if (sqlite) execute(target, "PRAGMA defer_foreign_keys = ON");
-            for (Table table : plan.tables()) {
+            for (Table table : scope.newTables()) {
                 checkCancelled(cancelled);
                 progress.accept(tr("Creando ") + table.label());
                 List<String> inline = sqlite ? constraints.stream().filter(key -> key.child().equals(table))
                         .map(Constraint::clause).toList() : List.of();
-                var tableWarnings = createMigrationTable(source, table.item(), target, namespace, definitions.get(table), inline);
+                var tableWarnings = createMigrationTable(source, table.item(), target, namespace, definitions.get(table),
+                        inline, compatibility, temporal.get(table));
                 created.add(table);
                 for (String warning : tableWarnings) warnings.add(table.label() + " · " + warning);
-                for (String warning : copyIndexes(source, table.item(), target, namespace, table.name(), definitions.get(table), MODE))
+                for (String warning : copyIndexes(source, table.item(), target, namespace, table.name(), definitions.get(table), compatibility))
                     warnings.add(table.label() + " · " + warning);
             }
+            var preload = merging && !transactionalDdl && scope.withData() ? newParentsOfExistingTables(scope) : Set.<Table>of();
             for (Table table : plan.tables()) {
+                if (!preload.contains(table)) continue;
+                checkCancelled(cancelled);
+                progress.accept(tr("Copiando datos de ") + table.label());
+                rows += copyRows(source, table.item(), target, qualified(target, namespace, table.name()), namespace,
+                        table.name(), definitions.get(table), false, cancelled, temporal.get(table)).inserted();
+            }
+            // Finish non-transactional DDL before appending rows to existing tables.
+            boolean installBeforeRows = merging && !transactionalDdl;
+            if (installBeforeRows) installConstraints(target, namespace, constraints, installed, cancelled);
+            if (merging && !transactionalDdl && scope.withData()) {
+                target.connection().setAutoCommit(false);
+                rowTransaction = true;
+            }
+            for (Table table : scope.withData() ? plan.tables() : List.<Table>of()) {
+                if (preload.contains(table)) continue;
                 checkCancelled(cancelled);
                 progress.accept(tr("Copiando datos de ") + table.label());
                 String destination = qualified(target, namespace, table.name());
+                boolean existing = scope.existing().contains(table);
                 var copied = copyRows(source, table.item(), target, destination, namespace, table.name(),
-                        definitions.get(table), false, cancelled);
+                        definitions.get(table), existing, cancelled, temporal.get(table));
                 rows += copied.inserted();
-                if (type == DatabaseType.POSTGRESQL) synchronizeIdentities(target, destination, definitions.get(table));
+                skipped += copied.skipped();
+                if (!existing && type == DatabaseType.POSTGRESQL) synchronizeIdentities(target, destination, definitions.get(table));
                 if (type == DatabaseType.ORACLE && definitions.get(table).stream().anyMatch(ColumnDef::autoIncrement))
                     warnings.add(table.label() + " · " + tr("Revisa el próximo valor de las columnas de identidad en Oracle."));
             }
             progress.accept(tr("Validando claves foráneas…"));
-            for (Constraint key : constraints) {
-                checkCancelled(cancelled);
-                if (sqlite) continue;
-                execute(target, "ALTER TABLE " + qualified(target, namespace, key.child().name()) + " ADD " + key.clause());
-                installed.add(key);
-            }
+            if (!installBeforeRows && !sqlite) installConstraints(target, namespace, constraints, installed, cancelled);
             if (sqlite) verifySqliteKeys(target, namespace, plan);
             checkCancelled(cancelled);
-            if (transactionalDdl) target.connection().commit();
-            return new Report(created.size(), constraints.size(), rows, warnings);
+            if (transactionalDdl || rowTransaction) target.connection().commit();
+            if (skipped > 0) warnings.add(tr("Se conservaron %s filas que ya existían por clave primaria.", skipped));
+            return new Report(created.size(), plan.keys().size(), rows, warnings);
         } catch (SQLException | RuntimeException error) {
             try {
-                if (transactionalDdl) target.connection().rollback();
-                else compensate(target, namespace, created, installed);
+                if (transactionalDdl || rowTransaction) target.connection().rollback();
+                if (!transactionalDdl) {
+                    if (rowTransaction) target.connection().setAutoCommit(true);
+                    compensate(target, namespace, created, installed);
+                }
             } catch (SQLException cleanup) {
                 cleanup.addSuppressed(error);
                 throw new SQLException(tr("La migración falló y la limpieza del destino quedó incompleta. "
@@ -139,6 +267,33 @@ public final class RelatedTableMigration {
             throw error;
         }
         // The caller closes the dedicated writer. Avoid activating auto-commit after a failed rollback.
+    }
+
+    private static Set<Table> newParentsOfExistingTables(CopyScope scope) {
+        var parents = new HashSet<Table>();
+        var pending = new java.util.ArrayDeque<>(scope.existing());
+        while (!pending.isEmpty()) {
+            Table child = pending.remove();
+            for (ForeignKey key : scope.missingKeys()) {
+                if (child.equals(key.child()) && !scope.existing().contains(key.parent()) && parents.add(key.parent()))
+                    pending.add(key.parent());
+            }
+        }
+        return parents;
+    }
+
+    private static void installConstraints(JdbcSession target, String namespace, List<Constraint> constraints,
+                                           List<Constraint> installed, BooleanSupplier cancelled) throws SQLException {
+        for (Constraint key : constraints) {
+            checkCancelled(cancelled);
+            try {
+                execute(target, "ALTER TABLE " + qualified(target, namespace, key.child().name()) + " ADD " + key.clause());
+            } catch (SQLException failure) {
+                throw new SQLException(tr("No se pudo validar la relación de %s con %s. Comprueba el índice único y las filas padre del destino.",
+                        key.child().label(), key.parent().label()), failure.getSQLState(), failure.getErrorCode(), failure);
+            }
+            installed.add(key);
+        }
     }
 
     private static void compensate(JdbcSession target, String namespace, List<Table> created,
@@ -167,11 +322,11 @@ public final class RelatedTableMigration {
         return failure;
     }
 
-    private static List<Constraint> constraints(JdbcSession target, String namespace, RelatedTablePlan plan) throws SQLException {
+    private static List<Constraint> constraints(JdbcSession target, String namespace, List<ForeignKey> keys) throws SQLException {
         DatabaseType type = target.profile().type();
         String identifierQuote = identifierQuote(target);
         List<Constraint> constraints = new ArrayList<>();
-        for (ForeignKey key : plan.keys()) {
+        for (ForeignKey key : keys) {
             String name = "fk_adis_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
             String parent = switch (type) {
                 case SQLITE -> quote(key.parent().name(), identifierQuote);
@@ -183,7 +338,7 @@ public final class RelatedTableMigration {
             String sql = "CONSTRAINT " + quote(name, identifierQuote) + " FOREIGN KEY (" + local + ") REFERENCES "
                     + parent + " (" + referenced + ")" + action(type, key, key.onDelete(), false)
                     + action(type, key, key.onUpdate(), true) + deferred(type, key);
-            constraints.add(new Constraint(key.child(), name, sql));
+            constraints.add(new Constraint(key.child(), key.parent(), name, sql));
         }
         return constraints;
     }

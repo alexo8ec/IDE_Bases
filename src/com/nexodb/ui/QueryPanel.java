@@ -468,10 +468,54 @@ public final class QueryPanel extends JPanel {
         menu.addSeparator();menuItem(menu,"Cortar",IconFactory.Kind.EDIT,"control X",pane::cut);menuItem(menu,"Copiar",IconFactory.Kind.SQL,"control C",pane::copy);menuItem(menu,"Pegar",IconFactory.Kind.FOLDER,"control V",pane::paste);menuItem(menu,"Seleccionar todo",IconFactory.Kind.TABLE,"control A",pane::selectAll);
         menu.addSeparator();menuItem(menu,"Guardar consulta SQL…",IconFactory.Kind.SAVE,"control S",()->saveSql(pane,false,()->{}));
         menuItem(menu,"Insertar fragmento SQL…",IconFactory.Kind.ADD,"control J",this::showSnippetLibrary);
+        menuItem(menu,"Firma de función…",IconFactory.Kind.INFO,null,this::showRoutineSignature);
         menuItem(menu,"Renombrar identificador…",IconFactory.Kind.EDIT,"control alt R",this::renameIdentifier);
         JMenuItem inspect = menuItem(menu, "Inspeccionar SQL…", IconFactory.Kind.SEARCH, null, () -> inspectSql(pane));
         menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener(){public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e){inspect.setEnabled(!pane.getText().isBlank());undo.setEnabled(!fileBusy&&pane.canUndoEdit());redo.setEnabled(!fileBusy&&pane.canRedoEdit());}public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e){}public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e){}});return menu;
     }
+    private void showRoutineSignature() {
+        var origin = session;
+        var pane = editor;
+        if (origin == null || pane == null || !origin.supportsReadOnlySibling()) {
+            statusConsumer.accept(tr("Conecta una base de datos para leer firmas."));
+            return;
+        }
+        String sql = pane.getText();
+        if (sql.length() > 128_000) {
+            statusConsumer.accept(tr("El documento supera el límite de análisis de firmas."));
+            return;
+        }
+        int caret = pane.getCaretPosition();
+        String database = activeDatabase();
+        new SwingWorker<com.nexodb.db.SqlRoutineSignatures.Resolution, Void>() {
+            @Override protected com.nexodb.db.SqlRoutineSignatures.Resolution doInBackground() throws Exception {
+                try (var reader = origin.openAuxiliary(true)) {
+                    if (!database.isBlank()) com.nexodb.db.JdbcDatabaseContext.selectTaskTarget(reader, database);
+                    return com.nexodb.db.SqlRoutineSignatures.resolve(reader, sql, caret);
+                }
+            }
+
+            @Override protected void done() {
+                if (session != origin || editor != pane || !sql.equals(pane.getText())) return;
+                try {
+                    var answer = get();
+                    String inferred = tr("Tipos inferidos") + " · " + String.join(", ", answer.arguments());
+                    String signatures = answer.signatures().stream().map(value -> (value.equals(answer.exact()) ? "✓ " : "")
+                            + value.label()).collect(java.util.stream.Collectors.joining("\n"));
+                    if (signatures.isEmpty()) signatures = tr("El catálogo no devolvió firmas de esta función.");
+                    JTextArea summary = new JTextArea(answer.function() + "\n" + inferred + "\n\n" + signatures, 12, 68);
+                    summary.setEditable(false);
+                    summary.setCaretPosition(0);
+                    JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this), new JScrollPane(summary),
+                            tr("Firmas del catálogo"), JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception failure) {
+                    var cause = failure.getCause() == null ? failure : failure.getCause();
+                    statusConsumer.accept(java.util.Objects.toString(cause.getMessage(), tr("No se pudo consultar la firma.")));
+                }
+            }
+        }.execute();
+    }
+
     private void inspectSql(SqlEditorPane pane) {
         String original = pane.documentText();
         String selection = pane.getSelectedText();

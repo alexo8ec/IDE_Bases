@@ -275,6 +275,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del constructor visual y busqueda fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.CsvJobsIntegrationTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de importacion CSV y tareas fallaron.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.ComparisonAndSymbolsTest
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.ScheduledMigrationTest
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.RelatedTransferCheckpointTest

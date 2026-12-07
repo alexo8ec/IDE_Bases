@@ -1,6 +1,6 @@
 # AdisDB — evaluación de excelencia
 
-**Corte local 0.19.142.** La evaluación incorpora la matriz nativa de distribución, la restauración de Oracle y las pruebas de reanudación en H2, PostgreSQL, MariaDB, MySQL, SQLite y SQL Server LocalDB, y el ensayo de cierre abrupto del programador en H2 y PostgreSQL. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
+**Corte local 0.19.144.** La evaluación incorpora la matriz nativa de distribución, la restauración de Oracle y las pruebas de reanudación en H2, PostgreSQL, MariaDB, MySQL, SQLite y SQL Server LocalDB. Desde 0.19.142 se verificaron además el cierre abrupto con MySQL y LocalDB, la comparación reutilizable, los símbolos del proyecto SQL y la protección de copia y reemplazo en H2 y PostgreSQL. Los criterios de cobertura y el puntaje global permanecen vigentes. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## Método
 

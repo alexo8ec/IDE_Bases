@@ -1,35 +1,35 @@
 {
-  "version": "0.19.142",
+  "version": "0.19.145",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "480cbe9941c9f3d5b3609f10596498ded7635e1d287d6f8b2626169c94c6cc70",
-  "notes": "AdisDB 0.19.142: PostgreSQL y H2 consultan hasta 50 claves por solicitud durante la copia reanudable y su verificación. Los lotes de escritura siguen confirmando hasta 250 filas. Las búsquedas agrupadas conservan la comparación por clave compuesta y la distinción entre filas coincidentes, distintas, faltantes y adicionales. Verificación del programador tras un cierre abrupto: conserva el progreso y solicita revisar la tarea antes de reanudarla.",
+  "sha256": "4d8236449617d055e1977256fd576c8cf8f2f19d91b5cab5ab57a31be25f15d1",
+  "notes": "AdisDB 0.19.145: Desde el Explorador, marca una o varias tablas de una base y revisa qué dependencias se incluirán antes de copiar. La copia crea las tablas faltantes, añade solo filas con claves primarias nuevas en las tablas existentes y conserva las relaciones equivalentes. También incorpora las claves foráneas faltantes cuando el motor puede añadirlas. Las copias con relaciones conservan los nombres de origen y mantienen activas las comprobaciones de integridad. El diálogo individual ofrece incluir tablas padre.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "480cbe9941c9f3d5b3609f10596498ded7635e1d287d6f8b2626169c94c6cc70",
-      "sizeBytes": 40175270
+      "sha256": "4d8236449617d055e1977256fd576c8cf8f2f19d91b5cab5ab57a31be25f15d1",
+      "sizeBytes": 40279342
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "a4383fd8366dc1517d0bbe2b712786c928468e2f29f135b07e2adfb9db7e2b01",
-      "sizeBytes": 61631392
+      "sha256": "aae339132c0c4cf52dc2932e14b450e4f323bb6a3b6bf9588e48be92a33dfa49",
+      "sizeBytes": 61734724
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "83cff23ba16fb4904d4207d1b0a8735aff8ba4b7880bbe847a7b9b02b152c6b3",
-      "sizeBytes": 61014516
+      "sha256": "5304573cf58bf2cce22b804ab7be7656d2fae5372164687656217dcf1c7b6b00",
+      "sizeBytes": 61118312
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "456d502b4c53b28b7ebf2443440d8379f40217178c70e5f5680c59e4b170791c",
-      "sizeBytes": 53151471
+      "sha256": "9519051af12e246ad76b055d33b10226aa392fa7817b03df0b4b8abe6cc27f8c",
+      "sizeBytes": 53255734
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "d76c6fe64c2744c7e2d2bc26265df86d9a7eca51702af064d18b30491eb47c95",
-      "sizeBytes": 58309782
+      "sha256": "716e0e712b45d6649e9dbfcea2b4d7163e1d60c41a9d400dcf834eaedb53418f",
+      "sizeBytes": 58414045
     }
   },
-  "sizeBytes": 40175270
+  "sizeBytes": 40279342
 }

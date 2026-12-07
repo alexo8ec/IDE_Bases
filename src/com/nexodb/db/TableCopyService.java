@@ -1,6 +1,7 @@
 package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.AuditLog;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -9,6 +10,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -17,6 +20,239 @@ import static com.nexodb.util.I18n.tr;
 /** JDBC table transfer shared by the desktop and the headless scheduler. */
 public final class TableCopyService {
     private TableCopyService() {}
+
+    public record Request(String namespace, String name, boolean structure, boolean data, boolean replace,
+                          boolean missingOnly, TransferCompatibilityPolicy.Mode compatibility) {
+        public Request {
+            namespace = Objects.toString(namespace, "");
+            if (name == null || name.isBlank() || namespace.indexOf(0) >= 0 || name.indexOf(0) >= 0)
+                throw new IllegalArgumentException(tr("Indica la base o esquema y la tabla de destino."));
+            Objects.requireNonNull(compatibility);
+        }
+    }
+
+    private record Definition(String table, List<ColumnDef> columns, List<String> keys, List<String> details) {}
+    private static final Definition ABSENT = new Definition("", List.of(), List.of(), List.of());
+
+    /** The copy dialog reviews the exact options, physical sessions and visible destination definition. */
+    public static final class Review {
+        private final JdbcSession source, target;
+        private final SchemaItem table;
+        private final Request request;
+        private final JdbcWriteContext sourceContext, targetContext;
+        private final List<ColumnDef> sourceColumns;
+        private final Definition destination;
+        private final boolean isolated;
+        private final String confirmation;
+        private final String auditId = UUID.randomUUID().toString();
+        private boolean consumed;
+
+        private Review(JdbcSession source, SchemaItem table, JdbcSession target, Request request,
+                       boolean isolated) throws Exception {
+            this.source = source;
+            this.table = table;
+            this.target = target;
+            this.request = request;
+            this.isolated = isolated;
+            try (var sourcePin = ManagedConnection.pin(source.connection());
+                 var targetPin = ManagedConnection.pin(target.connection())) {
+                requireWritable(target);
+                sourceContext = JdbcWriteContext.read(source, source.profile().type());
+                targetContext = JdbcWriteContext.read(target, target.profile().type());
+                rejectSelfCopy(source, table, target, request, sourceContext.namespace());
+                sourceColumns = List.copyOf(columns(source, table));
+                if (sourceColumns.isEmpty()) throw new SQLException(tr("La tabla de origen no tiene columnas visibles."));
+                destination = definition(target, request.namespace(), request.name());
+                if (destination == ABSENT && !request.structure())
+                    throw new SQLException(tr("La tabla de destino no existe. Activa “Copiar estructura”."));
+                if (destination != ABSENT && request.replace()) {
+                    if (!supportsStagingSwap(target.profile().type()))
+                        throw new SQLException(tr("El motor de destino no admite el reemplazo seguro."));
+                    TableReferenceTransfer.requireNoIncomingReferences(target, request.namespace(), destination.table());
+                }
+                verifyContexts();
+                confirmation = qualified(target, request.namespace(), request.name());
+            }
+        }
+
+        public String target() { return confirmation; }
+        public boolean replacesTable() { return destination != ABSENT && request.replace(); }
+
+        public synchronized CopyReport execute(String writtenTarget) throws Exception {
+            if (consumed || !confirmation.equals(writtenTarget)) {
+                audit("BLOCKED");
+                throw new SQLException(tr("La confirmación debe coincidir con el destino y solo se puede usar una vez."));
+            }
+            try (var sourcePin = ManagedConnection.pin(source.connection());
+                 var targetPin = ManagedConnection.pin(target.connection())) {
+                try {
+                    verifyContexts();
+                    requireWritable(target);
+                    checkDefinition(target, request.namespace(), request.name(), destination);
+                    if (!sourceColumns.equals(columns(source, table)))
+                        throw new SQLException(tr("La estructura del origen cambió. Vuelve a revisar la copia."));
+                    verifyContexts();
+                } catch (SQLException failure) {
+                    audit("BLOCKED");
+                    throw failure;
+                }
+                consumed = true;
+                audit("APPROVED");
+                try {
+                    CopyReport report;
+                    if (isolated) {
+                        try (var reader = source.openAuxiliary(true); var writer = target.openAuxiliary(false)) {
+                            report = executeCopy(reader, table, writer, request, destination, sourceColumns);
+                        }
+                    } else report = executeCopy(source, table, target, request, destination, sourceColumns);
+                    audit("APPLIED");
+                    return report;
+                } catch (Exception failure) {
+                    boolean connectionLost = failure instanceof SQLException sql && isConnectionLoss(sql);
+                    if (connectionLost) ManagedConnection.requireReconnect(target.connection());
+                    if (failure instanceof ReplacementFailure replacement) audit(replacement.outcome);
+                    else if (connectionLost) audit("INDETERMINATE");
+                    else audit(failure.getSuppressed().length == 0 ? "FAILED" : "RECOVERY_REQUIRED");
+                    throw failure;
+                }
+            }
+        }
+
+        private void verifyContexts() throws SQLException {
+            if (!sourceContext.equals(JdbcWriteContext.read(source, source.profile().type()))
+                    || !targetContext.equals(JdbcWriteContext.read(target, target.profile().type())))
+                throw new SQLException(tr("Cambió la sesión, la transacción o el destino. Vuelve a revisar la copia."));
+        }
+
+        private void audit(String outcome) {
+            AuditLog.configured().record("TABLE_COPY", target.profile().name(), confirmation, outcome, auditId);
+        }
+    }
+
+    public static Review review(JdbcSession source, SchemaItem table, JdbcSession target, Request request,
+                                boolean isolated) throws Exception {
+        if (request.namespace().isBlank()) throw new IllegalArgumentException(tr("Indica la base o esquema de destino."));
+        if (!request.structure() && !request.data())
+            throw new IllegalArgumentException(tr("Selecciona estructura, datos o ambos."));
+        if (request.replace() && !request.structure())
+            throw new IllegalArgumentException(tr("Reemplazar requiere copiar la estructura."));
+        return new Review(source, table, target, request, isolated);
+    }
+
+    private static void requireWritable(JdbcSession target) throws SQLException {
+        if (target.profile().readOnly() || target.getReadOnly())
+            throw new SQLException(tr("La conexión de destino es de solo lectura."));
+    }
+
+    static void rejectSelfCopy(JdbcSession source, SchemaItem table, JdbcSession target, Request request,
+                                       JdbcDatabaseContext.Namespace sourceContext) throws Exception {
+        var engine = target.profile().type();
+        var from = source.endpointProfile();
+        var to = target.endpointProfile();
+        if (source.profile().type() != engine) return;
+        boolean sameServer = source == target || (!from.id().isBlank() && from.id().equals(to.id()))
+                || from.jdbcUrl().equals(to.jdbcUrl()) || sameServerAddress(engine, from.jdbcUrl(), to.jdbcUrl());
+        if (engine == DatabaseType.POSTGRESQL && !sourceContext.catalog().equals(target.connection().getCatalog()))
+            return;
+        String namespace = copyNamespace(engine, table);
+        if (engine == DatabaseType.SQLITE) {
+            try {
+                sameServer = java.nio.file.Files.isSameFile(SQLiteSupport.checkpointFile(source.connection()),
+                        SQLiteSupport.checkpointFile(target.connection()));
+            } catch (SQLException ignored) {
+                // Temporary SQLite databases have no comparable file path.
+            }
+            if (namespace.isBlank()) namespace = "main";
+        } else if (namespace.isBlank()) {
+            namespace = catalogNamespace(engine) ? sourceContext.catalog() : sourceContext.schema();
+        }
+        if (sameServer && sameIdentifier(engine, namespace, request.namespace())
+                && sameIdentifier(engine, table.name(), request.name()))
+            throw new SQLException(tr("El origen y el destino son la misma tabla."));
+    }
+
+    private static boolean sameServerAddress(DatabaseType type, String firstUrl, String secondUrl) {
+        if (type != DatabaseType.MYSQL && type != DatabaseType.MARIADB && type != DatabaseType.POSTGRESQL)
+            return false;
+        if (!firstUrl.startsWith("jdbc:") || !secondUrl.startsWith("jdbc:")) return false;
+        try {
+            var first = java.net.URI.create(firstUrl.substring("jdbc:".length()));
+            var second = java.net.URI.create(secondUrl.substring("jdbc:".length()));
+            int defaultPort = type == DatabaseType.POSTGRESQL ? 5432 : 3306;
+            return first.getHost() != null && first.getHost().equalsIgnoreCase(second.getHost())
+                    && (first.getPort() == -1 ? defaultPort : first.getPort())
+                    == (second.getPort() == -1 ? defaultPort : second.getPort());
+        } catch (IllegalArgumentException unsupportedUrl) {
+            return false;
+        }
+    }
+
+    static boolean sameIdentifier(DatabaseType type, String first, String second) {
+        return type == DatabaseType.POSTGRESQL || type == DatabaseType.H2 || type == DatabaseType.ORACLE
+                ? first.equals(second) : first.equalsIgnoreCase(second);
+    }
+
+    private static void checkDefinition(JdbcSession target, String namespace, String name, Definition expected) throws SQLException {
+        if (expected != null && !expected.equals(definition(target, namespace, name)))
+            throw new SQLException(tr("La tabla de destino cambió desde la revisión. Vuelve a revisar la copia."));
+    }
+
+    private static Definition definition(JdbcSession target, String namespace, String name) throws SQLException {
+        var type = target.profile().type();
+        if (type == DatabaseType.SQLITE) {
+            var entries = new ArrayList<String>();
+            String table = "";
+            String catalog = namespace == null || namespace.isBlank() ? "main" : namespace;
+            String sql = "SELECT type,name,rootpage,sql FROM " + quote(catalog, identifierQuote(target))
+                    + ".sqlite_schema WHERE tbl_name=? COLLATE NOCASE ORDER BY type,name";
+            try (var query = target.connection().prepareStatement(sql)) {
+                query.setString(1, name);
+                try (var rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        if ("table".equals(rows.getString(1))) table = rows.getString(2);
+                        entries.add(rows.getString(1) + "\n" + rows.getString(2) + "\n" + rows.getInt(3) + "\n" + rows.getString(4));
+                    }
+                }
+            }
+            return table.isBlank() ? ABSENT : new Definition(table, List.of(), List.of(), List.copyOf(entries));
+        }
+        SchemaItem item = findJdbcTable(target, namespace, name);
+        if (item == null) return ABSENT;
+        var details = new ArrayList<String>();
+        try (var rows = target.connection().getMetaData().getIndexInfo(item.catalog(), item.schema(), item.name(), false, true)) {
+            while (rows.next()) {
+                String index = rows.getString("INDEX_NAME");
+                if (index == null) continue;
+                details.add(index + "\n" + rows.getBoolean("NON_UNIQUE") + "\n" + rows.getInt("ORDINAL_POSITION")
+                        + "\n" + rows.getString("COLUMN_NAME") + "\n" + rows.getString("ASC_OR_DESC"));
+            }
+        }
+        try (var rows = target.connection().getMetaData().getImportedKeys(item.catalog(), item.schema(), item.name())) {
+            while (rows.next()) details.add(rows.getString("FK_NAME") + "\n" + rows.getShort("KEY_SEQ")
+                    + "\n" + rows.getString("FKCOLUMN_NAME") + "\n" + rows.getString("PKTABLE_CAT")
+                    + "\n" + rows.getString("PKTABLE_SCHEM") + "\n" + rows.getString("PKTABLE_NAME")
+                    + "\n" + rows.getString("PKCOLUMN_NAME") + "\n" + rows.getInt("DELETE_RULE")
+                    + "\n" + rows.getInt("UPDATE_RULE") + "\n" + rows.getInt("DEFERRABILITY"));
+        }
+        if (type == DatabaseType.POSTGRESQL) {
+            String nativeDefinition = """
+                    SELECT relation.oid, constraint_row.conname, pg_catalog.pg_get_constraintdef(constraint_row.oid)
+                    FROM pg_catalog.pg_class relation
+                    JOIN pg_catalog.pg_namespace owner ON owner.oid = relation.relnamespace
+                    LEFT JOIN pg_catalog.pg_constraint constraint_row ON constraint_row.conrelid = relation.oid
+                    WHERE owner.nspname = ? AND relation.relname = ?
+                    """;
+            try (var query = target.connection().prepareStatement(nativeDefinition)) {
+                query.setString(1, item.schema());
+                query.setString(2, item.name());
+                try (var rows = query.executeQuery()) {
+                    while (rows.next()) details.add(rows.getString(1) + "\n" + rows.getString(2) + "\n" + rows.getString(3));
+                }
+            }
+        }
+        details.sort(Comparator.naturalOrder());
+        return new Definition(item.name(), List.copyOf(columns(target, item)), primaryKeys(target, item), List.copyOf(details));
+    }
 
     public static CopyReport copyTable(JdbcSession source, SchemaItem table, JdbcSession target, String targetDatabase,
                                 String targetName, boolean structure, boolean data, boolean replace, boolean missingOnly) throws Exception {
@@ -27,63 +263,75 @@ public final class TableCopyService {
     public static CopyReport copyTable(JdbcSession source, SchemaItem table, JdbcSession target, String targetDatabase,
                                 String targetName, boolean structure, boolean data, boolean replace, boolean missingOnly,
                                 TransferCompatibilityPolicy.Mode compatibilityMode) throws Exception {
-        if (structure && !target.connection().getAutoCommit()) {
-            throw new SQLException(tr("Finaliza la transacción del destino antes de copiar la estructura."));
-        }
-        List<ColumnDef> columns = columns(source, table);
-        if (columns.isEmpty()) throw new SQLException(tr("La tabla de origen no tiene columnas visibles."));
-        Map<String, MysqlCopyTemporal> temporal = MysqlCopyTemporal.read(source, table, target, columns);
-        if (temporal.values().stream().anyMatch(MysqlCopyTemporal::legacyDate)) {
-            if (!target.connection().getAutoCommit() || ManagedConnection.hasActiveTransaction(target.connection())) {
-                throw new SQLException(tr("Finaliza la transacción del destino antes de copiar fechas cero de MySQL."));
-            }
-            try (JdbcSession writer = target.openAuxiliary(false)) {
-                MysqlCopyTemporal.matchTimeZone(target.connection(), writer.connection());
-                MysqlCopyTemporal.allowLegacyDates(target.connection(), writer.connection());
-                CopyReport result = copyTo(source, table, writer, targetDatabase, targetName, structure, data, replace,
-                        missingOnly, compatibilityMode, columns, temporal);
-                List<String> warnings = new ArrayList<>(result.warnings());
-                warnings.add(tr("La copia admitió las fechas cero de MySQL en una sesión aislada. Las nuevas escrituras se rigen por el modo SQL de cada sesión."));
-                return new CopyReport(result.destination(), result.inserted(), result.skipped(), warnings);
-            }
-        }
-        return copyTo(source, table, target, targetDatabase, targetName, structure, data, replace,
-                missingOnly, compatibilityMode, columns, temporal);
+        return executeCopy(source, table, target, new Request(targetDatabase, targetName, structure, data,
+                structure && replace, missingOnly, compatibilityMode), null, null);
     }
 
-    private static CopyReport copyTo(JdbcSession source, SchemaItem table, JdbcSession target, String targetDatabase,
-                                     String targetName, boolean structure, boolean data, boolean replace, boolean missingOnly,
-                                     TransferCompatibilityPolicy.Mode compatibilityMode, List<ColumnDef> columns,
-                                     Map<String, MysqlCopyTemporal> temporal) throws Exception {
-        String destination = qualified(target, targetDatabase, targetName);
-        boolean exists = tableExists(target, targetDatabase, targetName);
-        List<String> resultWarnings = new ArrayList<>();
-        if (structure) {
-            if (exists && !replace && !missingOnly) throw new SQLException(tr("La tabla de destino ya existe. Activa “Reemplazar” o usa “Solo filas faltantes”."));
-            if (exists && replace) {
-                return copyReplacingWithStaging(source, table, target, targetDatabase, targetName, columns, data, compatibilityMode, temporal);
+    private static CopyReport executeCopy(JdbcSession source, SchemaItem table, JdbcSession target, Request request,
+                                          Definition reviewed, List<ColumnDef> reviewedSource) throws Exception {
+        requireWritable(target);
+        String database = request.namespace(), name = request.name();
+        try (var sourcePin = ManagedConnection.pin(source.connection());
+             var targetPin = ManagedConnection.pin(target.connection())) {
+            if (request.structure() && !target.connection().getAutoCommit())
+                throw new SQLException(tr("Finaliza la transacción del destino antes de copiar la estructura."));
+            List<ColumnDef> columns = columns(source, table);
+            if (columns.isEmpty()) throw new SQLException(tr("La tabla de origen no tiene columnas visibles."));
+            if (reviewedSource != null && !reviewedSource.equals(columns))
+                throw new SQLException(tr("La estructura del origen cambió. Vuelve a revisar la copia."));
+            Map<String, MysqlCopyTemporal> temporal = MysqlCopyTemporal.read(source, table, target, columns);
+            if (temporal.values().stream().anyMatch(MysqlCopyTemporal::legacyDate)) {
+                if (!target.connection().getAutoCommit() || ManagedConnection.hasActiveTransaction(target.connection()))
+                    throw new SQLException(tr("Finaliza la transacción del destino antes de copiar fechas cero de MySQL."));
+                checkDefinition(target, database, name, reviewed);
+                try (JdbcSession writer = target.openAuxiliary(false); var writerPin = ManagedConnection.pin(writer.connection())) {
+                    MysqlCopyTemporal.matchTimeZone(target.connection(), writer.connection());
+                    MysqlCopyTemporal.allowLegacyDates(target.connection(), writer.connection());
+                    CopyReport result = copyTo(source, table, writer, request, columns, temporal, reviewed);
+                    List<String> warnings = new ArrayList<>(result.warnings());
+                    warnings.add(tr("La copia admitió las fechas cero de MySQL en una sesión aislada. Las nuevas escrituras se rigen por el modo SQL de cada sesión."));
+                    return new CopyReport(result.destination(), result.inserted(), result.skipped(), warnings);
+                }
+            }
+            return copyTo(source, table, target, request, columns, temporal, reviewed);
+        }
+    }
+
+    private static CopyReport copyTo(JdbcSession source, SchemaItem table, JdbcSession target, Request request,
+                                     List<ColumnDef> columns, Map<String, MysqlCopyTemporal> temporal,
+                                     Definition reviewed) throws Exception {
+        String database = request.namespace(), name = request.name();
+        String destination = qualified(target, database, name);
+        Definition current = reviewed != null || request.replace() ? definition(target, database, name) : null;
+        if (reviewed != null && !reviewed.equals(current))
+            throw new SQLException(tr("La tabla de destino cambió desde la revisión. Vuelve a revisar la copia."));
+        boolean exists = current == null ? tableExists(target, database, name) : current != ABSENT;
+        List<String> warnings = new ArrayList<>();
+        if (request.structure()) {
+            if (exists && !request.replace() && !request.missingOnly())
+                throw new SQLException(tr("La tabla de destino ya existe. Activa “Reemplazar” o usa “Solo filas faltantes”."));
+            if (exists && request.replace()) {
+                return copyReplacingWithStaging(source, table, target, database, current.table(), columns,
+                        request.data(), request.compatibility(), temporal, current);
             }
             if (!exists) {
-                CreatedTable created = createTableWithFallback(source, table, target, targetDatabase, targetName, columns, compatibilityMode, temporal);
-                resultWarnings.addAll(created.warnings());
+                CreatedTable created = createTableWithFallback(source, table, target, database, name, columns, request.compatibility(), temporal);
+                warnings.addAll(created.warnings());
                 try {
-                    resultWarnings.addAll(copyIndexes(source, table, target, targetDatabase, targetName, columns, compatibilityMode));
-                    CopyData result = data ? copyRows(source, table, target, destination, targetDatabase, targetName, columns, missingOnly,
-                            () -> false, temporal) : new CopyData(0, 0);
-                    resultWarnings.addAll(com.nexodb.db.TableReferenceTransfer.create(source, table, target,
-                            targetDatabase, targetName, compatibilityMode));
-                    return new CopyReport(destination, result.inserted(), result.skipped(), resultWarnings);
+                    warnings.addAll(copyIndexes(source, table, target, database, name, columns, request.compatibility()));
+                    CopyData result = request.data() ? copyRows(source, table, target, destination, database, name, columns,
+                            request.missingOnly(), () -> false, temporal) : new CopyData(0, 0);
+                    warnings.addAll(TableReferenceTransfer.create(source, table, target, database, name, request.compatibility()));
+                    return new CopyReport(destination, result.inserted(), result.skipped(), warnings);
                 } catch (Exception error) {
-                    dropQuietly(target, destination);
+                    cleanOwnedTable(target, destination, error);
                     throw error;
                 }
             }
-        } else if (!exists) {
-            throw new SQLException(tr("La tabla de destino no existe. Activa “Copiar estructura”."));
-        }
-        CopyData result = data ? copyRows(source, table, target, destination, targetDatabase, targetName, columns, missingOnly,
-                () -> false, temporal) : new CopyData(0, 0);
-        return new CopyReport(destination, result.inserted(), result.skipped(), resultWarnings);
+        } else if (!exists) throw new SQLException(tr("La tabla de destino no existe. Activa “Copiar estructura”."));
+        CopyData result = request.data() ? copyRows(source, table, target, destination, database, name, columns,
+                request.missingOnly(), () -> false, temporal) : new CopyData(0, 0);
+        return new CopyReport(destination, result.inserted(), result.skipped(), warnings);
     }
 
     /**
@@ -94,29 +342,33 @@ public final class TableCopyService {
     private static CopyReport copyReplacingWithStaging(JdbcSession source, SchemaItem table, JdbcSession target,
                                                        String database, String targetName, List<ColumnDef> columns,
                                                        boolean data, TransferCompatibilityPolicy.Mode compatibilityMode,
-                                                       Map<String, MysqlCopyTemporal> temporal) throws Exception {
+                                                       Map<String, MysqlCopyTemporal> temporal, Definition expected) throws Exception {
         if (!supportsStagingSwap(target.profile().type())) {
             throw new SQLException("El motor " + target.profile().type().displayName()
                     + " no ofrece un intercambio seguro de tablas en esta versión; no se reemplazó el destino.");
         }
         com.nexodb.db.TableReferenceTransfer.requireNoIncomingReferences(target, database, targetName);
-        String stageName = stagingName(target, database, targetName);
+        String stageName = stagingName(target, database);
         String destination = qualified(target, database, targetName);
         String staging = qualified(target, database, stageName);
         List<String> warnings = new ArrayList<>();
+        boolean createdStage = false;
         try {
             CreatedTable created = createTableWithFallback(source, table, target, database, stageName, columns, compatibilityMode, temporal);
+            createdStage = true;
             warnings.addAll(created.warnings());
             warnings.addAll(copyIndexes(source, table, target, database, stageName, columns, compatibilityMode));
             CopyData copied = data ? copyRows(source, table, target, staging, database, stageName, columns, false,
                     () -> false, temporal) : new CopyData(0, 0);
             warnings.addAll(com.nexodb.db.TableReferenceTransfer.create(source, table, target,
                     database, stageName, compatibilityMode));
-            swapTables(target, database, targetName, stageName);
+            checkDefinition(target, database, targetName, expected);
+            TableReferenceTransfer.requireNoIncomingReferences(target, database, targetName);
+            swapTables(target, database, targetName, stageName, expected);
             warnings.add("La tabla existente se conservó hasta validar la estructura y los datos en staging.");
             return new CopyReport(destination, copied.inserted(), copied.skipped(), warnings);
         } catch (Exception error) {
-            dropQuietly(target, staging);
+            if (createdStage && !(error instanceof ReplacementFailure)) cleanOwnedTable(target, staging, error);
             throw error;
         }
     }
@@ -171,9 +423,11 @@ public final class TableCopyService {
     }
 
     static List<String> createMigrationTable(JdbcSession source, SchemaItem table, JdbcSession target,
-                                              String database, List<ColumnDef> columns, List<String> references) throws SQLException {
+                                              String database, List<ColumnDef> columns, List<String> references,
+                                              TransferCompatibilityPolicy.Mode compatibility,
+                                              Map<String, MysqlCopyTemporal> temporal) throws SQLException {
         CreatePlan plan = createSql(source, table, target, database, table.name(), columns, Set.of(),
-                TransferCompatibilityPolicy.Mode.COMPATIBLE, references, Map.of());
+                compatibility, references, temporal);
         DatabaseType type = target.profile().type();
         String engine = type == DatabaseType.MYSQL || type == DatabaseType.MARIADB ? " ENGINE=InnoDB" : "";
         try (Statement statement = target.connection().createStatement()) {
@@ -182,13 +436,12 @@ public final class TableCopyService {
         return plan.warnings();
     }
 
-    private static String stagingName(JdbcSession target, String database, String targetName) throws SQLException {
-        String base = targetName + "__adisdb_stage_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
-        String candidate = base;
-        for (int index = 0; index < 5 && tableExists(target, database, candidate); index++)
-            candidate = targetName + "__adisdb_stage_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
-        if (tableExists(target, database, candidate)) throw new SQLException("No se pudo reservar una tabla temporal de staging.");
-        return candidate;
+    private static String stagingName(JdbcSession target, String database) throws SQLException {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String candidate = temporaryName("stage");
+            if (!tableExists(target, database, candidate)) return candidate;
+        }
+        throw new SQLException(tr("No se pudo reservar una tabla provisional de copia."));
     }
 
     private static boolean supportsStagingSwap(DatabaseType type) {
@@ -198,18 +451,23 @@ public final class TableCopyService {
         };
     }
 
-    private static void swapTables(JdbcSession target, String database, String targetName, String stageName) throws SQLException {
+    private static void swapTables(JdbcSession target, String database, String targetName, String stageName,
+                                   Definition expected) throws SQLException {
+        if (target.profile().type() == DatabaseType.POSTGRESQL) {
+            swapPostgresTables(target, database, targetName, stageName, expected);
+            return;
+        }
         String quote = identifierQuote(target);
         String destination = qualified(target, database, targetName);
         String staging = qualified(target, database, stageName);
-        String backupName = targetName + "__adisdb_backup_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String backupName = temporaryName("backup");
         String backup = qualified(target, database, backupName);
         try (Statement statement = target.connection().createStatement()) {
             if (target.profile().type() == DatabaseType.MYSQL || target.profile().type() == DatabaseType.MARIADB) {
                 statement.executeUpdate("RENAME TABLE " + destination + " TO " + backup + ", " + staging + " TO " + destination);
                 try { statement.executeUpdate("DROP TABLE " + backup); } catch (SQLException cleanup) {
                     // The replacement is already complete; report that the recoverable backup remains.
-                    throw new SQLException("La tabla fue reemplazada, pero no se pudo limpiar el respaldo " + backupName + ".", cleanup);
+                    throw new ReplacementFailure("APPLIED_BACKUP_RETAINED", tr("Se reemplazó la tabla y queda un respaldo pendiente de limpiar.") + " · " + backupName, cleanup);
                 }
                 return;
             }
@@ -220,10 +478,85 @@ public final class TableCopyService {
                 statement.executeUpdate(promote);
             } catch (SQLException promoteError) {
                 try { statement.executeUpdate(renameTableSql(target.profile().type(), backup, targetName, quote)); }
-                catch (SQLException restoreError) { promoteError.addSuppressed(restoreError); }
+                catch (SQLException restoreError) {
+                    var failure = new ReplacementFailure("RECOVERY_REQUIRED",
+                            tr("Revisa el estado de la tabla de destino y su respaldo antes de reintentar.") + " · " + backupName, promoteError);
+                    failure.addSuppressed(restoreError);
+                    throw failure;
+                }
                 throw promoteError;
             }
-            statement.executeUpdate("DROP TABLE " + backup);
+            try { statement.executeUpdate("DROP TABLE " + backup); }
+            catch (SQLException cleanup) {
+                throw new ReplacementFailure("APPLIED_BACKUP_RETAINED",
+                        tr("Se reemplazó la tabla y queda un respaldo pendiente de limpiar.") + " · " + backupName, cleanup);
+            }
+        }
+    }
+
+    /** PostgreSQL can lock and exchange both table names atomically with transactional DDL. */
+    private static void swapPostgresTables(JdbcSession target, String database, String table, String staged,
+                                           Definition expected) throws SQLException {
+        String quote = identifierQuote(target);
+        String destination = qualified(target, database, table);
+        String staging = qualified(target, database, staged);
+        String backupName = temporaryName("backup");
+        String backup = qualified(target, database, backupName);
+        Connection writer = target.connection();
+        writer.setAutoCommit(false);
+        try {
+            try (Statement sql = writer.createStatement()) {
+                sql.executeUpdate("LOCK TABLE " + destination + " IN ACCESS EXCLUSIVE MODE NOWAIT");
+                checkDefinition(target, database, table, expected);
+                TableReferenceTransfer.requireNoIncomingReferences(target, database, table);
+                sql.executeUpdate("ALTER TABLE " + destination + " RENAME TO " + quote(backupName, quote));
+                sql.executeUpdate("ALTER TABLE " + staging + " RENAME TO " + quote(table, quote));
+                sql.executeUpdate("DROP TABLE " + backup);
+            }
+            writer.commit();
+        } catch (SQLException failure) {
+            if (isConnectionLoss(failure))
+                throw new ReplacementFailure("INDETERMINATE",
+                        tr("Revisa el destino y la tabla provisional antes de reintentar.") + " · " + staged, failure);
+            try {
+                writer.rollback();
+            } catch (SQLException recovery) {
+                ManagedConnection.requireReconnect(writer);
+                var uncertain = new ReplacementFailure("RECOVERY_REQUIRED",
+                        tr("No se pudo revertir el intercambio. Revisa el destino y la tabla provisional.") + " · " + staged,
+                        failure);
+                uncertain.addSuppressed(recovery);
+                throw uncertain;
+            }
+            try { writer.setAutoCommit(true); }
+            catch (SQLException restore) {
+                ManagedConnection.requireReconnect(writer);
+                failure.addSuppressed(restore);
+            }
+            throw failure;
+        }
+        try { writer.setAutoCommit(true); }
+        catch (SQLException restore) {
+            ManagedConnection.requireReconnect(writer);
+            throw new ReplacementFailure("APPLIED_RECONNECT_REQUIRED",
+                    tr("Se reemplazó la tabla. Reconecta para recuperar el estado de la sesión."), restore);
+        }
+    }
+
+    private static String temporaryName(String purpose) {
+        return "__adisdb_" + purpose + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    private static boolean isConnectionLoss(SQLException failure) {
+        return failure.getSQLState() != null && failure.getSQLState().startsWith("08");
+    }
+
+    private static final class ReplacementFailure extends SQLException {
+        final String outcome;
+
+        ReplacementFailure(String outcome, String message, SQLException cause) {
+            super(message, cause.getSQLState(), cause.getErrorCode(), cause);
+            this.outcome = outcome;
         }
     }
 
@@ -232,9 +565,11 @@ public final class TableCopyService {
         return "ALTER TABLE " + qualifiedName + " RENAME TO " + quote(newName, quote);
     }
 
-    private static void dropQuietly(JdbcSession target, String table) {
+    private static void cleanOwnedTable(JdbcSession target, String table, Exception failure) {
         try (Statement statement = target.connection().createStatement()) { statement.executeUpdate("DROP TABLE " + table); }
-        catch (SQLException ignored) { }
+        catch (SQLException cleanup) {
+            failure.addSuppressed(new SQLException(tr("Quedó una tabla de copia pendiente de revisión.") + " · " + table, cleanup));
+        }
     }
 
     private static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
@@ -248,7 +583,7 @@ public final class TableCopyService {
         return copyRows(source, table, target, destination, catalog, targetName, columns, missingOnly, cancelled, Map.of());
     }
 
-    private static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
+    static CopyData copyRows(JdbcSession source, SchemaItem table, JdbcSession target, String destination,
                                      String catalog, String targetName, List<ColumnDef> columns, boolean missingOnly,
                                      java.util.function.BooleanSupplier cancelled, Map<String, MysqlCopyTemporal> temporal) throws SQLException {
         boolean sharedMysqlSession = source.connection() == target.connection()
@@ -610,6 +945,10 @@ public final class TableCopyService {
                 try (var rows = statement.executeQuery()) { return rows.next(); }
             }
         }
+        return findJdbcTable(target, database, name) != null;
+    }
+
+    static SchemaItem findJdbcTable(JdbcSession target, String database, String name) throws SQLException {
         String catalog = catalogNamespace(target.profile().type()) ? database : null;
         String schema = target.profile().type() == DatabaseType.SQLSERVER ? "dbo"
                 : catalogNamespace(target.profile().type()) ? null : database;
@@ -619,9 +958,10 @@ public final class TableCopyService {
                 String table = rs.getString("TABLE_NAME");
                 boolean exact = target.profile().type() == DatabaseType.POSTGRESQL || target.profile().type() == DatabaseType.H2;
                 boolean matches = exact ? name.equals(table) : name.equalsIgnoreCase(table);
-                if (matches && (schema == null || schema.equalsIgnoreCase(rs.getString("TABLE_SCHEM")))) return true;
+                if (matches && (schema == null || sameIdentifier(target.profile().type(), schema, rs.getString("TABLE_SCHEM"))))
+                    return new SchemaItem(SchemaItem.Kind.TABLE, rs.getString("TABLE_CAT"), rs.getString("TABLE_SCHEM"), table, "");
             }
-            return false;
+            return null;
         }
     }
 

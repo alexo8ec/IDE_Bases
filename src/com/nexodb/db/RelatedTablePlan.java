@@ -44,31 +44,34 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
     private record KeyPart(int group, KeyHead head) {}
 
     public static RelatedTablePlan read(JdbcSession source, SchemaItem seed, boolean includeDependents) throws SQLException {
+        return read(source, List.of(seed), includeDependents);
+    }
+
+    public static RelatedTablePlan read(JdbcSession source, List<SchemaItem> seeds, boolean includeDependents) throws SQLException {
+        if (seeds.isEmpty()) throw new SQLException(tr("Selecciona al menos una tabla."));
         Connection connection = source.connection();
         DatabaseType type = source.profile().type();
         DatabaseMetaData metadata = connection.getMetaData();
-        String catalog = seed.catalog();
-        String schema = seed.schema();
-        Map<String, String> sqliteNames = Map.of();
-        if (type == DatabaseType.SQLITE) {
-            String scope = Objects.toString(blankToNull(catalog), Objects.toString(blankToNull(schema), "main"));
-            if (!"main".equalsIgnoreCase(scope)) throw new SQLException(tr("Selecciona una tabla de la base principal de SQLite."));
-            catalog = null;
-            schema = null;
-            sqliteNames = sqliteTables(connection);
-        }
-        if ((type == DatabaseType.POSTGRESQL || type == DatabaseType.H2 || type == DatabaseType.SQLSERVER)
-                && catalog == null) catalog = connection.getCatalog();
-        Table root = new Table(catalog, schema, sqliteNames.getOrDefault(seed.name().toLowerCase(Locale.ROOT), seed.name()));
+        Map<String, String> sqliteNames = type == DatabaseType.SQLITE ? sqliteTables(connection) : Map.of();
         var discovered = new HashSet<Table>();
         var work = new ArrayDeque<Table>();
-        discovered.add(root);
-        work.add(root);
+        for (SchemaItem seed : seeds) {
+            String catalog = seed.catalog();
+            String schema = seed.schema();
+            if (type == DatabaseType.SQLITE) {
+                String scope = Objects.toString(blankToNull(catalog), Objects.toString(blankToNull(schema), "main"));
+                if (!"main".equalsIgnoreCase(scope)) throw new SQLException(tr("Selecciona una tabla de la base principal de SQLite."));
+                catalog = null;
+                schema = null;
+            } else if ((type == DatabaseType.POSTGRESQL || type == DatabaseType.H2 || type == DatabaseType.SQLSERVER)
+                    && catalog == null) catalog = connection.getCatalog();
+            Table root = new Table(catalog, schema, sqliteNames.getOrDefault(seed.name().toLowerCase(Locale.ROOT), seed.name()));
+            if (discovered.add(root)) work.add(root);
+        }
         // Descend from the seed first, so including a lookup table does not pull in its unrelated consumers.
         if (includeDependents) {
             List<Table> children = new ArrayList<>();
-            var queue = new ArrayDeque<Table>();
-            queue.add(root);
+            var queue = new ArrayDeque<>(work);
             Map<Table, List<Table>> sqliteChildren = type == DatabaseType.SQLITE ? sqliteChildren(connection, sqliteNames) : Map.of();
             while (!queue.isEmpty()) {
                 Table parent = queue.remove();
@@ -122,6 +125,16 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
         var names = sqliteTables(connection);
         String actual = names.getOrDefault(name.toLowerCase(Locale.ROOT), name);
         return sqliteImported(connection, new Table(null, null, actual), names, true);
+    }
+
+    static List<ForeignKey> copyTargetKeys(JdbcSession target, SchemaItem item) throws SQLException {
+        var connection = target.connection();
+        if (target.profile().type() == DatabaseType.SQLITE) {
+            var names = sqliteTables(connection);
+            String name = names.getOrDefault(item.name().toLowerCase(Locale.ROOT), item.name());
+            return sqliteImported(connection, new Table(null, null, name), names, true);
+        }
+        return imported(connection.getMetaData(), new Table(item.catalog(), item.schema(), item.name()));
     }
 
     private static Map<String, String> sqliteTables(Connection connection) throws SQLException {
