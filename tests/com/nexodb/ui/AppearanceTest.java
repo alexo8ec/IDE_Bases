@@ -93,13 +93,20 @@ public final class AppearanceTest {
         JButton more = (JButton) dock.getComponent(0);
         if (!more.getText().equals(menuText) || !more.isFocusable()) throw new AssertionError("Missing action menu");
         int wideHeight = 0;
+        JPanel controls = (JPanel) ((BorderLayout) commands.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        long wideGroups = 0;
         for (int width : new int[]{1600, 630, 900, 1600}) {
             panel.setSize(width, 630);
             layout(panel);
             assertControlsFit(commands, commands);
-            if (wideHeight == 0) wideHeight = commands.getHeight();
-            if (width == 630 && commands.getHeight() <= wideHeight) throw new AssertionError("Toolbar did not wrap");
-            if (width == 1600 && commands.getHeight() != wideHeight) throw new AssertionError("Toolbar retained compact height");
+            long visibleGroups = java.util.Arrays.stream(controls.getComponents()).filter(Component::isVisible).count();
+            if (wideHeight == 0) {
+                wideHeight = commands.getHeight();
+                wideGroups = visibleGroups;
+            }
+            if (commands.getHeight() != wideHeight) throw new AssertionError("Toolbar used more than one row");
+            if (width == 630 && visibleGroups >= wideGroups) throw new AssertionError("Compact toolbar did not move actions to its menu");
+            if (width == 1600 && visibleGroups != wideGroups) throw new AssertionError("Toolbar did not restore actions when enlarged");
         }
     }
 

@@ -1,5 +1,37 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.180 · Barra de consulta por motor
+
+| Motor | Escenario verificado |
+|---|---|
+| MySQL Community 8.4.13 | Con un usuario restringido se eligió una base desde la barra y la consulta confirmó el contexto efectivo. [Registro](../build/qa-query-engine-019180/mysql-workbench-final.log) |
+| MariaDB | El selector cambió a la base de prueba y `DATABASE()` confirmó el destino de la consulta. [Registro](../build/qa-query-engine-019180/maria-toolbar-final.log) |
+| SQL Server LocalDB 17.0.4025.3 | Cambió de `master` al catálogo de prueba y `DB_NAME()` verificó dónde se ejecutó la consulta. [Registro](../build/qa-query-engine-019180/sqlserver-toolbar.log) |
+| PostgreSQL 16.9 | Con TLS se identificó la base de la conexión y se conservó al intentar elegir otro nombre desde el editor. La consulta se ejecutó en el contexto original. [Registro](../build/qa-query-engine-019180/postgres-toolbar.log) |
+| H2 y SQLite | Dos esquemas H2 devolvieron valores distintos en tablas homónimas. Se abrió SQLite como archivo fijo y la consulta leyó su propia fila. [Prueba](../tests/com/nexodb/ui/QueryEngineToolbarWindowTest.java) |
+| Oracle | El selector usa el esquema actual del servidor. La prueba nativa prepara dos esquemas y coteja el valor leído y la caché JDBC. |
+
+En Windows se probó la actualización desde 0.19.179 y se repitieron el cambio de idioma y el diseño al 200 % con el JAR final. El manifiesto y las huellas se verificaron para Windows x64, Debian x64 y ARM64 y macOS Intel y Apple Silicon. [Verificación de distribución](../build/qa-query-engine-019180/package-check.log)
+
+En Debian 12 ARM64 se instaló el paquete final con `dpkg`, se verificó la extracción con un usuario restringido y se ejecutaron las pruebas de la barra con H2 y SQLite en el escritorio. [Consola](../build/qa-linux-x64/run-toolbar-arm64-019180/debian-console.log)
+
+## 0.19.179 · Barra de contexto de Consulta SQL
+
+| Flujo | Criterio de aceptación |
+|---|---|
+| Barra y altura del editor | Las acciones aparecen en la barra global y la consulta recupera una fila. Al activar otra herramienta se muestran las acciones generales. [Prueba](../tests/com/nexodb/ui/QueryCommandBarWindowTest.java) |
+| Opciones por consulta | Dos consultas H2 con límites distintos devuelven una y dos filas. Al alternar las pestañas se conservan las cuadrículas, los límites y el modo de solo lectura. |
+| Ventana compacta | A 980 × 680 y 200 %, **Más acciones** y **Conexiones** conservan sus controles y accesos. |
+
+## 0.19.178 · Búsqueda de datos y revisión de migraciones
+
+| Flujo | Evidencia |
+|---|---|
+| Búsqueda en ventana compacta | A 900 × 620 y 200 %, H2 verificó los botones visibles, el filtro, el progreso y la apertura por teclado. Dos tablas diferenciadas por mayúsculas conservaron sus propias columnas. La búsqueda leyó las filas confirmadas y el editor retuvo su transacción sin confirmar. [Prueba](../tests/com/nexodb/ui/DataSearchWindowTest.java) |
+| Búsqueda y cancelación en PostgreSQL | PostgreSQL 16.9 con TLS comprobó el esquema y los identificadores, detectó la consulta de búsqueda que esperaba un bloqueo, la canceló y conservó la sesión titular. Al cambiar a un rol restringido, la búsqueda rechazó la conexión auxiliar con otra identidad. [Prueba](../tests/com/nexodb/ui/NativePostgresDataSearchWindowTest.java) · [Registro](../build/qa-data-search-next/postgres-native-search-observed.log) |
+| MCP por entrada y salida estándar | La prueba negoció el protocolo, comprobó el esquema de salida, limitó cada trama y rechazó rutas, escrituras, claves duplicadas y mensajes demasiado anidados. La salida solo contiene los campos declarados. [Verificador](../tools/verify-mcp-migration.py) |
+| Aprobación MCP | Un sandbox real de H2 generó una aprobación que el servidor reconoció. Editar `up.sql` invalidó la aprobación y la identidad del ensayo quedó fuera de la salida. El verificador acepta `--h2-driver build/h2-test.jar`. [Datos generados de ensayo](../labs/mcp/CreateMigrationApproval.java) |
+
 ## 0.19.177 · Consultas y planes nativos de MongoDB
 
 | Flujo | Evidencia |
@@ -8,6 +40,7 @@
 | Lectura y agregación | Un rol de lectura listó la colección, consultó documentos con proyección y orden y agregó tres resultados con límite. El servidor rechazó insertar un documento desde esa cuenta. El explorador rechazó `$out` y `$merge` con la cuenta administradora. [Prueba](../labs/mongo/NativeMongoExplainTest.java) |
 | Plan y métricas | La colección temporal pasó de escanear 1.000 documentos a examinar uno con el índice. Se verificó la selección de modo y el total de 1.000 documentos al terminar la prueba. [Interpretación de planes MongoDB](https://www.mongodb.com/docs/v8.0/tutorial/analyze-query-plan/) |
 | Escritorio | Al 200 % en Windows, se verificaron conexión y consulta en pestañas, disponibilidad del botón para un perfil de lectura, visibilidad del plan y exactitud del resumen. [Prueba](../labs/mongo/NativeMongoExplainWindowTest.java) · [Captura](../build/qa-mongo-native-next/native-window/mongo-plan.png) |
+| Paquetes | Pasó la actualización 0.19.176 → 0.19.177 en Windows. Cinco paquetes del actualizador tienen el JAR verificado. Debian 12 x64 y ARM64 instalaron el paquete, lo extrajeron con una cuenta sin privilegios y ejecutaron el lanzador. [Verificación](../build/qa-mongo-query-plans-019177/package-check.log) · [Debian x64](../build/qa-linux-x64/run-exact-x64-019177/debian-console.log) · [Debian ARM64](../build/qa-linux-x64/run-exact-arm64-019177/debian-console.log) |
 
 Ejecuta [el laboratorio MongoDB](../tools/verify-mongo-desktop.py) indicando `--mongod`, `--drivers`, `--jar`, `--report` y, para comprobar la ventana, `--graphical`. Crea una instancia temporal en loopback con datos y roles generados para la prueba.
 

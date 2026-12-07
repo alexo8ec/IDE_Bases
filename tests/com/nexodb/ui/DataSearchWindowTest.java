@@ -89,13 +89,17 @@ public final class DataSearchWindowTest {
                 var progress = field(panel, "progress", JProgressBar.class);
                 if (progress.getValue() != 2 || progress.getMaximum() != 2) throw new AssertionError("Wrong final progress");
                 var split = (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, selected);
-                split.setDividerLocation(345);
-                frame.validate();
-                for (String name : java.util.List.of("selectVisible", "clear", "run", "results")) {
-                    var button = field(panel, name, JButton.class);
-                    if (button.getWidth() < button.getPreferredSize().width ||
-                            !button.getVisibleRect().contains(0, 0, button.getWidth(), button.getHeight())) {
-                        throw new AssertionError("Button clipped at 200 percent: " + name);
+                for (int location : new int[]{250, 345}) {
+                    split.setDividerLocation(location);
+                    frame.validate();
+                    for (String name : java.util.List.of("selectVisible", "clear", "run", "results")) {
+                        var button = field(panel, name, JButton.class);
+                        if (button.getWidth() < button.getPreferredSize().width ||
+                                !button.getVisibleRect().contains(0, 0, button.getWidth(), button.getHeight())) {
+                            throw new AssertionError("Button clipped at divider " + location + ": " + name
+                                    + " (" + button.getSize() + ", preferred " + button.getPreferredSize()
+                                    + ", visible " + button.getVisibleRect() + ")");
+                        }
                     }
                 }
                 if (preview != null) {
@@ -112,7 +116,7 @@ public final class DataSearchWindowTest {
     }
 
     private static void await(Callable<Boolean> condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(Integer.getInteger("adisdb.test.windowTimeoutSeconds", 35));
         while (System.nanoTime() < deadline) {
             if (edt(condition)) return;
             Thread.sleep(30);
@@ -123,12 +127,4 @@ public final class DataSearchWindowTest {
     private static <T> T edt(Callable<T> task) throws Exception {
         var future = new FutureTask<>(task);
         SwingUtilities.invokeLater(future);
-        return future.get(20, TimeUnit.SECONDS);
-    }
-
-    private static <T> T field(DataSearchPanel panel, String name, Class<T> type) throws Exception {
-        var field = DataSearchPanel.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return type.cast(field.get(panel));
-    }
-}
+        return future.get(Integer.getInteger(

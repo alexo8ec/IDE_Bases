@@ -1,6 +1,6 @@
 # AdisDB
 
-En el candidato local **0.19.177**, AdisDB consulta documentos y analiza sus planes desde el Explorador NoSQL de MongoDB. El asistente revisa sus propuestas SQL y PostgreSQL muestra las sesiones en espera por bloqueos. [Matriz de capacidades](docs/DATABASE_ENGINE_CAPABILITIES.md)
+En el candidato local **0.19.180**, **Consulta SQL** usa la barra superior de la ventana para dejar más espacio al editor. La barra identifica el motor y muestra la base, el esquema o el archivo activo. Cada pestaña conserva su límite de filas y su modo de solo lectura. En ventanas estrechas, **Más acciones** mantiene disponibles las opciones de edición y ejecución. [Estado de implementación](IMPLEMENTATION_STATUS.md)
 
 Database DevOps muestra la base y el esquema comparados. En PostgreSQL, pulsa **Comparar ahora** después de cambiar el esquema de la sesión. En SQL Server, elige el esquema al abrir DevOps. Puedes abrir pestañas independientes para otros esquemas de la misma base. Si cancelas la lectura, la interfaz queda disponible y se conserva el resultado anterior. Desplaza el área central o arrastra el separador para ver el selector de cambios y la revisión de **Tres vías**. **Diseñar migración** y **Validar sandbox** quedan en el pie.
 
@@ -133,7 +133,17 @@ La entrega de escritorio incluye el [instalador de Windows x64](dist/installer/A
 
 ### Lo que todavía falta
 
-Siguen pendientes la matriz real por versión, edición y permisos efectivos de cada motor, ejecutar los laboratorios del sandbox en una máquina con Docker, la validación real de dependencias derivadas de vistas/procedimientos/funciones (la ruta set-based ya está integrada), CRUD/Explain y comparación documental avanzada de MongoDB, superficies avanzadas de los adaptadores PostgreSQL/Oracle, la validación de despliegues controlados en servidores de staging y la superficie MCP. El informe de implementación describe la CLI de promoción y el flujo manual de la versión de desarrollo 0.19.127.
+Siguen pendientes más versiones, ediciones y roles por motor, las pruebas de dependencias de objetos programables, la escritura y comparación documental de MongoDB, más operaciones de PostgreSQL y Oracle y la validación de despliegues en servidores de staging. [Estado de implementación](IMPLEMENTATION_STATUS.md)
+
+### Revisar una migración desde MCP
+
+Configura en tu cliente MCP un transporte local por entrada y salida estándar con este comando y la carpeta de una migración de prueba. El cliente debe admitir el protocolo 2025-11-25.
+
+```text
+java -jar nexodb-studio.jar --cli mcp migration-review POSTGRESQL /ruta/a/la/migracion
+```
+
+La herramienta `review_migration_artifact` recibe cero argumentos y devuelve el motor, la huella SHA-256, el número de sentencias por archivo y el resultado de la verificación de integridad de la aprobación. La revisión refleja los archivos leídos al iniciar. Reinicia el proceso para revisar otra carpeta o una edición. La auditoría local sale por el canal de errores sin contenido SQL, rutas ni identidades. [Prueba del protocolo](tools/verify-mcp-migration.py)
 
 ## Restaurar un respaldo SQL de AdisDB
 

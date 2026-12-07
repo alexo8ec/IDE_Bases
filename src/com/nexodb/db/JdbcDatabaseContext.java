@@ -40,7 +40,7 @@ public final class JdbcDatabaseContext {
         }
     }
 
-    static String oracleSchema(Connection connection) throws SQLException {
+    public static String oracleSchema(Connection connection) throws SQLException {
         try (var query = connection.createStatement()) {
             query.setQueryTimeout(5);
             try (var rows = query.executeQuery("SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL")) {
@@ -90,6 +90,15 @@ public final class JdbcDatabaseContext {
         if (type == DatabaseType.SQLITE) return;
         String selected = database;
         synchronized (connection) {
+            if (type == DatabaseType.H2) {
+                if (selected.equals(connection.getCatalog())) return;
+                selectH2Schema(connection, selected);
+                return;
+            }
+            if (type == DatabaseType.ORACLE) {
+                selectOracleSchema(connection, selected);
+                return;
+            }
             String current = Objects.toString(connection.getCatalog(), "");
             if (matches(selected, current, type)) return;
             SQLException catalogError = null;
@@ -138,18 +147,26 @@ public final class JdbcDatabaseContext {
                 verifyTaskTarget(selected, queryName(connection, "SELECT DB_NAME()"));
             }
             case POSTGRESQL -> verifyTaskTarget(selected, queryName(connection, "SELECT current_database()"));
-            case ORACLE -> {
-                if (!selected.equals(oracleSchema(connection)))
-                    changeContext(connection, "ALTER SESSION SET CURRENT_SCHEMA = " + quote(selected, type));
-                verifyTaskTarget(selected, oracleSchema(connection));
-            }
-            case H2 -> selectH2TaskSchema(connection, selected);
+            case ORACLE -> selectOracleSchema(connection, selected);
+            case H2 -> selectH2Schema(connection, selected);
             case SQLITE -> verifySqliteTaskFile(connection, selected);
             default -> ensure(connection, type, selected);
         }
     }
 
-    private static void selectH2TaskSchema(Connection connection, String selected) throws SQLException {
+    private static void selectOracleSchema(Connection connection, String selected) throws SQLException {
+        synchronized (connection) {
+            String actual = oracleSchema(connection);
+            if (!selected.equals(actual)) {
+                changeContext(connection, "ALTER SESSION SET CURRENT_SCHEMA = " + quote(selected, DatabaseType.ORACLE));
+                actual = oracleSchema(connection);
+            }
+            verifyTaskTarget(selected, actual);
+            ManagedConnection.verifiedSchema(connection, actual);
+        }
+    }
+
+    private static void selectH2Schema(Connection connection, String selected) throws SQLException {
         String requested = selected;
         if (selected.length() >= 2 && selected.startsWith("\"") && selected.endsWith("\"")) {
             requested = selected.substring(1, selected.length() - 1).replace("\"\"", "\"");
@@ -159,7 +176,7 @@ public final class JdbcDatabaseContext {
         String current = queryName(connection, "SELECT CURRENT_SCHEMA");
         if (requested.equals(current)) return;
         if (selected.equals(connection.getCatalog()) && !current.isBlank()) {
-            // Older task pickers saved the H2 catalog name for work in the login schema.
+            // Older callers passed the H2 catalog name for work in the current schema.
             try (var schemas = connection.getMetaData().getSchemas()) {
                 while (schemas.next()) {
                     if (selected.equals(schemas.getString("TABLE_SCHEM"))) {

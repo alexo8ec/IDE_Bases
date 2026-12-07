@@ -24,6 +24,7 @@ SCENARIOS = {
     "backup": "db.NativePostgresBackupRehearsalTest",
     "locks": "db.NativePostgresLockMonitorTest",
     "search": "ui.NativePostgresDataSearchWindowTest",
+    "toolbar": "ui.QueryEngineToolbarWindowTest",
 }
 
 
@@ -39,6 +40,8 @@ def run_fixture(args, folder):
     scenario = SCENARIOS[args.scenario]
     sources = [TESTS / (scenario.replace(".", "/") + ".java")]
     if args.scenario == "diagram":
+        sources.append(TESTS / "db" / "ComparisonAndSymbolsTest.java")
+    if args.scenario == "toolbar":
         sources.append(TESTS / "db" / "ComparisonAndSymbolsTest.java")
     if args.scenario == "routine":
         sources.append(TESTS / "ui" / "NativeRoutineSignatureWindowTest.java")

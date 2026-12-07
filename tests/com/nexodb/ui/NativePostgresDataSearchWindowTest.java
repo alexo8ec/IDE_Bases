@@ -24,7 +24,9 @@ public final class NativePostgresDataSearchWindowTest {
         System.setProperty("nexodb.settingsFile", fixture.resolve("search.properties").toString());
         char[] password = System.getenv("ADISDB_NATIVE_QA_PASSWORD").toCharArray();
         var profile = profile(args[0], args[2], fixture);
-        try (var session = JdbcSession.open(profile, password); var admin = JdbcSession.open(profile, password)) {
+        try (var session = JdbcSession.open(profile, password);
+             var admin = JdbcSession.open(profile, password);
+             var observer = JdbcSession.open(profile, password)) {
             try (var sql = admin.connection().createStatement()) {
                 try (var rows = sql.executeQuery("SHOW data_directory")) {
                     require(rows.next() && Files.isSameFile(Path.of(rows.getString(1)), fixture.resolve("data")),
@@ -40,7 +42,7 @@ public final class NativePostgresDataSearchWindowTest {
                 sql.execute("INSERT INTO search_fixture.ledger VALUES ('second fixture')");
                 sql.execute("INSERT INTO search_outside.ledger VALUES ('hidden fixture')");
             }
-            verify(session, admin);
+            verify(session, admin, observer);
         } finally {
             Arrays.fill(password, '\0');
         }
@@ -48,7 +50,7 @@ public final class NativePostgresDataSearchWindowTest {
         System.exit(0);
     }
 
-    private static void verify(JdbcSession session, JdbcSession admin) throws Exception {
+    private static void verify(JdbcSession session, JdbcSession admin, JdbcSession observer) throws Exception {
         I18n.initialize("es");
         var panel = edt(() -> new DataSearchPanel(session, "search_fixture", "Ledger", sql -> {}));
         var frame = edt(() -> {
@@ -77,17 +79,24 @@ public final class NativePostgresDataSearchWindowTest {
             try (var sql = admin.connection().createStatement()) {
                 sql.execute("LOCK TABLE search_fixture.\"Ledger\" IN ACCESS EXCLUSIVE MODE");
                 edt(() -> { run.doClick(0); return null; });
-                await(() -> {
-                    try (var statement = admin.connection().createStatement();
+                var lastWait = new java.util.concurrent.atomic.AtomicReference<>("");
+                try {
+                    await(() -> {
+                    try (var statement = observer.connection().createStatement();
                          var rows = statement.executeQuery("""
-                             SELECT count(*) FROM pg_catalog.pg_stat_activity
+                             SELECT query FROM pg_catalog.pg_stat_activity
                              WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock'
-                               AND query LIKE 'SELECT * FROM "search_fixture"."Ledger" WHERE %'
+                               AND datname = current_database()
                              """)) {
-                        rows.next();
-                        return rows.getInt(1) == 1;
+                        if (!rows.next()) return false;
+                        String query = rows.getString(1);
+                        lastWait.set(query.substring(0, Math.min(query.length(), 95)));
+                        return query.startsWith("SELECT * FROM \"search_fixture\".\"Ledger\" WHERE");
                     }
-                }, "a real blocked JDBC search");
+                    }, "a real blocked JDBC search");
+                } catch (AssertionError failure) {
+                    throw new AssertionError("Status: " + edt(status::getText) + " · Blocked query: " + lastWait.get(), failure);
+                }
                 edt(() -> { cancel.doClick(0); return null; });
                 await(() -> edt(() -> run.isEnabled() && status.getText().equals("Búsqueda cancelada")), "JDBC cancellation");
                 try (var rows = sql.executeQuery("SELECT count(*) FROM search_fixture.\"Ledger\"")) {

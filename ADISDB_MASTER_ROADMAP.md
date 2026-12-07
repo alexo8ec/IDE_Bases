@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Candidato local 0.19.177.** Se verificó el explorador y el plan de MongoDB con un rol de lectura. La actualización local de Windows desde 0.19.176 pasó y los paquetes de Linux y macOS quedaron preparados para distribución. [Matriz de pruebas](docs/TEST_MATRIX.md#019177--consultas-y-planes-nativos-de-mongodb)
+**Candidato local 0.19.180.** Consulta SQL usa la barra superior, conserva las opciones de lectura por pestaña y presenta la base, esquema o archivo según el motor. [Matriz de pruebas](docs/TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 
@@ -18,7 +18,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 | 3. Profundidad multimotor | Parcial | El diseñador sustituye claves foráneas en LocalDB con revisión de catálogo, esquema, permisos y definición. PostgreSQL pasó la edición entre esquemas y la revisión del SQL generado. Queda repetir en SQL Server de servidor y ampliar adaptadores y administración por motor. |
 | 4. Ingeniería de datos | Parcial | Oracle Free y SQL Server de servidor aprobaron la reanudación en 0.19.145. MySQL y SQL Server LocalDB pasaron el cierre abrupto en 0.19.147. Quedan repetir sobre el candidato actual con mayor volumen, latencia y roles restringidos. [Cierre 0.19.147](docs/CIERRE-ENTREGA-0.19.147.md) |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
-| 6. Automatización | Parcial | La CLI crea y verifica respaldos, ensaya restauraciones portátiles y ejecuta tareas revisadas. La transferencia y la restauración protegida pasaron en SQLite. Quedan la matriz de tareas en otros motores, el ensayo de promoción en staging y MCP con alcance por rol. |
+| 6. Automatización | Parcial | La CLI crea y verifica respaldos, ensaya restauraciones y ejecuta tareas revisadas. La transferencia y la restauración pasaron en SQLite. MCP local revisa una migración elegida y comprueba su aprobación. Quedan la matriz de tareas por motor, la promoción en staging y la introspección MCP con roles. |
 
 [Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de paridad actualizada](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
@@ -42,7 +42,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 ### Fase 5 — Automatización
 
-**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción por CLI y GitHub Actions vincula ambiente, destino, aprobaciones y credenciales externas. El laboratorio local de staging con PostgreSQL y TLS comprobó la promoción, el rechazo de una verificación fallida, la exclusión entre conexiones y la interrupción al perder la sesión titular del bloqueo. Quedan pendientes un ensayo de staging externo con los roles de ese ambiente, los controles del repositorio para producción y MCP Server.
+**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción vincula ambiente, destino, aprobación y credenciales externas. El laboratorio local con PostgreSQL y TLS comprobó promoción, verificación fallida, exclusión y pérdida de la sesión titular. MCP revisa un artefacto local. Quedan los ensayos de staging externo con sus roles, los controles de repositorio para producción y la introspección MCP por rol.
 
 ### Fase 6 — Inteligencia y gobierno
 

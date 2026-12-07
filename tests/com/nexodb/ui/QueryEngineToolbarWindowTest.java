@@ -1,0 +1,274 @@
+package com.nexodb.ui;
+
+import com.nexodb.db.JdbcSession;
+import com.nexodb.db.QueryResult;
+import com.nexodb.model.ConnectionProfile;
+import com.nexodb.model.DatabaseType;
+import com.nexodb.model.AuthenticationMode;
+import com.nexodb.model.SshConfig;
+import com.nexodb.util.I18n;
+import java.awt.image.BufferedImage;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.util.Arrays;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import javax.swing.*;
+
+public final class QueryEngineToolbarWindowTest {
+    public static void main(String[] args) throws Exception {
+        System.setProperty("java.util.prefs.PreferencesFactory",
+                com.nexodb.db.ComparisonAndSymbolsTest.MemoryPreferences.class.getName());
+        var fixture = args.length == 3 ? Path.of(args[1])
+                : args.length == 5 ? Path.of(args[4]) : Files.createTempDirectory("adisdb-query-scope-");
+        System.setProperty("nexodb.settingsFile", fixture.resolve("settings-toolbar.properties").toString());
+        System.setProperty("nexodb.disableDraftPersistence", "true");
+        I18n.initialize("es");
+        ThemeManager.select("dark");
+        if (args.length == 5 && "sqlserver".equals(args[0])) sqlServer(args[1], args[2], args[3], fixture);
+        else if (args.length == 5 && "mysql".equals(args[0])) mysql(args[1], args[3], fixture);
+        else if (args.length == 5 && "oracle".equals(args[0])) oracle(args[1], args[2], args[3], fixture);
+        else if (args.length == 3 && fixture.getFileName().toString().startsWith("adisdb-maria-editor-"))
+            maria(args[0], fixture, args[2]);
+        else if (args.length == 3) postgres(args[0], fixture, args[2]);
+        else local(fixture);
+        System.exit(0);
+    }
+
+    private static void local(Path fixture) throws Exception {
+        var h2 = new ConnectionProfile("toolbar-h2", "H2 de prueba", DatabaseType.H2, "", 0, "mem:scope", "sa",
+                "jdbc:h2:mem:scope", "org.h2.Driver",
+                Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString(), false);
+        Path sqlitePath = fixture.resolve("scope-fixture.sqlite");
+        String sqliteUrl = "jdbc:sqlite:" + sqlitePath;
+        Class.forName("org.sqlite.JDBC");
+        try (var seed = DriverManager.getConnection(sqliteUrl); var sql = seed.createStatement()) {
+            sql.execute("CREATE TABLE counters(n integer)");
+            sql.execute("INSERT INTO counters VALUES (74)");
+        }
+        var sqlite = new ConnectionProfile("toolbar-sqlite", "SQLite de prueba", DatabaseType.SQLITE, "", 0,
+                sqlitePath.toString(), "", sqliteUrl, "org.sqlite.JDBC",
+                Path.of(System.getProperty("adisdb.sqlite.driver", "build/sqlite-test.jar"))
+                        .toAbsolutePath().toString(), false);
+        try (var session = JdbcSession.open(h2, new char[0]); var file = JdbcSession.open(sqlite, new char[0])) {
+            session.execute("CREATE TABLE counters(n integer)", 10);
+            session.execute("INSERT INTO counters VALUES (41)", 10);
+            session.execute("CREATE SCHEMA \"Otro\" AUTHORIZATION SA", 10);
+            session.execute("CREATE TABLE \"Otro\".counters(n integer)", 10);
+            session.execute("INSERT INTO \"Otro\".counters VALUES (96)", 10);
+            var frame = window();
+            try {
+                verify(frame, session, "H2", "Esquema:", "PUBLIC", true, null, "SELECT n FROM counters", 41);
+                verify(frame, session, "H2", "Esquema:", "Otro", true, "Otro", "SELECT n FROM counters", 96);
+                verify(frame, file, "SQLite", "Archivo:", "main", false, null, "SELECT n FROM counters", 74);
+                verify(frame, session, "H2", "Esquema:", "Otro", true, null, "SELECT n FROM counters", 96);
+            } finally { close(frame); }
+        }
+        System.out.println("QueryEngineToolbarWindowTest: OK (H2 schema switching, case-sensitive H2 names and fixed SQLite file)");
+    }
+
+    private static void postgres(String port, Path fixture, String driver) throws Exception {
+        if (!fixture.getFileName().toString().startsWith("adisdb-pg128-")
+                || !Files.isRegularFile(fixture.resolve("data/PG_VERSION"))) {
+            throw new AssertionError("A disposable PostgreSQL fixture is required");
+        }
+        String url = "jdbc:postgresql://localhost:" + port + "/postgres?sslmode=verify-full&sslrootcert="
+                + URLEncoder.encode(fixture.resolve("server.crt").toString(), StandardCharsets.UTF_8);
+        var profile = new ConnectionProfile("toolbar-postgres", "PostgreSQL de prueba", DatabaseType.POSTGRESQL,
+                "localhost", Integer.parseInt(port), "postgres", "qa", url, DatabaseType.POSTGRESQL.driverClass(), driver, false);
+        char[] password = System.getenv("ADISDB_NATIVE_QA_PASSWORD").toCharArray();
+        try (var session = JdbcSession.open(profile, password)) {
+            try (var sql = session.connection().createStatement();
+                 var rows = sql.executeQuery("SHOW data_directory")) {
+                require(rows.next() && Files.isSameFile(Path.of(rows.getString(1)), fixture.resolve("data")),
+                        "Refusing a server outside the disposable fixture");
+            }
+            var frame = window();
+            try {
+                verify(frame, session, "PostgreSQL", "Base:", "postgres", false, "disposable-not-selected", "SELECT 61", 61);
+            } finally { close(frame); }
+        } finally { Arrays.fill(password, '\0'); }
+        System.out.println("QueryEngineToolbarWindowTest: OK (real PostgreSQL TLS, connected database, switch requires the explorer)");
+    }
+
+    private static void sqlServer(String port, String token, String driver, Path fixture) throws Exception {
+        int number = Integer.parseInt(port);
+        require(number > 1024 && number != 1433 && token.matches("[0-9a-f]{32}")
+                && fixture.getFileName().toString().startsWith("AdisDBDiagram"), "A disposable SQL Server fixture is required");
+        String url = "jdbc:sqlserver://127.0.0.1:" + port + ";databaseName=master;encrypt=false;loginTimeout=8";
+        var profile = new ConnectionProfile("toolbar-sqlserver", "SQL Server de prueba", DatabaseType.SQLSERVER,
+                "127.0.0.1", number, "master", "", url, DatabaseType.SQLSERVER.driverClass(), driver,
+                AuthenticationMode.WINDOWS, SshConfig.disabled(), false);
+        try (var session = JdbcSession.open(profile, new char[0])) {
+            try (var statement = session.connection().createStatement();
+                 var marker = statement.executeQuery("SELECT token FROM dbo.adisdb_checkpoint_marker")) {
+                require(marker.next() && token.equals(marker.getString(1)), "Refusing a server outside the disposable fixture");
+            }
+            var frame = window();
+            try {
+                verify(frame, session, "SQL Server", "Base:", "adisdb_diagram", true,
+                        "adisdb_diagram", "SELECT CASE WHEN DB_NAME()='adisdb_diagram' THEN 31 ELSE -1 END", 31);
+            } finally { close(frame); }
+        }
+        System.out.println("QueryEngineToolbarWindowTest: OK (real SQL Server LocalDB, selected catalog and actual execution scope)");
+    }
+
+    private static void maria(String port, Path fixture, String driver) throws Exception {
+        var profile = new ConnectionProfile("toolbar-maria", "MariaDB de prueba", DatabaseType.MARIADB,
+                "127.0.0.1", Integer.parseInt(port), "", "root", "jdbc:mariadb://127.0.0.1:" + port + "/?sslMode=disable",
+                DatabaseType.MARIADB.driverClass(), driver, false);
+        char[] password = System.getenv("ADISDB_MARIA_EDITOR_PASSWORD").toCharArray();
+        try (var session = JdbcSession.open(profile, password)) {
+            try (var statement = session.connection().createStatement()) {
+                try (var rows = statement.executeQuery("SELECT @@datadir")) {
+                    require(rows.next() && Files.isSameFile(Path.of(rows.getString(1)), fixture.resolve("data")),
+                            "Refusing a server outside the disposable fixture");
+                }
+                statement.execute("CREATE DATABASE adisdb_toolbar_fixture");
+            }
+            var frame = window();
+            try {
+                verify(frame, session, "MariaDB", "Base:", "adisdb_toolbar_fixture", true, "adisdb_toolbar_fixture",
+                        "SELECT CASE WHEN DATABASE()='adisdb_toolbar_fixture' THEN 82 ELSE -1 END", 82);
+            } finally { close(frame); }
+        } finally { Arrays.fill(password, '\0'); }
+        System.out.println("QueryEngineToolbarWindowTest: OK (real MariaDB, selected catalog and actual execution scope)");
+    }
+
+    private static void mysql(String port, String driver, Path fixture) throws Exception {
+        require(fixture.getFileName().toString().startsWith("adisdb-mysql-qa-"),
+                "A disposable MySQL fixture is required");
+        var profile = new ConnectionProfile("toolbar-mysql", "MySQL de prueba", DatabaseType.MYSQL,
+                "127.0.0.1", Integer.parseInt(port), "", "adisdb_lab",
+                "jdbc:mysql://127.0.0.1:" + port + "/?sslMode=REQUIRED&connectionTimeZone=UTC",
+                DatabaseType.MYSQL.driverClass(), driver, false);
+        char[] password = System.getenv("ADISDB_QA_MYSQL_PASSWORD").toCharArray();
+        try (var session = JdbcSession.open(profile, password)) {
+            try (var statement = session.connection().createStatement();
+                 var rows = statement.executeQuery("SELECT @@datadir")) {
+                require(rows.next() && Files.isSameFile(Path.of(rows.getString(1)), fixture.resolve("data")),
+                        "Refusing a server outside the disposable fixture");
+            }
+            var frame = window();
+            try {
+                verify(frame, session, "MySQL", "Base:", "adisdb_lab", true, "adisdb_lab",
+                        "SELECT CASE WHEN DATABASE()='adisdb_lab' THEN 88 ELSE -1 END", 88);
+            } finally { close(frame); }
+        } finally { Arrays.fill(password, '\0'); }
+        System.out.println("QueryEngineToolbarWindowTest: OK (real MySQL, restricted role, selected catalog and actual execution scope)");
+    }
+
+    private static void oracle(String port, String token, String driver, Path fixture) throws Exception {
+        require(fixture.getFileName().toString().startsWith("adisdb-oracle-qa-") && token.matches("[0-9a-f]{32}"),
+                "A disposable Oracle fixture is required");
+        var profile = new ConnectionProfile("toolbar-oracle", "Oracle de prueba", DatabaseType.ORACLE,
+                "127.0.0.1", Integer.parseInt(port), "FREEPDB1", "ADISDB_TOOLBAR",
+                "jdbc:oracle:thin:@//127.0.0.1:" + port + "/FREEPDB1", DatabaseType.ORACLE.driverClass(), driver, false);
+        char[] password = System.getenv("ADISDB_QA_ORACLE_PASSWORD").toCharArray();
+        try (var session = JdbcSession.open(profile, password)) {
+            try (var statement = session.connection().createStatement();
+                 var marker = statement.executeQuery("SELECT token FROM TOOLBAR_FIXTURE_MARKER")) {
+                require(marker.next() && token.equals(marker.getString(1)), "Refusing a server outside the disposable fixture");
+            }
+            var frame = window();
+            try {
+                verify(frame, session, "Oracle", "Esquema:", "ADISDB_TOOLBAR", true, null, "SELECT n FROM counters", 21);
+                verify(frame, session, "Oracle", "Esquema:", "ADISDB_SCOPE_OTHER", true,
+                        "ADISDB_SCOPE_OTHER", "SELECT n FROM counters", 97);
+                require("ADISDB_SCOPE_OTHER".equals(session.connection().getSchema()), "The Oracle schema cache did not follow the server");
+            } finally { close(frame); }
+        } finally { Arrays.fill(password, '\0'); }
+        System.out.println("QueryEngineToolbarWindowTest: OK (real Oracle Free, selected schema, schema cache and restricted SELECT)");
+    }
+
+    private static MainFrame window() throws Exception {
+        return edt(() -> {
+            var frame = new MainFrame();
+            frame.setSize(1450, 850);
+            frame.setVisible(true);
+            return frame;
+        });
+    }
+
+    private static void close(MainFrame frame) throws Exception {
+        edt(() -> {
+            field(frame, "scheduledTasks", com.nexodb.db.ScheduledTasks.class).close();
+            frame.dispose();
+            return null;
+        });
+    }
+
+    private static void verify(MainFrame frame, JdbcSession session, String name, String scope, String namespace,
+                               boolean canSwitch, String requested, String sql, int expected) throws Exception {
+        var panel = field(frame, "queryPanel", QueryPanel.class);
+        var label = field(panel, "databaseLabel", JLabel.class);
+        var badge = field(panel, "engineBadge", JLabel.class);
+        var database = field(panel, "database", JComboBox.class);
+        var fixed = field(panel, "namespaceValue", JLabel.class);
+        var execute = field(panel, "execute", JButton.class);
+        edt(() -> {
+            var activate = MainFrame.class.getDeclaredMethod("activateSession", JdbcSession.class);
+            activate.setAccessible(true);
+            activate.invoke(frame, session);
+            return null;
+        });
+        await(() -> edt(() -> database.getItemCount() > 1 && database.isEnabled() == canSwitch));
+        edt(() -> {
+            if (requested != null) panel.selectDatabase(requested);
+            require(name.equals(badge.getText()) && badge.getIcon() != null && scope.equals(label.getText().trim()), "Wrong engine or scope label");
+            require(namespace.equals(panel.activeDatabase()), "Wrong scope: " + panel.activeDatabase());
+            require(canSwitch == database.isVisible() && canSwitch != fixed.isVisible(),
+                    "The displayed namespace does not reflect whether it can be changed");
+            require(SwingUtilities.isDescendingFrom(badge, frame.getContentPane())
+                    && !SwingUtilities.isDescendingFrom(badge, panel), "Engine badge moved inside the editor");
+            require(panel.openNewQuery(sql), "The query tab could not be created");
+            execute.doClick(0);
+            return null;
+        });
+        await(() -> edt(() -> {
+            var result = field(panel, "currentResult", QueryResult.class);
+            return result != null && !result.rows().isEmpty() && ((Number) result.rows().get(0).get(0)).intValue() == expected;
+        }));
+        String directory = System.getProperty("adisdb.qa.toolbarPreview");
+        if (directory != null) edt(() -> {
+            var panelView = frame.getRootPane();
+            int width = panelView.getWidth(), height = Math.min(panelView.getHeight(), 420);
+            var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            var graphics = image.createGraphics();
+            try { panelView.printAll(graphics); } finally { graphics.dispose(); }
+            ImageIO.write(image, "png", Path.of(directory, name.replace(' ', '-')
+                    + "-" + namespace.replaceAll("[^a-zA-Z0-9_-]", "_") + ".png").toFile());
+            return null;
+        });
+    }
+
+    private static <T> T field(Object owner, String name, Class<T> type) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return type.cast(field.get(owner));
+    }
+
+    private static <T> T edt(Callable<T> task) throws Exception {
+        var future = new FutureTask<>(task);
+        SwingUtilities.invokeLater(future);
+        return future.get(Integer.getInteger("adisdb.test.windowTimeoutSeconds", 25), TimeUnit.SECONDS);
+    }
+
+    private static void await(Callable<Boolean> condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(Integer.getInteger("adisdb.test.windowTimeoutSeconds", 25));
+        while (System.nanoTime() < deadline) {
+            if (condition.call()) return;
+            Thread.sleep(40);
+        }
+        throw new AssertionError("The expected query scope or result did not arrive");
+    }
+
+    private static void require(boolean condition, String failure) {
+        if (!condition) throw new AssertionError(failure);
+    }
+}

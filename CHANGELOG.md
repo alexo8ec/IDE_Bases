@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.19.180 — barra de consulta por motor
+
+- La barra superior identifica el motor y muestra el contexto que corresponde a la conexión. MySQL, MariaDB y SQL Server muestran la base, Oracle y H2 muestran el esquema, y SQLite muestra el archivo.
+- PostgreSQL muestra la base de la conexión activa. Para usar otra, ábrela desde el Explorador de objetos. La barra ofrece los controles de transacción según las capacidades del controlador.
+- En H2, el selector y la ejecución respetan el esquema JDBC. En Oracle, el esquema seleccionado se verifica contra el servidor antes de ejecutar.
+
+## 0.19.179 — barra superior de consulta
+
+- Los controles de **Consulta SQL** se muestran en la barra superior de la ventana. Se recupera una fila para el editor y **Más acciones** conserva las opciones de archivo, edición, transacción y resultados cuando la ventana es estrecha.
+- Cada pestaña de consulta conserva su límite de filas y su modo de solo lectura. Las transacciones siguen ligadas a la sesión activa. **Conexiones** mantiene las acciones del explorador disponibles mientras editas.
+
 ## 0.19.178 — búsqueda de datos y revisión de migraciones
 
 - Buscar datos muestra las tablas marcadas, permite filtrar y marcar las visibles y presenta progreso y cancelación. El resultado se abre con Enter y conserva la conexión y el catálogo elegidos.

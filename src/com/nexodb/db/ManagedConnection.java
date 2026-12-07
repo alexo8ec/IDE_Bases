@@ -56,6 +56,16 @@ public final class ManagedConnection implements InvocationHandler {
         return connection != null && Proxy.isProxyClass(connection.getClass())
                 && Proxy.getInvocationHandler(connection) instanceof ManagedConnection;
     }
+
+    /** Update the JDBC cache after checking a dialect's server-side schema. */
+    static void verifiedSchema(Connection connection, String schema) {
+        synchronized (connection) {
+            if (Proxy.isProxyClass(connection.getClass())
+                    && Proxy.getInvocationHandler(connection) instanceof ManagedConnection managed) {
+                managed.schema = schema;
+            }
+        }
+    }
     /** Account DDL can implicitly commit; never run it over an active user transaction. */
     public static boolean hasActiveTransaction(Connection connection)throws SQLException{
         synchronized(connection){

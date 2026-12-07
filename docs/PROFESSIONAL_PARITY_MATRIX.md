@@ -1,5 +1,11 @@
 # Matriz de paridad profesional
 
+AdisDB 0.19.180 identifica el motor activo en la barra de consulta y adapta el selector a bases, esquemas o archivos. Los ensayos comprobaron el destino de la consulta con MySQL, MariaDB, PostgreSQL, SQL Server LocalDB, H2 y SQLite. [Matriz de pruebas](TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
+
+AdisDB 0.19.179 usa una sola barra de contexto para Consulta SQL y conserva las opciones de lectura por documento. A escala alta agrupa los controles secundarios en menús y deja disponibles las acciones de conexión. Quedan validaciones con operadores y pruebas de escritorio en más entornos. [Matriz de pruebas](TEST_MATRIX.md#019179--barra-de-contexto-de-consulta-sql)
+
+AdisDB 0.19.178 amplía la búsqueda de datos con selección filtrada, progreso, cancelación y apertura por teclado. PostgreSQL verificó la cancelación con un bloqueo real y el control de rol. MCP permite revisar un artefacto local y verificar su aprobación. Siguen abiertas las pruebas de búsqueda en otros motores y la introspección MCP con roles. [Matriz de pruebas](TEST_MATRIX.md#019178--búsqueda-de-datos-y-revisión-de-migraciones)
+
 AdisDB 0.19.177 muestra el plan nativo de MongoDB y, al medir la consulta, presenta los documentos y las claves examinados. Pasó el recorrido con el controlador oficial y un rol de lectura. La cobertura de MongoDB aún requiere más versiones, topologías y operaciones de escritura con revisión. [Matriz de pruebas](TEST_MATRIX.md#019177--consultas-y-planes-nativos-de-mongodb)
 
 AdisDB 0.19.176 añade la revisión local del SQL del asistente y el monitor de esperas de PostgreSQL. La interfaz presenta los PID y el evento bajo el rol activo. Quedan el seguimiento histórico de las esperas, diagnósticos equivalentes por motor y las evaluaciones por modelo y dialecto con un proveedor real. [Matriz de pruebas](TEST_MATRIX.md#019176--revisión-sql-y-bloqueos-de-postgresql)

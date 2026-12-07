@@ -16,7 +16,6 @@ import com.nexodb.db.SqlSemanticInspection;
 import com.nexodb.db.SqlRoutineSignatures;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.reporting.ui.ReportDesignerPanel;
-import com.nexodb.reporting.ui.WrapLayout;
 import com.nexodb.util.DataExporter;
 import com.nexodb.util.SqlText;
 import com.nexodb.util.SqlDraftStore;
@@ -74,6 +73,9 @@ public final class QueryPanel extends JPanel {
         String requiredDatabase;
         Path path;
         String savedHash="",diskHash="",title="";
+        boolean readOnly = true;
+        boolean limitRows = true;
+        int maxRows = 1000;
         int number;
         final JLabel label=new JLabel();
         final QueryOutput output=new QueryOutput();
@@ -130,6 +132,18 @@ public final class QueryPanel extends JPanel {
     private final JButton export = UiLanguage.text(new JButton(tr("Exportar…")), UiLanguage.key("Exportar…"));
     private final JButton report = UiLanguage.text(new JButton(),UiLanguage.key("Reporte…"));
     private final JLabel state = UiLanguage.text(new JLabel(tr("Sin conexión")), UiLanguage.key("Sin conexión"));
+    private final JLabel engineBadge = new JLabel();
+    private final JLabel databaseLabel = new JLabel();
+    private final JLabel namespaceValue = new JLabel() {
+        @Override public Dimension getPreferredSize() {
+            Dimension size = super.getPreferredSize();
+            return new Dimension(Math.min(size.width, database.getPreferredSize().width), size.height);
+        }
+    };
+    private final JPanel namespaceViews = new JPanel(new CardLayout());
+    private DatabaseType toolbarType = DatabaseType.GENERIC;
+    private boolean transactionsSupported;
+    private long databaseLoadGeneration;
     private final JComboBox<String> database = new JComboBox<>();
     private final JProgressBar progress = new SmoothProgressBar();
     private JSplitPane querySplit;
@@ -294,7 +308,9 @@ public final class QueryPanel extends JPanel {
         if(changingQuery||queryTabs.getSelectedIndex()<0)return;
         int selected=queryTabs.getSelectedIndex();if(selected==activeQuery)return;
         if(!canChangeQuery()){changingQuery=true;try{queryTabs.setSelectedIndex(activeQuery);}finally{changingQuery=false;}return;}
+        saveQueryOptions();
         editor=queryEditors.get(selected);activeQuery=selected;completionGeneration++;completionTimer.stop();completionPopup.setVisible(false);syncSplitPreview();
+        restoreQueryOptions();
         showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();
     }
     private void closeQuery(SqlEditorPane pane){
@@ -309,10 +325,12 @@ public final class QueryPanel extends JPanel {
         int index=queryEditors.indexOf(pane);if(index<0||!canChangeQuery())return;
         QueryOutput closing = documents.get(pane).output;
         if (!resultPanels(closing.tabs).allMatch(QueryResultPanel::mayDiscardChanges)) return;
+        saveQueryOptions();
         changingQuery=true;
         SqlEditorPane previous=editor;boolean active=pane==previous;
         try{queryEditors.remove(index);documents.remove(pane);queryTabs.removeTabAt(index);if(queryEditors.isEmpty())addQuery("");activeQuery=active?Math.min(index,queryEditors.size()-1):queryEditors.indexOf(previous);editor=queryEditors.get(activeQuery);queryTabs.setSelectedIndex(activeQuery);}
         finally{changingQuery=false;}
+        restoreQueryOptions();
         showQueryOutput();
         closing.clearResults();
         outputHost.remove(closing.tabs);
@@ -343,6 +361,10 @@ public final class QueryPanel extends JPanel {
         if (finishEditing && this.session != session) for (int i=0;i<outputTabs.getTabCount();i++)
             if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel && panel.isShowing()) panel.finishEditing();
         this.session = session;
+        databaseLoadGeneration++;
+        toolbarType = session == null ? DatabaseType.GENERIC : session.profile().type();
+        transactionsSupported = false;
+        refreshToolbarScope();
         requestedDatabase="";
         readOnly.setSelected(session == null || session.profile().readOnly());
         sqlKeywords=SqlVocabulary.base();for(SqlEditorPane pane:queryEditors){pane.setKeywords(sqlKeywords);pane.setDialect(session==null?com.nexodb.model.DatabaseType.GENERIC:session.profile().type());}if(splitPreview!=null){splitPreview.setKeywords(sqlKeywords);splitPreview.setDialect(session==null?DatabaseType.GENERIC:session.profile().type());syncSplitPreview();}
@@ -369,9 +391,11 @@ public final class QueryPanel extends JPanel {
     /** Generated SQL always receives an independent buffer and is never executed here. */
     public boolean openNewQuery(String sql){
         if(!canChangeQuery())return false;
+        saveQueryOptions();
         changingQuery=true;
         try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;queryTabs.setSelectedIndex(activeQuery);editor.setCaretPosition(0);syncSplitPreview();}
         finally{changingQuery=false;}
+        restoreQueryOptions();
         completionGeneration++;completionPopup.setVisible(false);showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
     }
 
@@ -402,9 +426,15 @@ public final class QueryPanel extends JPanel {
     }
 
     private boolean selectRequestedDatabase(){
-        if(requestedDatabase.isBlank()||session==null||!database.isEnabled())return false;
+        if(requestedDatabase.isBlank()||session==null||database.getItemCount()<2)return false;
+        if (fixedCatalog()) {
+            requestedDatabase = "";
+            return false;
+        }
+        if (!database.isEnabled()) return false;
         for (int i = 1; i < database.getItemCount(); i++) {
-            if (requestedDatabase.equalsIgnoreCase(database.getItemAt(i))) {
+            if (usesSchemas() ? requestedDatabase.equals(database.getItemAt(i))
+                    : requestedDatabase.equalsIgnoreCase(database.getItemAt(i))) {
                 database.setSelectedIndex(i);
                 requestedDatabase="";
                 return true;
@@ -840,9 +870,30 @@ public final class QueryPanel extends JPanel {
         return table;
     }
 
+    JComponent takeCommandBar() {
+        remove(commandBar);
+        return commandBar;
+    }
+
+    private void saveQueryOptions() {
+        var state = documents.get(editor);
+        if (state == null) return;
+        state.readOnly = readOnly.isSelected();
+        state.limitRows = limitRows.isSelected();
+        state.maxRows = ((Number) maxRows.getValue()).intValue();
+    }
+
+    private void restoreQueryOptions() {
+        var state = documents.get(editor);
+        readOnly.setSelected(state.readOnly || session == null || session.profile().readOnly());
+        limitRows.setSelected(state.limitRows);
+        maxRows.setValue(state.maxRows);
+        maxRows.setEnabled(state.limitRows);
+    }
+
     private JComponent buildToolbar() {
-        WrapLayout layout = new WrapLayout();
-        JPanel toolbar = new JPanel(layout);
+        JPanel toolbar = new JPanel();
+        toolbar.setLayout(new BoxLayout(toolbar, BoxLayout.LINE_AXIS));
         toolbar.setOpaque(false);
         toolbar.setName("sqlCommandGroups");
         styleAction(execute, IconFactory.Kind.PLAY, tr("Ejecutar selección o todas las sentencias (F5 o Ctrl+Enter)"));
@@ -875,14 +926,19 @@ public final class QueryPanel extends JPanel {
         for (JButton button : List.of(openSqlButton, saveSqlButton, undoButton, redoButton)) {
             button.putClientProperty("JButton.buttonType", "toolBarButton");
         }
-        JPanel files = UiDesign.controlGroup(0, openSqlButton, saveSqlButton, undoButton, redoButton);
-        toolbar.add(UiDesign.controlGroup(3, execute, cancel));
+        JPanel files = inlineCommands(0, openSqlButton, saveSqlButton, undoButton, redoButton);
+        var execution = inlineCommands(3, execute, cancel);
+        toolbar.add(execution);
         readOnly.addActionListener(e->{
             if(!readOnly.isSelected()&&(session==null||session.profile().readOnly()||!confirm.test("Habilitar cambios",tr("La conexión podrá ejecutar instrucciones que modifican datos o estructura. Cada ejecución de cambios pedirá confirmación. ¿Habilitar cambios?")+"\n"+session.profile().name())))readOnly.setSelected(true);
             if(readOnly.isSelected())for(int i=0;i<outputTabs.getTabCount();i++)if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel)panel.resetReadOnly();updateActions();
         });
-        JLabel databaseLabel = UiLanguage.label("Base: ");
-        databaseLabel.setLabelFor(database);
+        engineBadge.setName("sql-active-engine");
+        databaseLabel.setName("sql-namespace-label");
+        refreshToolbarScope();
+        namespaceValue.setName("sql-fixed-namespace");
+        namespaceValue.setBorder(new EmptyBorder(2, 5, 2, 5));
+        namespaceViews.setOpaque(false);
         database.setPrototypeDisplayValue("base_de_datos_XX");
         database.setMaximumSize(new Dimension(175, 30));
         database.setEnabled(false);
@@ -896,12 +952,20 @@ public final class QueryPanel extends JPanel {
             }
         });
         database.addActionListener(e -> changeDatabase());
-        toolbar.add(UiDesign.controlGroup(2, databaseLabel, database));
+        namespaceViews.add(database, "selector");
+        namespaceViews.add(namespaceValue, "fixed");
+        refreshToolbarScope();
+        var scope = inlineCommands(5, databaseLabel, namespaceViews);
+        engineBadge.setBorder(new EmptyBorder(0, 6, 0, 7));
+        toolbar.add(engineBadge);
+        toolbar.add(scope);
         toolbar.add(readOnly);
         limitRows.addActionListener(e->maxRows.setEnabled(limitRows.isSelected()));
         UiLanguage.tooltip(limitRows,UiLanguage.key("Sin marcar: leer todas las filas que devuelva el SQL. Se respeta LIMIT o TOP del texto."));
-        toolbar.add(UiDesign.controlGroup(2, limitRows, maxRows));
-        toolbar.add(UiDesign.controlGroup(2, autoCommit, commit, rollback));
+        var limits = inlineCommands(2, limitRows, maxRows);
+        var transactions = inlineCommands(2, autoCommit, commit, rollback);
+        toolbar.add(limits);
+        toolbar.add(transactions);
         toolbar.add(files);
         expandResults.setText(tr("Expandir resultados"));
         expandResults.setFocusable(false);
@@ -909,8 +973,8 @@ public final class QueryPanel extends JPanel {
         expandResults.setToolTipText(tr("Dar más espacio a la cuadrícula de resultados"));
         expandResults.addActionListener(e -> toggleResultsSpace());
         progress.setIndeterminate(true);
-        progress.setPreferredSize(new Dimension(120, 16));
-        progress.setMaximumSize(new Dimension(120, 16));
+        progress.setPreferredSize(new Dimension(60, 16));
+        progress.setMaximumSize(new Dimension(60, 16));
         progress.setVisible(false);
         toolbar.add(progress);
         JButton more = UiLanguage.button("Más acciones");
@@ -919,31 +983,79 @@ public final class QueryPanel extends JPanel {
         more.putClientProperty("JButton.buttonType", "toolBarButton");
         more.addActionListener(event -> {
             var popup = new JPopupMenu();
-            addToolbarCommand(popup, "Formatear SQL", format);
-            addToolbarCommand(popup, "Buscar en SQL", find);
-            addToolbarCommand(popup, "Dividir editor", splitEditorButton);
-            popup.addSeparator();
-            addToolbarCommand(popup, "Commit", commit);
-            addToolbarCommand(popup, "Rollback", rollback);
-            popup.addSeparator();
-            addToolbarCommand(popup, "Exportar…", export);
-            addToolbarCommand(popup, "Reporte…", report);
-            addToolbarCommand(popup, resultsExpanded ? "Reducir resultados" : "Expandir resultados", expandResults);
+            if (session != null) {
+                String namespace = toolbarType == DatabaseType.SQLITE ? sqliteFileLabel() : activeDatabase();
+                var context = new JMenuItem(engineBadge.getText() + " · " + databaseLabel.getText().trim()
+                        + " " + namespace, engineBadge.getIcon());
+                context.setEnabled(false);
+                popup.add(context);
+            }
+            addToolbarCommand(popup, "Ejecutar", execute);
+            addToolbarCommand(popup, "Cancelar", cancel);
+            if (!fixedCatalog()) {
+                var base = new JMenuItem(tr(usesSchemas() ? "Seleccionar esquema…" : "Seleccionar base…"));
+                base.setEnabled(database.isEnabled());
+                base.addActionListener(e -> chooseDatabase());
+                popup.add(base);
+            }
+            var options = new JMenu(tr("Opciones de consulta"));
+            var optionItems = options.getPopupMenu();
+            addToggleCommand(optionItems, "Solo lectura", readOnly);
+            addToggleCommand(optionItems, "Limitar filas", limitRows);
+            var maximum = new JMenuItem(tr("Máximo de filas…"));
+            maximum.setEnabled(maxRows.isEnabled());
+            maximum.addActionListener(e -> changeRowLimit());
+            optionItems.add(maximum);
+            if (transactionsSupported) {
+                optionItems.addSeparator();
+                addToggleCommand(optionItems, "Auto-commit", autoCommit);
+                addToolbarCommand(optionItems, "Commit", commit);
+                addToolbarCommand(optionItems, "Rollback", rollback);
+            }
+            popup.add(options);
+            var edit = new JMenu(tr("Archivo y edición"));
+            var editorItems = edit.getPopupMenu();
+            addToolbarCommand(editorItems, "Abrir archivo SQL", openSqlButton);
+            addToolbarCommand(editorItems, "Guardar consulta SQL", saveSqlButton);
+            addToolbarCommand(editorItems, "Deshacer", undoButton);
+            addToolbarCommand(editorItems, "Rehacer", redoButton);
+            addToolbarCommand(editorItems, "Formatear SQL", format);
+            addToolbarCommand(editorItems, "Buscar en SQL", find);
+            addToolbarCommand(editorItems, "Dividir editor", splitEditorButton);
+            popup.add(edit);
+            var output = new JMenu(tr("Resultados"));
+            var outputItems = output.getPopupMenu();
+            addToolbarCommand(outputItems, "Exportar…", export);
+            addToolbarCommand(outputItems, "Reporte…", report);
+            addToolbarCommand(outputItems, resultsExpanded ? "Reducir resultados" : "Expandir resultados", expandResults);
+            popup.add(output);
             popup.show(more, more.getWidth() - popup.getPreferredSize().width, more.getHeight());
         });
-        JPanel actionDock = new JPanel(new FlowLayout(FlowLayout.LEADING, 3, 4));
-        actionDock.setOpaque(false);
-        actionDock.add(more);
-        JPanel commands = commandBar = new JPanel(new BorderLayout()) {
+        JPanel actionDock = inlineCommands(0, more);
+        List<JComponent> groups = List.of(execution, engineBadge, scope, readOnly, limits, transactions, files);
+        int progressHeight = more.getPreferredSize().height;
+        JPanel commands = commandBar = new JPanel(new BorderLayout(3, 0)) {
             @Override public Dimension getPreferredSize() {
                 Insets insets = getInsets();
-                Dimension dockSize = actionDock.getPreferredSize();
-                Insets panelInsets = QueryPanel.this.getInsets();
-                int width = QueryPanel.this.getWidth() - panelInsets.left - panelInsets.right;
-                int available = width - insets.left - insets.right - dockSize.width;
-                Dimension controls = layout.preferredLayoutSize(toolbar, available);
-                return new Dimension(controls.width + dockSize.width + insets.left + insets.right,
-                        Math.max(controls.height, dockSize.height) + insets.top + insets.bottom);
+                int height = Math.max(execution.getPreferredSize().height, actionDock.getPreferredSize().height);
+                return new Dimension(execution.getPreferredSize().width + actionDock.getPreferredSize().width,
+                        Math.max(height, progressHeight) + insets.top + insets.bottom);
+            }
+            @Override public void doLayout() {
+                Insets insets = getInsets();
+                int available = Math.max(0, getWidth() - insets.left - insets.right
+                        - actionDock.getPreferredSize().width - 3);
+                if (progress.isVisible()) available -= progress.getPreferredSize().width;
+                for (JComponent group : groups) {
+                    Dimension preferred = group.getPreferredSize();
+                    if (!preferred.equals(group.getMaximumSize())) group.setMaximumSize(preferred);
+                    int width = preferred.width;
+                    boolean fits = width <= available && (group != transactions || transactionsSupported)
+                            && (group != engineBadge || session != null);
+                    group.setVisible(fits);
+                    if (fits) available -= width;
+                }
+                super.doLayout();
             }
         };
         commands.setBackground(ThemeManager.chrome());
@@ -952,6 +1064,101 @@ public final class QueryPanel extends JPanel {
         commands.add(toolbar, BorderLayout.CENTER);
         commands.add(actionDock, BorderLayout.EAST);
         return commands;
+    }
+
+    private void refreshToolbarScope() {
+        var type = toolbarType;
+        engineBadge.setText(session == null ? "" : type.displayName());
+        engineBadge.setIcon(session == null ? null : type == DatabaseType.H2
+                ? IconFactory.of(IconFactory.Kind.DATABASE, 16) : IconFactory.database(type, 16));
+        engineBadge.setIconTextGap(5);
+        engineBadge.getAccessibleContext().setAccessibleName(engineBadge.getText());
+        UiLanguage.text(databaseLabel, UiLanguage.key(type == DatabaseType.SQLITE ? "Archivo: "
+                : usesSchemas() ? "Esquema: " : "Base: "));
+        database.getAccessibleContext().setAccessibleName(databaseLabel.getText().trim());
+        databaseLabel.setLabelFor(fixedCatalog() ? namespaceValue : database);
+        ((CardLayout) namespaceViews.getLayout()).show(namespaceViews, fixedCatalog() ? "fixed" : "selector");
+        if (type == DatabaseType.POSTGRESQL) {
+            UiLanguage.tooltip(namespaceValue, UiLanguage.key("Para elegir otra base de PostgreSQL, abre la conexión desde el explorador."));
+        } else if (type == DatabaseType.SQLITE) {
+            UiLanguage.tooltip(namespaceValue, session.profile().database());
+        } else {
+            namespaceValue.setToolTipText(null);
+        }
+        refreshFixedNamespaceValue();
+    }
+
+    private void refreshFixedNamespaceValue() {
+        String name = !fixedCatalog() ? "" : toolbarType == DatabaseType.SQLITE ? sqliteFileLabel() : activeDatabase();
+        namespaceValue.setText(name.isBlank() ? " " : name);
+        namespaceValue.getAccessibleContext().setAccessibleName(name);
+    }
+
+    private boolean usesSchemas() {
+        return toolbarType == DatabaseType.H2 || toolbarType == DatabaseType.ORACLE;
+    }
+
+    private boolean fixedCatalog() {
+        return toolbarType == DatabaseType.POSTGRESQL || toolbarType == DatabaseType.SQLITE;
+    }
+
+    private String sqliteFileLabel() {
+        String filename = session.profile().database();
+        try {
+            var name = Path.of(filename).getFileName();
+            if (name != null && !name.toString().isBlank()) return name.toString();
+        } catch (java.nio.file.InvalidPathException ignored) {
+            return session.profile().name();
+        }
+        return session.profile().name();
+    }
+
+    private static JPanel inlineCommands(int gap, JComponent... buttons) {
+        var row = new JPanel();
+        row.setOpaque(false);
+        row.setLayout(new BoxLayout(row, BoxLayout.LINE_AXIS));
+        for (JComponent button : buttons) {
+            if (gap > 0 && row.getComponentCount() > 0) row.add(Box.createHorizontalStrut(gap));
+            button.setAlignmentY(Component.CENTER_ALIGNMENT);
+            row.add(button);
+        }
+        return row;
+    }
+
+    private void chooseDatabase() {
+        if (!database.isEnabled()) return;
+        var choices = new ArrayList<String>();
+        for (int i = 1; i < database.getItemCount(); i++) choices.add(database.getItemAt(i));
+        Object chosen = JOptionPane.showInputDialog(DialogPosition.owner(this),
+                tr(usesSchemas() ? "Selecciona el esquema para esta sesión." : "Selecciona la base para esta sesión."),
+                tr(usesSchemas() ? "Esquema" : "Base de datos"), JOptionPane.PLAIN_MESSAGE, null,
+                choices.toArray(), database.getSelectedItem());
+        if (chosen instanceof String catalog && database.isEnabled() && choices.contains(catalog)) {
+            database.setSelectedItem(catalog);
+        }
+    }
+
+    private void changeRowLimit() {
+        var bounds = (SpinnerNumberModel) maxRows.getModel();
+        var number = new JSpinner(new SpinnerNumberModel(bounds.getNumber().intValue(),
+                ((Number) bounds.getMinimum()).intValue(), ((Number) bounds.getMaximum()).intValue(),
+                bounds.getStepSize().intValue()));
+        if (JOptionPane.showConfirmDialog(DialogPosition.owner(this), number, tr("Máximo de filas"),
+                JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+            try {
+                number.commitEdit();
+                maxRows.setValue(number.getValue());
+            } catch (java.text.ParseException invalid) {
+                statusConsumer.accept(tr("Introduce un número de filas válido."));
+            }
+        }
+    }
+
+    private static void addToggleCommand(JPopupMenu menu, String caption, AbstractButton action) {
+        var item = new JCheckBoxMenuItem(tr(caption), action.isSelected());
+        item.setEnabled(action.isEnabled());
+        item.addActionListener(event -> action.doClick(0));
+        menu.add(item);
     }
 
     private static void addToolbarCommand(JPopupMenu menu, String caption, JButton action) {
@@ -1158,8 +1365,10 @@ public final class QueryPanel extends JPanel {
         }
         if (statements.isEmpty()) return;
         List<Integer> statementOffsets=new ArrayList<>();int offsetCursor=0;for(String statement:statements){int at=sql.indexOf(statement,offsetCursor);statementOffsets.add(scriptOffset+(at<0?offsetCursor:at));offsetCursor=(at<0?offsetCursor:at)+statement.length();}
+        DatabaseType declaredType = session.profile().type();
+        DatabaseType editorDialect = declaredType == DatabaseType.GENERIC ? toolbarType : declaredType;
         DatabaseType effectiveType = statements.stream().anyMatch(statement -> statement.indexOf('@') >= 0)
-                ? session.effectiveType() : session.profile().type();
+                ? session.effectiveType() : editorDialect;
         boolean hasUse = statements.stream().anyMatch(JdbcDatabaseContext::isUseStatement);
         boolean readsOnly = statements.stream().allMatch(statement -> SqlExecutionPolicy.readOnly(statement, effectiveType));
         if(!readsOnly&&(readOnly.isSelected()||session.profile().readOnly())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("La consulta está en modo Solo lectura. Habilita cambios de forma explícita antes de ejecutar instrucciones de escritura."),tr("Solo lectura"),JOptionPane.INFORMATION_MESSAGE);return;}
@@ -1561,14 +1770,14 @@ public final class QueryPanel extends JPanel {
         boolean resultCancelable=outputTabs.getSelectedComponent() instanceof QueryResultPanel panel&&panel.canCancel();
         boolean queryCancelable=queryRunning&&!savingResult&&(queryCancellation==null||!queryCancellation.requested());
         cancel.setEnabled(connected&&(queryCancelable||resultCancelable));
-        boolean manual = connected && !autoCommit.isSelected();
+        boolean manual = connected && transactionsSupported && !autoCommit.isSelected();
         commit.setEnabled(manual && !running);
         rollback.setEnabled(manual && !running);
-        autoCommit.setEnabled(connected && !running);
+        autoCommit.setEnabled(connected && transactionsSupported && !running);
         readOnly.setEnabled(connected&&!running&&!session.profile().readOnly());
         export.setEnabled(currentResult != null && currentResult.hasRows());
         report.setEnabled(currentResult!=null&&currentResult.hasRows()&&!running);
-        database.setEnabled(connected && !running && database.getItemCount() > 1);
+        database.setEnabled(connected && !running && !fixedCatalog() && database.getItemCount() > 1);
         for(int i=0;i<outputTabs.getTabCount();i++)if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel)panel.setAvailable(session,running);
     }
     private int rowLimit(){return limitRows.isSelected()?((Number)maxRows.getValue()).intValue():Integer.MAX_VALUE;}
@@ -1605,46 +1814,76 @@ public final class QueryPanel extends JPanel {
     private void loadDatabases() {
         database.removeAllItems();
         database.setEnabled(false);
+        refreshFixedNamespaceValue();
         JdbcSession target = session;
+        long generation = databaseLoadGeneration;
         new SwingWorker<List<String>, Void>() {
             private Set<String> vocabulary=SqlVocabulary.base();
+            private boolean transactional;
+            private String initialSchema;
+            private DatabaseType detected = target.profile().type();
             @Override protected List<String> doInBackground() throws Exception {
-                vocabulary=SqlVocabulary.forDatabase(target.connection().getMetaData());
-                if (target.profile().type() == com.nexodb.model.DatabaseType.SQLITE) return List.of("main");
-                if (target.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL) {
+                var connection = target.connection();
+                var meta = connection.getMetaData();
+                vocabulary=SqlVocabulary.forDatabase(meta);
+                try { transactional = meta.supportsTransactions(); } catch (SQLException ignored) {}
+                detected = target.effectiveType();
+                var type = detected;
+                if (type == DatabaseType.SQLITE) return List.of("main");
+                if (type == DatabaseType.POSTGRESQL) {
                     // PostgreSQL setCatalog is a no-op: another database needs a new connection.
                     return List.of(target.connection().getCatalog());
                 }
                 List<String> names = new ArrayList<>();
-                try (ResultSet rs = target.connection().getMetaData().getCatalogs()) {
-                    while (rs.next()) {
-                        String name = rs.getString("TABLE_CAT");
-                        if (name != null && !name.isBlank()) names.add(name);
+                if (type == DatabaseType.H2 || type == DatabaseType.ORACLE) {
+                    initialSchema = type == DatabaseType.ORACLE
+                            ? JdbcDatabaseContext.oracleSchema(connection) : connection.getSchema();
+                } else {
+                    try (ResultSet rs = meta.getCatalogs()) {
+                        while (rs.next()) {
+                            String name = rs.getString("TABLE_CAT");
+                            if (name != null && !name.isBlank()) names.add(name);
+                        }
                     }
                 }
                 if (names.isEmpty()) {
-                    try (ResultSet rs = target.connection().getMetaData().getSchemas()) {
+                    try (ResultSet rs = meta.getSchemas()) {
                         while (rs.next()) {
                             String name = rs.getString("TABLE_SCHEM");
                             if (name != null && !name.isBlank()) names.add(name);
                         }
                     }
                 }
+                if (initialSchema != null && !initialSchema.isBlank()) names.add(initialSchema);
                 names.sort(String.CASE_INSENSITIVE_ORDER);
                 return names.stream().distinct().toList();
             }
 
             @Override protected void done() {
-                if (session != target) return;
-                sqlKeywords=vocabulary;for(SqlEditorPane pane:queryEditors)pane.setKeywords(sqlKeywords);if(splitPreview!=null)splitPreview.setKeywords(sqlKeywords);addSqlKeywords();
+                if (session != target || generation != databaseLoadGeneration) return;
+                toolbarType = detected;
+                refreshToolbarScope();
+                sqlKeywords = vocabulary;
+                for (SqlEditorPane pane : queryEditors) {
+                    pane.setKeywords(sqlKeywords);
+                    pane.setDialect(toolbarType);
+                }
+                if (splitPreview != null) {
+                    splitPreview.setKeywords(sqlKeywords);
+                    splitPreview.setDialect(toolbarType);
+                }
+                addSqlKeywords();
+                transactionsSupported = transactional;
                 try {
                     database.addItem(SELECT_DATABASE);
                     for (String name : get()) database.addItem(name);
                     for (int i = 1; i < database.getItemCount(); i++) completionWords.add(database.getItemAt(i));
-                    boolean postgres = target.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL;
-                    boolean sqlite = target.profile().type() == com.nexodb.model.DatabaseType.SQLITE;
-                    if(requestedDatabase.isBlank())database.setSelectedIndex(postgres || sqlite ? 1 : 0);
-                    if (!postgres && !sqlite) try { target.connection().setCatalog(null); } catch (SQLException ignored) {}
+                    if (fixedCatalog() && database.getItemCount() > 1) database.setSelectedIndex(1);
+                    else if (requestedDatabase.isBlank()) {
+                        if (initialSchema != null && !initialSchema.isBlank()) database.setSelectedItem(initialSchema);
+                        else database.setSelectedIndex(0);
+                    }
+                    if (!fixedCatalog() && !usesSchemas()) try { target.connection().setCatalog(null); } catch (SQLException ignored) {}
                     state.setText(session.profile().name());
                 } catch (Exception ignored) {
                 }
@@ -1653,14 +1892,14 @@ public final class QueryPanel extends JPanel {
                 // Selecting an item programmatically does not reliably fire a
                 // JComboBox event when it is already selected. Apply it
                 // explicitly so the JDBC catalog follows the visible choice.
-                if(requested || target.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL
-                        || target.profile().type() == com.nexodb.model.DatabaseType.SQLITE) changeDatabase();
+                if (requested || fixedCatalog() || usesSchemas()) changeDatabase();
+                refreshFixedNamespaceValue();
             }
         }.execute();
     }
 
     private void changeDatabase() {
-        if (session == null || database.getSelectedItem() == null || !database.isEnabled()) return;
+        if (session == null || database.getSelectedItem() == null || (!database.isEnabled() && !fixedCatalog())) return;
         String selected = database.getSelectedItem().toString();
         if (SELECT_DATABASE.equals(selected)) {
             try { session.connection().setCatalog(null); } catch (SQLException ignored) {}
@@ -1685,7 +1924,7 @@ public final class QueryPanel extends JPanel {
                 updateActions();
                 return;
             }
-            JdbcDatabaseContext.ensure(session.connection(), session.profile().type(), selected);
+            JdbcDatabaseContext.ensure(session.connection(), toolbarType, selected);
             state.setText(session.profile().name() + " · " + selected);
             statusConsumer.accept(tr("Base activa: ") + selected);
             loadCompletionObjects(selected);

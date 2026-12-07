@@ -159,7 +159,7 @@ public final class DataSearchPanel extends JPanel {
         filter.getAccessibleContext().setAccessibleName(tr("Filtrar tablas por nombre"));
         UiLanguage.placeholder(filter, "Filtrar tablas por nombre");
         selection.add(filter, BorderLayout.NORTH);
-        var markActions = new JPanel(new GridLayout(1, 2, 6, 0));
+        var markActions = new JPanel(new GridLayout(2, 1, 0, 4));
         markActions.add(selectVisible);
         markActions.add(clear);
         selection.add(markActions, BorderLayout.CENTER);

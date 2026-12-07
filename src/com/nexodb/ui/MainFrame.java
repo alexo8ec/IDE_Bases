@@ -144,6 +144,8 @@ public final class MainFrame extends JFrame {
     private boolean objectsVisible = true;
     private final JTabbedPane workspaceTabs = new SafeTabbedPane();
     private JPanel workspaceHost;
+    private JPanel toolbarModes;
+    private JPanel mainToolbarSurface;
     private JPanel workspaceEmpty;
     private JSplitPane mainSplit;
     private JPanel explorerShell;
@@ -267,7 +269,8 @@ public final class MainFrame extends JFrame {
         workspaceTabs.setTabComponentAt(0, workspaceHeader());
         workspaceTabs.putClientProperty("JTabbedPane.tabType", "card");
         workspaceTabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-        workspaceTabs.addChangeListener(e -> updateRepositorySelector());
+        workspaceTabs.addChangeListener(e -> refreshToolbarContext());
+        refreshToolbarContext();
         explorerShell = buildExplorerShell();
         workspaceHost = new JPanel(new CardLayout());
         workspaceEmpty = buildWorkspaceEmpty();
@@ -692,7 +695,7 @@ public final class MainFrame extends JFrame {
 
     private JButton createRepositorySelector() {
         JButton selector = new JButton();
-        selector.setFocusable(false);
+        selector.setFocusable(true);
         selector.setBorder(new EmptyBorder(3, 8, 3, 4));
         selector.putClientProperty("JButton.buttonType", "toolBarButton");
         selector.setIcon(IconFactory.of(IconFactory.Kind.HISTORY, 15));
@@ -706,8 +709,20 @@ public final class MainFrame extends JFrame {
         if (repositorySelector == null) return;
         SqlProjectPanel active = activeSqlProject();
         String label = active == null ? tr("Seleccionar repositorio") : active.projectName();
-        repositorySelector.setText(label);
+        repositorySelector.setText(queryToolbarActive() ? "" : label);
+        repositorySelector.getAccessibleContext().setAccessibleName(label);
         repositorySelector.setToolTipText(active == null ? tr("Cambiar o abrir un repositorio Git") : active.root().toString());
+    }
+
+    private boolean queryToolbarActive() {
+        return workspaceTabs.isVisible() && workspaceTabs.getSelectedComponent() == queryPanel;
+    }
+
+    private void refreshToolbarContext() {
+        if (toolbarModes != null) {
+            ((CardLayout) toolbarModes.getLayout()).show(toolbarModes, queryToolbarActive() ? "sql" : "workspace");
+        }
+        updateRepositorySelector();
     }
 
     private record RepositoryChoice(String label, Path path, SqlProjectPanel panel, boolean active) {
@@ -993,6 +1008,7 @@ public final class MainFrame extends JFrame {
         if (navigatorEmpty != null) navigatorEmpty.setBackground(ThemeManager.surface());
         if (profilesPanel != null) profilesPanel.setBackground(ThemeManager.surface());
         if (objectsPanel != null) objectsPanel.setBackground(ThemeManager.surface());
+        if (mainToolbarSurface != null) mainToolbarSurface.setBackground(ThemeManager.chrome());
         queryPanel.refreshTheme();
         revalidate();
         repaint();
@@ -1082,13 +1098,15 @@ public final class MainFrame extends JFrame {
             workspaceToggle.setIcon(IconFactory.of(visible ? IconFactory.Kind.CANCEL : IconFactory.Kind.SQL, 17));
             workspaceToggle.setToolTipText(tr(visible ? "Cerrar área de trabajo" : "Mostrar área de trabajo"));
         }
+        refreshToolbarContext();
         if (mainSplit != null) { mainSplit.revalidate(); mainSplit.repaint(); }
     }
 
     private JComponent buildMainToolbar() {
         JToolBar toolbar = new JToolBar();
         toolbar.setFloatable(false);
-        toolbar.setBorder(new EmptyBorder(7, 10, 7, 10));
+        toolbar.setOpaque(false);
+        toolbar.setBorder(null);
         JButton add = UiLanguage.text(new JButton(tr("Nueva conexión")), UiLanguage.key("Nueva conexión"));
         styleToolbarButton(add, IconFactory.Kind.ADD, tr("Crear un nuevo perfil de conexión"));
         styleToolbarButton(connectButton, IconFactory.Kind.CONNECT, tr("Conectar el perfil seleccionado"));
@@ -1123,22 +1141,66 @@ public final class MainFrame extends JFrame {
         toolbar.addSeparator();
         toolbar.add(explorer);
         toolbar.add(workspaceToggle);
-        toolbar.add(Box.createHorizontalGlue());
+        var connections = UiLanguage.button("Conexiones");
+        connections.setName("sqlConnectionsMenu");
+        styleToolbarButton(connections, IconFactory.Kind.DOWN, tr("Abrir acciones de conexión y del explorador"));
+        connections.setHorizontalTextPosition(SwingConstants.LEADING);
+        connections.setFocusable(true);
+        connections.addActionListener(event -> {
+            var popup = new JPopupMenu();
+            addToolbarProxy(popup, add, "Nueva conexión");
+            addToolbarProxy(popup, connectButton, "Conectar");
+            addToolbarProxy(popup, disconnectButton, "Desconectar");
+            popup.addSeparator();
+            addToolbarProxy(popup, refreshButton, "Actualizar objetos");
+            addToolbarProxy(popup, compareButton, "Comparar esquemas");
+            popup.addSeparator();
+            addToolbarProxy(popup, explorer, "Mostrar u ocultar el explorador");
+            addToolbarProxy(popup, workspaceToggle, "Cerrar área de trabajo");
+            popup.show(connections, 0, connections.getHeight());
+        });
+        var sql = new JPanel(new BorderLayout(8, 0));
+        sql.setOpaque(false);
+        sql.setName("sqlToolbarContext");
+        sql.add(connections, BorderLayout.WEST);
+        sql.add(queryPanel.takeCommandBar(), BorderLayout.CENTER);
+        toolbarModes = new JPanel(new CardLayout());
+        toolbarModes.setOpaque(false);
+        toolbarModes.add(toolbar, "workspace");
+        toolbarModes.add(sql, "sql");
+
+        var utility = new JToolBar();
+        utility.setFloatable(false);
+        utility.setOpaque(false);
+        utility.setBorder(null);
         JButton appearance = new JButton(IconFactory.of(IconFactory.Kind.SETTINGS, 17));
         UiLanguage.tooltip(appearance, UiLanguage.key("Idioma y apariencia"));
         appearance.addActionListener(e -> PreferencesDialog.show(this));
-        toolbar.add(appearance);
-        toolbar.addSeparator();
+        utility.add(appearance);
+        utility.addSeparator();
         if (repositorySelector == null) repositorySelector = createRepositorySelector();
-        toolbar.add(repositorySelector);
-        toolbar.addSeparator();
-        operationsButton.setIcon(IconFactory.of(IconFactory.Kind.HISTORY,16));operationsButton.addActionListener(e->openOperations());operationsButton.setFocusable(false);toolbar.add(operationsButton);toolbar.addSeparator();
+        utility.add(repositorySelector);
+        utility.addSeparator();
+        operationsButton.setIcon(IconFactory.of(IconFactory.Kind.HISTORY,16));operationsButton.addActionListener(e->openOperations());operationsButton.setFocusable(false);utility.add(operationsButton);
         busyBar.setIndeterminate(true);
-        busyBar.setPreferredSize(new Dimension(150, 14));
-        busyBar.setMaximumSize(new Dimension(150, 14));
+        busyBar.setPreferredSize(new Dimension(64, 14));
+        busyBar.setMaximumSize(new Dimension(64, 14));
         busyBar.setVisible(false);
-        toolbar.add(busyBar);
-        return toolbar;
+        utility.add(busyBar);
+        mainToolbarSurface = new JPanel(new BorderLayout(6, 0));
+        mainToolbarSurface.setName("mainToolbarSurface");
+        mainToolbarSurface.setBackground(ThemeManager.chrome());
+        mainToolbarSurface.setBorder(new EmptyBorder(4, 8, 4, 8));
+        mainToolbarSurface.add(toolbarModes, BorderLayout.CENTER);
+        mainToolbarSurface.add(utility, BorderLayout.EAST);
+        return mainToolbarSurface;
+    }
+
+    private static void addToolbarProxy(JPopupMenu popup, AbstractButton action, String title) {
+        var menuItem = new JMenuItem(tr(title), action.getIcon());
+        menuItem.setEnabled(action.isEnabled());
+        menuItem.addActionListener(event -> action.doClick(0));
+        popup.add(menuItem);
     }
 
     private JComponent buildProfilesPanel() {

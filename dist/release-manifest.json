@@ -1,24 +1,24 @@
 {
   "product": "AdisDB",
-  "version": "0.19.177",
+  "version": "0.19.180",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
   "installer": {
     "file": "AdisDB-setup.exe",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "e72c6655fc88d69a494ebf81603af3292e24cdd302d80bd8f637ed4d41c2a1a4"
+    "sha256": "456f84b68c401f3304abd2e523a14d90f8e42391189e7acbf9ea2b1358196dba"
   },
   "portable": {
     "file": "AdisDB-win64.zip",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "a88663126660967c62a2b638f8b8d7217bef2d3fd8fe8ccfaa24c2b23c0e365b"
+    "sha256": "17c47300668fbc6f15de181d019fec69cd09275e21fb6fcc0b44d6266676a18d"
   },
   "signing": {
     "required": false,
     "certificateConfigured": false,
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "e72c6655fc88d69a494ebf81603af3292e24cdd302d80bd8f637ed4d41c2a1a4",
+      "sha256": "456f84b68c401f3304abd2e523a14d90f8e42391189e7acbf9ea2b1358196dba",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -28,7 +28,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "547010a0249b531eeeadcc873dbcd1964983d8ede72298eed022c64d2fb58ed9",
+      "sha256": "8ac6f8ccef8fc7a8d9412524611115d22031918982f7dbc15bb9127e67759134",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -38,7 +38,7 @@
     },
     "taskLauncher": {
       "file": "AdisDB Tasks.exe",
-      "sha256": "c6f4c6ef8d3b1a3fcc3cc092da5ba6d032888bc92d5726b4429a340546f171ee",
+      "sha256": "0ba9b8c15ff5220426051dc96b2d7fb4b7fa1ce2804f41dfe44d1f7b5cf10421",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -50,28 +50,28 @@
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "a88663126660967c62a2b638f8b8d7217bef2d3fd8fe8ccfaa24c2b23c0e365b",
-      "sizeBytes": 40534258
+      "sha256": "17c47300668fbc6f15de181d019fec69cd09275e21fb6fcc0b44d6266676a18d",
+      "sizeBytes": 40558786
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "a3eed101895b62de179aae126499de70d819c69886b2044514daf191ddc09ac5",
-      "sizeBytes": 61989094
+      "sha256": "29e51b3c032cb58f8a581051ebe665bec8bff0664dcf7967ee68260de89acc0e",
+      "sizeBytes": 62013810
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "241acfa07f6f901c6a860c96d578ab2c663a0e96db1d5901324d12084bca798d",
-      "sizeBytes": 61370460
+      "sha256": "0057763f4899e544edadca8dc385486dc855a1c6afe0b012c8306ecd70c61c4d",
+      "sizeBytes": 61395604
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "05dbc8eb7fcde0042d0b992600e658e48b8cdbe8963dd76b6ae1a52d64ff440d",
-      "sizeBytes": 53510917
+      "sha256": "fbbea0f34216fd83092e2f42b0f4d2c58943d6e2e28d46e8779dccb1831fb293",
+      "sizeBytes": 53535561
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "24c5f8686629e82d092baf36585b729a3e59f845024002821a14df4ba4764c10",
-      "sizeBytes": 58669226
+      "sha256": "57a2a4dda124d2fc0fc83e18a0a74e9c135f6ec56863b8e846b287657d30da58",
+      "sizeBytes": 58693871
     }
   },
   "android": {

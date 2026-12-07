@@ -322,6 +322,10 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas visuales de herramientas fallaron.' }
     & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.DataSearchWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'La búsqueda de datos falló en una ventana compacta.' }
+    & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.QueryCommandBarWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'La barra superior de consulta falló en una ventana compacta.' }
+    & java '-Dflatlaf.uiScale=2' -cp "$testClasspath;$projectRoot/build/lib/*;$projectRoot/build/sqlite-test.jar" com.nexodb.ui.QueryEngineToolbarWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'La barra de consulta no identificó el contexto del motor.' }
     & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.CommandPaletteWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'La revisión del centro de comandos falló.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.DevOpsCompactWindowTest

@@ -4,7 +4,7 @@ param(
     [Parameter(ParameterSetName = "test")][string]$Jar = 'build/nexodb-studio.jar',
     [Parameter(ParameterSetName = "test")][string]$Libraries = 'build/lib',
     [Parameter(ParameterSetName = "test")][switch]$Dark,
-    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar')][string]$Scenario = 'Diagram',
     [Parameter(ParameterSetName = "test")][ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [Parameter(ParameterSetName = "test")][string]$ReportRoot = 'build/qa-sqlserver-diagram',
     [Parameter(ParameterSetName = "relay", Mandatory)][string]$Pipe,
@@ -78,10 +78,15 @@ $testCp = "$fixture/classes;$jarPath;$libsPath/*"
 $testName = switch ($Scenario) {
     'Routine' { 'NativeSqlServerRoutineSignatureTest' }
     'DevOps' { 'NativeSqlServerDevOpsScopeTest' }
+    'Toolbar' { 'QueryEngineToolbarWindowTest' }
     default { 'NativeSqlServerDiagramCatalogTest' }
 }
 $sources = @((Join-Path $repo "tests/com/nexodb/db/$testName.java"))
 if ($Scenario -eq 'Routine') { $sources += (Join-Path $repo 'tests/com/nexodb/ui/NativeRoutineSignatureWindowTest.java') }
+if ($Scenario -eq 'Toolbar') {
+    $sources = @((Join-Path $repo 'tests/com/nexodb/ui/QueryEngineToolbarWindowTest.java'),
+        (Join-Path $repo 'tests/com/nexodb/db/ComparisonAndSymbolsTest.java'))
+}
 & "$jdk/javac.exe" --release 17 -encoding UTF-8 -cp $testCp -d "$fixture/classes" @sources
 if ($LASTEXITCODE) { throw 'No se pudo compilar la prueba de SQL Server.' }
 
@@ -114,7 +119,9 @@ try {
     }
     if (!(Test-Path -LiteralPath $readyFile)) { throw 'El puente de la instancia temporal no respondió.' }
     $port = (Get-Content -Raw -LiteralPath $readyFile).Trim()
-    & "$jdk/java.exe" "-Djava.library.path=$authDirectory" '-Djava.awt.headless=false' '-Dfile.encoding=UTF-8' '-Dnexodb.disableDraftPersistence=true' "-Dnexodb.settingsFile=$fixture/settings.properties" "-Dadisdb.test.darkDiagram=$($Dark.IsPresent.ToString().ToLowerInvariant())" "-Dflatlaf.uiScale=$Scale" -cp $testCp "com.nexodb.db.$testName" $port $token $driver
+    $entry = if ($Scenario -eq 'Toolbar') { "com.nexodb.ui.$testName" } else { "com.nexodb.db.$testName" }
+    $testArgs = if ($Scenario -eq 'Toolbar') { @('sqlserver', $port, $token, $driver, $fixture) } else { @($port, $token, $driver) }
+    & "$jdk/java.exe" "-Djava.library.path=$authDirectory" '-Djava.awt.headless=false' '-Dfile.encoding=UTF-8' '-Dnexodb.disableDraftPersistence=true' "-Dnexodb.settingsFile=$fixture/settings.properties" "-Dadisdb.test.darkDiagram=$($Dark.IsPresent.ToString().ToLowerInvariant())" "-Dflatlaf.uiScale=$Scale" -cp $testCp $entry @testArgs
     if ($LASTEXITCODE) { throw 'Falló la prueba gráfica de SQL Server.' }
 } finally {
     if ($relayProcess -and !$relayProcess.HasExited) { Stop-Process -Id $relayProcess.Id }

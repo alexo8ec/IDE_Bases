@@ -122,7 +122,7 @@ def graphical_regressions(build):
     with tempfile.TemporaryDirectory(prefix="adisdb-graphical-test-") as directory:
         scratch = Path(directory)
         classpath = os.pathsep.join(str(path) for path in (
-            scratch, build / "nexodb-studio.jar", build / "lib" / "*", build / "h2-test.jar",
+            scratch, build / "nexodb-studio.jar", build / "lib" / "*", build / "h2-test.jar", build / "sqlite-test.jar",
         ))
         tests = ROOT / "tests" / "com" / "nexodb"
         scenarios = (
@@ -137,8 +137,11 @@ def graphical_regressions(build):
             ("CommandPaletteWindowTest", "2"),
             ("AiRequestReviewWindowTest", "2"),
             ("DataSearchWindowTest", "2"),
+            ("QueryCommandBarWindowTest", "2"),
+            ("QueryEngineToolbarWindowTest", "2"),
         )
-        sources = [tests / "MetadataFixture.java", tests / "ui" / "ButtonContrastTest.java"]
+        sources = [tests / "MetadataFixture.java", tests / "ui" / "ButtonContrastTest.java",
+                   tests / "db" / "ComparisonAndSymbolsTest.java"]
         sources.extend(tests / "ui" / f"{test}.java" for test in dict.fromkeys(name for name, _ in scenarios))
         subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                         "-d", scratch, *map(str, sources)], cwd=ROOT, check=True)
@@ -150,6 +153,7 @@ def graphical_regressions(build):
                             "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
                             f"-Duser.home={profile}", f"-Dnexodb.settingsFile={profile / 'settings.properties'}",
                             f"-Dnexodb.test.h2Jar={build / 'h2-test.jar'}",
+                            f"-Dadisdb.sqlite.driver={build / 'sqlite-test.jar'}",
                             "-cp", classpath, "com.nexodb.ui." + test],
                            cwd=profile, env=env, check=True, timeout=60)
 

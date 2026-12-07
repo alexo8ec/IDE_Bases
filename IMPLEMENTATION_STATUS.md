@@ -1,5 +1,24 @@
 # AdisDB — estado de implementación
 
+## 0.19.180 · Contexto de Consulta SQL por motor
+
+- La barra muestra el motor detectado por JDBC y el contexto de la sesión. El selector ofrece esquemas en H2 y Oracle, catálogos en MySQL, MariaDB y SQL Server y un contexto fijo en PostgreSQL y SQLite. La base diferente de PostgreSQL se abre desde el Explorador.
+- Se probó con motores reales la conexión a la base de PostgreSQL, el cambio de base y la ejecución en SQL Server LocalDB, MySQL y MariaDB, el cambio de esquema con nombres sensibles a mayúsculas en H2 y la lectura del archivo SQLite. [Matriz de pruebas](docs/TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
+
+- La batería de Windows pasó y la actualización de 0.19.179 a 0.19.180 completó la transición. Los cinco paquetes incorporan las mismas 1.322 entradas del JAR y Git rastrea los 18 archivos de distribución. Los manifiestos seleccionan cada variante y verifican su SHA-256. [Registro](build/qa-query-engine-019180/package-check.log)
+
+## 0.19.179 · Barra superior de consulta
+
+- Se movieron las acciones de Consulta SQL a la barra global. Las demás herramientas muestran las acciones generales y, desde Consulta SQL, el menú **Conexiones** da acceso al explorador y a las operaciones de conexión.
+- Cada documento conserva el límite de filas y el modo de solo lectura mientras está abierto. Los controles del catálogo, Auto-commit, Commit y Rollback siguen operando sobre la sesión activa. [Prueba de escritorio](tests/com/nexodb/ui/QueryCommandBarWindowTest.java)
+- El actualizador de Windows pasó de 0.19.178 a 0.19.179. Los cinco paquetes incorporan las mismas 1.321 entradas verificadas en el JAR y Git rastrea los 18 archivos de distribución. [Verificación](build/qa-query-toolbar-019179/package-check.log)
+
+## 0.19.178 · Búsqueda de datos y revisión de migraciones
+
+- **Buscar datos** muestra el alcance, las tablas marcadas, el progreso y la cancelación. Es posible filtrar nombres, marcar las tablas visibles y abrir un resultado con Enter. La búsqueda usa una conexión auxiliar de lectura y verifica la identidad antes de presentar los resultados. [Prueba gráfica](tests/com/nexodb/ui/DataSearchWindowTest.java)
+- El servidor MCP de revisión se inicia con una carpeta elegida por el operador. Devuelve un resumen del artefacto y la verificación de su aprobación. La negociación, los límites de mensajes y la auditoría acotada pasaron en la prueba local. [Verificador](tools/verify-mcp-migration.py)
+- El actualizador de Windows pasó de 0.19.177 a 0.19.178. Los cinco paquetes incluyen el mismo JAR verificado y Git rastrea los 18 archivos de distribución. [Paquetes verificados](build/qa-data-search-mcp-019178/package-check.log)
+
 ## 0.19.177 · Consultas y planes nativos de MongoDB
 
 - El Explorador NoSQL usa las interfaces públicas del controlador oficial para el catálogo y los cursores. La agregación aplica un límite en el servidor, cierra el cursor y rechaza las etapas de escritura. En el navegador se pueden listar bases antes de elegir una colección.

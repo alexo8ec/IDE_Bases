@@ -1,35 +1,35 @@
 {
-  "version": "0.19.177",
+  "version": "0.19.180",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "a88663126660967c62a2b638f8b8d7217bef2d3fd8fe8ccfaa24c2b23c0e365b",
-  "notes": "AdisDB 0.19.177: El Explorador NoSQL obtiene bases, colecciones y documentos con el controlador oficial de MongoDB. La agregación aplica el límite en el servidor y reserva las etapas que escriben para flujos de escritura. Ver plan de consulta usa el filtro, la proyección y el orden visibles. Medir ejecución muestra los operadores y los conteos que informa MongoDB. La conexión tiene su propia pestaña para dejar espacio al resultado. Se ajustaron los permisos del Java incluido en Debian para que dpkg pueda copiar y cerrar sus archivos en un directorio de prueba sin elevación.",
+  "sha256": "17c47300668fbc6f15de181d019fec69cd09275e21fb6fcc0b44d6266676a18d",
+  "notes": "AdisDB 0.19.180: La barra superior identifica el motor y muestra el contexto que corresponde a la conexión. MySQL, MariaDB y SQL Server muestran la base, Oracle y H2 muestran el esquema, y SQLite muestra el archivo. PostgreSQL muestra la base de la conexión activa. Para usar otra, ábrela desde el Explorador de objetos. La barra ofrece los controles de transacción según las capacidades del controlador. En H2, el selector y la ejecución respetan el esquema JDBC. En Oracle, el esquema seleccionado se verifica contra el servidor antes de ejecutar.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "a88663126660967c62a2b638f8b8d7217bef2d3fd8fe8ccfaa24c2b23c0e365b",
-      "sizeBytes": 40534258
+      "sha256": "17c47300668fbc6f15de181d019fec69cd09275e21fb6fcc0b44d6266676a18d",
+      "sizeBytes": 40558786
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "a3eed101895b62de179aae126499de70d819c69886b2044514daf191ddc09ac5",
-      "sizeBytes": 61989094
+      "sha256": "29e51b3c032cb58f8a581051ebe665bec8bff0664dcf7967ee68260de89acc0e",
+      "sizeBytes": 62013810
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "241acfa07f6f901c6a860c96d578ab2c663a0e96db1d5901324d12084bca798d",
-      "sizeBytes": 61370460
+      "sha256": "0057763f4899e544edadca8dc385486dc855a1c6afe0b012c8306ecd70c61c4d",
+      "sizeBytes": 61395604
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "05dbc8eb7fcde0042d0b992600e658e48b8cdbe8963dd76b6ae1a52d64ff440d",
-      "sizeBytes": 53510917
+      "sha256": "fbbea0f34216fd83092e2f42b0f4d2c58943d6e2e28d46e8779dccb1831fb293",
+      "sizeBytes": 53535561
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "24c5f8686629e82d092baf36585b729a3e59f845024002821a14df4ba4764c10",
-      "sizeBytes": 58669226
+      "sha256": "57a2a4dda124d2fc0fc83e18a0a74e9c135f6ec56863b8e846b287657d30da58",
+      "sizeBytes": 58693871
     }
   },
-  "sizeBytes": 40534258
+  "sizeBytes": 40558786
 }
