@@ -50,9 +50,34 @@ public final class AppearanceTest {
                 if (editor.getBackground().getRed() > 100) throw new AssertionError("SQL editor background stayed light");
                 assertEditorTheme(editor, execute);
                 snapshot(panel, "dark-en");
+                editor.select(2, 6);
+                ThemeManager.selectEditorTheme("light");
+                ThemeManager.updateComponentTreeUI(panel);
+                if (!ThemeManager.isDark() || editor.getBackground().getRed() < 240
+                        || editor.getSelectionStart() != 2 || editor.getSelectionEnd() != 6
+                        || !sql.equals(editor.getText()) || !AppSettings.get("editor.theme", "").equals("light")) {
+                    throw new AssertionError("The editor override changed the workspace, document or selection");
+                }
+                assertEditorTheme(editor, execute);
+                Color renderedKeyword = StyleConstants.getForeground(editor.getStyledDocument().getCharacterElement(0).getAttributes());
+                ButtonContrastTest.assertReadable(editor.getBackground(), renderedKeyword, "Rendered keyword in mixed theme");
+                snapshot(panel, "dark-workspace-light-editor");
+                ThemeManager.selectEditorTheme("workspace");
                 ThemeManager.select("light");
                 ThemeManager.updateComponentTreeUI(panel);
                 if (StyleConstants.getForeground(style).getRed() > 100) throw new AssertionError("Light theme not restored");
+                editor.setCaretPosition(sql.indexOf('\n') + 3);
+                var position = field(panel, "editorPosition", JLabel.class);
+                if (!position.getText().equals("Ln 2 · Col 3")) throw new AssertionError(position.getText());
+                JPanel commands = (JPanel) ((BorderLayout) panel.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+                panel.setSize(690, 630);
+                layout(panel);
+                var dock = (JPanel) ((BorderLayout) commands.getLayout()).getLayoutComponent(BorderLayout.EAST);
+                JButton more = (JButton) dock.getComponent(0);
+                if (!more.getText().equals("More actions") || !more.isFocusable()
+                        || !commands.getBounds().contains(SwingUtilities.convertRectangle(dock, more.getBounds(), panel))) {
+                    throw new AssertionError("The secondary action menu is outside the workspace");
+                }
                 I18n.initialize("es");
                 if (!I18n.tr("Guardar y conectar").equals("Guardar y conectar")) throw new AssertionError("Spanish not restored");
                 panel.removeNotify();
@@ -65,7 +90,7 @@ public final class AppearanceTest {
     }
 
     private static void assertEditorTheme(SqlEditorPane editor, JButton execute) throws Exception {
-        if (!ThemeManager.canvas().equals(editor.getBackground())) throw new AssertionError("The SQL canvas did not follow the palette");
+        if (!ThemeManager.editorCanvas().equals(editor.getBackground())) throw new AssertionError("The SQL canvas did not follow the palette");
         for (String name : new String[]{"defaultStyle", "keywordStyle", "stringStyle", "commentStyle", "numberStyle", "identifierStyle"}) {
             var style = field(editor, name, Style.class);
             ButtonContrastTest.assertReadable(editor.getBackground(), StyleConstants.getForeground(style), name);

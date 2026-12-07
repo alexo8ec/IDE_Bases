@@ -1,5 +1,13 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.149 · Espacio de trabajo
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Tema independiente del editor | `PASSED` | `AppearanceTest` verifica que el editor repinta la sintaxis con contraste al cambiar de tema, conserva el texto y la selección, guarda la preferencia y deja el menú Más acciones accesible por teclado. [Registro](../build/qa-workbench-019149/appearance-final.log) |
+| Consultas en el escritorio | `UI_VERIFIED` en Windows | Con H2 desechable se abrió el explorador, se ejecutó una consulta y se expandieron los resultados desde Más acciones. Se verificaron el filtro, las acciones y la paginación con ventanas de 1024, 1220 y 1440 píxeles y con temas claro, oscuro y mixto. [Registro gráfico](../build/qa-workbench-019149/graphical-verified.log) |
+| Batería, paquetes y actualizador | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones | Pasó `publish.ps1 -DesktopOnly`. Coinciden los SHA-256 y las 1 200 entradas del JAR en los cinco paquetes del actualizador. Se verificó el instalador, arrancó el ZIP con su Java incluido y pasó la transición 0.19.148 → 0.19.149 en una carpeta temporal. Quedan los ensayos gráficos y de arranque de esta revisión en Linux y macOS. [Registro](../build/qa-workbench-019149/package-check.log) · [Informe de paquetes](../dist/publication-report.json) |
+
 ## 0.19.148 · Respaldo y verificación por CLI
 
 | Escenario | Resultado | Evidencia |

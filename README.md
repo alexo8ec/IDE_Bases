@@ -1,6 +1,6 @@
 # AdisDB
 
-El candidato local **0.19.148** incorpora la creación y verificación de respaldos por CLI. La copia múltiple con revisión de definiciones y la firma opcional de canales administrados se incorporaron en la 0.19.147. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
+El candidato local **0.19.149** renueva el espacio de trabajo y permite elegir un tema independiente para el editor SQL en **Idioma y apariencia**. La 0.19.148 incorporó la creación y verificación de respaldos por CLI. Android tiene su propio ciclo de versiones. [Estado de implementación](IMPLEMENTATION_STATUS.md) · [Comparación con otros IDE](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 En el **Explorador de objetos**, abre el menú de la base o esquema y elige **Operaciones de base de datos**. **Vaciar datos de todas las tablas…** borra las filas y conserva la estructura. **Eliminar todas las tablas…** elimina sus estructuras y filas. En el candidato local, la confirmación muestra las tablas y exige escribir el nombre del destino. Si cambia la sesión o el plan, vuelve a preparar la operación. Para una base PostgreSQL descubierta, abre primero **Usar esta base en una consulta**.
 

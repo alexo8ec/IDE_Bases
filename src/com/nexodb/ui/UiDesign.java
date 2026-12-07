@@ -17,6 +17,21 @@ public final class UiDesign {
         button.putClientProperty(FlatClientProperties.STYLE_CLASS, PRIMARY);
         if (icon != null) button.setIcon(IconFactory.of(icon, 17, Color.WHITE));
     }
+
+    static JButton tabClose(String caption) {
+        JButton button = new JButton(new Icon() {
+            @Override public int getIconWidth() { return 12; }
+            @Override public int getIconHeight() { return 12; }
+            @Override public void paintIcon(Component c, Graphics g, int x, int y) {
+                IconFactory.of(IconFactory.Kind.CANCEL, 12, ThemeManager.muted()).paintIcon(c, g, x, y);
+            }
+        });
+        button.setFocusable(false);
+        button.setMargin(new Insets(2, 3, 2, 3));
+        button.putClientProperty(FlatClientProperties.BUTTON_TYPE, "toolBarButton");
+        UiLanguage.tooltip(button, UiLanguage.key(caption));
+        return button;
+    }
     public static IconFactory.Kind icon(String caption){
         String s=I18n.source(caption).toLowerCase(java.util.Locale.ROOT);
         if(s.contains("deshacer"))return IconFactory.Kind.UNDO;if(s.contains("rehacer"))return IconFactory.Kind.REDO;

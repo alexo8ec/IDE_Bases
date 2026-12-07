@@ -299,7 +299,11 @@ public final class MainFrame extends JFrame {
                 }
             }
         });
-        root.add(mainSplit, BorderLayout.CENTER);
+        JPanel dock = new JPanel(new BorderLayout());
+        dock.setBorder(new EmptyBorder(6, 6, 6, 6));
+        dock.add(mainSplit, BorderLayout.CENTER);
+        root.add(dock, BorderLayout.CENTER);
+        styleWorkspaceShells();
         // Keep the notification affordance on the query connection strip,
         // immediately after its explanatory text, instead of consuming a
         // second application-wide status row.
@@ -788,12 +792,9 @@ public final class MainFrame extends JFrame {
     private Component workspaceHeader() {
         JPanel tab = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
         tab.setOpaque(false);
-        tab.add(new JLabel(tr("Consulta SQL")));
-        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 13));
-        close.setFocusable(false);
-        close.setMargin(new Insets(1, 2, 1, 2));
-        close.putClientProperty("JButton.buttonType", "toolBarButton");
-        close.setToolTipText(tr("Cerrar área de trabajo"));
+        tab.add(UiLanguage.text(new JLabel(tr("Consulta SQL"), IconFactory.of(IconFactory.Kind.SQL, 14), JLabel.LEADING),
+                UiLanguage.key("Consulta SQL")));
+        JButton close = UiDesign.tabClose("Cerrar área de trabajo");
         close.addActionListener(e -> setWorkspaceVisible(false));
         tab.add(close);
         return tab;
@@ -805,9 +806,6 @@ public final class MainFrame extends JFrame {
         shell.setBackground(ThemeManager.chrome());
         navigatorBody.setBackground(ThemeManager.surface());
         navigatorEmpty.setBackground(ThemeManager.surface());
-        // The splitter owns the only separator. A second shell border made
-        // the explorer seam wider than the Git workspace seam.
-        shell.setBorder(null);
         explorerToggle = new JButton(IconFactory.of(IconFactory.Kind.OBJECTS, 17));
         explorerToggle.setFocusable(false);
         explorerToggle.setPreferredSize(new Dimension(31, 0));
@@ -848,12 +846,16 @@ public final class MainFrame extends JFrame {
         styleNavigatorHeader(header);
         explorerTitle = new JLabel(tr("Explorador de objetos"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
         explorerTitle.setFont(explorerTitle.getFont().deriveFont(Font.BOLD));
-        header.add(explorerTitle, BorderLayout.WEST);
+        explorerTitle.setIconTextGap(7);
+        header.add(explorerTitle, BorderLayout.NORTH);
+        JPanel headerActions = new JPanel(new BorderLayout(0, 0));
+        headerActions.setOpaque(false);
         explorerEngineBadge = new JLabel(tr("Sin conexión"));
-        explorerEngineBadge.setBorder(new EmptyBorder(2, 8, 2, 8));
+        explorerEngineBadge.setBorder(new EmptyBorder(0, 22, 0, 0));
         explorerEngineBadge.setForeground(ThemeManager.muted());
+        explorerEngineBadge.setFont(explorerEngineBadge.getFont().deriveFont(11f));
         explorerEngineBadge.setIconTextGap(5);
-        header.add(explorerEngineBadge, BorderLayout.CENTER);
+        headerActions.add(explorerEngineBadge, BorderLayout.CENTER);
         JToolBar tools = new JToolBar();
         tools.setFloatable(false);
         tools.setOpaque(false);
@@ -888,7 +890,8 @@ public final class MainFrame extends JFrame {
         objectsToggle.setSelected(objectsVisible);
         connectionsToggle.addActionListener(e -> { connectionsVisible = connectionsToggle.isSelected(); installNavigatorTabs(); });
         objectsToggle.addActionListener(e -> { objectsVisible = objectsToggle.isSelected(); installNavigatorTabs(); });
-        header.add(tools, BorderLayout.EAST);
+        headerActions.add(tools, BorderLayout.EAST);
+        header.add(headerActions, BorderLayout.CENTER);
         return header;
     }
 
@@ -976,9 +979,8 @@ public final class MainFrame extends JFrame {
     /** Repaints colors created by the application itself after a live theme change. */
     void refreshTheme() {
         if (navigatorHeader != null) styleNavigatorHeader(navigatorHeader);
+        styleWorkspaceShells();
         if (explorerShell != null) {
-            explorerShell.setBorder(null);
-            explorerShell.setBackground(ThemeManager.chrome());
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
             if (handle != null) handle.setBackground(ThemeManager.chrome());
             if (explorerEngineBadge != null) explorerEngineBadge.setForeground(ThemeManager.muted());
@@ -993,11 +995,23 @@ public final class MainFrame extends JFrame {
         repaint();
     }
 
+    private void styleWorkspaceShells() {
+        if (workspaceHost != null) {
+            workspaceHost.setBackground(ThemeManager.surface());
+            workspaceHost.setBorder(BorderFactory.createLineBorder(ThemeManager.seam()));
+            workspaceTabs.setBackground(ThemeManager.chrome());
+        }
+        if (explorerShell != null) {
+            explorerShell.setBackground(ThemeManager.chrome());
+            explorerShell.setBorder(BorderFactory.createLineBorder(ThemeManager.seam()));
+        }
+    }
+
     private void styleNavigatorHeader(JComponent header) {
         header.setBackground(ThemeManager.chrome());
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeManager.seam()),
-                new EmptyBorder(5, 8, 5, 5)));
+                new EmptyBorder(6, 9, 6, 5)));
     }
 
     private void toggleExplorer() {
@@ -1107,6 +1121,11 @@ public final class MainFrame extends JFrame {
         toolbar.add(explorer);
         toolbar.add(workspaceToggle);
         toolbar.add(Box.createHorizontalGlue());
+        JButton appearance = new JButton(IconFactory.of(IconFactory.Kind.SETTINGS, 17));
+        UiLanguage.tooltip(appearance, UiLanguage.key("Idioma y apariencia"));
+        appearance.addActionListener(e -> PreferencesDialog.show(this));
+        toolbar.add(appearance);
+        toolbar.addSeparator();
         if (repositorySelector == null) repositorySelector = createRepositorySelector();
         toolbar.add(repositorySelector);
         toolbar.addSeparator();
@@ -4445,12 +4464,9 @@ public final class MainFrame extends JFrame {
     private Component closableTab(String title, Component component) {
         JPanel tab = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
         tab.setOpaque(false);
-        tab.add(new JLabel(title));
-        JButton close = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 13));
-        close.setFocusable(false);
-        close.setMargin(new Insets(1, 3, 1, 3));
-        close.putClientProperty("JButton.buttonType", "toolBarButton");
-        UiLanguage.tooltip(close, UiLanguage.key("Cerrar pestaña"));
+        int index = workspaceTabs.indexOfComponent(component);
+        tab.add(new JLabel(title, workspaceTabs.getIconAt(index), JLabel.LEADING));
+        JButton close = UiDesign.tabClose("Cerrar pestaña");
         close.addActionListener(e -> {if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;if(component instanceof SqlProjectPanel project&&!project.canClose())return;if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return;if(component instanceof StoredProcedureDebugPanel debug){if(!debug.canClose())return;debug.dispose();}if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;if(component instanceof AiAssistantPanel ai)ai.dispose();if(component instanceof VisualDatabasePanel visual)visual.disposePanel();if(component instanceof DataQualityPanel quality)quality.disposePanel();if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();if(component instanceof DataLineagePanel lineage)lineage.disposePanel();if(component instanceof MigrationPanel migrations)migrations.disposePanel();if(component instanceof BackgroundOperationsPanel operations)operations.disposePanel();if(component instanceof ServerMonitorPanel monitor)monitor.disposePanel();if(component instanceof EngineAdministrationPanel engine)engine.disposePanel();if(component instanceof AuditPanel audit)audit.disposePanel();if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report){if(!report.canClose())return;report.dispose();}workspaceTabs.remove(component);});
         tab.add(close);
         return tab;

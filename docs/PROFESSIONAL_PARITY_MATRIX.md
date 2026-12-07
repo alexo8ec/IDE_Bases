@@ -1,5 +1,7 @@
 # Matriz de paridad profesional
 
+El diseño de AdisDB 0.19.149 incorpora superficies diferenciadas, controles adaptables y la opción de cambiar la apariencia del editor SQL de forma independiente. La separación entre apariencia del editor y de la aplicación toma como referencia el flujo de personalización de Visual Studio 2026. [Referencia de diseño](https://devblogs.microsoft.com/visualstudio/a-first-look-at-the-all%E2%80%91new-ux-in-visual-studio-2026/)
+
 En 0.19.148, la creación de respaldos y la verificación SHA-256 ya se pueden automatizar desde la CLI. Se usa el mismo formato de respaldo que el programador. Frente a SQLyog, Navicat y dbForge quedan la restauración automatizada con aprobación del destino, la recuperación a un instante y la sincronización con reglas de conflicto. [Matriz de pruebas](TEST_MATRIX.md#019148--respaldo-y-verificación-por-cli)
 
 ## Comparación por flujo · AdisDB 0.19.147

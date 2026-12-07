@@ -23,7 +23,21 @@ public final class SqlEditorPane extends JTextPane {
         catch (BadLocationException error) { throw new IllegalStateException(error); }
     }
     public void clearErrors(){for(Object tag:errorHighlights)getHighlighter().removeHighlight(tag);errorHighlights.clear();errors.clear();firePropertyChange("sqlErrors",false,true);repaint();}
-    public void markError(int line,int column,String message){var root=getDocument().getDefaultRootElement();line=Math.max(1,Math.min(line,root.getElementCount()));var element=root.getElement(line-1);try{errorHighlights.add(getHighlighter().addHighlight(element.getStartOffset(),Math.min(getDocument().getLength(),element.getEndOffset()),new DefaultHighlighter.DefaultHighlightPainter(ThemeManager.color(0xFFE0E0,0x66343D))));}catch(BadLocationException ignored){}errors.put(line,message);firePropertyChange("sqlErrors",false,true);repaint();}
+    public void markError(int line, int column, String message) {
+        var root = getDocument().getDefaultRootElement();
+        line = Math.max(1, Math.min(line, root.getElementCount()));
+        var element = root.getElement(line - 1);
+        var painter = new DefaultHighlighter.DefaultHighlightPainter(null) {
+            @Override public Color getColor() { return ThemeManager.editorColor(0xFFE0E0, 0x66343D); }
+        };
+        try {
+            errorHighlights.add(getHighlighter().addHighlight(element.getStartOffset(),
+                    Math.min(getDocument().getLength(), element.getEndOffset()), painter));
+        } catch (BadLocationException ignored) {}
+        errors.put(line, message);
+        firePropertyChange("sqlErrors", false, true);
+        repaint();
+    }
     public void goToError(int line,int column){var root=getDocument().getDefaultRootElement();var element=root.getElement(Math.max(0,Math.min(root.getElementCount()-1,line-1)));setCaretPosition(Math.max(element.getStartOffset(),Math.min(getDocument().getLength(),Math.min(element.getEndOffset()-1,element.getStartOffset()+Math.max(0,column-1)))));requestFocusInWindow();try{var rect=modelToView2D(getCaretPosition());if(rect!=null)scrollRectToVisible(rect.getBounds());}catch(BadLocationException ignored){}}
     @Override public String getToolTipText(MouseEvent event){
         int at=viewToModel2D(event.getPoint());
@@ -72,20 +86,15 @@ public final class SqlEditorPane extends JTextPane {
         defaultStyle = addStyle("default", null);
         StyleConstants.setFontFamily(defaultStyle,Font.MONOSPACED);
         StyleConstants.setFontSize(defaultStyle,14);
-        StyleConstants.setForeground(defaultStyle, ThemeManager.color(0x172033, 0xE2E8F0));
         StyleConstants.setBold(defaultStyle, false);
         StyleConstants.setItalic(defaultStyle, false);
         keywordStyle = addStyle("keyword", defaultStyle);
-        StyleConstants.setForeground(keywordStyle, ThemeManager.color(0x155EEF, 0x60A5FA));
         StyleConstants.setBold(keywordStyle, true);
         stringStyle = addStyle("string", defaultStyle);
-        StyleConstants.setForeground(stringStyle, ThemeManager.color(0x16803A, 0x4ADE80));
         commentStyle = addStyle("comment", defaultStyle);
-        StyleConstants.setForeground(commentStyle, ThemeManager.color(0x7A8699, 0x94A3B8));        StyleConstants.setItalic(commentStyle, true);
+        StyleConstants.setItalic(commentStyle, true);
         numberStyle = addStyle("number", defaultStyle);
-        StyleConstants.setForeground(numberStyle, new Color(0x8B3FD1));
         identifierStyle = addStyle("identifier", defaultStyle);
-        StyleConstants.setForeground(identifierStyle, new Color(0x087E8B));
         ((AbstractDocument) document).setDocumentFilter(new KeywordFilter());
         highlightTimer = new Timer(90, event -> highlight());
         highlightTimer.setRepeats(false);
@@ -104,7 +113,7 @@ public final class SqlEditorPane extends JTextPane {
         if(!GraphicsEnvironment.isHeadless())bindUndo(Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
         bindFormat(KeyEvent.CTRL_DOWN_MASK);
         if(!GraphicsEnvironment.isHeadless())bindFormat(Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
-        updatePalette();
+        refreshPalette();
     }
     private void bindUndo(int mask){
         getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z,mask),"sql-undo");
@@ -118,23 +127,27 @@ public final class SqlEditorPane extends JTextPane {
         getActionMap().put("format-sql",new AbstractAction(){public void actionPerformed(ActionEvent e){formatSql();}});
     }
 
-    private void updatePalette() {
-        Color fg = ThemeManager.foreground();
-        Color kw = ThemeManager.color(0x3A49B9, 0x9CABFF);
-        Color str = ThemeManager.color(0x087558, 0x70D4AF);
-        Color com = ThemeManager.color(0x596881, 0x94A4BA);
-        Color num = ThemeManager.color(0x763CB2, 0xD2ABE8);
-        Color id = ThemeManager.color(0x087489, 0x8BD5EB);
-
+    void refreshPalette() {
+        Color fg = ThemeManager.editorColor(0x19243A, 0xEBEEF9);
+        boolean changed = !fg.equals(StyleConstants.getForeground(defaultStyle));
         StyleConstants.setForeground(defaultStyle, fg);
-        StyleConstants.setForeground(keywordStyle, kw);
-        StyleConstants.setForeground(stringStyle, str);
-        StyleConstants.setForeground(commentStyle, com);
-        StyleConstants.setForeground(numberStyle, num);
-        StyleConstants.setForeground(identifierStyle, id);
-        
-        setBackground(ThemeManager.canvas());
+        StyleConstants.setForeground(keywordStyle, ThemeManager.editorColor(0x443CB1, 0xB8ADFF));
+        StyleConstants.setForeground(stringStyle, ThemeManager.editorColor(0x087558, 0x7CD7AE));
+        StyleConstants.setForeground(commentStyle, ThemeManager.editorColor(0x596881, 0xA3AAC2));
+        StyleConstants.setForeground(numberStyle, ThemeManager.editorColor(0x763CB2, 0xE2B1E6));
+        StyleConstants.setForeground(identifierStyle, ThemeManager.editorColor(0x087489, 0x89D8EA));
+        setBackground(ThemeManager.editorCanvas());
+        setForeground(fg);
         setCaretColor(fg);
+        setSelectionColor(ThemeManager.editorColor(0xD9DFFB, 0x45476D));
+        setSelectedTextColor(fg);
+        // The document has copies of the old run attributes.
+        if (changed && getDocument().getLength() > 0) {
+            highlightTimer.stop();
+            highlight();
+        }
+        firePropertyChange("sqlPalette", false, true);
+        repaint();
     }
 
     /** Formats the selection when complete, otherwise the whole document, as one undoable edit. */
@@ -165,7 +178,7 @@ public final class SqlEditorPane extends JTextPane {
 
     @Override public void updateUI() {
         super.updateUI();
-        if (defaultStyle != null) updatePalette();
+        if (defaultStyle != null) refreshPalette();
     }
 
     public void append(String text) {

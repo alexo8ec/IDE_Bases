@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.149 — espacio de trabajo y tema del editor SQL
+
+- El explorador y el área de trabajo tienen superficies diferenciadas, encabezados más legibles y pestañas con iconos por función.
+- El menú fijo **Más acciones** permite acceder a exportación, informes y expansión de resultados cuando hay poco espacio. La barra inferior muestra la línea y columna del cursor.
+- El editor SQL puede seguir el tema de la aplicación o usar un tema claro u oscuro independiente desde **Idioma y apariencia**.
+
 ## 0.19.148 — respaldos SQL desde la CLI
 
 - Crea un respaldo con estructura y datos desde un perfil de AdisDB y un contexto seleccionado. El SQL y su manifiesto se entregan juntos en una carpeta nueva.

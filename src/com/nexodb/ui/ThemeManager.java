@@ -14,6 +14,7 @@ import java.util.concurrent.*;
 
 public final class ThemeManager {
     private static volatile String preference = AppSettings.get("theme", "system");
+    private static String editorPreference = AppSettings.get("editor.theme", "workspace");
     private static volatile boolean systemDark;
     private static final ScheduledExecutorService watcher = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "nexodb-system-theme"); thread.setDaemon(true); return thread;
@@ -46,14 +47,43 @@ public final class ThemeManager {
     }
     public static boolean isDark() { return FlatLaf.isLafDark(); }
     public static Color color(int light, int dark) { return new Color(isDark() ? dark : light); }
-    static Color workspace() { return color(0xEFF2FA, 0x151927); }
-    static Color surface() { return color(0xFDFEFF, 0x1B2030); }
-    static Color canvas() { return color(0xFFFFFF, 0x111623); }
-    static Color chrome() { return color(0xF4F6FC, 0x181D2C); }
-    static Color seam() { return color(0xD5DDED, 0x303950); }
-    static Color foreground() { return color(0x18243B, 0xE5EDFC); }
-    static Color muted() { return color(0x54627C, 0xA4B1CA); }
-    static Color accent() { return color(0x4854C5, 0x94A9FF); }
+    static Color workspace() { return color(0xE7EBF4, 0x15161E); }
+    static Color surface() { return color(0xF8FAFF, 0x1E202B); }
+    static Color canvas() { return color(0xFFFFFF, 0x171921); }
+    static Color chrome() { return color(0xF1F3FA, 0x252634); }
+    static Color seam() { return color(0xCCD4E5, 0x3E4154); }
+    static Color foreground() { return color(0x19243A, 0xEBEEF9); }
+    static Color muted() { return color(0x4D5C75, 0xB1B8D1); }
+    static Color accent() { return color(0x4A46B6, 0xB5AAFF); }
+
+    static String editorPreference() { return editorPreference; }
+
+    static void selectEditorTheme(String value) {
+        if (!java.util.Set.of("workspace", "light", "dark").contains(value)) throw new IllegalArgumentException(value);
+        if (editorPreference.equals(value)) return;
+        editorPreference = value;
+        AppSettings.put("editor.theme", value);
+        for (Window window : Window.getWindows()) refreshEditors(window);
+    }
+
+    static Color editorColor(int light, int dark) {
+        boolean darkEditor = switch (editorPreference) {
+            case "dark" -> true;
+            case "light" -> false;
+            default -> isDark();
+        };
+        return new Color(darkEditor ? dark : light);
+    }
+
+    private static void refreshEditors(Component component) {
+        if (component instanceof SqlEditorPane editor) editor.refreshPalette();
+        else if (component instanceof Container container)
+            for (Component child : container.getComponents()) refreshEditors(child);
+    }
+
+    static Color editorCanvas() { return editorColor(0xFFFFFF, 0x171921); }
+    static Color editorGutter() { return editorColor(0xF1F3FA, 0x20222E); }
+    static Color editorSeam() { return editorColor(0xCCD4E5, 0x3E4154); }
 
     private static void uiColor(String key, Color value) {
         UIManager.put(key, new ColorUIResource(value));
@@ -87,8 +117,8 @@ public final class ThemeManager {
         Color disabledSelectedBackground = color(0xDDE3F1, 0x343F59);
         Color surface = surface(), field = canvas(), foreground = foreground(), muted = muted();
         Color workspace = workspace(), toolbar = chrome(), border = seam();
-        Color hover = color(0xE8EDF9, 0x262E43), pressed = color(0xDDE5F8, 0x343E58);
-        Color selection = color(0xDFE7FC, 0x313D61), inactiveSelection = color(0xE7ECF5, 0x272F44);
+        Color hover = color(0xE7EBF9, 0x313349), pressed = color(0xDCE1F5, 0x3C405A);
+        Color selection = color(0xE0E4FA, 0x39395B), inactiveSelection = color(0xE7EAF5, 0x2C2E3D);
         UIManager.put("defaultFont", new FontUIResource("Segoe UI", Font.PLAIN, 13));
         uiColor("Component.accentColor", accent);
         uiColor("Component.borderColor", border);
@@ -183,11 +213,11 @@ public final class ThemeManager {
         uiColor("Label.disabledForeground", muted);
         uiColor("Table.background", surface);
         uiColor("Table.foreground", foreground);
-        uiColor("TableHeader.background", color(0xE9EEF8, 0x242B40));
+        uiColor("TableHeader.background", color(0xE8EDF8, 0x292C3B));
         uiColor("TableHeader.foreground", foreground);
         uiColor("TableHeader.separatorColor", border);
         uiColor("TableHeader.bottomSeparatorColor", border);
-        uiColor("Table.gridColor", color(0xE6EBF4, 0x293149));
+        uiColor("Table.gridColor", color(0xE3E8F3, 0x343747));
         uiColor("Tree.background", surface);uiColor("Tree.foreground", foreground);
         uiColor("List.background", surface);uiColor("List.foreground", foreground);
         uiColor("TextField.background", field);uiColor("TextField.foreground", foreground);

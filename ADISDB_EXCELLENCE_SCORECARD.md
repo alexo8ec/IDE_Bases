@@ -1,6 +1,6 @@
 # AdisDB — evaluación de excelencia
 
-**Corte local 0.19.148.** La CLI crea respaldos SQL y verifica su integridad con el mismo formato del programador. Se comprobó la restauración del SQL generado en H2, SQLite, PostgreSQL y MariaDB. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
+**Corte local 0.19.149.** El espacio de trabajo incorpora un tema independiente para el editor SQL y adapta las acciones al ancho disponible. Se conserva la puntuación hasta cubrir flujos gráficos completos en las tres plataformas y distintas escalas. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## Método
 
@@ -25,7 +25,7 @@ La escala va de 0 (inexistente) a 10 (alcance completo y verificado). De 1 a 2 i
 | Respaldos y recuperación | 5 % | 8 | **2** Restauraciones lógicas H2 y SQLite. **2** Restauraciones PostgreSQL y MariaDB con datos y restricciones. **2** SQL Server con Unicode, binarios, identidad, CHECK e índice filtrado. **2** Oracle Free 23.5 restauró Unicode, RAW(16), valor predeterminado y clave primaria en un segundo contenedor. **0** Recuperación a un instante y ejercicios de restauración por versión, edición, fallo y permisos. |
 | Distribución, pruebas y documentación | 5 % | 6 | **2** Empaquetado para cinco combinaciones de sistema y CPU con verificación de versión y SHA-256. **2** Arranque nativo en cinco combinaciones de sistema y CPU en CI 0.19.138 y pruebas dirigidas de actualizador. **1** Publicación estable completada en CI; queda probar instalación interactiva con una cuenta restringida. **0** Firma y caducidad de los metadatos de actualización y validación pública de firma/notarización. **1** Estado y bitácora de evidencia disponibles con protocolos de aceptación pendientes. |
 
-**Resultado ponderado · 6,20 / 10.** Automatización pasa de 5 a 6. Su peso del 8 % suma 0,08 a la evaluación global. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Mediciones y método](docs/PERFORMANCE_BENCHMARKS.md)
+**Resultado ponderado · 6,20 / 10.** Automatización alcanzó 6 en 0.19.148. El escenario visual de 0.19.149 se verificó en Windows. Falta repetirlo en Linux y macOS para ampliar la cobertura de experiencia de usuario. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Mediciones y método](docs/PERFORMANCE_BENCHMARKS.md)
 
 ![Radar base de madurez de AdisDB 0.19.132](docs/images/excellence-0.19.132.svg)
 

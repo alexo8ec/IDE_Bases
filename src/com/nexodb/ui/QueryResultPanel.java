@@ -142,6 +142,7 @@ final class QueryResultPanel extends JPanel {
         });
         table.setDefaultRenderer(Object.class,new CellRenderer());
         JToolBar toolbar=new JToolBar();toolbar.setFloatable(false);
+        wrapControls(toolbar, 3, 3);
         button(edit,"query-edit",IconFactory.Kind.EDIT,"Editar resultados");
         button(addRow,"query-add-row",IconFactory.Kind.ADD,"Agregar una fila nueva");
         button(save,"query-save",IconFactory.Kind.SAVE,"Guardar cambios");
@@ -151,11 +152,11 @@ final class QueryResultPanel extends JPanel {
         mode.setName("query-result-mode");UiLanguage.choices(mode);mode.setMaximumSize(new Dimension(180,28));toolbar.add(mode);toolbar.add(edit);toolbar.add(addRow);toolbar.add(save);toolbar.add(discard);toolbar.add(setNull);toolbar.addSeparator();toolbar.add(reload);toolbar.addSeparator();
         mode.addActionListener(e->{if(!updatingMode)selectMode();});
         JButton actions=new JButton();actions.setName("query-actions");actions.setIcon(IconFactory.of(IconFactory.Kind.DOWN,16));UiLanguage.tooltip(actions,UiLanguage.key("Acciones del resultado"));toolbar.add(actions);
-        toolbar.add(new JLabel(IconFactory.of(IconFactory.Kind.SEARCH,15)));
+        filter.putClientProperty("JTextField.leadingIcon", IconFactory.of(IconFactory.Kind.SEARCH, 15));
         UiLanguage.placeholder(filter,"Filtrar resultados…");filter.setName("query-filter");filter.setMaximumSize(new Dimension(200,28));toolbar.add(filter);
         JPanel footer=new JPanel(new BorderLayout(8,3));footer.setBorder(BorderFactory.createEmptyBorder(4,5,4,5));
         JPanel counts=new JPanel(new BorderLayout(8,0));counts.add(status);counts.add(count,BorderLayout.EAST);footer.add(counts,BorderLayout.NORTH);
-        JPanel paging=new JPanel(new FlowLayout(FlowLayout.LEFT,7,0));paging.add(firstPage);paging.add(previous);paging.add(pageLabel);paging.add(next);paging.add(lastPage);paging.add(UiLanguage.label("Página:"));paging.add(pageNumber);paging.add(totalLabel);paging.add(countRows);paging.add(UiLanguage.label("Filas por página:"));paging.add(pageSizeChoice);paging.add(elapsed);diagnosis.setForeground(new Color(185,105,0));diagnosis.setIconTextGap(4);diagnosis.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));diagnosis.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){showDiagnosis();}});paging.add(diagnosis);footer.add(paging,BorderLayout.SOUTH);
+        JPanel paging=new JPanel();paging.setName("result-paging");wrapControls(paging,7,2);paging.add(firstPage);paging.add(previous);paging.add(pageLabel);paging.add(next);paging.add(lastPage);paging.add(UiLanguage.label("Página:"));paging.add(pageNumber);paging.add(totalLabel);paging.add(countRows);paging.add(UiLanguage.label("Filas por página:"));paging.add(pageSizeChoice);paging.add(elapsed);diagnosis.setForeground(new Color(185,105,0));diagnosis.setIconTextGap(4);diagnosis.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));diagnosis.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){showDiagnosis();}});paging.add(diagnosis);footer.add(paging,BorderLayout.SOUTH);
         firstPage.setName("query-page-first");previous.setName("query-page-previous");next.setName("query-page-next");lastPage.setName("query-page-last");
         // Use the shared vector icon set for pagination. Font glyphs such as
         // ◀/▶ rendered as empty squares on systems without the matching font.
@@ -256,6 +257,21 @@ final class QueryResultPanel extends JPanel {
     void setRowLimit(java.util.function.IntSupplier supplier){rowLimit=supplier;}
     void setRenderMillis(long value){renderMillis=Math.max(0,value);updateCount();}
     void resetReadOnly(){finishEditing();writeReview=null;edit.setSelected(false);updateActions();}
+    private static void wrapControls(JComponent controls, int horizontalGap, int verticalGap) {
+        var layout = new com.nexodb.reporting.ui.WrapLayout();
+        layout.setHgap(horizontalGap);
+        layout.setVgap(verticalGap);
+        controls.setLayout(layout);
+        controls.addComponentListener(new ComponentAdapter() {
+            private int width;
+            @Override public void componentResized(ComponentEvent e) {
+                if (width == controls.getWidth()) return;
+                width = controls.getWidth();
+                controls.revalidate();
+            }
+        });
+    }
+
     void setExportAction(Runnable action){exportAction=action;}
     boolean canCancel(){return exportWorker!=null&&!exportWorker.isDone()||countWorker!=null&&!countWorker.isDone()||reloadWorker!=null&&!reloadWorker.isDone();}
     void cancelOperation(){if(exportWorker!=null&&!exportWorker.isDone()){if(exportOperation!=null)exportOperation.requestCancel();else{exportWorker.cancel(true);cancelLease(exportLease);}changed.accept(tr("Exportación cancelada"));return;}if(reloadWorker!=null&&!reloadWorker.isDone()){if(reloadOperation!=null)reloadOperation.requestCancel();else{reloadWorker.cancel(true);cancelLease(reloadLease);}changed.accept(tr("Actualización cancelada"));return;}cancelCount(true);}

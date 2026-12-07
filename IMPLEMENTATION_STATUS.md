@@ -1,5 +1,13 @@
 # AdisDB — estado de implementación
 
+## 0.19.149 · Espacio de trabajo y apariencia
+
+- El explorador y el área de trabajo quedan en paneles delimitados. Los encabezados, iconos de pestaña y estados de selección distinguen el área de edición de las herramientas.
+- El editor SQL puede seguir el tema de la aplicación o usar claro u oscuro por separado. La paleta se aplica al texto, la selección y los números de línea sin cerrar el editor.
+- El menú fijo **Más acciones** agrupa acciones secundarias de la consulta. La barra inferior muestra la posición del cursor y la cuadrícula ajusta sus controles al ancho disponible.
+- Pasaron la batería en Windows, las pruebas gráficas en tres anchos y la transición 0.19.148 → 0.19.149 con los ZIP reales. Se generaron los seis paquetes locales con SHA-256 y sus manifiestos. Los 18 archivos de escritorio usan nombres fijos y están rastreados por Git. Queda verificar el arranque nativo y la interfaz en Linux y macOS. [Informe de paquetes](dist/publication-report.json) · [Registro](build/qa-workbench-019149/package-check.log)
+- La restauración protegida desde la CLI, la sincronización selectiva y la resolución semántica del editor siguen abiertas. [Evaluación](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de pruebas](docs/TEST_MATRIX.md)
+
 ## 0.19.148 · Respaldos SQL por CLI
 
 - `backup create` reutiliza el motor de respaldos del programador. Abre una sesión de lectura dedicada, selecciona el contexto solicitado y conserva la misma conexión física durante la lectura. Publica el SQL y su manifiesto juntos en un directorio nuevo.

@@ -136,7 +136,8 @@ public final class QueryPanel extends JPanel {
     private final JButton expandResults = UiLanguage.text(new JButton(), UiLanguage.key("Expandir resultados"));
     private boolean resultsExpanded;
     private JPanel connectionStatusBar;
-    private JLabel connectionStatusHint;
+    private JPanel commandBar;
+    private JLabel editorPosition;
     private JPanel connectionStatusTrailing;
     private JLabel applicationStatusLabel;
     private final JPopupMenu completionPopup = new JPopupMenu();
@@ -184,13 +185,14 @@ public final class QueryPanel extends JPanel {
         this.completionTimer = new javax.swing.Timer(180, e -> showCompletions(false));
         completionTimer.setRepeats(false);
         addSqlKeywords();
-        setBorder(new EmptyBorder(0, 8, 8, 8));
+        setBorder(new EmptyBorder(0, 7, 5, 7));
         configureCompletionPopup();
         add(buildToolbar(), BorderLayout.NORTH);
         JPanel queries=new JPanel(new BorderLayout());editorHost=new JPanel(new BorderLayout());editorHost.add(queryTabs,BorderLayout.CENTER);queries.add(editorHost,BorderLayout.CENTER);
         // Wrapping avoids the JDK scroll-tab lifecycle race when the theme
         // is rebuilt while a detached query workspace is being previewed.
         queryTabs.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
+        queryTabs.putClientProperty("JTabbedPane.tabType", "card");
         UiLanguage.tooltip(newQueryButton,UiLanguage.key("Crear consulta o abrir una herramienta"));newQueryButton.setFocusable(false);newQueryButton.setMargin(new Insets(3,10,3,10));
         newQueryButton.addActionListener(event->newQueryMenu().show(newQueryButton,0,newQueryButton.getHeight()));
         JPanel tabActions=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));tabActions.setOpaque(false);tabActions.add(newQueryButton);queryTabs.putClientProperty("JTabbedPane.trailingComponent",tabActions);
@@ -252,12 +254,21 @@ public final class QueryPanel extends JPanel {
         });
         UiLanguage.addTab(queryTabs,new Object[]{UiLanguage.key("Consulta")," ",number},IconFactory.of(IconFactory.Kind.SQL,14),new SqlEditorSearchPanel(pane));
         JPanel label=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));label.setOpaque(false);
+        info.label.setIcon(IconFactory.of(IconFactory.Kind.SQL, 13));
+        info.label.setIconTextGap(5);
         label.add(info.label);
-        JButton close=new JButton(IconFactory.of(IconFactory.Kind.CLOSE,13));close.setMargin(new Insets(1,3,1,3));close.setFocusable(false);close.putClientProperty("JButton.buttonType","toolBarButton");
-        UiLanguage.tooltip(close,UiLanguage.key("Cerrar consulta"));close.addActionListener(event->closeQuery(pane));label.add(close);
+        JButton close = UiDesign.tabClose("Cerrar consulta");
+        close.addActionListener(event -> closeQuery(pane));
+        label.add(close);
         queryTabs.setTabComponentAt(queryEditors.size()-1,label);
         pane.getDocument().addDocumentListener(new DocumentListener(){private void changed(){refreshTitle(pane);scheduleDraft();if(pane==QueryPanel.this.editor){syncSplitPreview();updateActions();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
-        pane.onUndoStateChanged(this::updateEditorActions);pane.addCaretListener(event->scheduleDraft());refreshTitle(pane);return pane;
+        pane.onUndoStateChanged(this::updateEditorActions);
+        pane.addCaretListener(event -> {
+            scheduleDraft();
+            if (pane == editor) updateEditorPosition();
+        });
+        refreshTitle(pane);
+        return pane;
     }
     private boolean canChangeQuery(){return !fileBusy&&!savingResult&&!queryRunning&&externalBusy==0&&finishResultEditing()&&!savingResult;}
     private void changeQuery(){
@@ -773,10 +784,7 @@ public final class QueryPanel extends JPanel {
         executeSlot.add(execute);
         toolbar.add(executeSlot);
         toolbar.add(cancel);
-        toolbar.add(format);
-        toolbar.add(find);
-        toolbar.add(splitEditorButton);
-        toolbar.add(readOnly);readOnly.addActionListener(e->{
+        readOnly.addActionListener(e->{
             if(!readOnly.isSelected()&&(session==null||session.profile().readOnly()||!confirm.test("Habilitar cambios",tr("La conexión podrá ejecutar instrucciones que modifican datos o estructura. Cada ejecución de cambios pedirá confirmación. ¿Habilitar cambios?")+"\n"+session.profile().name())))readOnly.setSelected(true);
             if(readOnly.isSelected())for(int i=0;i<outputTabs.getTabCount();i++)if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel)panel.resetReadOnly();updateActions();
         });
@@ -796,6 +804,7 @@ public final class QueryPanel extends JPanel {
         });
         database.addActionListener(e -> changeDatabase());
         toolbar.add(database);
+        toolbar.add(readOnly);
         toolbar.addSeparator();
         toolbar.add(limitRows);limitRows.addActionListener(e->maxRows.setEnabled(limitRows.isSelected()));UiLanguage.tooltip(limitRows,UiLanguage.key("Sin marcar: leer todas las filas que devuelva el SQL. Se respeta LIMIT o TOP del texto."));
         toolbar.add(maxRows);
@@ -803,27 +812,46 @@ public final class QueryPanel extends JPanel {
         toolbar.add(autoCommit);
         toolbar.add(commit);
         toolbar.add(rollback);
-        toolbar.addSeparator();
-        toolbar.add(export);
-        toolbar.add(report);
         expandResults.setText(tr("Expandir resultados"));
         expandResults.setFocusable(false);
         expandResults.setMargin(new Insets(5, 8, 5, 8));
         expandResults.setToolTipText(tr("Dar más espacio a la cuadrícula de resultados"));
         expandResults.addActionListener(e -> toggleResultsSpace());
-        toolbar.add(expandResults);
         progress.setIndeterminate(true);
         progress.setPreferredSize(new Dimension(120, 16));
         progress.setMaximumSize(new Dimension(120, 16));
         progress.setVisible(false);
         toolbar.add(progress);
         toolbar.add(Box.createHorizontalGlue());
+        JButton more = UiLanguage.button("Más acciones");
+        more.setIcon(IconFactory.of(IconFactory.Kind.DOWN, 15));
+        more.setHorizontalTextPosition(SwingConstants.LEADING);
+        more.putClientProperty("JButton.buttonType", "toolBarButton");
+        more.addActionListener(event -> {
+            var popup = new JPopupMenu();
+            addToolbarCommand(popup, "Formatear SQL", format);
+            addToolbarCommand(popup, "Buscar en SQL", find);
+            addToolbarCommand(popup, "Dividir editor", splitEditorButton);
+            popup.addSeparator();
+            addToolbarCommand(popup, "Commit", commit);
+            addToolbarCommand(popup, "Rollback", rollback);
+            popup.addSeparator();
+            addToolbarCommand(popup, "Exportar…", export);
+            addToolbarCommand(popup, "Reporte…", report);
+            addToolbarCommand(popup, resultsExpanded ? "Reducir resultados" : "Expandir resultados", expandResults);
+            popup.show(more, more.getWidth() - popup.getPreferredSize().width, more.getHeight());
+        });
+        JPanel actionDock = new JPanel(new GridBagLayout());
+        actionDock.setOpaque(false);
+        actionDock.add(more);
+        actionDock.setBorder(new EmptyBorder(0, 3, 0, 3));
         JScrollPane strip = new JScrollPane(toolbar, JScrollPane.VERTICAL_SCROLLBAR_NEVER,
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
             @Override public Dimension getPreferredSize() {
                 Dimension size = super.getPreferredSize();
                 Insets insets = QueryPanel.this.getInsets();
-                int available = QueryPanel.this.getWidth() - insets.left - insets.right;
+                int available = QueryPanel.this.getWidth() - insets.left - insets.right
+                        - actionDock.getPreferredSize().width;
                 if (available > 0 && toolbar.getPreferredSize().width > available)
                     size.height += getHorizontalScrollBar().getPreferredSize().height;
                 return size;
@@ -832,7 +860,21 @@ public final class QueryPanel extends JPanel {
         strip.setBorder(BorderFactory.createEmptyBorder());
         strip.getHorizontalScrollBar().setPreferredSize(new Dimension(48, 8));
         strip.getHorizontalScrollBar().setUnitIncrement(32);
-        return strip;
+        JPanel commands = commandBar = new JPanel(new BorderLayout());
+        commands.setBackground(ThemeManager.chrome());
+        commands.setName("sqlCommandBar");
+        strip.setName("sqlCommandStrip");
+        more.setName("sqlMoreActions");
+        commands.add(strip, BorderLayout.CENTER);
+        commands.add(actionDock, BorderLayout.EAST);
+        return commands;
+    }
+
+    private static void addToolbarCommand(JPopupMenu menu, String caption, JButton action) {
+        JMenuItem item = new JMenuItem(tr(caption), action.getIcon());
+        item.setEnabled(action.isEnabled());
+        item.addActionListener(event -> action.doClick(0));
+        menu.add(item);
     }
 
     private JComponent buildConnectionStatusBar() {
@@ -844,12 +886,11 @@ public final class QueryPanel extends JPanel {
         state.setBorder(new EmptyBorder(2, 2, 2, 2));
         state.setToolTipText(tr("Conexión y base de datos activas"));
         bar.add(state, BorderLayout.WEST);
-        connectionStatusHint = UiLanguage.text(new JLabel(tr("Las acciones de la consulta aparecen en la barra superior")), UiLanguage.key("Las acciones de la consulta aparecen en la barra superior"));
-        connectionStatusHint.setForeground(ThemeManager.muted());
-        connectionStatusHint.setHorizontalAlignment(SwingConstants.RIGHT);
+        editorPosition = new JLabel("", SwingConstants.RIGHT);
+        editorPosition.setForeground(ThemeManager.muted());
         connectionStatusTrailing = new JPanel(new BorderLayout(6, 0));
         connectionStatusTrailing.setOpaque(false);
-        connectionStatusTrailing.add(connectionStatusHint, BorderLayout.CENTER);
+        connectionStatusTrailing.add(editorPosition, BorderLayout.CENTER);
         bar.add(connectionStatusTrailing, BorderLayout.EAST);
         return bar;
     }
@@ -868,19 +909,20 @@ public final class QueryPanel extends JPanel {
         connectionStatusBar.repaint();
     }
 
-    /** Adds the notification bell after the existing explanatory text. */
+    /** Adds the notification bell beside the position in the active document. */
     void setStatusAccessory(JComponent accessory) {
         if (connectionStatusTrailing == null) return;
         if (connectionStatusTrailing.getComponentCount() > 0) connectionStatusTrailing.removeAll();
-        connectionStatusTrailing.add(connectionStatusHint, BorderLayout.CENTER);
+        connectionStatusTrailing.add(editorPosition, BorderLayout.CENTER);
         if (accessory != null) connectionStatusTrailing.add(accessory, BorderLayout.EAST);
         connectionStatusTrailing.revalidate();
         connectionStatusTrailing.repaint();
     }
 
     void refreshTheme() {
+        if (commandBar != null) commandBar.setBackground(ThemeManager.chrome());
         if (connectionStatusBar != null) styleConnectionBar();
-        if (connectionStatusHint != null) connectionStatusHint.setForeground(ThemeManager.muted());
+        if (editorPosition != null) editorPosition.setForeground(ThemeManager.muted());
         if (applicationStatusLabel != null) applicationStatusLabel.setForeground(ThemeManager.muted());
         revalidate();
         repaint();
@@ -890,6 +932,15 @@ public final class QueryPanel extends JPanel {
         connectionStatusBar.setBackground(ThemeManager.chrome());
         connectionStatusBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, ThemeManager.seam()), new EmptyBorder(3, 9, 3, 9)));
+    }
+
+    private void updateEditorPosition() {
+        if (editorPosition == null || editor == null) return;
+        int caret = editor.getCaretPosition();
+        var lines = editor.getDocument().getDefaultRootElement();
+        int line = lines.getElementIndex(caret);
+        int column = caret - lines.getElement(line).getStartOffset();
+        UiLanguage.text(editorPosition, UiLanguage.key("Lín"), " ", line + 1, " · ", UiLanguage.key("Col"), " ", column + 1);
     }
 
     private void toggleResultsSpace() {
@@ -958,6 +1009,7 @@ public final class QueryPanel extends JPanel {
     }
 
     private void showQueryOutput() {
+        updateEditorPosition();
         DocumentState document = documents.get(editor);
         QueryOutput output = document.output;
         if (outputTabs == output.tabs) return;

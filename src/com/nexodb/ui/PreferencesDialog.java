@@ -15,10 +15,39 @@ final class PreferencesDialog {
     private record Option(String id,String label){public String toString(){return tr(label);}}
     private PreferencesDialog(){}
     static void show(Window owner){
-        JDialog dialog=new JDialog(owner,tr("Idioma y apariencia"),Dialog.ModalityType.APPLICATION_MODAL);dialog.setLayout(new BorderLayout());
-        JPanel header=new JPanel(new BorderLayout(8,0));header.setBorder(new EmptyBorder(8,10,8,10));JTextField search=new JTextField();search.putClientProperty("JTextField.placeholderText",tr("Buscar configuración"));header.add(search,BorderLayout.WEST);header.add(new JLabel(tr("Configura el idioma y la apariencia de AdisDB.")),BorderLayout.CENTER);dialog.add(header,BorderLayout.NORTH);
-        JPanel general=generalPage();dialog.add(general,BorderLayout.CENTER);
-        JPanel footer=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,8));JButton cancel=new JButton(tr("Cancelar")),ok=new JButton(tr("Aceptar"));footer.add(cancel);footer.add(ok);dialog.add(footer,BorderLayout.SOUTH);cancel.addActionListener(e->dialog.dispose());ok.addActionListener(e->{try{String selectedTheme=selected(general,"theme",ThemeManager.preference());String previousTheme=ThemeManager.preference();AppSettings.put("language",selected(general,"language",AppSettings.get("language","es")));UiLanguage.change(AppSettings.get("language","es"));dialog.dispose();if(!previousTheme.equals(selectedTheme)&&owner instanceof MainFrame frame){int restart=JOptionPane.showConfirmDialog(DialogPosition.owner(owner),tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),tr("Reiniciar AdisDB"),JOptionPane.YES_NO_OPTION,JOptionPane.INFORMATION_MESSAGE);if(restart==JOptionPane.YES_OPTION){ThemeManager.saveForRestart(selectedTheme);SwingUtilities.invokeLater(frame::restartApplication);}}}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(owner),error.getMessage(),tr("Opciones"),JOptionPane.WARNING_MESSAGE);}});dialog.setMinimumSize(new Dimension(640,360));dialog.setSize(760,440);dialog.setLocationRelativeTo(owner);dialog.setVisible(true);
+        JDialog dialog = new JDialog(owner, tr("Idioma y apariencia"), Dialog.ModalityType.APPLICATION_MODAL);
+        JPanel general = generalPage();
+        dialog.add(general, BorderLayout.CENTER);
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
+        footer.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, ThemeManager.seam()));
+        JButton cancel = new JButton(tr("Cancelar")), ok = new JButton(tr("Aceptar"));
+        footer.add(cancel);
+        footer.add(ok);
+        dialog.add(footer, BorderLayout.SOUTH);
+        dialog.getRootPane().setDefaultButton(ok);
+        cancel.addActionListener(e -> dialog.dispose());
+        ok.addActionListener(e -> {
+            String shell = selected(general, "theme", ThemeManager.preference());
+            String editor = selected(general, "editor.theme", ThemeManager.editorPreference());
+            String language = selected(general, "language", AppSettings.get("language", "es"));
+            AppSettings.put("language", language);
+            UiLanguage.change(language);
+            ThemeManager.selectEditorTheme(editor);
+            dialog.dispose();
+            if (!ThemeManager.preference().equals(shell) && owner instanceof MainFrame frame) {
+                int restart = JOptionPane.showConfirmDialog(DialogPosition.owner(owner),
+                        tr("El tema cambió. ¿Reiniciar AdisDB ahora para aplicar todos los estilos correctamente?"),
+                        tr("Reiniciar AdisDB"), JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
+                if (restart == JOptionPane.YES_OPTION) {
+                    ThemeManager.saveForRestart(shell);
+                    SwingUtilities.invokeLater(frame::restartApplication);
+                }
+            }
+        });
+        dialog.setMinimumSize(new Dimension(470, 320));
+        dialog.pack();
+        dialog.setLocationRelativeTo(owner);
+        dialog.setVisible(true);
     }
     static void showGit(Window owner){
         JDialog dialog=new JDialog(owner,tr("Configuración de Git"),Dialog.ModalityType.APPLICATION_MODAL);dialog.setLayout(new BorderLayout());
@@ -26,7 +55,16 @@ final class PreferencesDialog {
         JPanel git=gitPage();dialog.add(new JScrollPane(git),BorderLayout.CENTER);
         JPanel footer=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,8));JButton cancel=new JButton(tr("Cancelar")),ok=new JButton(tr("Aceptar"));footer.add(cancel);footer.add(ok);dialog.add(footer,BorderLayout.SOUTH);cancel.addActionListener(e->dialog.dispose());ok.addActionListener(e->{try{saveGit(git);dialog.dispose();}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(owner),error.getMessage(),tr("Configuración de Git"),JOptionPane.WARNING_MESSAGE);}});dialog.setMinimumSize(new Dimension(760,520));dialog.setSize(900,620);dialog.setLocationRelativeTo(owner);dialog.setVisible(true);
     }
-    private static JPanel generalPage(){JPanel page=page(tr("Entorno"),tr("Idioma y apariencia"));page.add(label("Idioma"),gbc(0,2));page.add(combo("language",new Option[]{new Option("es","Español"),new Option("en","English"),new Option("system","Según el sistema")},AppSettings.get("language","es")),gbc(1,2));page.add(label("Apariencia"),gbc(0,3));page.add(combo("theme",new Option[]{new Option("system","Según el sistema"),new Option("light","Claro"),new Option("dark","Oscuro")},ThemeManager.preference()),gbc(1,3));return page;}
+    private static JPanel generalPage() {
+        JPanel page = page(tr("Entorno"), tr("Idioma y apariencia"));
+        addRow(page, "Idioma", combo("language", new Option[]{new Option("es", "Español"),
+                new Option("en", "English"), new Option("system", "Según el sistema")}, AppSettings.get("language", "es")), 2);
+        addRow(page, "Tema de la aplicación", combo("theme", new Option[]{new Option("system", "Según el sistema"),
+                new Option("light", "Claro"), new Option("dark", "Oscuro")}, ThemeManager.preference()), 3);
+        addRow(page, "Tema del editor SQL", combo("editor.theme", new Option[]{new Option("workspace", "Tema de la aplicación"),
+                new Option("light", "Claro"), new Option("dark", "Oscuro")}, ThemeManager.editorPreference()), 4);
+        return page;
+    }
     private static JPanel gitPage(){JPanel page=page(tr("Todas las configuraciones > Control de código fuente > Configuración de Git"),tr("Configuración global de Git"));JTextField location=text("git.defaultLocation",AppSettings.get("git.defaultLocation",Path.of(System.getProperty("user.home","."),"source","repos").toString()));JButton browse=new JButton();browse.setIcon(IconFactory.of(IconFactory.Kind.FOLDER,15));browse.setToolTipText(tr("Seleccionar carpeta de repositorios"));browse.addActionListener(e->{JFileChooser chooser=new JFileChooser(location.getText());chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);if(chooser.showOpenDialog(page)==JFileChooser.APPROVE_OPTION)location.setText(chooser.getSelectedFile().toPath().toString());});JPanel path=new JPanel(new BorderLayout(4,0));path.add(location,BorderLayout.CENTER);path.add(browse,BorderLayout.EAST);addRow(page,tr("Ubicación predeterminada"),path,2);addRow(page,tr("Nombre de usuario Git"),text("git.userName",AppSettings.get("git.userName","")),3);addRow(page,tr("Correo electrónico Git"),text("git.userEmail",AppSettings.get("git.userEmail","")),4);addRow(page,tr("Rama predeterminada"),text("git.defaultBranch",AppSettings.get("git.defaultBranch","main")),5);addCheck(page,tr("Activar automáticamente varios repositorios"),"git.autoActivate",true,6);addCheck(page,tr("Cerrar espacios que no sean Git al abrir un repositorio"),"git.closeNonGit",true,7);addCheck(page,tr("Aplicar commit a los cambios después de merge"),"git.commitAfterMerge",true,8);addCheck(page,tr("Permitir push --force-with-lease"),"git.forceWithLease",false,9);addCheck(page,tr("Abrir el explorador al abrir un repositorio Git"),"git.openExplorer",true,10);addCheck(page,tr("Cargar automáticamente el proyecto al abrir un repositorio"),"git.autoLoadProject",true,11);addCheck(page,tr("Restaurar la ventana Git al reiniciar"),"git.restoreWindow",false,12);page.putClientProperty("git.location",location);return page;}
     private static JPanel page(String title,String subtitle){JPanel page=new JPanel(new GridBagLayout());page.setBorder(new EmptyBorder(20,34,20,34));JLabel heading=new JLabel(title);heading.setFont(heading.getFont().deriveFont(Font.BOLD,18f));page.add(heading,gbc(0,0,2));JLabel note=new JLabel(subtitle);note.setForeground(ThemeManager.color(0x526575,0xA8B4C2));page.add(note,gbc(0,1,2));return page;}
     private static JLabel label(String text){return new JLabel(tr(text));}
