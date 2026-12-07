@@ -163,10 +163,9 @@ public final class TableCopyDialog extends CenteredDialog {
         JPanel activity = new JPanel(new BorderLayout(8, 0)); activity.add(state, BorderLayout.CENTER); activity.add(progress, BorderLayout.EAST);
         footer.add(activity, BorderLayout.NORTH);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        copy.setIcon(IconFactory.of(IconFactory.Kind.TABLE, 16));
+        UiDesign.primaryAction(copy, IconFactory.Kind.TABLE);
         verify.setIcon(IconFactory.of(IconFactory.Kind.TEST, 16));
         close.setIcon(IconFactory.of(IconFactory.Kind.CANCEL, 16));
-        copy.setBackground(IconFactory.BLUE); copy.setForeground(Color.WHITE);
         cancel.setVisible(false);
         actions.add(cancel);
         if (related || batch) UiLanguage.text(copy, UiLanguage.key(batch ? "Revisar copia…" : "Revisar plan…"));

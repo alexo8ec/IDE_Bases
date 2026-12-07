@@ -28,19 +28,20 @@ public final class ButtonContrastTest {
     }
 
     private static void assertContrast(String theme) {
-        Color background = UIManager.getColor("Button.default.focusedBackground");
-        Color foreground = UIManager.getColor("Button.default.focusedForeground");
-        if (background == null || foreground == null) throw new AssertionError("Faltan colores de foco en " + theme);
-        if (contrast(background, foreground) < 4.5) {
-            throw new AssertionError("Contraste insuficiente en " + theme + ": " + background + " / " + foreground);
+        for (String state : new String[]{"", "focused", "hover", "pressed"}) {
+            String background = state.isEmpty() ? "background" : state + "Background";
+            String foreground = state.isEmpty() ? "foreground" : state + "Foreground";
+            assertReadable(UIManager.getColor("Button.default." + background), UIManager.getColor("Button.default." + foreground),
+                    theme + " default " + state);
         }
-        Color disabledBackground = UIManager.getColor("Button.disabledBackground");
-        Color disabledText = UIManager.getColor("Button.disabledText");
-        if (disabledBackground == null || disabledText == null) throw new AssertionError("Faltan colores deshabilitados en " + theme);
-        if (contrast(disabledBackground, disabledText) < 4.5) {
-            throw new AssertionError("Contraste insuficiente para botón deshabilitado en " + theme + ": "
-                    + disabledBackground + " / " + disabledText);
-        }
+        assertReadable(UIManager.getColor("Button.disabledBackground"), UIManager.getColor("Button.disabledText"), theme + " disabled");
+        assertReadable(UIManager.getColor("Table.selectionBackground"), UIManager.getColor("Table.selectionForeground"), theme + " selected row");
+        assertReadable(UIManager.getColor("TableHeader.background"), UIManager.getColor("TableHeader.foreground"), theme + " table header");
+    }
+
+    static void assertReadable(Color background, Color foreground, String label) {
+        if (background == null || foreground == null || contrast(background, foreground) < 4.5)
+            throw new AssertionError("Contraste insuficiente para " + label + ": " + background + " / " + foreground);
     }
 
     private static double contrast(Color first, Color second) {

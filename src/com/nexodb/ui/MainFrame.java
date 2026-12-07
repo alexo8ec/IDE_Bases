@@ -295,7 +295,7 @@ public final class MainFrame extends JFrame {
                 if (divider instanceof JComponent component) {
                     component.setToolTipText(tr("Arrastra para cambiar el ancho del explorador"));
                     component.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1,
-                            ThemeManager.color(0xD7D7DB, 0x3F3F46)));
+                            ThemeManager.seam()));
                 }
             }
         });
@@ -351,7 +351,7 @@ public final class MainFrame extends JFrame {
         dialog.setUndecorated(true);
         JPanel content = new JPanel(new BorderLayout());
         content.setOpaque(true);
-        content.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        content.setBackground(ThemeManager.surface());
         content.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(ThemeManager.color(0xC9C9D1, 0x4A4A50)),
                 new EmptyBorder(1, 1, 1, 1)));
@@ -367,14 +367,14 @@ public final class MainFrame extends JFrame {
         headerText.add(title);
         JLabel total = new JLabel(tr("Total: ") + (pendingUpdateNotification == null ? 0 : 1));
         total.setFont(total.getFont().deriveFont(Font.PLAIN, 11f));
-        total.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        total.setForeground(ThemeManager.muted());
         headerText.add(total);
         header.add(headerText, BorderLayout.WEST);
         JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
         headerActions.setOpaque(false);
         JButton clearAll = new JButton(tr("Descartar todo"));
         clearAll.putClientProperty("JButton.buttonType", "toolBarButton");
-        clearAll.setForeground(ThemeManager.color(0x6558D3, 0xB3A8FF));
+        clearAll.setForeground(ThemeManager.accent());
         clearAll.setMargin(new Insets(3, 5, 3, 5));
         clearAll.addActionListener(e -> { pendingUpdateNotification = null; updateNotificationBadge(); dialog.dispose(); });
         JButton close = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 14));
@@ -405,7 +405,7 @@ public final class MainFrame extends JFrame {
                     new EmptyBorder(10, 12, 11, 12)));
             JLabel previous = new JLabel(tr("Ahora"));
             previous.setFont(previous.getFont().deriveFont(Font.PLAIN, 11f));
-            previous.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+            previous.setForeground(ThemeManager.muted());
             JLabel heading = new JLabel(tr("Actualización de AdisDB") + " · " + update.version(),
                     IconFactory.of(IconFactory.Kind.UPDATE, 16), JLabel.LEADING);
             heading.setFont(heading.getFont().deriveFont(Font.BOLD));
@@ -431,7 +431,7 @@ public final class MainFrame extends JFrame {
             card.add(notesScroll, BorderLayout.CENTER);
             JLabel time = new JLabel(tr("Actualización disponible"));
             time.setFont(time.getFont().deriveFont(Font.PLAIN, 11f));
-            time.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+            time.setForeground(ThemeManager.muted());
             JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             actions.setOpaque(false);
             JButton details = new JButton(tr("Ver detalles"));
@@ -440,8 +440,8 @@ public final class MainFrame extends JFrame {
                 action.putClientProperty("JButton.buttonType", "toolBarButton");
                 action.setMargin(new Insets(3, 0, 3, 12));
             }
-            details.setForeground(ThemeManager.color(0x6558D3, 0xB3A8FF));
-            install.setForeground(ThemeManager.color(0x6558D3, 0xB3A8FF));
+            details.setForeground(ThemeManager.accent());
+            install.setForeground(ThemeManager.accent());
             details.addActionListener(e -> { dialog.dispose(); showUpdateDetails(update); });
             install.addActionListener(e -> { dialog.dispose(); downloadAndInstall(update); });
             actions.add(details);
@@ -491,7 +491,7 @@ public final class MainFrame extends JFrame {
         JDialog dialog = new JDialog(this, tr("Actualización de AdisDB"), Dialog.ModalityType.APPLICATION_MODAL);
         JPanel root = new JPanel(new BorderLayout(18, 14));
         root.setBorder(new EmptyBorder(20, 22, 16, 22));
-        root.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        root.setBackground(ThemeManager.surface());
 
         JPanel header = new JPanel(new BorderLayout(12, 0));
         header.setOpaque(false);
@@ -503,7 +503,7 @@ public final class MainFrame extends JFrame {
         JLabel title = new JLabel(tr("Lista para instalar"));
         title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
         JLabel subtitle = new JLabel(tr("Actualización de AdisDB ") + update.version());
-        subtitle.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        subtitle.setForeground(ThemeManager.muted());
         heading.add(title);
         heading.add(Box.createVerticalStrut(3));
         heading.add(subtitle);
@@ -532,10 +532,10 @@ public final class MainFrame extends JFrame {
         release.add(releaseTitle, BorderLayout.NORTH);
         JTextArea notes = new JTextArea(update.notes().isBlank() ? tr("Nueva versión disponible.") : update.notes());
         notes.setEditable(false); notes.setLineWrap(true); notes.setWrapStyleWord(true);
-        notes.setOpaque(true); notes.setBackground(ThemeManager.color(0xF5F5F6, 0x1E1E1E));
+        notes.setOpaque(true); notes.setBackground(ThemeManager.chrome());
         notes.setBorder(new EmptyBorder(10, 10, 10, 10));
         JScrollPane noteScroll = new JScrollPane(notes);
-        noteScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.color(0xD7D7DB, 0x3F3F46)));
+        noteScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.seam()));
         release.add(noteScroll, BorderLayout.CENTER);
         body.add(release);
         root.add(body, BorderLayout.CENTER);
@@ -544,7 +544,7 @@ public final class MainFrame extends JFrame {
         footer.setOpaque(false);
         JLabel warning = new JLabel(tr("La aplicación se cerrará automáticamente al iniciar la instalación."),
                 IconFactory.of(IconFactory.Kind.INFO, 16), JLabel.LEADING);
-        warning.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        warning.setForeground(ThemeManager.muted());
         footer.add(warning, BorderLayout.CENTER);
         JButton history = new JButton(tr("Historial de versiones…"), IconFactory.of(IconFactory.Kind.HISTORY, 15));
         history.putClientProperty("JButton.buttonType", "toolBarButton");
@@ -552,10 +552,8 @@ public final class MainFrame extends JFrame {
         footer.add(history, BorderLayout.WEST);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
-        JButton install = new JButton(tr("Actualizar"), IconFactory.of(IconFactory.Kind.UPDATE, 15));
-        install.putClientProperty("JButton.buttonType", null);
-        install.setBackground(ThemeManager.color(0x6558D3, 0x5144C7));
-        install.setForeground(Color.WHITE);
+        JButton install = new JButton(tr("Actualizar"));
+        UiDesign.primaryAction(install, IconFactory.Kind.UPDATE);
         JButton close = new JButton(tr("Cerrar"));
         // Treat installation as the primary dialog action.  This keeps the
         // same accent fill in the normal, hover and keyboard-focus states;
@@ -578,7 +576,7 @@ public final class MainFrame extends JFrame {
         JDialog dialog = new JDialog(this, tr("Historial de versiones"), Dialog.ModalityType.APPLICATION_MODAL);
         JPanel root = new JPanel(new BorderLayout(12, 12));
         root.setBorder(new EmptyBorder(16, 18, 14, 18));
-        root.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        root.setBackground(ThemeManager.surface());
         JLabel heading = new JLabel(tr("Historial de versiones"), IconFactory.of(IconFactory.Kind.HISTORY, 20), JLabel.LEADING);
         heading.setFont(heading.getFont().deriveFont(Font.BOLD, 17f));
         root.add(heading, BorderLayout.NORTH);
@@ -609,7 +607,7 @@ public final class MainFrame extends JFrame {
         details.setOpaque(false);
         details.setBorder(new EmptyBorder(5, 8, 5, 8));
         JScrollPane detailScroll = new JScrollPane(details);
-        detailScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.color(0xD7D7DB, 0x3F3F46)));
+        detailScroll.setBorder(BorderFactory.createLineBorder(ThemeManager.seam()));
         detailScroll.getViewport().setOpaque(false);
         detailScroll.setOpaque(false);
         JPanel content = new JPanel(new BorderLayout(12, 0));
@@ -620,7 +618,7 @@ public final class MainFrame extends JFrame {
 
         JLabel status = new JLabel(entries.isEmpty() ? tr("No hay historial disponible en este paquete.")
                 : tr("Selecciona una versión para ver sus novedades."));
-        status.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        status.setForeground(ThemeManager.muted());
         JButton close = new JButton(tr("Cerrar"));
         close.addActionListener(e -> dialog.dispose());
         JPanel footer = new JPanel(new BorderLayout(8, 0));
@@ -658,7 +656,7 @@ public final class MainFrame extends JFrame {
         JPanel row = new JPanel(new BorderLayout(6, 2));
         row.setOpaque(false);
         JLabel key = new JLabel(label);
-        key.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        key.setForeground(ThemeManager.muted());
         JLabel text = new JLabel(value);
         text.setFont(text.getFont().deriveFont(Font.BOLD));
         row.add(key, BorderLayout.NORTH);
@@ -668,7 +666,7 @@ public final class MainFrame extends JFrame {
 
     private JPanel buildWorkspaceEmpty() {
         JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBackground(ThemeManager.color(0xF7F7F8, 0x1E1E1E));
+        panel.setBackground(ThemeManager.workspace());
         JPanel card = new JPanel(new GridBagLayout());
         card.setBorder(new EmptyBorder(22, 28, 22, 28));
         card.setOpaque(false);
@@ -804,9 +802,9 @@ public final class MainFrame extends JFrame {
     /** VS Code-style explorer shell: a compact vertical handle controls the navigator. */
     private JPanel buildExplorerShell() {
         JPanel shell = new JPanel(new BorderLayout(0, 0));
-        shell.setBackground(ThemeManager.color(0xF2F2F3, 0x1E1E1E));
-        navigatorBody.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
-        navigatorEmpty.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        shell.setBackground(ThemeManager.chrome());
+        navigatorBody.setBackground(ThemeManager.surface());
+        navigatorEmpty.setBackground(ThemeManager.surface());
         // The splitter owns the only separator. A second shell border made
         // the explorer seam wider than the Git workspace seam.
         shell.setBorder(null);
@@ -821,7 +819,7 @@ public final class MainFrame extends JFrame {
         explorerToggle.addActionListener(e -> toggleExplorer());
         JPanel handle = new JPanel(new BorderLayout());
         handle.setOpaque(true);
-        handle.setBackground(ThemeManager.color(0xFAFAFA, 0x1E1E1E));
+        handle.setBackground(ThemeManager.chrome());
         handle.setPreferredSize(new Dimension(0, 0));
         explorerVerticalTab = new VerticalExplorerTab();
         explorerVerticalTab.setVisible(false);
@@ -847,18 +845,20 @@ public final class MainFrame extends JFrame {
     /** Compact SSMS-style controls: each explorer tab can be collapsed independently. */
     private JComponent buildNavigatorHeader() {
         JPanel header = new JPanel(new BorderLayout(4, 0));
-        header.setBorder(new EmptyBorder(5, 7, 5, 5));
+        styleNavigatorHeader(header);
         explorerTitle = new JLabel(tr("Explorador de objetos"), IconFactory.of(IconFactory.Kind.OBJECTS, 15), JLabel.LEADING);
         explorerTitle.setFont(explorerTitle.getFont().deriveFont(Font.BOLD));
         header.add(explorerTitle, BorderLayout.WEST);
         explorerEngineBadge = new JLabel(tr("Sin conexión"));
         explorerEngineBadge.setBorder(new EmptyBorder(2, 8, 2, 8));
-        explorerEngineBadge.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        explorerEngineBadge.setForeground(ThemeManager.muted());
         explorerEngineBadge.setIconTextGap(5);
         header.add(explorerEngineBadge, BorderLayout.CENTER);
         JToolBar tools = new JToolBar();
         tools.setFloatable(false);
         tools.setOpaque(false);
+        tools.putClientProperty("adisdb.compactToolbar", true);
+        tools.setBorder(null);
         JButton options = new JButton(IconFactory.of(IconFactory.Kind.DOWN, 15));
         options.setFocusable(false);
         options.setMargin(new Insets(2, 4, 2, 4));
@@ -975,21 +975,29 @@ public final class MainFrame extends JFrame {
 
     /** Repaints colors created by the application itself after a live theme change. */
     void refreshTheme() {
+        if (navigatorHeader != null) styleNavigatorHeader(navigatorHeader);
         if (explorerShell != null) {
             explorerShell.setBorder(null);
-            explorerShell.setBackground(ThemeManager.color(explorerVisible ? 0xF2F2F3 : 0xE8E8EA, 0x1E1E1E));
+            explorerShell.setBackground(ThemeManager.chrome());
             Component handle = explorerToggle == null ? null : explorerToggle.getParent();
-            if (handle != null) handle.setBackground(ThemeManager.color(explorerVisible ? 0xFAFAFA : 0xE8E8EA, 0x1E1E1E));
-            if (explorerEngineBadge != null) explorerEngineBadge.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+            if (handle != null) handle.setBackground(ThemeManager.chrome());
+            if (explorerEngineBadge != null) explorerEngineBadge.setForeground(ThemeManager.muted());
             if (explorerVerticalTab != null) explorerVerticalTab.repaint();
         }
-        if (navigatorBody != null) navigatorBody.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
-        if (navigatorEmpty != null) navigatorEmpty.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
-        if (profilesPanel != null) profilesPanel.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
-        if (objectsPanel != null) objectsPanel.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        if (navigatorBody != null) navigatorBody.setBackground(ThemeManager.surface());
+        if (navigatorEmpty != null) navigatorEmpty.setBackground(ThemeManager.surface());
+        if (profilesPanel != null) profilesPanel.setBackground(ThemeManager.surface());
+        if (objectsPanel != null) objectsPanel.setBackground(ThemeManager.surface());
         queryPanel.refreshTheme();
         revalidate();
         repaint();
+    }
+
+    private void styleNavigatorHeader(JComponent header) {
+        header.setBackground(ThemeManager.chrome());
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeManager.seam()),
+                new EmptyBorder(5, 8, 5, 5)));
     }
 
     private void toggleExplorer() {
@@ -1021,12 +1029,12 @@ public final class MainFrame extends JFrame {
         Component handle = explorerToggle.getParent();
         if (handle instanceof JComponent component) {
             component.setPreferredSize(new Dimension(visible ? 0 : 31, 0));
-            component.setBackground(ThemeManager.color(visible ? 0xFAFAFA : 0xE8E8EA, 0x1E1E1E));
+            component.setBackground(ThemeManager.chrome());
         }
         explorerToggle.setToolTipText(tr(visible ? "Ocultar explorador (Ctrl+B)" : "Mostrar explorador (Ctrl+B)"));
         explorerShell.setMinimumSize(new Dimension(visible ? 260 : 31, 0));
         explorerShell.setPreferredSize(new Dimension(visible ? explorerWidth : 31, 0));
-        explorerShell.setBackground(ThemeManager.color(visible ? 0xF2F2F3 : 0xE8E8EA, 0x1E1E1E));
+        explorerShell.setBackground(ThemeManager.chrome());
         mainSplit.setDividerLocation(visible ? explorerWidth : 31);
         explorerShell.revalidate();
         explorerShell.repaint();
@@ -1113,7 +1121,7 @@ public final class MainFrame extends JFrame {
 
     private JComponent buildProfilesPanel() {
         JPanel panel = new JPanel(new BorderLayout(6, 6));
-        panel.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        panel.setBackground(ThemeManager.surface());
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
         profileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         profileList.setFixedCellHeight(52);
@@ -1143,7 +1151,7 @@ public final class MainFrame extends JFrame {
 
     private JComponent buildObjectsPanel() {
         JPanel panel = new JPanel(new BorderLayout(5, 5));
-        panel.setBackground(ThemeManager.color(0xFFFFFF, 0x252526));
+        panel.setBackground(ThemeManager.surface());
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
         UiLanguage.placeholder(objectSearch, "Buscar objetos en la base activa…");
         objectSearch.putClientProperty("JTextField.leadingIcon", IconFactory.of(IconFactory.Kind.SEARCH, 16));
@@ -5007,12 +5015,12 @@ public final class MainFrame extends JFrame {
             Graphics2D g = (Graphics2D) graphics.create();
             try {
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                g.setColor(ThemeManager.color(0xE8E8EA, 0x1E1E1E));
+                g.setColor(ThemeManager.chrome());
                 g.fillRect(0, 0, getWidth(), getHeight());
                 // Keep the collapsed tab quiet and aligned like SSMS: the label
                 // sits near the top edge instead of being centered over the full
                 // height of the window.
-                g.setColor(ThemeManager.color(0x616161, 0xA0A0A0));
+                g.setColor(ThemeManager.muted());
                 Font base = UIManager.getFont("Label.font");
                 g.setFont((base == null ? getFont() : base).deriveFont(Font.PLAIN, 13f));
                 g.rotate(-Math.PI / 2);

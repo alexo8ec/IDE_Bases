@@ -119,14 +119,12 @@ public final class SqlEditorPane extends JTextPane {
     }
 
     private void updatePalette() {
-        boolean dark = ThemeManager.isDark();
-        Color bg = dark ? new Color(0x1E1E1E) : new Color(0xFFFFFF);
-        Color fg = dark ? new Color(0xE0E0E0) : new Color(0x172033);
-        Color kw = dark ? new Color(0x569CD6) : new Color(0x155EEF);
-        Color str = dark ? new Color(0x4EC9B0) : new Color(0x16803A);
-        Color com = dark ? new Color(0x6A9955) : new Color(0x7A8699);
-        Color num = dark ? new Color(0xB5CEA8) : new Color(0x8B3FD1);
-        Color id = dark ? new Color(0x9CDCFE) : new Color(0x087E8B);
+        Color fg = ThemeManager.foreground();
+        Color kw = ThemeManager.color(0x3A49B9, 0x9CABFF);
+        Color str = ThemeManager.color(0x087558, 0x70D4AF);
+        Color com = ThemeManager.color(0x596881, 0x94A4BA);
+        Color num = ThemeManager.color(0x763CB2, 0xD2ABE8);
+        Color id = ThemeManager.color(0x087489, 0x8BD5EB);
 
         StyleConstants.setForeground(defaultStyle, fg);
         StyleConstants.setForeground(keywordStyle, kw);
@@ -135,8 +133,8 @@ public final class SqlEditorPane extends JTextPane {
         StyleConstants.setForeground(numberStyle, num);
         StyleConstants.setForeground(identifierStyle, id);
         
-        // Actualizar fondo si es necesario (JTextPane usa setBackground)
-        setBackground(bg);
+        setBackground(ThemeManager.canvas());
+        setCaretColor(fg);
     }
 
     /** Formats the selection when complete, otherwise the whole document, as one undoable edit. */

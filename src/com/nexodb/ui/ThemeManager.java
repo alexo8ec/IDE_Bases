@@ -3,6 +3,8 @@ package com.nexodb.ui;
 import com.formdev.flatlaf.*;
 import com.nexodb.util.AppSettings;
 import javax.swing.*;
+import javax.swing.plaf.ColorUIResource;
+import javax.swing.plaf.FontUIResource;
 import java.awt.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -43,7 +45,19 @@ public final class ThemeManager {
         apply();
     }
     public static boolean isDark() { return FlatLaf.isLafDark(); }
-    public static Color color(int light, int dark) { return new Color(FlatLaf.isLafDark() ? dark : light); }
+    public static Color color(int light, int dark) { return new Color(isDark() ? dark : light); }
+    static Color workspace() { return color(0xEFF2FA, 0x151927); }
+    static Color surface() { return color(0xFDFEFF, 0x1B2030); }
+    static Color canvas() { return color(0xFFFFFF, 0x111623); }
+    static Color chrome() { return color(0xF4F6FC, 0x181D2C); }
+    static Color seam() { return color(0xD5DDED, 0x303950); }
+    static Color foreground() { return color(0x18243B, 0xE5EDFC); }
+    static Color muted() { return color(0x54627C, 0xA4B1CA); }
+    static Color accent() { return color(0x4854C5, 0x94A9FF); }
+
+    private static void uiColor(String key, Color value) {
+        UIManager.put(key, new ColorUIResource(value));
+    }
     /** Updates a detached component tree without leaving scroll-tab UI listeners behind. */
     static void updateComponentTreeUI(Component root) {
         if (root == null) return;
@@ -60,132 +74,156 @@ public final class ThemeManager {
         // the original scroll policy is restored only after the new UI exists.
         List<JTabbedPane> scrollTabs = suspendScrollableTabs();
         if (dark) FlatDarkLaf.setup(); else FlatLightLaf.setup();
-        UIManager.put("Component.arc", 4);
-        UIManager.put("Button.arc", 3);
-        UIManager.put("TextComponent.arc", 4);
+        UIManager.put("Component.arc", 9);
+        UIManager.put("Button.arc", 9);
+        UIManager.put("TextComponent.arc", 8);
         UIManager.put("Component.focusWidth", 1);
-        // Visual Studio 2026-inspired palette.  The hierarchy is intentionally
-        // quiet: the workspace is the deepest surface, tool windows are one
-        // step lighter, and the purple accent is reserved for focus, selection
-        // and primary actions.  No component is moved; only its visual role is
-        // changed so the same layout remains familiar in both themes.
-        Color accent=new Color(dark?0x9B8AFB:0x6558D3), accentStrong=new Color(dark?0xB3A8FF:0x5144C7);
-        Color buttonAccent=new Color(dark?0x5B4BC7:0x5144C7);
-        // Disabled controls must look unavailable without disappearing.  The
-        // default FlatLaf light palette combines a pale fill with a very
-        // light label when a button has a custom foreground; that is
-        // especially confusing for confirmation and update actions.  Keep a
-        // neutral, readable disabled state for every JButton, including
-        // default and toolbar variants.
-        Color disabledButtonBackground=new Color(dark?0x34343B:0xE3E5EA);
-        Color disabledButtonText=new Color(dark?0xA6A6B0:0x626570);
-        Color disabledSelectedBackground=new Color(dark?0x3E3E46:0xD6D9E1);
-        Color surface=new Color(dark?0x252526:0xFFFFFF),field=new Color(dark?0x1F1F1F:0xFFFFFF),foreground=new Color(dark?0xF1F1F1:0x242424),muted=new Color(dark?0xA0A0A0:0x616161);
-        Color workspace=new Color(dark?0x1E1E1E:0xF7F7F8),toolbar=new Color(dark?0x1E1E1E:0xF5F5F6),border=new Color(dark?0x3F3F46:0xD7D7DB);
-        Color hover=new Color(dark?0x2D2D30:0xEEEEF2),pressed=new Color(dark?0x49494F:0xDCD9F4),selection=new Color(dark?0x3E3E42:0xE8E6F8);
-        UIManager.put("defaultFont", new Font("Segoe UI", Font.PLAIN, 13));
-        UIManager.put("Component.accentColor",accent);
-        UIManager.put("Component.borderColor",border);
+        Color accent = accent();
+        Color buttonAccent = color(0x484DB7, 0x555ABC);
+        Color buttonHover = color(0x383D9C, 0x6065C5);
+        Color buttonPressed = color(0x303584, 0x474B9F);
+        Color disabledButtonBackground = color(0xE6EAF4, 0x2C344A);
+        Color disabledButtonText = color(0x5E6A81, 0xAAB8D1);
+        Color disabledSelectedBackground = color(0xDDE3F1, 0x343F59);
+        Color surface = surface(), field = canvas(), foreground = foreground(), muted = muted();
+        Color workspace = workspace(), toolbar = chrome(), border = seam();
+        Color hover = color(0xE8EDF9, 0x262E43), pressed = color(0xDDE5F8, 0x343E58);
+        Color selection = color(0xDFE7FC, 0x313D61), inactiveSelection = color(0xE7ECF5, 0x272F44);
+        UIManager.put("defaultFont", new FontUIResource("Segoe UI", Font.PLAIN, 13));
+        uiColor("Component.accentColor", accent);
+        uiColor("Component.borderColor", border);
         UIManager.put("Button.margin",new Insets(5,9,5,9));
         UIManager.put("Button.iconTextGap",7);
-        UIManager.put("Button.background",surface);
-        UIManager.put("Button.foreground",foreground);
-        UIManager.put("Button.hoverBackground",hover);
-        UIManager.put("Button.hoverForeground",foreground);
-        UIManager.put("Button.pressedBackground",pressed);
-        UIManager.put("Button.pressedForeground",foreground);
-        UIManager.put("Button.disabledBackground",disabledButtonBackground);
-        UIManager.put("Button.disabledText",disabledButtonText);
-        UIManager.put("Button.disabledForeground",disabledButtonText);
-        UIManager.put("Button.disabledSelectedBackground",disabledSelectedBackground);
-        UIManager.put("Button.disabledSelectedForeground",disabledButtonText);
-        // Keep the label readable when a dialog's default button owns the
-        // keyboard focus. FlatLaf otherwise derives a very pale focused fill
-        // in the light theme while retaining a white label.
-        UIManager.put("Button.focusedBackground",buttonAccent);
-        UIManager.put("Button.focusedForeground",Color.WHITE);
-        UIManager.put("Button.default.focusedBackground",buttonAccent);
-        UIManager.put("Button.default.focusedForeground",Color.WHITE);
-        UIManager.put("Button.default.hoverForeground",Color.WHITE);
-        UIManager.put("Button.default.pressedForeground",Color.WHITE);
-        UIManager.put("Button.default.background",buttonAccent);
-        UIManager.put("Button.default.foreground",Color.WHITE);
-        UIManager.put("Button.default.disabledBackground",disabledButtonBackground);
-        UIManager.put("Button.default.disabledText",disabledButtonText);
-        UIManager.put("Button.default.disabledForeground",disabledButtonText);
-        UIManager.put("Button.default.disabledSelectedBackground",disabledSelectedBackground);
-        UIManager.put("Button.default.disabledSelectedForeground",disabledButtonText);
+        uiColor("Button.background", surface);
+        uiColor("Button.foreground", foreground);
+        uiColor("Button.hoverBackground", hover);
+        uiColor("Button.hoverForeground", foreground);
+        uiColor("Button.pressedBackground", pressed);
+        uiColor("Button.pressedForeground", foreground);
+        uiColor("Button.disabledBackground", disabledButtonBackground);
+        uiColor("Button.disabledText", disabledButtonText);
+        uiColor("Button.disabledForeground", disabledButtonText);
+        uiColor("Button.disabledSelectedBackground", disabledSelectedBackground);
+        uiColor("Button.disabledSelectedForeground", disabledButtonText);
+        uiColor("Button.focusedBackground", hover);
+        uiColor("Button.focusedForeground", foreground);
+        uiColor("Button.default.focusedBackground", buttonAccent);
+        uiColor("Button.default.focusedForeground", Color.WHITE);
+        uiColor("Button.default.hoverBackground", buttonHover);
+        uiColor("Button.default.hoverForeground", Color.WHITE);
+        uiColor("Button.default.pressedBackground", buttonPressed);
+        uiColor("Button.default.pressedForeground", Color.WHITE);
+        uiColor("Button.default.background", buttonAccent);
+        uiColor("Button.default.foreground", Color.WHITE);
+        uiColor("Button.default.disabledBackground", disabledButtonBackground);
+        uiColor("Button.default.disabledText", disabledButtonText);
+        uiColor("Button.default.disabledForeground", disabledButtonText);
+        uiColor("Button.default.disabledSelectedBackground", disabledSelectedBackground);
+        uiColor("Button.default.disabledSelectedForeground", disabledButtonText);
+        uiColor("Button.default.borderColor", buttonAccent);
+        uiColor("Button.default.hoverBorderColor", buttonHover);
+        uiColor("Button.toolbar.hoverBackground", hover);
+        uiColor("Button.toolbar.pressedBackground", pressed);
+        uiColor("Button.toolbar.selectedBackground", selection);
+        UIManager.put("[style]Button.adisdb-primary", """
+                background: $Button.default.background;
+                foreground: $Button.default.foreground;
+                focusedBackground: $Button.default.focusedBackground;
+                focusedForeground: $Button.default.focusedForeground;
+                hoverBackground: $Button.default.hoverBackground;
+                hoverForeground: $Button.default.hoverForeground;
+                pressedBackground: $Button.default.pressedBackground;
+                pressedForeground: $Button.default.pressedForeground;
+                borderColor: $Button.default.borderColor;
+                hoverBorderColor: $Button.default.hoverBorderColor;
+                """.replace('\n', ' '));
         UIManager.put("MenuItem.margin",new Insets(5,9,5,9));
         UIManager.put("MenuItem.minimumIconSize",new Dimension(18,18));
-        UIManager.put("MenuBar.background",toolbar);
-        UIManager.put("MenuBar.foreground",foreground);
+        uiColor("MenuBar.background", toolbar);
+        uiColor("MenuBar.foreground", foreground);
         UIManager.put("MenuBar.border",BorderFactory.createMatteBorder(0,0,1,0,border));
-        UIManager.put("Menu.background",toolbar);
-        UIManager.put("Menu.foreground",foreground);
-        UIManager.put("MenuItem.background",surface);
-        UIManager.put("MenuItem.foreground",foreground);
-        UIManager.put("MenuItem.hoverBackground",hover);
-        UIManager.put("MenuItem.selectionBackground",selection);
-        UIManager.put("MenuItem.selectionForeground",foreground);
-        UIManager.put("PopupMenu.background",surface);
-        UIManager.put("PopupMenu.borderColor",border);
-        UIManager.put("Separator.foreground",border);
-        UIManager.put("TabbedPane.tabHeight",31);
-        UIManager.put("TabbedPane.selectedBackground",field);
-        UIManager.put("TabbedPane.background",surface);
-        UIManager.put("TabbedPane.foreground",muted);
-        UIManager.put("TabbedPane.selectedForeground",foreground);
-        UIManager.put("TabbedPane.underlineColor",accent);
-        UIManager.put("TabbedPane.inactiveUnderlineColor",new Color(dark?0x4A4A50:0xC8C8D0));
-        UIManager.put("TabbedPane.hoverColor",hover);
+        uiColor("Menu.background", toolbar);
+        uiColor("Menu.foreground", foreground);
+        uiColor("MenuItem.background", surface);
+        uiColor("MenuItem.foreground", foreground);
+        uiColor("MenuItem.hoverBackground", hover);
+        uiColor("MenuItem.selectionBackground", selection);
+        uiColor("MenuItem.selectionForeground", foreground);
+        uiColor("PopupMenu.background", surface);
+        uiColor("PopupMenu.borderColor", border);
+        uiColor("Separator.foreground", border);
+        UIManager.put("TabbedPane.tabHeight",32);
+        UIManager.put("TabbedPane.cardTabArc",10);
+        UIManager.put("TabbedPane.cardTabSelectionHeight",2);
+        UIManager.put("TabbedPane.tabSelectionHeight",2);
+        uiColor("TabbedPane.contentAreaColor", border);
+        uiColor("TabbedPane.selectedBackground", field);
+        uiColor("TabbedPane.background", surface);
+        uiColor("TabbedPane.foreground", muted);
+        uiColor("TabbedPane.selectedForeground", foreground);
+        uiColor("TabbedPane.underlineColor", accent);
+        uiColor("TabbedPane.inactiveUnderlineColor", color(0x9AA9C8, 0x597099));
+        uiColor("TabbedPane.hoverColor", hover);
         UIManager.put("TabbedPane.tabInsets",new Insets(4,10,4,10));
         UIManager.put("Tree.rowHeight",25);
-        UIManager.put("Component.focusColor",accent);
-        UIManager.put("ProgressBar.foreground",accent);
+        uiColor("Component.focusColor", accent);
+        uiColor("ProgressBar.foreground", accent);
+        UIManager.put("ProgressBar.arc",8);
         // Keep every splitter easy to drag without introducing heavy seams
         // between the explorer, editor, results and auxiliary workspaces.
         UIManager.put("SplitPane.dividerSize", 4);
-        UIManager.put("SplitPane.background", workspace);
-        UIManager.put("SplitPaneDivider.background", workspace);
+        uiColor("SplitPane.background", workspace);
+        uiColor("SplitPaneDivider.background", workspace);
         UIManager.put("SplitPaneDivider.border", BorderFactory.createMatteBorder(0, 1, 0, 1,
                 border));
-        UIManager.put("Panel.background",workspace);
-        UIManager.put("ToolBar.background",toolbar);
+        uiColor("Panel.background", workspace);
+        uiColor("ToolBar.background", toolbar);
         UIManager.put("ToolBar.border",BorderFactory.createMatteBorder(0,0,1,0,border));
-        UIManager.put("Label.foreground",foreground);
-        UIManager.put("Label.disabledForeground",muted);
-        UIManager.put("Table.background",surface);
-        UIManager.put("Table.foreground",foreground);
-        UIManager.put("TableHeader.background",new Color(dark?0x2D2D30:0xF1F1F1));
-        UIManager.put("TableHeader.foreground",foreground);
-        UIManager.put("Tree.background",surface);UIManager.put("Tree.foreground",foreground);
-        UIManager.put("List.background",surface);UIManager.put("List.foreground",foreground);
-        UIManager.put("TextField.background",field);UIManager.put("TextField.foreground",foreground);
-        UIManager.put("FormattedTextField.background",field);UIManager.put("FormattedTextField.foreground",foreground);
-        UIManager.put("PasswordField.background",field);UIManager.put("PasswordField.foreground",foreground);
-        UIManager.put("TextArea.background",field);UIManager.put("TextArea.foreground",foreground);
-        UIManager.put("TextPane.background",field);UIManager.put("TextPane.foreground",foreground);
-        UIManager.put("EditorPane.background",surface);UIManager.put("EditorPane.foreground",foreground);
-        UIManager.put("ComboBox.background",field);UIManager.put("ComboBox.foreground",foreground);
-        UIManager.put("Viewport.background",surface);UIManager.put("ScrollPane.background",surface);
+        uiColor("Label.foreground", foreground);
+        uiColor("Label.disabledForeground", muted);
+        uiColor("Table.background", surface);
+        uiColor("Table.foreground", foreground);
+        uiColor("TableHeader.background", color(0xE9EEF8, 0x242B40));
+        uiColor("TableHeader.foreground", foreground);
+        uiColor("TableHeader.separatorColor", border);
+        uiColor("TableHeader.bottomSeparatorColor", border);
+        uiColor("Table.gridColor", color(0xE6EBF4, 0x293149));
+        uiColor("Tree.background", surface);uiColor("Tree.foreground", foreground);
+        uiColor("List.background", surface);uiColor("List.foreground", foreground);
+        uiColor("TextField.background", field);uiColor("TextField.foreground", foreground);
+        uiColor("FormattedTextField.background", field);uiColor("FormattedTextField.foreground", foreground);
+        uiColor("PasswordField.background", field);uiColor("PasswordField.foreground", foreground);
+        uiColor("TextArea.background", field);uiColor("TextArea.foreground", foreground);
+        uiColor("TextPane.background", field);uiColor("TextPane.foreground", foreground);
+        uiColor("EditorPane.background", surface);uiColor("EditorPane.foreground", foreground);
+        uiColor("ComboBox.background", field);uiColor("ComboBox.foreground", foreground);
+        uiColor("Viewport.background", surface);uiColor("ScrollPane.background", surface);
         UIManager.put("ScrollPane.border",BorderFactory.createLineBorder(border));
-        UIManager.put("OptionPane.background",surface);UIManager.put("OptionPane.messageForeground",foreground);
-        UIManager.put("TitledBorder.titleColor",foreground);
-        UIManager.put("Table.alternateRowColor",new Color(dark?0x29292D:0xF8F8FA));
-        UIManager.put("Table.selectionBackground",selection);
-        UIManager.put("Table.selectionForeground",foreground);
-        UIManager.put("List.selectionBackground",selection);
-        UIManager.put("List.selectionForeground",foreground);
-        UIManager.put("Tree.selectionBackground",selection);
-        UIManager.put("Tree.selectionForeground",foreground);
-        UIManager.put("TextField.placeholderForeground",muted);
-        UIManager.put("ComboBox.buttonBackground",field);
-        UIManager.put("ComboBox.buttonEditableBackground",field);
-        UIManager.put("ScrollBar.track",workspace);
-        UIManager.put("ScrollBar.thumb",new Color(dark?0x5A5A60:0xC7C7CC));
-        UIManager.put("ScrollBar.hoverThumbColor",accent);
+        uiColor("OptionPane.background", surface);uiColor("OptionPane.messageForeground", foreground);
+        uiColor("TitledBorder.titleColor", foreground);
+        uiColor("Table.alternateRowColor", color(0xF5F7FD, 0x1E2538));
+        uiColor("Table.selectionBackground", selection);
+        uiColor("Table.selectionForeground", foreground);
+        uiColor("List.selectionBackground", selection);
+        uiColor("List.selectionForeground", foreground);
+        uiColor("Tree.selectionBackground", selection);
+        uiColor("Tree.selectionForeground", foreground);
+        for (String component : List.of("Table", "List", "Tree")) {
+            uiColor(component + ".selectionInactiveBackground", inactiveSelection);
+            uiColor(component + ".selectionInactiveForeground", foreground);
+        }
+        uiColor("TextPane.selectionBackground", selection);
+        uiColor("TextPane.selectionForeground", foreground);
+        uiColor("TitlePane.background", toolbar);
+        uiColor("TitlePane.foreground", foreground);
+        uiColor("TextField.placeholderForeground", muted);
+        uiColor("ComboBox.buttonBackground", field);
+        uiColor("ComboBox.buttonEditableBackground", field);
+        uiColor("ScrollBar.track", workspace);
+        uiColor("ScrollBar.thumb", color(0xAEBAD2, 0x4E5D7B));
+        uiColor("ScrollBar.hoverThumbColor", accent);
         UIManager.put("ScrollBar.thumbArc", 999);
-        UIManager.put("TabbedPane.showTabSeparators", true);
+        UIManager.put("TabbedPane.showTabSeparators", false);
         UIManager.put("Table.showHorizontalLines", true);
         UIManager.put("Table.showVerticalLines", false);
         UIManager.put("Table.intercellSpacing", new Dimension(0, 1));

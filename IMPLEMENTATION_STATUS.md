@@ -1,6 +1,14 @@
 # AdisDB — estado de implementación
 
-**Estado al 6 de diciembre de 2026.** AdisDB **0.19.140** pasó la matriz nativa y se publicó en el commit `87ba185`. La 0.19.142 está integrada al repositorio. Su matriz aprobó el escritorio y SQL Server, y detectó un fallo en Oracle. El candidato local **0.19.145** incluye los cambios locales de 0.19.143 y 0.19.144. [Publicación 0.19.140](https://github.com/alexo8ec/IDE_Bases/actions/runs/47705285688) · [Canal web](https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json)
+**Estado al 6 de diciembre de 2026.** El candidato local es **0.19.146** y la referencia local de `origin/main` identifica la **0.19.145** en `c32c63b`. La matriz de 0.19.142 aprobó el escritorio y SQL Server y detectó un fallo en la reanudación de Oracle. [Matriz 0.19.142](https://github.com/alexo8ec/IDE_Bases/actions/runs/47710100407)
+
+## 0.19.146 · Acabado visual de escritorio
+
+- Los temas claro y oscuro separan el explorador, el área de trabajo, el editor y los resultados mediante una paleta fría y acentos índigo. Los controles, las pestañas y los estados de selección comparten criterios de contraste.
+- La barra de consultas permite desplazar las acciones que exceden el ancho disponible. El botón **Ejecutar** mantiene el acento en reposo y al pasar el puntero. El editor distingue la línea activa en la numeración y mejora el contraste de la sintaxis.
+- En Windows se revisaron ambos temas con consultas H2 desechables. Se comprobó el acceso al último control de la barra en una ventana de 1600 píxeles y se midió el contraste de la sintaxis y los estados de los botones. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- Pasó la batería completa de Windows. Las dos vistas capturadas con el JAR de la batería usan preferencias aisladas, un perfil sintético y resultados H2 de prueba.
+- Se prepararon los paquetes de Windows, Linux x64 y ARM64 y macOS Intel y Apple Silicon. Se verificaron los seis SHA-256 y los 18 archivos de distribución con nombres fijos. El ZIP arrancó en Windows y sus 1 194 entradas coinciden con el JAR de la batería. [Reporte de artefactos](dist/publication-report.json)
 
 ## 0.19.145 · Copia de una o varias tablas con claves foráneas
 

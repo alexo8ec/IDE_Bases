@@ -738,6 +738,7 @@ public final class QueryPanel extends JPanel {
         toolbar.setFloatable(false);
         toolbar.setBorder(new EmptyBorder(7, 2, 7, 2));
         styleAction(execute, IconFactory.Kind.PLAY, tr("Ejecutar selección o todas las sentencias (F5 o Ctrl+Enter)"));
+        UiDesign.primaryAction(execute, IconFactory.Kind.PLAY);
         styleAction(cancel, IconFactory.Kind.STOP, tr("Cancelar la consulta en ejecución (Esc)"));
         styleAction(commit, IconFactory.Kind.COMMIT, tr("Confirmar la transacción"));
         styleAction(rollback, IconFactory.Kind.ROLLBACK, tr("Revertir la transacción"));
@@ -764,7 +765,13 @@ public final class QueryPanel extends JPanel {
         UiLanguage.tooltip(undoButton,UiLanguage.key("Deshacer (Ctrl+Z)"));undoButton.addActionListener(e->undoCurrent());
         UiLanguage.tooltip(redoButton,UiLanguage.key("Rehacer (Ctrl+Y)"));redoButton.addActionListener(e->redoCurrent());
         for(JButton button:List.of(openSqlButton,saveSqlButton,undoButton,redoButton)){button.putClientProperty("JButton.buttonType","toolBarButton");toolbar.add(button);}toolbar.addSeparator();
-        toolbar.add(execute);
+        // FlatLaf paints direct toolbar children as flat buttons, including primary actions.
+        JPanel executeSlot = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0)) {
+            @Override public Dimension getMaximumSize() { return getPreferredSize(); }
+        };
+        executeSlot.setOpaque(false);
+        executeSlot.add(execute);
+        toolbar.add(executeSlot);
         toolbar.add(cancel);
         toolbar.add(format);
         toolbar.add(find);
@@ -811,21 +818,34 @@ public final class QueryPanel extends JPanel {
         progress.setVisible(false);
         toolbar.add(progress);
         toolbar.add(Box.createHorizontalGlue());
-        return toolbar;
+        JScrollPane strip = new JScrollPane(toolbar, JScrollPane.VERTICAL_SCROLLBAR_NEVER,
+                JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
+            @Override public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                Insets insets = QueryPanel.this.getInsets();
+                int available = QueryPanel.this.getWidth() - insets.left - insets.right;
+                if (available > 0 && toolbar.getPreferredSize().width > available)
+                    size.height += getHorizontalScrollBar().getPreferredSize().height;
+                return size;
+            }
+        };
+        strip.setBorder(BorderFactory.createEmptyBorder());
+        strip.getHorizontalScrollBar().setPreferredSize(new Dimension(48, 8));
+        strip.getHorizontalScrollBar().setUnitIncrement(32);
+        return strip;
     }
 
     private JComponent buildConnectionStatusBar() {
         JPanel bar = connectionStatusBar = new JPanel(new BorderLayout(8, 0));
-        bar.setBorder(new EmptyBorder(3, 8, 3, 8));
         bar.setOpaque(true);
-        bar.setBackground(ThemeManager.color(0xF5F5F6, 0x1E1E1E));
+        styleConnectionBar();
         state.setIcon(IconFactory.of(IconFactory.Kind.DATABASE, 15));
         state.setIconTextGap(6);
         state.setBorder(new EmptyBorder(2, 2, 2, 2));
         state.setToolTipText(tr("Conexión y base de datos activas"));
         bar.add(state, BorderLayout.WEST);
         connectionStatusHint = UiLanguage.text(new JLabel(tr("Las acciones de la consulta aparecen en la barra superior")), UiLanguage.key("Las acciones de la consulta aparecen en la barra superior"));
-        connectionStatusHint.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        connectionStatusHint.setForeground(ThemeManager.muted());
         connectionStatusHint.setHorizontalAlignment(SwingConstants.RIGHT);
         connectionStatusTrailing = new JPanel(new BorderLayout(6, 0));
         connectionStatusTrailing.setOpaque(false);
@@ -841,7 +861,7 @@ public final class QueryPanel extends JPanel {
         applicationStatusLabel = label;
         if (label != null) {
             label.setBorder(new EmptyBorder(2, 10, 2, 2));
-            label.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+            label.setForeground(ThemeManager.muted());
             connectionStatusBar.add(label, BorderLayout.CENTER);
         }
         connectionStatusBar.revalidate();
@@ -859,11 +879,17 @@ public final class QueryPanel extends JPanel {
     }
 
     void refreshTheme() {
-        if (connectionStatusBar != null) connectionStatusBar.setBackground(ThemeManager.color(0xF5F5F6, 0x1E1E1E));
-        if (connectionStatusHint != null) connectionStatusHint.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
-        if (applicationStatusLabel != null) applicationStatusLabel.setForeground(ThemeManager.color(0x616161, 0xA0A0A0));
+        if (connectionStatusBar != null) styleConnectionBar();
+        if (connectionStatusHint != null) connectionStatusHint.setForeground(ThemeManager.muted());
+        if (applicationStatusLabel != null) applicationStatusLabel.setForeground(ThemeManager.muted());
         revalidate();
         repaint();
+    }
+
+    private void styleConnectionBar() {
+        connectionStatusBar.setBackground(ThemeManager.chrome());
+        connectionStatusBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, ThemeManager.seam()), new EmptyBorder(3, 9, 3, 9)));
     }
 
     private void toggleResultsSpace() {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.146 — acabado visual de escritorio
+
+- Los temas claro y oscuro unifican la paleta del explorador, el editor SQL, las pestañas y la cuadrícula de resultados. Los acentos índigo señalan el foco y las acciones principales.
+- El botón Ejecutar conserva su contraste en reposo y al pasar el puntero. La barra SQL permite desplazar los controles que quedan fuera del ancho de la ventana.
+- La numeración resalta la línea activa y el editor mejora el contraste de la sintaxis.
+
 ## 0.19.145 — copia de varias tablas con relaciones
 
 - Desde el Explorador, marca una o varias tablas de una base y revisa qué dependencias se incluirán antes de copiar.

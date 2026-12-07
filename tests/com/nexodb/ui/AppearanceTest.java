@@ -1,6 +1,5 @@
 package com.nexodb.ui;
 
-import com.formdev.flatlaf.*;
 import com.nexodb.util.I18n;
 import com.nexodb.util.AppSettings;
 import java.awt.*;
@@ -30,26 +29,28 @@ public final class AppearanceTest {
         if (!I18n.tr(initial).contains("Select a query")) throw new AssertionError("Multiline translation failed");
         SwingUtilities.invokeAndWait(() -> {
             try {
-                FlatLightLaf.setup();
+                ThemeManager.select("light");
                 QueryPanel panel = new QueryPanel(text -> {}, busy -> {});
+                UiDesign.enhance(panel);
                 JButton execute = field(panel, "execute", JButton.class);
                 if (!execute.getText().equals("Execute")) throw new AssertionError("Toolbar not translated");
                 SqlEditorPane editor = field(panel, "editor", SqlEditorPane.class);
                 String sql = "SELECT 'Español — English' AS value;\n-- User SQL must stay unchanged\n";
                 editor.setText(sql);
+                assertEditorTheme(editor, execute);
                 snapshot(panel, "light-en");
                 Style style = field(editor, "defaultStyle", Style.class);
                 Color light = StyleConstants.getForeground(style);
+                ThemeManager.select("dark");
                 ThemeManager.updateComponentTreeUI(panel);
-                FlatDarkLaf.setup();
-                ThemeManager.updateComponentTreeUI(panel);
+                UiDesign.enhance(panel);
                 Color dark = StyleConstants.getForeground(style);
                 if (light.equals(dark) || dark.getRed() < 180) throw new AssertionError("SQL text did not adapt to dark theme");
                 if (!sql.equals(editor.getText())) throw new AssertionError("Theme change modified SQL text");
                 if (editor.getBackground().getRed() > 100) throw new AssertionError("SQL editor background stayed light");
+                assertEditorTheme(editor, execute);
                 snapshot(panel, "dark-en");
-                ThemeManager.updateComponentTreeUI(panel);
-                FlatLightLaf.setup();
+                ThemeManager.select("light");
                 ThemeManager.updateComponentTreeUI(panel);
                 if (StyleConstants.getForeground(style).getRed() > 100) throw new AssertionError("Light theme not restored");
                 I18n.initialize("es");
@@ -61,6 +62,40 @@ public final class AppearanceTest {
         Files.delete(preferences.resolve("settings.properties"));
         Files.delete(preferences);
         System.clearProperty("nexodb.settingsFile");
+    }
+
+    private static void assertEditorTheme(SqlEditorPane editor, JButton execute) throws Exception {
+        if (!ThemeManager.canvas().equals(editor.getBackground())) throw new AssertionError("The SQL canvas did not follow the palette");
+        for (String name : new String[]{"defaultStyle", "keywordStyle", "stringStyle", "commentStyle", "numberStyle", "identifierStyle"}) {
+            var style = field(editor, name, Style.class);
+            ButtonContrastTest.assertReadable(editor.getBackground(), StyleConstants.getForeground(style), name);
+        }
+        if (!UIManager.getColor("Button.default.background").equals(execute.getBackground())
+                || !Color.WHITE.equals(execute.getForeground())
+                || "toolBarButton".equals(execute.getClientProperty("JButton.buttonType"))) {
+            throw new AssertionError("The SQL action lost its primary appearance");
+        }
+        ButtonContrastTest.assertReadable(execute.getBackground(), execute.getForeground(), "SQL action");
+        boolean enabled = execute.isEnabled();
+        try {
+            execute.setEnabled(true);
+            assertButtonFill(execute, "Button.default.background");
+            execute.getModel().setRollover(true);
+            assertButtonFill(execute, "Button.default.hoverBackground");
+        } finally {
+            execute.getModel().setRollover(false);
+            execute.setEnabled(enabled);
+        }
+    }
+
+    private static void assertButtonFill(JButton button, String color) {
+        Dimension size = button.getPreferredSize();
+        button.setSize(size);
+        BufferedImage image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        try { button.paint(graphics); } finally { graphics.dispose(); }
+        Color fill = new Color(image.getRGB(size.width - 7, size.height / 2));
+        if (!UIManager.getColor(color).equals(fill)) throw new AssertionError("Unexpected button fill for " + color + ": " + fill);
     }
     private static void snapshot(JComponent panel, String name) throws Exception {
         SqlEditorPane editor = field(panel, "editor", SqlEditorPane.class);

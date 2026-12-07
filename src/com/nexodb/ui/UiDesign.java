@@ -1,5 +1,6 @@
 package com.nexodb.ui;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import com.nexodb.util.I18n;
 import javax.swing.*;
 import javax.swing.plaf.basic.BasicSplitPaneDivider;
@@ -8,7 +9,14 @@ import java.awt.*;
 
 /** Consistent semantic action icons and toolbar spacing, independent of the selected language. */
 public final class UiDesign {
+    private static final String PRIMARY = "adisdb-primary";
     private UiDesign(){}
+
+    static void primaryAction(JButton button, IconFactory.Kind icon) {
+        button.putClientProperty(FlatClientProperties.BUTTON_TYPE, null);
+        button.putClientProperty(FlatClientProperties.STYLE_CLASS, PRIMARY);
+        if (icon != null) button.setIcon(IconFactory.of(icon, 17, Color.WHITE));
+    }
     public static IconFactory.Kind icon(String caption){
         String s=I18n.source(caption).toLowerCase(java.util.Locale.ROOT);
         if(s.contains("deshacer"))return IconFactory.Kind.UNDO;if(s.contains("rehacer"))return IconFactory.Kind.REDO;
@@ -33,25 +41,32 @@ public final class UiDesign {
         if(component instanceof JSplitPane split) styleSplitPane(split);
         if(component instanceof JMenuBar bar){
             bar.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7D7DB,0x3F3F46)),
-                    BorderFactory.createEmptyBorder(1,5,1,5)));
+                    BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.seam()),
+                    BorderFactory.createEmptyBorder(1,6,1,6)));
         }
         if(component instanceof JToolBar toolbar){
             toolbar.setFloatable(false);
-            toolbar.setOpaque(true);
-            toolbar.setBackground(ThemeManager.color(0xF5F5F6,0x1E1E1E));
-            toolbar.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.color(0xD7D7DB,0x3F3F46)),
-                    BorderFactory.createEmptyBorder(4,7,4,7)));
+            if (!Boolean.TRUE.equals(toolbar.getClientProperty("adisdb.compactToolbar"))) {
+                toolbar.setOpaque(true);
+                toolbar.setBackground(ThemeManager.chrome());
+                toolbar.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0,0,1,0,ThemeManager.seam()),
+                        BorderFactory.createEmptyBorder(4,7,4,7)));
+            }
         }
         if(component instanceof AbstractButton button&&!(button instanceof JCheckBox)&&!(button instanceof JRadioButton)&&button.getText()!=null){
-            var kind=icon(button.getText());if(kind!=null)button.setIcon(IconFactory.of(kind,17));button.setIconTextGap(7);
-            if(kind==IconFactory.Kind.PLAY&&button instanceof JButton&&button.getParent() instanceof JToolBar){button.putClientProperty("JButton.buttonType",null);button.setBackground(ThemeManager.color(0x6558D3,0x5144C7));button.setForeground(Color.WHITE);button.setIcon(IconFactory.of(kind,17,Color.WHITE));}
+            if (button.getIcon() == null) {
+                var kind = icon(button.getText());
+                if (kind != null) button.setIcon(IconFactory.of(kind, 17));
+            }
+            button.setIconTextGap(7);
             if(button instanceof JMenu)button.setMargin(new Insets(4,8,4,8));
-            else if(button.getParent() instanceof JToolBar){
-                button.putClientProperty("JButton.buttonType","toolBarButton");
+            else if (button.getParent() instanceof JToolBar toolbar
+                    && !Boolean.TRUE.equals(toolbar.getClientProperty("adisdb.compactToolbar"))) {
+                if (!PRIMARY.equals(button.getClientProperty(FlatClientProperties.STYLE_CLASS)))
+                    button.putClientProperty(FlatClientProperties.BUTTON_TYPE, "toolBarButton");
                 button.setMargin(new Insets(4,8,4,8));
-                if(button.getToolTipText()==null)UiLanguage.tooltip(button,UiLanguage.key(I18n.source(button.getText())));
+                if(button.getToolTipText()==null&&!button.getText().isBlank())UiLanguage.tooltip(button,UiLanguage.key(I18n.source(button.getText())));
             }
         }
         if(component instanceof JMenu menu)for(Component child:menu.getMenuComponents())enhance(child);else if(component instanceof Container container)for(Component child:container.getComponents())enhance(child);
@@ -74,17 +89,17 @@ public final class UiDesign {
         Component divider = null;
         if (split.getUI() instanceof BasicSplitPaneUI ui) divider = ui.getDivider();
         if (divider == null && split.getComponentCount() > 2) divider = split.getComponent(2);
+        boolean horizontal = split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT;
+        var border = horizontal ? BorderFactory.createMatteBorder(0, 1, 0, 0, ThemeManager.seam())
+                : BorderFactory.createMatteBorder(1, 0, 0, 0, ThemeManager.seam());
         if (divider instanceof BasicSplitPaneDivider basic) {
-            Color fill = ThemeManager.color(0xF7F7F8, 0x1E1E1E);
-            Color edge = ThemeManager.color(0xD7D7DB, 0x3F3F46);
-            basic.setBackground(fill);
-            basic.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1, edge));
+            basic.setBackground(ThemeManager.workspace());
+            basic.setBorder(border);
             basic.setCursor(Cursor.getPredefinedCursor(split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
                     ? Cursor.E_RESIZE_CURSOR : Cursor.S_RESIZE_CURSOR));
         } else if (divider instanceof JComponent component) {
-            component.setBackground(ThemeManager.color(0xF7F7F8, 0x1E1E1E));
-            component.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1,
-                    ThemeManager.color(0xD7D7DB, 0x3F3F46)));
+            component.setBackground(ThemeManager.workspace());
+            component.setBorder(border);
         }
     }
 }
