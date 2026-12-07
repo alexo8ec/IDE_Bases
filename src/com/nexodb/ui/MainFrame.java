@@ -17,6 +17,7 @@ import com.nexodb.db.TableMaintenance;
 import com.nexodb.db.DatabaseTableMaintenance;
 import com.nexodb.db.ExplorerSql;
 import com.nexodb.db.SqlBackupService;
+import com.nexodb.db.DatabaseCreationReview;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.AuthenticationMode;
 import com.nexodb.model.DatabaseType;
@@ -2252,7 +2253,7 @@ public final class MainFrame extends JFrame {
         char[] sshSecret=persistSshSecret(saved,answer);
         loadProfiles();
         selectProfile(saved.id());
-        if (answer.connect()) connect(saved,secret,sshSecret,false,false);
+        if (answer.connect()) connect(saved,secret,sshSecret,answer.rememberPassword(),answer.rememberSshSecret());
         else {Arrays.fill(secret,'\0');Arrays.fill(sshSecret,'\0');}
     }
 
@@ -2266,7 +2267,7 @@ public final class MainFrame extends JFrame {
         char[] sshSecret=persistSshSecret(saved,answer);
         loadProfiles();
         selectProfile(saved.id());
-        if (answer.connect()) connect(saved,secret,sshSecret,false,false);
+        if (answer.connect()) connect(saved,secret,sshSecret,answer.rememberPassword(),answer.rememberSshSecret());
         else {Arrays.fill(secret,'\0');Arrays.fill(sshSecret,'\0');}
     }
 
@@ -2378,6 +2379,11 @@ public final class MainFrame extends JFrame {
     }
 
     private void connectWithCredentials(ConnectionProfile profile, SavedConnectionCredentials saved) {
+        connectWithCredentials(profile, saved, false, false);
+    }
+
+    private void connectWithCredentials(ConnectionProfile profile, SavedConnectionCredentials saved,
+                                        boolean rejectedEmptyPassword, boolean keepSshPreference) {
         char[] databaseSecret = saved.database(), sshSecret = saved.ssh();
         boolean needDatabase = databaseSecret == null, needSsh = sshSecret == null;
         if(!needDatabase&&!needSsh){connect(profile,databaseSecret,sshSecret,false,false);return;}
@@ -2389,10 +2395,23 @@ public final class MainFrame extends JFrame {
             g.gridx=0;g.gridy++;g.gridwidth=2;
             panel.add(new JLabel(tr("No se pudo leer una clave guardada. Puedes ingresarla de nuevo.")),g);
         }
+        if (rejectedEmptyPassword) {
+            g.gridx = 0; g.gridy++; g.gridwidth = 2;
+            panel.add(new JLabel(tr("El servidor rechazó el intento sin contraseña. Ingresa la contraseña del perfil.")), g);
+        }
         rememberDatabase.setEnabled(SecretStore.isSupported());rememberSsh.setEnabled(SecretStore.isSupported());
-        if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),panel,tr("Conectar"),JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION){clearCredential(databaseSecret);clearCredential(sshSecret);return;}
+        if(JOptionPane.showConfirmDialog(DialogPosition.owner(this),panel,tr("Conectar"),JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION){
+            databasePassword.setText("");
+            sshPassword.setText("");
+            clearCredential(databaseSecret);
+            clearCredential(sshSecret);
+            return;
+        }
         if(needDatabase)databaseSecret=databasePassword.getPassword();if(needSsh)sshSecret=sshPassword.getPassword();
-        connect(profile,databaseSecret,sshSecret,needDatabase&&rememberDatabase.isSelected(),needSsh&&rememberSsh.isSelected());
+        databasePassword.setText("");
+        sshPassword.setText("");
+        connect(profile,databaseSecret,sshSecret,needDatabase&&rememberDatabase.isSelected(),
+                needSsh ? rememberSsh.isSelected() : keepSshPreference, !rejectedEmptyPassword);
     }
 
     private char[] persistSecret(ConnectionProfile profile, ConnectionDialog.Result answer) {
@@ -2402,13 +2421,13 @@ public final class MainFrame extends JFrame {
                 secretStore.delete(profile.id());
                 return entered;
             }
-            if (entered.length > 0 || !secretStore.has(profile.id())) secretStore.save(profile.id(), entered);
-            if (entered.length == 0 && secretStore.has(profile.id())) {
+            if (entered.length == 0) {
                 char[] stored = secretStore.load(profile.id());
                 if (stored != null) return stored;
             }
+            if (!answer.connect()) secretStore.save(profile.id(), entered);
         } catch (Exception error) {
-            showError(tr("No se pudo proteger la contraseña con Windows"), error);
+            showError(tr("No se pudo guardar la contraseña en el almacén seguro"), error);
         }
         return entered;
     }
@@ -2417,9 +2436,9 @@ public final class MainFrame extends JFrame {
         char[] entered=answer.sshSecret();String id=SshConfig.secretId(profile.id());
         try{
             if(!profile.ssh().enabled()||!answer.rememberSshSecret()){secretStore.delete(id);return entered;}
-            if(entered.length>0||!secretStore.has(id))secretStore.save(id,entered);
-            if(entered.length==0&&secretStore.has(id)){char[] stored=secretStore.load(id);if(stored!=null)return stored;}
-        }catch(Exception error){showError("No se pudo proteger la contraseña SSH con Windows",error);}
+            if(entered.length==0){char[] stored=secretStore.load(id);if(stored!=null)return stored;}
+            if(!answer.connect())secretStore.save(id,entered);
+        }catch(Exception error){showError(tr("No se pudo guardar la contraseña SSH en el almacén seguro"),error);}
         return entered;
     }
 
@@ -2434,6 +2453,11 @@ public final class MainFrame extends JFrame {
     }
 
     private void connect(ConnectionProfile profile,char[] password,char[] sshSecret,boolean rememberAfterSuccess,boolean rememberSshAfterSuccess) {
+        connect(profile, password, sshSecret, rememberAfterSuccess, rememberSshAfterSuccess, true);
+    }
+
+    private void connect(ConnectionProfile profile, char[] password, char[] sshSecret, boolean rememberAfterSuccess,
+                         boolean rememberSshAfterSuccess, boolean allowPasswordRetry) {
         if (!connectingProfiles.add(profile.id())) {
             clearCredential(password);
             clearCredential(sshSecret);
@@ -2446,6 +2470,10 @@ public final class MainFrame extends JFrame {
         setBusy(true);
         connectButton.setEnabled(false);
         new SwingWorker<JdbcSession, Void>() {
+            private char[] sshForRetry;
+            private Exception saveFailure;
+            private Exception sshSaveFailure;
+
             @Override protected JdbcSession doInBackground() throws Exception {
                 try {
                     JdbcSession opened = JdbcSession.open(profile,password,sshSecret, value -> SwingUtilities.invokeLater(() -> {
@@ -2457,7 +2485,7 @@ public final class MainFrame extends JFrame {
                                 ? tr("Descargando adaptador oficial de ") + profile.type().displayName() + "…"
                                 : tr("Adaptador verificado; conectando a ") + profile.name() + "…");
                     }));
-                    if (!PostgresSupport.needsDatabaseSelection(profile)) return opened;
+                    if (!PostgresSupport.needsDatabaseSelection(profile)) return saveConnectedCredentials(opened);
                     List<String> databases;
                     try (opened) {
                         databases = PostgresSupport.databases(opened.connection());
@@ -2466,9 +2494,28 @@ public final class MainFrame extends JFrame {
                     SwingUtilities.invokeAndWait(() -> selected[0] = DatabaseSelectionDialog.choose(
                             MainFrame.this, profile.username(), databases));
                     if (selected[0] == null) return null;
-                    return JdbcSession.open(PostgresSupport.withDatabase(profile, selected[0]),password,sshSecret,null);
+                    return saveConnectedCredentials(JdbcSession.open(PostgresSupport.withDatabase(profile, selected[0]),password,sshSecret,null));
+                } catch (Exception error) {
+                    if (allowPasswordRetry && password.length == 0 && profile.authenticationMode() == AuthenticationMode.DATABASE
+                            && (profile.type() == DatabaseType.MYSQL || profile.type() == DatabaseType.MARIADB)
+                            && ConnectionDialog.missingDatabasePassword(error)) {
+                        sshForRetry = sshSecret.clone();
+                    }
+                    throw error;
                 }
                 finally { Arrays.fill(password, '\0');Arrays.fill(sshSecret,'\0'); }
+            }
+
+            private JdbcSession saveConnectedCredentials(JdbcSession opened) {
+                if (rememberAfterSuccess) {
+                    try { secretStore.save(profile.id(), savedCandidate); }
+                    catch (Exception error) { saveFailure = error; }
+                }
+                if (rememberSshAfterSuccess) {
+                    try { secretStore.save(SshConfig.secretId(profile.id()), savedSshCandidate); }
+                    catch (Exception error) { sshSaveFailure = error; }
+                }
+                return opened;
             }
 
             @Override protected void done() {
@@ -2486,21 +2533,29 @@ public final class MainFrame extends JFrame {
                         closeSpecificSession(previous);
                     }
                     scheduledTasks.credentials(profile.id(),savedCandidate);
-                    if (rememberAfterSuccess) {
-                        try { secretStore.save(profile.id(), savedCandidate); }
-                        catch (Exception error) {
-                            JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),
-                                    tr("La conexión se abrió, pero Windows no pudo proteger la contraseña.\n") + rootCause(error).getMessage(),
-                                    tr("Contraseña no guardada"), JOptionPane.WARNING_MESSAGE);
-                        }
+                    if (saveFailure != null || sshSaveFailure != null) {
+                        String message = tr("La conexión se abrió. El almacén seguro no pudo guardar una credencial.");
+                        if (saveFailure != null) message += "\n" + tr("Contraseña de base de datos:") + " " + rootCause(saveFailure).getMessage();
+                        if (sshSaveFailure != null) message += "\n" + tr("Contraseña SSH:") + " " + rootCause(sshSaveFailure).getMessage();
+                        JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this), message,
+                                tr("Contraseña no guardada"), JOptionPane.WARNING_MESSAGE);
                     }
-                    if(rememberSshAfterSuccess){try{secretStore.save(SshConfig.secretId(profile.id()),savedSshCandidate);}catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(MainFrame.this),"La conexión se abrió, pero Windows no pudo proteger la contraseña SSH.\n"+rootCause(error).getMessage(),"Contraseña SSH no guardada",JOptionPane.WARNING_MESSAGE);}}
                     activateSession(next);
                     showObjectsAfterConnection();
                     setStatus(new Object[]{UiLanguage.key(reconnecting ? "Conexión recuperada: " : "Conectado a "), next.profile().name()});
                     refreshConnectionObjects(next);
                 } catch (Exception ex) {
-                    if (reconnecting && CatalogConnectionFailure.isTransportFailure(ex)) {
+                    if (sshForRetry != null) {
+                        SwingUtilities.invokeLater(() -> {
+                            if (!isDisplayable() || !java.util.Collections.list(profileModel.elements()).contains(profile)) {
+                                clearCredential(sshForRetry);
+                                return;
+                            }
+                            setStatus(new Object[]{UiLanguage.key("Ingresa la contraseña para reconectar.")});
+                            connectWithCredentials(profile, new SavedConnectionCredentials(null, sshForRetry, false), true,
+                                    rememberSshAfterSuccess);
+                        });
+                    } else if (reconnecting && CatalogConnectionFailure.isTransportFailure(ex)) {
                         setStatus(new Object[]{UiLanguage.key("El servidor sigue sin responder: "), profile.name(),
                                 ". ", UiLanguage.key("Pulsa Actualizar para volver a intentar.")});
                     } else {
@@ -3830,49 +3885,66 @@ public final class MainFrame extends JFrame {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Oracle crea bases de datos con herramientas de instancia y privilegios SYSDBA. Usa el editor SQL para ejecutar el procedimiento específico de tu instalación."), tr("Nueva base de datos"), JOptionPane.INFORMATION_MESSAGE);
             return;
         }
+        if (type == DatabaseType.H2) {
+            JOptionPane.showMessageDialog(DialogPosition.owner(this),
+                    tr("Para crear una base H2, abre Nueva conexión, selecciona H2 e indica un archivo nuevo en la URL JDBC."),
+                    tr("Nueva base de datos"), JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         JTextField name = new JTextField(28);
         JPanel form = new JPanel(new BorderLayout(8, 4));
         form.add(new JLabel(tr("Nombre de la nueva base de datos:")), BorderLayout.NORTH);
         form.add(name, BorderLayout.CENTER);
         if (JOptionPane.showConfirmDialog(DialogPosition.owner(this), form, tr("Nueva base de datos"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
         String database = name.getText().trim();
-        if (!database.matches("[A-Za-z0-9_$.-]{1,128}")) {
-            JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Usa un nombre de 1 a 128 caracteres: letras, números, punto, guion o guion bajo."), tr("Nueva base de datos"), JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        String sql;
-        try { sql = createDatabaseSql(target, database); }
-        catch (Exception error) { showError(tr("Nueva base de datos"), error); return; }
-        if (!Confirmations.ask(this, tr("Nueva base de datos"), sql + "\n\n" + tr("¿Ejecutar esta operación en el servidor?"))) return;
         setBusy(true);
-        final String created = database;
-        new SwingWorker<Void, Void>() {
-            @Override protected Void doInBackground() throws Exception {
-                synchronized (target.connection()) {
-                    try (Statement statement = target.connection().createStatement()) { statement.execute(sql); }
-                }
-                return null;
+        setStatus(tr("Revisando el servidor para crear la base…"));
+        new SwingWorker<DatabaseCreationReview, Void>() {
+            @Override protected DatabaseCreationReview doInBackground() throws SQLException {
+                return DatabaseCreationReview.prepare(target, database);
             }
             @Override protected void done() {
                 setBusy(false);
-                try { get(); refreshConnectionObjects(target); setStatus(new Object[]{UiLanguage.key("Base de datos creada: "), created}); }
-                catch (Exception error) { showError(tr("No se pudo crear la base de datos"), rootCause(error)); }
+                try {
+                    var review = get();
+                    if (!isDisplayable()) return;
+                    String detail = target.profile().name() + " · " + type.displayName() + "\n"
+                            + tr("Servidor") + " · " + review.endpoint() + "\n"
+                            + tr("Usuario efectivo") + " · " + review.account() + "\n\n" + review.sql();
+                    String confirmation = Confirmations.requestTarget(MainFrame.this, "Nueva base de datos", detail, review.target());
+                    if (confirmation == null) setStatus(tr("Operación cancelada."));
+                    else executeDatabaseCreation(target, review, confirmation);
+                } catch (java.util.concurrent.ExecutionException error) {
+                    showError(tr("Nueva base de datos"), error.getCause());
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }.execute();
     }
 
-    private String createDatabaseSql(JdbcSession target, String name) throws SQLException {
-        String quote = target.connection().getMetaData().getIdentifierQuoteString();
-        quote = quote == null ? "" : quote.trim();
-        return switch (target.profile().type()) {
-            case MYSQL, MARIADB -> "CREATE DATABASE " + quoteMysqlIdentifier(name);
-            case SQLSERVER -> "CREATE DATABASE " + (quote.isBlank() ? "[" + name.replace("]", "]]" ) + "]" : quote + name.replace(quote, quote + quote) + quote);
-            case POSTGRESQL, H2, SNOWFLAKE -> "CREATE DATABASE " + (quote.isBlank() ? "\"" + name.replace("\"", "\"\"") + "\"" : quote + name.replace(quote, quote + quote) + quote);
-            default -> throw new SQLException(tr("El motor no admite creación de bases desde este diálogo."));
-        };
+    private void executeDatabaseCreation(JdbcSession target, DatabaseCreationReview review, String confirmation) {
+        setBusy(true);
+        setStatus(tr("Creando la base de datos…"));
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws SQLException {
+                review.execute(confirmation);
+                return null;
+            }
+            @Override protected void done() {
+                setBusy(false);
+                try {
+                    get();
+                    refreshConnectionObjects(target);
+                    setStatus(new Object[]{UiLanguage.key("Base de datos creada: "), review.target()});
+                } catch (java.util.concurrent.ExecutionException error) {
+                    showError(tr("No se pudo crear la base de datos"), error.getCause());
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }.execute();
     }
-
-    private static String quoteMysqlIdentifier(String name) { return "`" + name.replace("`", "``") + "`"; }
 
     private void bindObjectKey(int key,String name,Runnable action){bindObjectKey(key,0,name,action);}
     private void bindObjectKey(int key,int modifiers,String name,Runnable action){objectTree.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key,modifiers),name);objectTree.getActionMap().put(name,new AbstractAction(){public void actionPerformed(ActionEvent e){action.run();}});}

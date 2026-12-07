@@ -641,13 +641,13 @@ public final class ScheduledTasks implements AutoCloseable {
                             var destinationSecret = password(ScheduledTaskSecrets.destinationKey(task.id()), destination.id());
                             try (var target = open(DataComparison.readOnly(destination), destinationSecret)) {
                                 var result = DataComparison.compare(recipe, session, target, control);
-                                partialComparison = result.partial();
+                                control.check();
                                 Path path = folder.resolve(prefix + "-comparacion.json");
                                 SqlFiles.write(path, result.report(recipe.includeValues()));
                                 output = path.toString();
-                                status = (result.partial() ? "Comparación parcial" : "Comparación completa")
-                                        + " · " + result.changed() + " modificadas · " + result.missing()
-                                        + " faltantes · " + result.additional() + " adicionales";
+                                result.writeHtml(recipe, DataComparison.htmlCompanion(path));
+                                partialComparison = result.partial();
+                                status = result.summary();
                             }
                         }
                         case MIGRATION -> {
@@ -720,6 +720,15 @@ public final class ScheduledTasks implements AutoCloseable {
 
     private synchronized void beginWrite(Task task, Path checkpoint) throws IOException {
         String id = task.id();
+        if (!signature(requireProfile(task.profile())).equals(signatures.get(id))) {
+            throw new IOException("La conexión de origen cambió antes de escribir. Vuelve a revisar la tarea.");
+        }
+        if (task.kind() == Kind.MIGRATION) {
+            MigrationApproval approval = migrations.get(id);
+            if (approval == null || !signature(requireProfile(approval.destination())).equals(approval.destinationHash())) {
+                throw new IOException("La conexión de destino cambió antes de escribir. Vuelve a revisar la tarea.");
+            }
+        }
         var paused = new Task(id, task.name(), task.profile(), task.database(), task.kind(), task.script(),
                 task.hash(), task.output(), task.minutes(), task.next(), false, task.retention());
         State active = state(id);

@@ -31,7 +31,7 @@ public final class ServerHealth {
 
     static List<ServerActivity.Session> enrichMysqlWaits(JdbcSession session,List<ServerActivity.Session> sessions){
         if(sessions.isEmpty())return sessions;Map<String,String[]> waits=new HashMap<>();for(String sql:mysqlWaitSql())try{QueryResult result=session.execute(sql,5_000);Map<String,Integer> columns=index(result.columns());for(List<Object> row:result.rows()){String id=text(row,columns,"session_id");if(!id.isBlank())waits.put(id,new String[]{text(row,columns,"blocked_by"),text(row,columns,"object_name")});}if(!waits.isEmpty())break;}catch(Exception ignored){}
-        if(waits.isEmpty())return sessions;List<ServerActivity.Session> out=new ArrayList<>();for(var item:sessions){String[] wait=waits.get(item.id());out.add(wait==null?item:new ServerActivity.Session(item.id(),item.user(),item.database(),item.state(),item.seconds(),item.query(),wait[0],wait[1],item.transaction(),item.ownSession()));}return List.copyOf(out);
+        if(waits.isEmpty())return sessions;List<ServerActivity.Session> out=new ArrayList<>();for(var item:sessions){String[] wait=waits.get(item.id());out.add(wait==null?item:item.withWait(wait[0],wait[1]));}return List.copyOf(out);
     }
     static List<String> mysqlWaitSql(){return List.of(
         "SELECT CAST(rt.PROCESSLIST_ID AS CHAR) session_id, CAST(bt.PROCESSLIST_ID AS CHAR) blocked_by, COALESCE(rl.OBJECT_NAME,'') object_name FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks rl ON rl.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID JOIN performance_schema.data_locks bl ON bl.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID JOIN performance_schema.threads rt ON rt.THREAD_ID=rl.THREAD_ID JOIN performance_schema.threads bt ON bt.THREAD_ID=bl.THREAD_ID",

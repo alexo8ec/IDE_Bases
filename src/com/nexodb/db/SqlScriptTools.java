@@ -53,6 +53,37 @@ final class SqlScriptTools {
         return tableName(header, 2);
     }
 
+    static Set<String> mysqlTriggerWrites(String ddl, String database, boolean caseInsensitive) {
+        var tokens = tokens(ddl);
+        int body = 0;
+        while (body + 2 < tokens.size() && !(tokens.get(body).is("FOR")
+                && tokens.get(body + 1).is("EACH") && tokens.get(body + 2).is("ROW"))) body++;
+        Set<String> tables = new LinkedHashSet<>();
+        for (int i = body + 3; i + 1 < tokens.size(); i++) {
+            Token verb = tokens.get(i);
+            if (!Character.isLetter(ddl.charAt(verb.start()))) continue;
+            int target = i + 1;
+            if (verb.is("INSERT") || verb.is("REPLACE")) {
+                while (target < tokens.size() && Set.of("LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE")
+                        .contains(tokens.get(target).text().toUpperCase(Locale.ROOT))) target++;
+                if (target >= tokens.size() || !tokens.get(target).is("INTO")) continue;
+                target++;
+            } else if (verb.is("DELETE") && tokens.get(target).is("FROM")) {
+                target++;
+            } else if (verb.is("UPDATE") && !tokens.get(i - 1).is("KEY") && !tokens.get(i - 1).is("FOR")) {
+                while (target < tokens.size() && (tokens.get(target).is("LOW_PRIORITY") || tokens.get(target).is("IGNORE"))) target++;
+            } else {
+                continue;
+            }
+            if (target >= tokens.size() || !tokens.get(target).name()) continue;
+            String first = tokens.get(target).text();
+            if (target + 2 < tokens.size() && tokens.get(target + 1).is(".")
+                    && !(caseInsensitive ? database.equalsIgnoreCase(first) : database.equals(first))) continue;
+            tables.add(tableName(tokens, target));
+        }
+        return tables;
+    }
+
     private static String tableName(List<Token> header, int index) {
         Token first = header.get(index);
         if (!first.name()) return null;

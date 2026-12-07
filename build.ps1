@@ -86,7 +86,11 @@ if (-not $sources) {
 }
 
 $compileClasspath = "$flatLafSource;$flatLafExtrasSource;$jsvgSource;$jschSource"
-& javac --release 17 -encoding UTF-8 -cp $compileClasspath -d $classesRoot $sources
+# Absolute paths for the full source tree can exceed the Windows process limit.
+$sourceArguments = Join-Path $buildRoot 'javac-sources.args'
+$quotedSources = $sources | ForEach-Object { '"' + $_.Replace('\', '/') + '"' }
+[System.IO.File]::WriteAllLines($sourceArguments, [string[]]$quotedSources, [System.Text.UTF8Encoding]::new($false))
+& javac '-J-Dfile.encoding=UTF-8' --release 17 -encoding UTF-8 -cp $compileClasspath -d $classesRoot "@$sourceArguments"
 if ($LASTEXITCODE -ne 0) { throw 'La compilacion fallo.' }
 
 if (Test-Path -LiteralPath $resourceRoot) {

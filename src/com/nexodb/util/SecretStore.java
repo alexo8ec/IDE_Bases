@@ -38,6 +38,7 @@ public final class SecretStore {
     }
 
     private static final String SERVICE = "com.nexodb.studio.credentials";
+    private static final String MAC_SERVICE = SERVICE + ".v2";
     private static final String ENTROPY = Base64.getEncoder().encodeToString(
             "NexoDB Studio credentials v1".getBytes(StandardCharsets.UTF_8));
     private static final String PROTECT =
@@ -148,7 +149,11 @@ public final class SecretStore {
         switch (backend) {
             case WINDOWS_DPAPI: return loadWindows(profileId);
             case MACOS_KEYCHAIN:
-                return loadExternal(List.of("/usr/bin/security", "find-generic-password", "-a", profileId, "-s", SERVICE, "-w"));
+                byte[] stored = readMac(profileId, MAC_SERVICE);
+                if (stored == null) stored = readMac(profileId, SERVICE);
+                if (stored == null) return null;
+                try { return decode(stored); }
+                finally { Arrays.fill(stored, (byte) 0); }
             case LINUX_SECRET_SERVICE:
                 return loadExternal(List.of("secret-tool", "lookup", "application", SERVICE, "profile", profileId));
             default: return null;
@@ -164,7 +169,8 @@ public final class SecretStore {
                     if (values.remove(profileId) != null) write(values);
                     break;
                 case MACOS_KEYCHAIN:
-                    runner.run(List.of("/usr/bin/security", "delete-generic-password", "-a", profileId, "-s", SERVICE), new byte[0]);
+                    deleteMac(profileId, SERVICE);
+                    deleteMac(profileId, MAC_SERVICE);
                     break;
                 case LINUX_SECRET_SERVICE:
                     runner.run(List.of("secret-tool", "clear", "application", SERVICE, "profile", profileId), new byte[0]);
@@ -202,18 +208,63 @@ public final class SecretStore {
     }
 
     private void saveMac(String profileId, byte[] plain) throws IOException, InterruptedException {
-        if (plain.length > 128) throw new IOException("El llavero de macOS admite hasta 128 bytes mediante el ingreso seguro utilizado por AdisDB.");
-        for (byte value : plain) {
-            if (value == '\n' || value == '\r') throw new IOException("El llavero de macOS no admite saltos de línea en esta contraseña.");
+        // A bare -w prompts through a terminal. Feed the entire command through stdin and keep
+        // the password printable so find-generic-password -w cannot turn it into ambiguous hex.
+        String account = profileId.replace("\\", "\\\\").replace("\"", "\\\"");
+        byte[] prefix = ("add-generic-password -U -a \"" + account + "\" -s " + MAC_SERVICE + " -w \"")
+                .getBytes(StandardCharsets.UTF_8);
+        if (prefix.length + 4L * ((plain.length + 2L) / 3L) + 2 >= 4096) {
+            throw new IOException("La credencial supera el tamaño que admite el llavero de macOS desde AdisDB.");
         }
-        byte[] input = Arrays.copyOf(plain, plain.length + 1);
+        byte[] encoded = Base64.getEncoder().encode(plain);
+        byte[] input = Arrays.copyOf(prefix, prefix.length + encoded.length + 2);
+        System.arraycopy(encoded, 0, input, prefix.length, encoded.length);
+        input[input.length - 2] = '"';
         input[input.length - 1] = '\n';
+        byte[] verified = null;
         try {
-            CommandResult result = runner.run(List.of("/usr/bin/security", "add-generic-password", "-U", "-a", profileId, "-s", SERVICE, "-w"), input);
-            requireSuccess(result, "macOS no pudo guardar la contraseña en el llavero.");
+            CommandResult result = runner.run(List.of("/usr/bin/security", "-i"), input);
+            Arrays.fill(result.output, (byte) 0);
+            if (result.exitCode != 0) throw new IOException("macOS no pudo guardar la contraseña en el llavero.");
+            verified = readMac(profileId, MAC_SERVICE);
+            if (verified == null || !java.security.MessageDigest.isEqual(plain, verified)) {
+                throw new IOException("El llavero de macOS no confirmó la contraseña guardada.");
+            }
         } finally {
+            Arrays.fill(encoded, (byte) 0);
             Arrays.fill(input, (byte) 0);
+            if (verified != null) Arrays.fill(verified, (byte) 0);
         }
+    }
+
+    private byte[] readMac(String profileId, String service) throws IOException, InterruptedException {
+        CommandResult result = runner.run(List.of("/usr/bin/security", "find-generic-password", "-a", profileId,
+                "-s", service, "-w"), new byte[0]);
+        try {
+            if (result.exitCode != 0) {
+                // errSecItemNotFound (-25300) is exposed as an eight-bit exit status.
+                if (result.exitCode == 44 || result.error.contains("could not be found in the keychain")) return null;
+                throw new IOException("No se pudo leer la contraseña del llavero de macOS. Comprueba que esté desbloqueado.");
+            }
+            byte[] value = stripTrailingLineBreak(result.output);
+            if (service.equals(SERVICE) && value.length > 0) return value == result.output ? value.clone() : value;
+            try {
+                // An empty legacy entry may have been saved without password data.
+                return service.equals(SERVICE) ? null : Base64.getDecoder().decode(value);
+            } catch (IllegalArgumentException error) {
+                throw new IOException("La credencial guardada en el llavero de macOS no se pudo interpretar.", error);
+            } finally {
+                Arrays.fill(value, (byte) 0);
+            }
+        } finally {
+            Arrays.fill(result.output, (byte) 0);
+        }
+    }
+
+    private void deleteMac(String profileId, String service) throws IOException, InterruptedException {
+        CommandResult result = runner.run(List.of("/usr/bin/security", "delete-generic-password", "-a", profileId,
+                "-s", service), new byte[0]);
+        Arrays.fill(result.output, (byte) 0);
     }
 
     private void saveLinux(String profileId, byte[] plain) throws IOException, InterruptedException {

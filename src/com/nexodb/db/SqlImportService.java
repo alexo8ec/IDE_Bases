@@ -103,12 +103,12 @@ public final class SqlImportService {
     }
 
     private static final class BackupTables {
-        private final Set<String> created = new HashSet<>();
+        private final Map<String, Integer> created = new LinkedHashMap<>();
         private final Map<String, Integer> inserts = new LinkedHashMap<>();
 
         void accept(SqlScriptReader.Statement statement) {
             String table = SqlScriptTools.createdMysqlTable(statement.sql());
-            if (table != null) created.add(table);
+            if (table != null) created.putIfAbsent(table, statement.line());
             else {
                 String target = SqlScriptTools.insertedMysqlTable(statement.sql());
                 if (target != null) inserts.putIfAbsent(target, statement.line());
@@ -118,7 +118,13 @@ public final class SqlImportService {
         void validate() throws IOException {
             if (created.isEmpty()) return; // Data-only backups target existing tables.
             for (var insert : inserts.entrySet()) {
-                if (!created.contains(insert.getKey())) {
+                if (!created.containsKey(insert.getKey())) {
+                    if (created.size() == 1) {
+                        var table = created.entrySet().iterator().next();
+                        throw new IOException(tr("Respaldo incoherente. La línea %s crea %s, pero la línea %s inserta datos en %s. Genera un respaldo nuevo desde la base de origen.",
+                                table.getValue(), SqlBackupService.quote(table.getKey()),
+                                insert.getValue(), SqlBackupService.quote(insert.getKey())));
+                    }
                     throw new IOException(tr("Respaldo incoherente. La línea %s inserta datos en %s, pero el archivo no crea esa tabla. Recupera el respaldo original o genéralo de nuevo.",
                             insert.getValue(), SqlBackupService.quote(insert.getKey())));
                 }

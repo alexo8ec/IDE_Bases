@@ -145,9 +145,23 @@ java -jar nexodb-studio.jar --cli mcp migration-review POSTGRESQL /ruta/a/la/mig
 
 La herramienta `review_migration_artifact` recibe cero argumentos y devuelve el motor, la huella SHA-256, el número de sentencias por archivo y el resultado de la verificación de integridad de la aprobación. La revisión refleja los archivos leídos al iniciar. Reinicia el proceso para revisar otra carpeta o una edición. La auditoría local sale por el canal de errores sin contenido SQL, rutas ni identidades. [Prueba del protocolo](tools/verify-mcp-migration.py)
 
+## Comparar tablas o consultas
+
+Abre **Comparación → Comparar tablas o consultas…**, selecciona los dos orígenes y asigna las columnas y la clave. Puedes guardar la receta o ejecutar la comparación. El resultado indica cuándo el límite dejó un lado incompleto. En ese caso se muestran los hallazgos confirmados y quedan sin determinar las ausencias que requieren leer el lado incompleto.
+
+**Guardar informe HTML…** exporta la cobertura, los conteos y el número de cambios por columna. El HTML excluye consultas, claves y valores de fila. Las tareas programadas guardan el HTML junto al JSON, y la CLI permite elegir la ruta del HTML conservando la salida JSON habitual.
+
+```bash
+java -jar build/nexodb-studio.jar --cli compare receta.json --html comparacion.html
+```
+
+El código de salida `4` indica que se alcanzó un límite de lectura y que la comparación quedó parcial.
+
 ## Restaurar un respaldo SQL de AdisDB
 
 En el explorador, elige **Respaldo SQL**, selecciona **Estructura y datos** y guarda el archivo. Para recuperarlo, abre **Importar / restaurar SQL** en una base vacía del mismo motor, elige el destino, revisa el archivo y confirma la importación. Si lo editas después de la revisión, vuelve a abrirlo para importar la nueva copia.
+
+En MySQL y MariaDB, **Incluir tablas relacionadas por claves foráneas y disparadores** revisa la selección antes de exportar. La confirmación muestra las tablas adicionales del mismo esquema, incluidas las referencias transitivas de claves foráneas y los destinos de escrituras directas de los disparadores incluidos. Revisa por separado las lecturas realizadas por los disparadores, las dependencias de vistas y rutinas y las referencias a otros esquemas.
 
 El formato lógico permite comprobar la restauración en una base separada. Los formatos físicos de SQL Server y los archivos de PostgreSQL que requieren comandos de cliente se restauran con sus herramientas nativas. Revisa la cobertura por motor en el [informe de implementación](IMPLEMENTATION_STATUS.md).
 

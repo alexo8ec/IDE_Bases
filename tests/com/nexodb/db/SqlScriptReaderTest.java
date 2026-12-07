@@ -38,6 +38,18 @@ public final class SqlScriptReaderTest {
         var changed=SqlDiagnostic.analyze(new java.sql.SQLException("El objeto cambió en el servidor. Vuelve a abrirlo para evitar sobrescribir cambios ajenos."),"ALTER VIEW x AS SELECT 1","ALTER VIEW x AS SELECT 1",0);equal(false,changed.precise());if(!changed.friendly().contains("no sobrescribió")||!changed.friendly().contains("vuelve a abrir"))throw new AssertionError("Concurrent change needs a friendly action");
         String unicode="SELECT '😀';\nBAD";int codePointPosition=unicode.codePointCount(0,unicode.indexOf("BAD"))+1;equal(2,SqlDiagnostic.analyze(new java.sql.SQLException("Position: "+codePointPosition,"42601"),unicode,unicode,0).line());
         verifyNativeBackupNames();
+        String trigger = """
+                CREATE TRIGGER people BEFORE UPDATE ON users FOR EACH ROW
+                BEGIN
+                  SET @note = 'INSERT INTO bogus';
+                  INSERT IGNORE INTO `Personas` (id) VALUES (NEW.id) ON DUPLICATE KEY UPDATE id=NEW.id;
+                  UPDATE IGNORE `FIXTURE`.`audit` SET id=NEW.id;
+                  DELETE FROM `external`.`legacy` WHERE id=NEW.id;
+                  DELETE FROM `retired` WHERE id=NEW.id;
+                END
+                """;
+        equal(Set.of("Personas", "audit", "retired"), SqlScriptTools.mysqlTriggerWrites(trigger, "fixture", true));
+        equal(Set.of("Personas", "retired"), SqlScriptTools.mysqlTriggerWrites(trigger, "fixture", false));
         System.out.println("SqlScriptReaderTest: OK (SQLyog editor scripts, directives, SQL modes, exact source mapping and diagnostic explanations)");
     }
     private static void verifyNativeBackupNames() throws Exception {
@@ -51,7 +63,8 @@ public final class SqlScriptReaderTest {
                 SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl());
                 throw new AssertionError("A renamed CREATE TABLE was accepted with rows for the old table");
             } catch (IOException expected) {
-                if (!expected.getMessage().contains("`sample`") || !expected.getMessage().contains("línea 6")) throw expected;
+                if (!expected.getMessage().contains("línea 4 crea `sample_`")
+                        || !expected.getMessage().contains("línea 6 inserta datos en `sample`")) throw expected;
             }
             try {
                 SqlImportService.validateEditorBackup("\uFEFF\n" + header + create + insert, DatabaseType.MARIADB);

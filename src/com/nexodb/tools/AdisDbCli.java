@@ -133,17 +133,25 @@ public final class AdisDbCli {
     }
 
     private static int compare(String[] args, PrintStream out, PrintStream err) {
-        if (args.length != 2) {
-            err.println("Uso: --cli compare <receta.json>");
+        boolean html = args.length == 4 && args[2].equals("--html");
+        if (args.length != 2 && !html) {
+            err.println("Uso: --cli compare <receta.json> [--html <informe.html>]");
             return 2;
         }
         try {
-            var recipe = com.nexodb.db.DataComparison.load(Path.of(args[1]));
+            Path recipeFile = Path.of(args[1]);
+            Path htmlFile = html ? Path.of(args[3]) : null;
+            if (htmlFile != null && Files.exists(htmlFile) && Files.isSameFile(recipeFile, htmlFile)) {
+                err.println("El informe requiere una ruta distinta a la receta de comparación.");
+                return 2;
+            }
+            var recipe = com.nexodb.db.DataComparison.load(recipeFile);
             var profiles = new com.nexodb.util.ProfileStore().load();
             var source = profiles.stream().filter(profile -> profile.id().equals(recipe.source().profile())).findFirst().orElseThrow();
             var target = profiles.stream().filter(profile -> profile.id().equals(recipe.target().profile())).findFirst().orElseThrow();
             try (var left = openComparison(source, "SOURCE"); var right = openComparison(target, "TARGET")) {
                 var result = com.nexodb.db.DataComparison.compare(recipe, left, right, new com.nexodb.db.SqlTransferControl());
+                if (htmlFile != null) result.writeHtml(recipe, htmlFile);
                 out.print(result.report(recipe.includeValues()));
                 return result.partial() ? 4 : 0;
             }

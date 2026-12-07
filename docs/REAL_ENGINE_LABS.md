@@ -6,6 +6,12 @@ Este laboratorio separa la evidencia de compatibilidad real de las pruebas H2. C
 servicio usa una versión fijada, un puerto asignado en `127.0.0.1` y credenciales exclusivas de
 laboratorio. Ningún perfil de AdisDB de producción debe apuntar a estos puertos.
 
+## Creación de una base con revisión de destino
+
+`verify-postgres-diagram.py --scenario create-database --scale 2` inicia un clúster temporal con TLS y prueba el diálogo y el servicio con el mismo JAR. Indica `--pg-bin`, `--jdbc-driver` y, cuando la compilación esté en una salida separada, `--jar` y `--libraries`. La prueba coteja `data_directory` antes de crear objetos y el lanzador elimina el clúster al terminar.
+
+Para MySQL o MariaDB, `DatabaseCreationReviewTest` recibe `--mysql` o `--mariadb`, el puerto de la instancia iniciada para la prueba, su directorio temporal `adisdb-create-db-*` y el controlador JDBC. Rechaza el servidor si su directorio efectivo difiere. SQL Server Developer se inicia en un contenedor desechable y la prueba comprueba su marcador antes de ejecutar DDL. [Resultados](TEST_MATRIX.md#en-desarrollo--creación-de-bases-desde-el-explorador)
+
 ## Reanudación de transferencias en SQL Server y Oracle
 
 En LocalDB 17.0.4025.3, con el controlador JDBC 13.2.1.0, se copian 25.001 filas padre y

@@ -35,6 +35,7 @@ public final class WorkbenchToolsWindowTest {
                 SwingUtilities.invokeAndWait(()->item(query.newQueryMenu(),"Buscar datos").doClick());DataSearchPanel search=onEdt(()->(DataSearchPanel)workspace.getSelectedComponent());await(()->field(search,"run",JButton.class).isEnabled());SwingUtilities.invokeAndWait(()->{field(search,"search",JTextField.class).setText("snow leopard");field(search,"run",JButton.class).doClick();});await(()->field(search,"worker",SwingWorker.class)==null&&field(search,"matches",DefaultTableModel.class).getRowCount()>0);
                 SwingUtilities.invokeAndWait(()->{image(search,"data-search-dark.png");field(search,"found",JTable.class).setRowSelectionInterval(0,0);field(search,"results",JButton.class).doClick();});await(()->!field(query,"queryRunning",Boolean.class));
                 equal(1,session.execute("SELECT * FROM parent",10).rows().size());
+                testServerMonitor(frame, workspace, session);
                 testBackupHandoff(frame, workspace, session, root);
                 SwingUtilities.invokeAndWait(() -> {
                     UiLanguage.change("en", frame);
@@ -54,6 +55,56 @@ public final class WorkbenchToolsWindowTest {
         }finally{System.clearProperty("nexodb.settingsFile");}
         System.out.println("WorkbenchToolsWindowTest: OK (editable visual joins, refresh without losing canvas, builder/designer/search, themes and translated menus)");
         System.exit(0);
+    }
+
+    private static void testServerMonitor(MainFrame frame, JTabbedPane workspace, JdbcSession session) throws Exception {
+        String ownerId = session.execute("SELECT SESSION_ID()", 1).rows().get(0).get(0).toString();
+        boolean initialReadOnly = session.getReadOnly();
+        session.setReadOnly(false);
+        try (var second = session.openAuxiliary(false)) {
+            String otherId = second.execute("SELECT SESSION_ID()", 1).rows().get(0).get(0).toString();
+            SwingUtilities.invokeAndWait(() -> invoke(frame, "openServerMonitor"));
+            var monitor = onEdt(() -> (ServerMonitorPanel) workspace.getSelectedComponent());
+            try {
+                await(() -> field(monitor, "worker", SwingWorker.class) == null
+                        && field(monitor, "controlScope", ServerActivity.ControlScope.class) != null);
+                SwingUtilities.invokeAndWait(() -> {
+                    var table = field(monitor, "table", JTable.class);
+                    var close = field(monitor, "terminate", JButton.class);
+                    var cancel = field(monitor, "cancel", JButton.class);
+                    table.getRowSorter().toggleSortOrder(0);
+                    selectSession(table, ownerId);
+                    equal(false, cancel.isEnabled());
+                    equal(false, close.isEnabled());
+                    selectSession(table, otherId);
+                    equal(false, cancel.isEnabled());
+                    equal(true, close.isEnabled());
+                });
+                SwingUtilities.invokeLater(() -> field(monitor, "terminate", JButton.class).doClick(0));
+                await(() -> dialog("Cerrar sesión") != null);
+                SwingUtilities.invokeAndWait(() -> button(dialog("Cerrar sesión"), "No").doClick(0));
+                await(() -> dialog("Cerrar sesión") == null);
+                equal(otherId, second.execute("SELECT SESSION_ID()", 1).rows().get(0).get(0).toString());
+            } finally {
+                SwingUtilities.invokeAndWait(() -> {
+                    monitor.disposePanel();
+                    workspace.remove(monitor);
+                });
+            }
+        } finally {
+            session.setReadOnly(initialReadOnly);
+        }
+        System.out.println("Server monitor window: OK (own session disabled, sorted selection and declined close)");
+    }
+
+    private static void selectSession(JTable table, String id) {
+        for (int row = 0; row < table.getRowCount(); row++) {
+            if (id.equals(table.getValueAt(row, 0))) {
+                table.setRowSelectionInterval(row, row);
+                return;
+            }
+        }
+        throw new AssertionError("Missing monitored session " + id);
     }
 
     private static void testBackupHandoff(MainFrame frame, JTabbedPane workspace, JdbcSession session, Path root) throws Exception {

@@ -831,6 +831,9 @@ public final class ConnectionDialog extends CenteredDialog {
      * raw Java-network messages when a more useful message is available.
      */
     static String connectionFailureMessage(Throwable error) {
+        if (missingDatabasePassword(error)) {
+            return tr("El servidor rechazó la conexión porque no recibió una contraseña. Vuelve a conectar e ingresa la contraseña de este perfil.");
+        }
         String fallback = null;
         for (Throwable current = error; current != null; current = current.getCause()) {
             String candidate = current.getMessage();
@@ -848,6 +851,16 @@ public final class ConnectionDialog extends CenteredDialog {
             if (!wrapper && !rawJava && !(rawSocket && current.getCause() != null)) return candidate;
         }
         return fallback == null ? tr("Error desconocido") : fallback;
+    }
+
+    static boolean missingDatabasePassword(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof java.sql.SQLException sql && (sql.getErrorCode() == 1045 || "28000".equals(sql.getSQLState()))
+                    && sql.getMessage() != null && sql.getMessage().toLowerCase(java.util.Locale.ROOT).contains("using password: no")) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 

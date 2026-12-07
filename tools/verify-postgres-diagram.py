@@ -23,6 +23,9 @@ SCENARIOS = {
     "devops": "ui.NativePostgresDevOpsConcurrencyTest",
     "backup": "db.NativePostgresBackupRehearsalTest",
     "locks": "db.NativePostgresLockMonitorTest",
+    "activity": "db.ServerActivityTest",
+    "create-database": "db.DatabaseCreationReviewTest",
+    "mapped-compare": "db.NativeMappedComparisonTest",
     "search": "ui.NativePostgresDataSearchWindowTest",
     "toolbar": "ui.QueryEngineToolbarWindowTest",
 }
@@ -49,6 +52,8 @@ def run_fixture(args, folder):
         sources.append(TESTS / "ui" / "NativePostgresBackupRehearsalWindowTest.java")
     if args.scenario == "locks":
         sources.append(TESTS / "ui" / "NativePostgresLockMonitorWindowTest.java")
+    if args.scenario == "create-database":
+        sources.extend((TESTS / "ui" / "NativeDatabaseCreationWindowTest.java", TESTS / "db" / "ComparisonAndSymbolsTest.java"))
     classpath = os.pathsep.join(str(path) for path in (classes, jar, libraries / "*", driver))
     subprocess.run([compiler, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                     "-d", classes, *sources], check=True, timeout=90)
@@ -95,6 +100,7 @@ def run_fixture(args, folder):
                     raise TimeoutError("The temporary PostgreSQL server did not start")
                 heap = "-Xmx128m" if args.scenario == "devops" else "-Xmx512m"
                 result = subprocess.run([java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+                                *(["-Dnexodb.test.databaseCreationWindow=true"] if args.scenario == "create-database" else []),
                                 f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
                                 str(port), folder, driver], capture_output=True, timeout=120,
                                creationflags=NO_WINDOW, env=dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password,

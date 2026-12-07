@@ -12,16 +12,22 @@ import java.awt.GridLayout;
 import java.awt.Window;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.text.JTextComponent;
 
 final class MappedComparisonDialog extends CenteredDialog {
     private record Session(JdbcSession value) {
         @Override public String toString() { return value.profile().name(); }
     }
+
+    private record Reviewed(DataComparison.Recipe recipe, DataComparison.Result result) {}
 
     private static final class Input {
         final JComboBox<Session> profile;
@@ -150,6 +156,11 @@ final class MappedComparisonDialog extends CenteredDialog {
             }
             return false;
         }
+
+        void watch(Runnable onChange) {
+            profile.addActionListener(e -> onChange.run());
+            for (var field : List.of(database, schema, table, query)) watchText(field, onChange);
+        }
     }
 
     private final Input left, right;
@@ -164,11 +175,15 @@ final class MappedComparisonDialog extends CenteredDialog {
         @Override public boolean isCellEditable(int row, int column) { return false; }
     };
     private final JSpinner limit = new JSpinner(new SpinnerNumberModel(5_000, 1, 20_000, 500));
-    private final JCheckBox includeValues = new JCheckBox(tr("Incluir valores de muestra en informes automatizados"));
+    private final JCheckBox includeValues = new JCheckBox(tr("Incluir claves y valores de muestra en JSON"));
     private final JLabel status = new JLabel(tr("Introduce los nombres exactos de las columnas o sus alias."));
     private final JButton run = new JButton(tr("Comparar")), stop = new JButton(tr("Cancelar comparación"));
     private final JButton open = new JButton(tr("Abrir receta…")), save = new JButton(tr("Guardar receta…"));
+    private final JButton saveReport = new JButton(tr("Guardar informe HTML…"));
     private SqlTransferControl control;
+    private Reviewed reviewed;
+    private long revision;
+    private boolean savingReport;
 
     MappedComparisonDialog(Window owner, JdbcSession active, List<JdbcSession> sessions) {
         super(owner, tr("Comparar tablas o consultas"), Dialog.ModalityType.APPLICATION_MODAL);
@@ -196,16 +211,21 @@ final class MappedComparisonDialog extends CenteredDialog {
         edit.add(new JLabel(tr("Filas por lado")));
         edit.add(limit);
         maps.add(edit, BorderLayout.SOUTH);
-        var split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, maps, new JScrollPane(new JTable(details)));
+        var sample = new JScrollPane(new JTable(details));
+        sample.setBorder(BorderFactory.createTitledBorder(tr("Muestra de hasta 200 diferencias")));
+        var split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, maps, sample);
         split.setResizeWeight(.42);
         root.add(split);
 
         var footer = new JPanel(new BorderLayout());
-        footer.add(status, BorderLayout.NORTH);
+        var messages = new JPanel(new GridLayout(0, 1));
+        messages.add(status);
+        messages.add(includeValues);
+        footer.add(messages, BorderLayout.NORTH);
         var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        actions.add(includeValues);
         actions.add(open);
         actions.add(save);
+        actions.add(saveReport);
         actions.add(run);
         actions.add(stop);
         footer.add(actions, BorderLayout.SOUTH);
@@ -213,13 +233,43 @@ final class MappedComparisonDialog extends CenteredDialog {
 
         open.addActionListener(e -> openRecipe());
         save.addActionListener(e -> saveRecipe());
+        saveReport.addActionListener(e -> saveReport());
         run.addActionListener(e -> start());
         stop.addActionListener(e -> cancel());
         stop.setEnabled(false);
+        saveReport.setEnabled(false);
         mapping.addRow(new Object[]{"", "", true});
+        left.watch(this::invalidateResult);
+        right.watch(this::invalidateResult);
+        mapping.addTableModelListener(e -> invalidateResult());
+        columns.addPropertyChangeListener("tableCellEditor", e -> { if (columns.isEditing()) invalidateResult(); });
+        limit.addChangeListener(e -> invalidateResult());
+        watchText(((JSpinner.DefaultEditor) limit.getEditor()).getTextField(), this::invalidateResult);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setContentPane(root);
-        setSize(1050, 670);
+        var screen = getGraphicsConfiguration();
+        var bounds = screen.getBounds();
+        var insets = getToolkit().getScreenInsets(screen);
+        setSize(Math.min(1050, bounds.width - insets.left - insets.right - 24),
+                Math.min(670, bounds.height - insets.top - insets.bottom - 24));
+    }
+
+    private static void watchText(JTextComponent field, Runnable change) {
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent event) { change.run(); }
+            @Override public void removeUpdate(DocumentEvent event) { change.run(); }
+            @Override public void changedUpdate(DocumentEvent event) { change.run(); }
+        });
+    }
+
+    private void invalidateResult() {
+        revision++;
+        if (reviewed != null || control != null) {
+            status.setText(tr("Cambió la configuración. Vuelve a comparar para actualizar el resultado."));
+        }
+        reviewed = null;
+        details.setRowCount(0);
+        saveReport.setEnabled(false);
     }
 
     private boolean commitMapping() { return !columns.isEditing() || columns.getCellEditor().stopCellEditing(); }
@@ -273,10 +323,11 @@ final class MappedComparisonDialog extends CenteredDialog {
             var origin = left.selected();
             var destination = right.selected();
             var cancellation = new SqlTransferControl();
+            invalidateResult();
+            long request = revision;
             control = cancellation;
             for (var button : List.of(run, open, save)) button.setEnabled(false);
             stop.setEnabled(true);
-            details.setRowCount(0);
             status.setText(tr("Leyendo y comparando los resultados…"));
             new SwingWorker<DataComparison.Result, Void>() {
                 @Override protected DataComparison.Result doInBackground() throws Exception {
@@ -289,14 +340,18 @@ final class MappedComparisonDialog extends CenteredDialog {
                     control = null;
                     for (var button : List.of(run, open, save)) button.setEnabled(true);
                     stop.setEnabled(false);
+                    if (!isDisplayable() || request != revision) return;
                     try {
                         var result = get();
+                        if (cancellation.cancelled()) {
+                            status.setText(tr("Comparación cancelada."));
+                            return;
+                        }
                         for (var item : result.differences()) details.addRow(new Object[]{item.state(), String.join(" / ", item.key()),
                                 item.sourceColumn(), item.targetColumn(), item.sourceValue(), item.targetValue()});
-                        status.setText(tr(result.partial() ? "Comparación parcial" : "Comparación completa")
-                                + " · " + result.changed() + " " + tr("modificadas") + " · " + result.missing()
-                                + " " + tr("faltantes") + " · " + result.additional() + " " + tr("adicionales")
-                                + " · " + tr("muestra de hasta 200 diferencias"));
+                        reviewed = new Reviewed(requested, result);
+                        saveReport.setEnabled(!savingReport);
+                        status.setText(result.summary());
                     } catch (Exception failure) {
                         if (cancellation.cancelled()) status.setText(tr("Comparación cancelada."));
                         else if (isDisplayable()) error(failure);
@@ -304,6 +359,39 @@ final class MappedComparisonDialog extends CenteredDialog {
                 }
             }.execute();
         } catch (Exception failure) { error(failure); }
+    }
+
+    private void saveReport() {
+        Reviewed current = reviewed;
+        if (current == null || savingReport) return;
+        var picker = new JFileChooser();
+        picker.setDialogTitle(tr("Guardar informe de comparación"));
+        picker.setSelectedFile(new java.io.File("comparacion.html"));
+        if (picker.showSaveDialog(this) != JFileChooser.APPROVE_OPTION || reviewed != current) return;
+        Path file = picker.getSelectedFile().toPath().toAbsolutePath();
+        if (Files.exists(file) && !Confirmations.ask(this, "Reemplazar archivo", file.toString())) return;
+        savingReport = true;
+        saveReport.setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                current.result().writeHtml(current.recipe(), file);
+                return null;
+            }
+
+            @Override protected void done() {
+                savingReport = false;
+                if (!isDisplayable()) return;
+                saveReport.setEnabled(reviewed != null);
+                try {
+                    get();
+                    if (reviewed == current) status.setText(tr("Informe guardado en %s", file.getFileName()));
+                } catch (Exception failure) {
+                    Throwable cause = failure instanceof ExecutionException ? failure.getCause() : failure;
+                    JOptionPane.showMessageDialog(MappedComparisonDialog.this, cause.getMessage(),
+                            tr("No se pudo guardar el informe"), JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
     }
 
     private void cancel() {

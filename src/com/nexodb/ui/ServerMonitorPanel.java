@@ -12,7 +12,8 @@ import static com.nexodb.util.I18n.tr;
 
 /** Live server-side sessions and blockers. SQL text stays hidden unless explicitly enabled. */
 final class ServerMonitorPanel extends JPanel {
-    private record MonitorRead(ServerActivity.Snapshot activity,ServerHealth.Replication replication){}
+    private record MonitorRead(ServerActivity.Snapshot activity, ServerHealth.Replication replication,
+                               ServerActivity.ControlScope scope) {}
     private final JdbcSession origin;
     private final DefaultTableModel model=new DefaultTableModel(new Object[]{tr("Sesión"),tr("Usuario"),tr("Base"),tr("Estado"),tr("Duración"),tr("Bloqueada por"),tr("Objeto / espera"),tr("Transacción"),tr("SQL")},0){public boolean isCellEditable(int r,int c){return false;}};
     private final JTable table=new JTable(model);private final JLabel status=new JLabel(" ");
@@ -26,6 +27,8 @@ final class ServerMonitorPanel extends JPanel {
     private final JSpinner interval=new JSpinner(new SpinnerNumberModel(5,2,300,1)),limit=new JSpinner(new SpinnerNumberModel(500,10,5000,10));
     private final JButton refresh=UiLanguage.button("Actualizar"),cancel=UiLanguage.button("Cancelar consulta"),terminate=UiLanguage.button("Cerrar sesión"),clearHistory=UiLanguage.button("Limpiar historial");
     private final javax.swing.Timer timer=new javax.swing.Timer(5_000,e->refresh());private SwingWorker<MonitorRead,Void> worker;private BackgroundOperations.Operation operation;private volatile JdbcSession.ReadLease monitorLease;private List<ServerActivity.Session> rows=List.of(),visibleRows=List.of();private ServerHealth.Replication replication=new ServerHealth.Replication(List.of(),"");private boolean disposed;
+    private ServerActivity.ControlScope controlScope;
+    private boolean controlling;
     ServerMonitorPanel(JdbcSession origin){
         super(new BorderLayout(6,6));this.origin=origin;setName("server-monitor");setBorder(new EmptyBorder(8,8,8,8));
         JPanel north=new JPanel(new BorderLayout());JToolBar bar=new JToolBar();bar.setFloatable(false);refresh.setIcon(IconFactory.of(IconFactory.Kind.REFRESH,16));bar.add(refresh);bar.add(cancel);bar.add(terminate);bar.addSeparator();bar.add(showSql);bar.addSeparator();bar.add(automatic);bar.add(new JLabel(tr("Cada (s): ")));bar.add(interval);bar.addSeparator();bar.add(new JLabel(tr("Máx. sesiones: ")));bar.add(limit);north.add(bar);JToolBar filters=new JToolBar();filters.setFloatable(false);filters.add(new JLabel(tr("Buscar: ")));UiLanguage.placeholder(search,"Usuario, base, sesión, estado u objeto");search.setMaximumSize(new Dimension(230,28));filters.add(search);filters.addSeparator();filters.add(new JLabel(tr("Mostrar: ")));filters.add(view);filters.addSeparator();filters.add(new JLabel(tr("Lenta desde (s): ")));filters.add(slowSeconds);north.add(filters,BorderLayout.SOUTH);add(north,BorderLayout.NORTH);
@@ -37,14 +40,31 @@ final class ServerMonitorPanel extends JPanel {
     JdbcSession origin(){return origin;}
     void disposePanel(){disposed=true;timer.stop();if(operation!=null)operation.requestCancel();else if(worker!=null)worker.cancel(true);}
     private void refresh(){
-        if(disposed||worker!=null&&!worker.isDone()||!origin.isOpen())return;int maximum=(Integer)limit.getValue();BackgroundOperations.Operation active=BackgroundOperations.create(BackgroundOperations.Kind.RELOAD,tr("Monitor del servidor"),origin.profile().name(),()->{SwingWorker<?,?> current=worker;if(current!=null)current.cancel(true);JdbcSession.ReadLease lease=monitorLease;if(lease!=null)try{lease.session().cancel();}catch(Exception ignored){}},this::refresh);operation=active;refresh.setEnabled(false);status.setText(tr("Leyendo sesiones y bloqueos…"));
-        worker=new SwingWorker<>(){protected MonitorRead doInBackground()throws Exception{active.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(10_000)){monitorLease=lease;ServerActivity.Snapshot activity=ServerActivity.read(lease.session(),maximum);ServerHealth.Replication health=isCancelled()?new ServerHealth.Replication(List.of(),tr("Lectura cancelada")):ServerHealth.readReplication(lease.session());return new MonitorRead(activity,health);}finally{monitorLease=null;}}
-            protected void done(){try{if(isCancelled()){active.cancelled(tr("Monitor cancelado"));return;}MonitorRead read=get();ServerActivity.Snapshot snapshot=read.activity();replication=read.replication();active.complete(snapshot.sessions().size()+tr(" sesiones"));rows=snapshot.sessions();render();List<ServerHealth.Deadlock> deadlocks=ServerHealth.deadlocks(rows);renderHealth(deadlocks);recordHistory(deadlocks);renderHistory();long blocked=rows.stream().filter(row->!row.blockedBy().isBlank()).count(),prolonged=rows.stream().filter(row->!row.blockedBy().isBlank()&&row.seconds()>=30).count(),transactions=rows.stream().filter(row->!row.transaction().isBlank()).count();boolean saturated=rows.size()>=maximum;status.setForeground(prolonged>0||saturated||!deadlocks.isEmpty()?new Color(190,75,25):UIManager.getColor("Label.foreground"));status.setText(rows.size()+tr(" sesiones · ")+blocked+tr(" bloqueadas · ")+transactions+tr(" transacciones abiertas")+(deadlocks.isEmpty()?"":tr(" · ALERTA: ")+deadlocks.size()+tr(" deadlock(s) detectado(s)"))+(prolonged>0?tr(" · ")+prolonged+tr(" bloqueos prolongados"):"")+(saturated?tr(" · posible saturación o límite alcanzado"):"")+" · "+snapshot.elapsedMillis()+" ms"+(snapshot.notice().isBlank()?"":" · "+snapshot.notice()));}
-                catch(Exception failure){Throwable cause=root(failure);active.fail(cause);status.setForeground(new Color(190,75,25));status.setText(tr("No se pudo leer la actividad. La cuenta puede no tener permisos de monitorización: ")+Objects.toString(cause.getMessage(),cause.getClass().getSimpleName()));rows=List.of();render();}finally{if(!rows.isEmpty()){profiler.sample(rows);renderProfiler();}worker=null;operation=null;refresh.setEnabled(!disposed&&origin.isOpen());if(automatic.isSelected()&&!disposed)timer.restart();}}
-        };worker.execute();
+        if(disposed||controlling||worker!=null||!origin.isOpen())return;int maximum=(Integer)limit.getValue();BackgroundOperations.Operation active=BackgroundOperations.create(BackgroundOperations.Kind.RELOAD,tr("Monitor del servidor"),origin.profile().name(),()->{SwingWorker<?,?> current=worker;if(current!=null)current.cancel(true);JdbcSession.ReadLease lease=monitorLease;if(lease!=null)try{lease.session().cancel();}catch(Exception ignored){}},this::refresh);operation=active;controlScope=null;refresh.setEnabled(false);status.setText(tr("Leyendo sesiones y bloqueos…"));
+        worker=new SwingWorker<>(){protected MonitorRead doInBackground()throws Exception{active.awaitTurn();ServerActivity.ControlScope scope=ServerActivity.controlScope(origin);try(JdbcSession.ReadLease lease=origin.borrowReadOnly(10_000)){monitorLease=lease;ServerActivity.Snapshot activity=ServerActivity.read(lease.session(),maximum);ServerHealth.Replication health=isCancelled()?new ServerHealth.Replication(List.of(),tr("Lectura cancelada")):ServerHealth.readReplication(lease.session());return new MonitorRead(activity,health,scope);}finally{monitorLease=null;}}
+            protected void done(){try{if(isCancelled()){active.cancelled(tr("Monitor cancelado"));return;}MonitorRead read=get();ServerActivity.Snapshot snapshot=read.activity();replication=read.replication();controlScope=read.scope();active.complete(snapshot.sessions().size()+tr(" sesiones"));rows=snapshot.sessions();render();List<ServerHealth.Deadlock> deadlocks=ServerHealth.deadlocks(rows);renderHealth(deadlocks);recordHistory(deadlocks);renderHistory();long blocked=rows.stream().filter(row->!row.blockedBy().isBlank()).count(),prolonged=rows.stream().filter(row->!row.blockedBy().isBlank()&&row.seconds()>=30).count(),transactions=rows.stream().filter(row->!row.transaction().isBlank()).count();boolean saturated=rows.size()>=maximum;status.setForeground(prolonged>0||saturated||!deadlocks.isEmpty()?new Color(190,75,25):UIManager.getColor("Label.foreground"));status.setText(rows.size()+tr(" sesiones · ")+blocked+tr(" bloqueadas · ")+transactions+tr(" transacciones abiertas")+(deadlocks.isEmpty()?"":tr(" · ALERTA: ")+deadlocks.size()+tr(" deadlock(s) detectado(s)"))+(prolonged>0?tr(" · ")+prolonged+tr(" bloqueos prolongados"):"")+(saturated?tr(" · posible saturación o límite alcanzado"):"")+" · "+snapshot.elapsedMillis()+" ms"+(snapshot.notice().isBlank()?"":" · "+snapshot.notice()));}
+                catch(Exception failure){Throwable cause=root(failure);active.fail(cause);status.setForeground(new Color(190,75,25));status.setText(tr("No se pudo leer la actividad. La cuenta puede no tener permisos de monitorización: ")+Objects.toString(cause.getMessage(),cause.getClass().getSimpleName()));rows=List.of();render();}finally{if(!rows.isEmpty()){profiler.sample(rows);renderProfiler();}worker=null;operation=null;refresh.setEnabled(!disposed&&origin.isOpen());actions();if(automatic.isSelected()&&!disposed)timer.restart();}}
+        };actions();worker.execute();
     }
     private void render(){String needle=search.getText().trim().toLowerCase(Locale.ROOT),mode=Objects.toString(view.getSelectedItem(),"Todas");long threshold=((Number)slowSeconds.getValue()).longValue();visibleRows=rows.stream().filter(row->{String haystack=(row.id()+" "+row.user()+" "+row.database()+" "+row.state()+" "+row.blockedBy()+" "+row.object()+" "+row.transaction()).toLowerCase(Locale.ROOT);if(!needle.isBlank()&&!haystack.contains(needle))return false;return switch(mode){case "Activas"->!row.query().isBlank()||row.state().toLowerCase(Locale.ROOT).contains("active")||row.state().toLowerCase(Locale.ROOT).contains("run");case "Inactivas"->row.query().isBlank()||row.state().toLowerCase(Locale.ROOT).contains("idle")||row.state().toLowerCase(Locale.ROOT).contains("sleep");case "Bloqueadas"->!row.blockedBy().isBlank();case "Lentas"->row.seconds()>=threshold;default->true;};}).toList();model.setRowCount(0);for(ServerActivity.Session row:visibleRows)model.addRow(new Object[]{row.id(),row.user(),row.database(),row.state(),duration(row.seconds()),row.blockedBy(),row.object(),row.transaction(),showSql.isSelected()?row.query():row.query().isBlank()?"":"(oculto)"});actions();showDetails();}
-    private void actions(){ServerActivity.Session selected=selected();boolean allowed=selected!=null&&!selected.ownSession()&&worker==null;cancel.setEnabled(allowed);terminate.setEnabled(allowed);}
+    private void actions() {
+        ServerActivity.Session selected = selected();
+        var type = origin.profile().type();
+        boolean ready = !disposed && !controlling && worker == null && controlScope != null
+                && origin.isOpen() && writableOrigin();
+        cancel.setEnabled(ready && controlScope.canControl(selected, false));
+        terminate.setEnabled(ready && controlScope.canControl(selected, true));
+        cancel.setToolTipText(type == com.nexodb.model.DatabaseType.SQLSERVER
+                ? tr("El monitor de SQL Server solo puede cerrar la sesión seleccionada.")
+                : selected != null && selected.queryKey().isBlank()
+                    ? tr("El servidor no expuso un identificador verificable para esta consulta.")
+                    : tr("Cancela la consulta activa identificada por el servidor."));
+    }
+
+    private boolean writableOrigin() {
+        try { return !origin.profile().readOnly() && !origin.getReadOnly(); }
+        catch (java.sql.SQLException unavailable) { return false; }
+    }
     private ServerActivity.Session selected(){int selected=table.getSelectedRow();if(selected<0)return null;int index=table.convertRowIndexToModel(selected);return index<visibleRows.size()?visibleRows.get(index):null;}
     private void showDetails(){ServerActivity.Session row=selected();if(row==null){details.setText(tr("Selecciona una sesión para ver el diagnóstico. El SQL permanece oculto hasta activar Mostrar texto SQL."));return;}String risk=!row.blockedBy().isBlank()?tr("Bloqueada por la sesión ")+row.blockedBy():row.seconds()>=((Number)slowSeconds.getValue()).longValue()?tr("Consulta o sesión lenta según el umbral configurado."):tr("Sin alerta detectada.");String sql=showSql.isSelected()?row.query():row.query().isBlank()?tr("Sin consulta activa"):tr("SQL oculto por seguridad");details.setText(tr("Sesión: ")+row.id()+"    "+tr("Usuario: ")+row.user()+"    "+tr("Base: ")+row.database()+"\n"+tr("Estado: ")+row.state()+"    "+tr("Duración: ")+duration(row.seconds())+"\n"+tr("Transacción: ")+(row.transaction().isBlank()?tr("No detectada"):row.transaction())+"\n"+tr("Diagnóstico: ")+risk+"\n\n"+sql);details.setCaretPosition(0);}
     private void renderHealth(List<ServerHealth.Deadlock> deadlocks){
@@ -61,8 +81,44 @@ final class ServerMonitorPanel extends JPanel {
     }
     private void renderProfiler(){profilerModel.setRowCount(0);for(QueryProfiler.Metric metric:profiler.metrics())profilerModel.addRow(new Object[]{metric.fingerprint(),metric.samples(),duration(metric.activeSeconds()),duration(metric.averageSeconds()),duration(metric.maximumSeconds()),metric.blockedSamples()});}
     private static boolean isActive(ServerActivity.Session row){String state=row.state().toLowerCase(Locale.ROOT);return !row.query().isBlank()||state.contains("active")||state.contains("run")||state.contains("execut");}
-    private void control(boolean close){ServerActivity.Session selected=selected();if(selected==null)return;String action=close?tr("cerrar la sesión"):tr("cancelar la consulta");if(!Confirmations.ask(this,close?"Cerrar sesión":"Cancelar consulta",origin.profile().name()+" · "+selected.id()+" · "+selected.user()+"\n"+tr("Se intentará ")+action+tr(". El servidor verificará tus permisos. ¿Continuar?")))return;refresh.setEnabled(false);cancel.setEnabled(false);terminate.setEnabled(false);
-        new SwingWorker<Void,Void>(){protected Void doInBackground()throws Exception{ServerActivity.control(origin,selected.id(),close);return null;}protected void done(){try{get();AuditLog.configured().record(close?"SESSION_TERMINATE":"QUERY_CANCEL",origin.profile().name(),selected.database(),"OK",selected.id());status.setText(tr(close?"Sesión cerrada.":"Consulta cancelada."));SwingUtilities.invokeLater(ServerMonitorPanel.this::refresh);}catch(Exception error){AuditLog.configured().record(close?"SESSION_TERMINATE":"QUERY_CANCEL",origin.profile().name(),selected.database(),"FAILED",selected.id());status.setText(tr("El servidor rechazó la acción: ")+Objects.toString(root(error).getMessage(),root(error).getClass().getSimpleName()));refresh.setEnabled(true);actions();}}}.execute();}
+    private void control(boolean close) {
+        ServerActivity.Session selected = selected();
+        if (controlling || controlScope == null || !controlScope.canControl(selected, close)) return;
+        var review = controlScope.review(selected, close);
+        String detail = origin.profile().name() + " · " + selected.database() + "\n"
+                + tr("Sesión: ") + selected.id() + " · " + selected.user() + "\n\n"
+                + tr(close ? "Cerrar esta sesión interrumpe sus consultas y puede revertir su transacción. ¿Continuar?"
+                           : "¿Cancelar la consulta activa de esta sesión?");
+        controlling = true;
+        actions();
+        if (!Confirmations.ask(this, close ? "Cerrar sesión" : "Cancelar consulta", detail)) {
+            controlling = false;
+            actions();
+            return;
+        }
+        refresh.setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws java.sql.SQLException {
+                review.execute();
+                return null;
+            }
+            @Override protected void done() {
+                controlling = false;
+                controlScope = null;
+                refresh.setEnabled(!disposed && origin.isOpen());
+                actions();
+                if (disposed) return;
+                try {
+                    get();
+                    status.setText(tr(close ? "Solicitud de cierre aceptada." : "Solicitud de cancelación aceptada."));
+                    SwingUtilities.invokeLater(ServerMonitorPanel.this::refresh);
+                } catch (Exception error) {
+                    Throwable cause = error.getCause() == null ? error : error.getCause();
+                    status.setText(Objects.toString(cause.getMessage(), cause.getClass().getSimpleName()));
+                }
+            }
+        }.execute();
+    }
     private static String duration(long seconds){return seconds<60?seconds+" s":seconds<3600?(seconds/60)+" min "+(seconds%60)+" s":(seconds/3600)+" h "+((seconds%3600)/60)+" min";}
     private static Throwable root(Throwable error){while(error.getCause()!=null)error=error.getCause();return error;}
 }

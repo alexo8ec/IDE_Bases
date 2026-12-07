@@ -2,6 +2,7 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 import com.nexodb.model.ConnectionProfile;
+import com.nexodb.util.DataExporter;
 import com.nexodb.util.Json;
 import com.nexodb.util.SqlFiles;
 import java.io.IOException;
@@ -20,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+
+import static com.nexodb.util.I18n.tr;
 
 /** Read-only comparison of two explicitly mapped tables or SELECT results. */
 public final class DataComparison {
@@ -78,9 +81,30 @@ public final class DataComparison {
 
     public record Difference(String state, List<String> key, String sourceColumn, String targetColumn,
                              String sourceValue, String targetValue) {}
-    public record Result(int sourceRows, int targetRows, int missing, int additional, int changed, boolean partial,
-                         List<Difference> differences) {
-        public Result { differences = List.copyOf(differences); }
+    public record ColumnDifference(String source, String target, int rows) {}
+    public record Result(int sourceRows, int targetRows, int missing, int additional, int changed,
+                         boolean sourcePartial, boolean targetPartial, List<Difference> differences,
+                         List<ColumnDifference> changedColumns) {
+        public Result {
+            differences = List.copyOf(differences);
+            changedColumns = List.copyOf(changedColumns);
+        }
+
+        public boolean partial() { return sourcePartial || targetPartial; }
+
+        public String summary() {
+            return tr(partial() ? "Comparación parcial" : "Comparación completa")
+                    + " · " + tr("Modificadas") + " " + count(changed, partial())
+                    + " · " + tr("Faltantes") + " " + missingCount()
+                    + " · " + tr("Adicionales") + " " + additionalCount();
+        }
+
+        private String missingCount() { return targetPartial ? tr("sin determinar") : count(missing, sourcePartial); }
+        private String additionalCount() { return sourcePartial ? tr("sin determinar") : count(additional, targetPartial); }
+
+        private static String count(int rows, boolean lowerBound) {
+            return lowerBound ? tr("al menos %s", rows) : Integer.toString(rows);
+        }
 
         public String report(boolean includeValues) {
             Map<String, Object> report = new LinkedHashMap<>();
@@ -89,17 +113,55 @@ public final class DataComparison {
             report.put("missing", missing);
             report.put("additional", additional);
             report.put("changed", changed);
-            report.put("partial", partial);
+            report.put("partial", partial());
+            report.put("sourcePartial", sourcePartial);
+            report.put("targetPartial", targetPartial);
+            report.put("columnsChanged", changedColumns.stream().map(item -> Map.of("source", item.source(),
+                    "target", item.target(), "rows", item.rows())).toList());
             report.put("details", differences.stream().map(item -> includeValues
                     ? Map.of("state", item.state(), "key", item.key(), "sourceColumn", item.sourceColumn(),
                             "targetColumn", item.targetColumn(), "sourceValue", item.sourceValue(), "targetValue", item.targetValue())
                     : Map.of("state", item.state(), "sourceColumn", item.sourceColumn(), "targetColumn", item.targetColumn())).toList());
             return Json.stringify(report) + "\n";
         }
+
+        /** A shareable summary that excludes SQL, row keys, values and profile identifiers. */
+        public void writeHtml(Recipe recipe, Path path) throws Exception {
+            DataExporter.writeStreaming(path, DataExporter.Format.HTML, "", writer -> {
+                writer.start(List.of(tr("Comparación de datos"), tr("Resultado")));
+                writer.row(List.of(tr("Estado"), tr(partial() ? "Comparación parcial" : "Comparación completa")));
+                writer.row(List.of(tr("Origen"), describe(recipe.source())));
+                writer.row(List.of(tr("Destino"), describe(recipe.target())));
+                writer.row(List.of(tr("Límite por lado"), recipe.limit()));
+                writer.row(List.of(tr("Filas leídas en origen"), coverage(sourceRows, sourcePartial)));
+                writer.row(List.of(tr("Filas leídas en destino"), coverage(targetRows, targetPartial)));
+                writer.row(List.of(tr("Modificadas"), count(changed, partial())));
+                writer.row(List.of(tr("Faltantes"), missingCount()));
+                writer.row(List.of(tr("Adicionales"), additionalCount()));
+                for (var item : changedColumns) {
+                    writer.row(List.of(tr("Columna modificada") + " · " + item.source() + " → " + item.target(), count(item.rows(), partial())));
+                }
+                return 9L + changedColumns.size();
+            });
+        }
+
+        private static String describe(Source source) {
+            if (source.table().isEmpty()) return source.database() + " · " + tr("Resultado de consulta SQL");
+            return source.database() + " · " + (source.schema().isEmpty() ? "" : source.schema() + ".") + source.table();
+        }
+
+        private static String coverage(int rows, boolean partial) {
+            return rows + " · " + tr(partial ? "límite alcanzado" : "lectura completa");
+        }
     }
 
     public static ConnectionProfile readOnly(ConnectionProfile profile) {
         return ScheduledMigration.access(profile, true);
+    }
+
+    public static Path htmlCompanion(Path jsonReport) {
+        String name = jsonReport.getFileName().toString();
+        return jsonReport.resolveSibling(name.replaceFirst("\\.json$", "") + ".html");
     }
 
     private record Snapshot(Map<List<Object>, List<Object>> rows, boolean partial) {}
@@ -150,6 +212,7 @@ public final class DataComparison {
         var left = read(recipe.source(), source, recipe, true, control);
         var right = read(recipe.target(), target, recipe, false, control);
         var sample = new ArrayList<Difference>();
+        int[] changedCounts = new int[recipe.columns().size()];
         int missing = 0, additional = 0, changed = 0;
         for (var item : left.rows().entrySet()) {
             control.check();
@@ -166,6 +229,7 @@ public final class DataComparison {
             for (int i = 0; i < recipe.columns().size(); i++) {
                 Object before = item.getValue().get(i), after = match.get(i);
                 if (Objects.equals(before, after)) continue;
+                changedCounts[i]++;
                 Column column = recipe.columns().get(i);
                 add(sample, "Modificada", item.getKey(), column.source(), column.target(), display(before), display(after));
             }
@@ -179,8 +243,15 @@ public final class DataComparison {
                 }
             }
         }
+        var changedColumns = new ArrayList<ColumnDifference>();
+        for (int i = 0; i < changedCounts.length; i++) {
+            if (changedCounts[i] == 0) continue;
+            Column mapping = recipe.columns().get(i);
+            changedColumns.add(new ColumnDifference(mapping.source(), mapping.target(), changedCounts[i]));
+        }
+        control.check();
         return new Result(left.rows().size(), right.rows().size(), missing, additional, changed,
-                left.partial() || right.partial(), sample);
+                left.partial(), right.partial(), sample, changedColumns);
     }
 
     private static Snapshot read(Source side, JdbcSession session, Recipe recipe, boolean left, SqlTransferControl control)
@@ -207,6 +278,7 @@ public final class DataComparison {
                     default -> { /* JDBC read-only session and SELECT validation. */ }
                 }
                 statement.setMaxRows(recipe.limit() + 1);
+                statement.setFetchSize(Math.min(recipe.limit() + 1, 128));
                 statement.setQueryTimeout(60);
                 try (var rows = statement.executeQuery(sql)) {
                     int[] indexes = mappedColumns(rows, recipe.columns(), left);
@@ -218,7 +290,7 @@ public final class DataComparison {
                         var values = new ArrayList<Object>();
                         for (int col = 0; col < indexes.length; col++) {
                             Object value = value(rows, indexes[col]);
-                            bytes += value instanceof String text ? text.length() + 32L : 64L;
+                            bytes += retainedSize(value);
                             if (bytes > MAX_VALUE_CHARS) throw new SQLException("El resultado supera el presupuesto de memoria. Reduce el límite o las columnas.");
                             values.add(value);
                             if (recipe.columns().get(col).key()) {
@@ -282,8 +354,10 @@ public final class DataComparison {
         Object value = rows.getObject(index);
         if (value == null) return Null.VALUE;
         if (value instanceof Number number) {
-            try { return new BigDecimal(number.toString()).stripTrailingZeros(); }
-            catch (NumberFormatException ignored) { return number.toString(); }
+            String text = number.toString();
+            if (text.length() > MAX_VALUE) throw new SQLException("Un valor supera el tamaño admitido.");
+            try { return new BigDecimal(text).stripTrailingZeros(); }
+            catch (NumberFormatException ignored) { return text; }
         }
         if (value instanceof byte[] data) {
             if (data.length > MAX_VALUE) throw new SQLException("El valor binario supera el tamaño admitido.");
@@ -294,6 +368,13 @@ public final class DataComparison {
         if (text == null) return Null.VALUE;
         if (text.length() > MAX_VALUE) throw new SQLException("Un valor supera el tamaño admitido.");
         return text;
+    }
+
+    private static long retainedSize(Object value) {
+        if (value instanceof String text) return 32L + text.length();
+        if (value instanceof Binary binary) return 64L + binary.encoded().length();
+        if (value instanceof BigDecimal number) return 64L + number.precision();
+        return 64L;
     }
 
     private static void add(List<Difference> sample, String state, List<Object> key, String source, String target,

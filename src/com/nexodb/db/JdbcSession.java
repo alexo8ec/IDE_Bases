@@ -198,7 +198,7 @@ public final class JdbcSession implements AutoCloseable {
             }
             if (profile.type() == DatabaseType.MARIADB && isAuthenticationError(firstError)) {
                 IllegalStateException friendly = manualAuthenticationError(profile, password);
-                friendly.addSuppressed(firstError);
+                friendly.initCause(firstError);
                 throw friendly;
             }
             if (profile.type() != DatabaseType.MYSQL || !requiresMariaDbDriver(firstError)) throw firstError;
@@ -212,7 +212,7 @@ public final class JdbcSession implements AutoCloseable {
                 if (isAuthenticationError(fallbackError)) {
                     IllegalStateException friendly = manualAuthenticationError(profile, password);
                     friendly.addSuppressed(firstError);
-                    friendly.addSuppressed(fallbackError);
+                    friendly.initCause(fallbackError);
                     throw friendly;
                 }
                 fallbackError.addSuppressed(firstError);

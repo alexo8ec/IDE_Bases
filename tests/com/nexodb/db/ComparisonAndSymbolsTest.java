@@ -28,6 +28,7 @@ public final class ComparisonAndSymbolsTest {
     }
 
     private static void verifyComparison(Path directory) throws Exception {
+        com.nexodb.util.I18n.initialize("es");
         var source = profile(directory, "source");
         var target = profile(directory, "target");
         try (var left = JdbcSession.open(source, new char[0]); var right = JdbcSession.open(target, new char[0])) {
@@ -54,6 +55,13 @@ public final class ComparisonAndSymbolsTest {
                 new java.io.PrintStream(output), new java.io.PrintStream(errors));
         if (exit != 0) throw new AssertionError(errors.toString(java.nio.charset.StandardCharsets.UTF_8));
         equal(true, output.toString(java.nio.charset.StandardCharsets.UTF_8).contains("VALUE_TEXT"));
+        Path cliHtml = directory.resolve("cli-compare.html");
+        equal(0, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--html", cliHtml.toString()},
+                new java.io.PrintStream(output), new java.io.PrintStream(errors)));
+        checkHtml(cliHtml, "Comparación completa", "VALUE_TEXT");
+        equal(2, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--html", file.toString()},
+                new java.io.PrintStream(output), new java.io.PrintStream(errors)));
+        equal(recipe, DataComparison.load(file));
 
 
         try (var left = JdbcSession.open(DataComparison.readOnly(source), new char[0]);
@@ -67,6 +75,7 @@ public final class ComparisonAndSymbolsTest {
             equal("Before", changed.get(0).sourceValue());
             equal("After", changed.get(0).targetValue());
             equal("VALUE_TEXT", changed.get(0).targetColumn());
+            equal(List.of(new DataComparison.ColumnDifference("LABEL", "VALUE_TEXT", 1)), result.changedColumns());
             if (result.report(false).contains("Before") || !result.report(true).contains("Before"))
                 throw new AssertionError("Report redaction changed");
             var limited = DataComparison.compare(new DataComparison.Recipe(leftSide, rightSide, columns, 1, false),
@@ -74,6 +83,9 @@ public final class ComparisonAndSymbolsTest {
             equal(true, limited.partial());
             equal(0, limited.missing());
             equal(0, limited.additional());
+            equal(true, limited.sourcePartial());
+            equal(true, limited.targetPartial());
+            verifyAsymmetricReport(directory, recipe, left, right);
             var invalid = new DataComparison.Source(target.id(), "PUBLIC", "", "", "SELECT * FROM CUSTOMERS; DELETE FROM CUSTOMERS");
             try {
                 DataComparison.compare(new DataComparison.Recipe(leftSide, invalid, columns, 20, false),
@@ -96,12 +108,57 @@ public final class ComparisonAndSymbolsTest {
             var report = Files.readString(Path.of(state.output()));
             equal(false, report.contains("Before"));
             equal(true, report.contains("VALUE_TEXT"));
+            checkHtml(DataComparison.htmlCompanion(Path.of(state.output())), "Comparación completa", "VALUE_TEXT");
             recipe.save(file);
             scheduler.enable(task.id(), true);
             Files.writeString(file, recipe.text() + "\n");
             equal(true, scheduler.runNow(task.id()));
             equal(true, scheduler.awaitIdle(Duration.ofSeconds(15)));
             equal(true, scheduler.state(task.id()).status().contains("receta de comparación cambió"));
+        }
+    }
+
+    private static void verifyAsymmetricReport(Path directory, DataComparison.Recipe recipe, JdbcSession left, JdbcSession right)
+            throws Exception {
+        var single = new DataComparison.Source(recipe.source().profile(), "PUBLIC", "", "",
+                "SELECT ID, LABEL, AMOUNT FROM CLIENTS WHERE ID=2 AND 'secret-filter'='secret-filter'");
+        var options = new DataComparison.Recipe(single, recipe.target(), recipe.columns(), 1, true);
+        var result = DataComparison.compare(options, left, right, new SqlTransferControl());
+        equal(false, result.sourcePartial());
+        equal(true, result.targetPartial());
+        equal(0, result.missing());
+        equal(1, result.additional());
+        var counts = com.nexodb.util.Json.object(result.report(false));
+        equal(Boolean.FALSE, counts.get("sourcePartial"));
+        equal(Boolean.TRUE, counts.get("targetPartial"));
+        Path report = directory.resolve("partial.html");
+        result.writeHtml(options, report);
+        checkHtml(report, "Comparación parcial", "sin determinar", "al menos 1", "lectura completa", "límite alcanzado");
+
+        Path file = directory.resolve("partial.json");
+        options.save(file);
+        Path html = directory.resolve("cli-partial.html");
+        var sink = new java.io.PrintStream(new java.io.ByteArrayOutputStream());
+        equal(4, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--html", html.toString()}, sink, sink));
+        checkHtml(html, "Comparación parcial", "sin determinar");
+        var profiles = Map.of(recipe.source().profile(), left.profile(), recipe.target().profile(), right.profile());
+        var task = new ScheduledTasks.Task("cmp-partial", "Partial comparison", recipe.source().profile(), "PUBLIC",
+                ScheduledTasks.Kind.COMPARISON, file.toString(), SqlFiles.diskHash(file), directory.toString(), 0,
+                Instant.now().plusSeconds(120), false, 0);
+        try (var scheduler = new ScheduledTasks(directory.resolve("partial-task.properties"), profiles::get,
+                id -> new char[0], ignored -> {}, false)) {
+            scheduler.putComparison(task);
+            var run = scheduler.runWithResult(task.id()).get(15, java.util.concurrent.TimeUnit.SECONDS);
+            equal(ScheduledTasks.RunOutcome.INCOMPLETE, run.outcome());
+            checkHtml(DataComparison.htmlCompanion(Path.of(run.artifact())), "Comparación parcial", "al menos 1");
+        }
+    }
+
+    private static void checkHtml(Path path, String... expected) throws Exception {
+        String html = Files.readString(path);
+        for (String value : expected) if (!html.contains(value)) throw new AssertionError("HTML missing " + value);
+        for (String hidden : List.of("Before", "After", "secret-filter", "SELECT CODE", "Absent", "<td>Extra</td>")) {
+            if (html.contains(hidden)) throw new AssertionError("HTML leaked a value or raw SQL");
         }
     }
 

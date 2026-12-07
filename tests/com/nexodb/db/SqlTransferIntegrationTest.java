@@ -23,7 +23,7 @@ public final class SqlTransferIntegrationTest {
                 Set<String> vocabulary=com.nexodb.util.SqlVocabulary.forDatabase(connection.getMetaData());
                 equal(true,vocabulary.containsAll(List.of("YEAR","DECLARE","JSON_EXTRACT")));
                 try(Statement s=connection.createStatement();ResultSet r=s.executeQuery("SELECT WORD FROM INFORMATION_SCHEMA.KEYWORDS")){while(r.next()){String word=r.getString(1);if(word.matches("[A-Za-z_][A-Za-z_0-9]*"))equal(true,vocabulary.contains(word.toUpperCase(Locale.ROOT)));}}
-                for(String database:List.of("nexodb_transfer_source","nexodb_transfer_target","nexodb_transfer_native","nexodb_transfer_structure","nexodb_transfer_data")){
+                for(String database:List.of("nexodb_transfer_source","nexodb_transfer_target","nexodb_transfer_native","nexodb_transfer_structure","nexodb_transfer_data","nexodb_transfer_related")){
                     // OneDrive marks test directories read-only; MariaDB cannot remove such a directory.
                     Path directory=dataRoot.resolve(database);
                     if(Files.isDirectory(directory)&&Files.getFileStore(directory).supportsFileAttributeView("dos"))Files.setAttribute(directory,"dos:readonly",false);
@@ -99,9 +99,53 @@ public final class SqlTransferIntegrationTest {
                     var task=new ScheduledTasks.Task("backup","native-backup",jobProfile.id(),"nexodb_transfer_source",ScheduledTasks.Kind.BACKUP,"","",jobRoot.toAbsolutePath().toString(),0,java.time.Instant.now(),false);tasks.put(task);tasks.runNow(task.id());long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);while(tasks.state(task.id()).running()&&System.nanoTime()<deadline)Thread.sleep(25);if(!tasks.state(task.id()).status().contains("Respaldo completo"))throw new AssertionError(tasks.state(task.id()).status());Path backup=Path.of(tasks.state(task.id()).output());equal(true,Files.size(backup)>0);equal(Set.of("nexodb_transfer_source"),SqlImportService.analyze(backup,new SqlTransferControl()).databases());
                     tasks.setLicenseCheck(()->false);tasks.put(new ScheduledTasks.Task("blocked","license-block",jobProfile.id(),"nexodb_transfer_source",ScheduledTasks.Kind.BACKUP,"","",jobRoot.toAbsolutePath().toString(),0,java.time.Instant.now(),false));tasks.runNow("blocked");deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);while(tasks.state("blocked").running()&&System.nanoTime()<deadline)Thread.sleep(25);equal(true,tasks.state("blocked").status().contains("licencia"));
                 }
+                verifySelectedDependencies(connection, artifacts);
             }
         }
         System.out.println("SqlTransferIntegrationTest: OK (MariaDB native round trips, 1205 rows, Unicode, blobs/bits, decimal precision, zero dates, TIMESTAMP, generated columns, geometry, views, routines, triggers, events, modes, remapping, cancellation, changed files and stop/rollback on error)");
+    }
+
+    private static void verifySelectedDependencies(Connection connection, Path artifacts) throws Exception {
+        String source = "nexodb_transfer_source";
+        String target = "nexodb_transfer_related";
+        connection.setCatalog(source);
+        exec(connection, "CREATE TABLE region(id INT PRIMARY KEY)");
+        exec(connection, "INSERT INTO region VALUES(1)");
+        exec(connection, "ALTER TABLE parent ADD COLUMN region_id INT, ADD FOREIGN KEY(region_id) REFERENCES region(id)");
+        exec(connection, "UPDATE parent SET region_id=1");
+        var objects = SqlBackupService.objects(connection, source);
+        var selected = objects.stream().filter(object -> object.name().equals("item") || object.name().equals("on_item")).toList();
+        var control = new SqlTransferControl();
+        var additional = SqlBackupService.tableDependencies(connection, DatabaseType.MARIADB, source, objects, selected, control);
+        equal(List.of("audit", "parent", "region"), additional.stream().map(SqlBackupService.ObjectInfo::name).toList());
+        try {
+            SqlBackupService.tableDependencies(connection, DatabaseType.MARIADB, source,
+                    objects.stream().filter(object -> !object.name().equals("region")).toList(), selected, control);
+            throw new AssertionError("An unavailable parent was silently omitted");
+        } catch (SQLException expected) {
+            if (!expected.getMessage().contains("`region`")) throw expected;
+        }
+        var scope = new ArrayList<>(selected);
+        scope.addAll(additional);
+        Path backup = artifacts.resolve("sql-transfer-related.sql");
+        var options = new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA, false, false, true, true, true);
+        var written = SqlBackupService.write(connection, DatabaseType.MARIADB, source, scope, options, backup, control, ignored -> {});
+        equal(5, written.objects());
+        connection.setAutoCommit(true);
+        var analysis = SqlImportService.analyze(backup, DatabaseType.MARIADB, control);
+        SqlImportService.restore(connection, analysis, new SqlImportService.Options(target, true, false, true), control, ignored -> {});
+        connection.setAutoCommit(true);
+        equal(1205L, number(connection, "SELECT COUNT(*) FROM item JOIN parent ON item.parent_id=parent.id JOIN region ON parent.region_id=region.id"));
+        exec(connection, "INSERT INTO item(id,parent_id) VALUES(9999,1)");
+        equal(1L, number(connection, "SELECT value FROM audit"));
+        try {
+            exec(connection, "INSERT INTO item(id,parent_id) VALUES(10000,99)");
+            throw new AssertionError("Orphan row was accepted by the restored schema");
+        } catch (SQLException expected) {
+            equal("23000", expected.getSQLState());
+        }
+        equal(1205L, number(connection, "SELECT COUNT(*) FROM " + source + ".item"));
+        System.out.println("MariaDB selected backup: OK (direct FK, transitive FK, trigger target, permissions diagnostic, restored constraints and trigger effect)");
     }
     private static void verifyReviewedSnapshot(Connection connection, Path artifacts) throws Exception {
         connection.setCatalog("nexodb_transfer_target");

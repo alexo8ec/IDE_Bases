@@ -132,6 +132,7 @@ def graphical_regressions(build):
             ("AppearanceTest", "2"),
             ("LanguageWindowTest", "1.25"),
             ("ComparisonWindowTest", "1.25"),
+            ("MappedComparisonWindowTest", "2"),
             ("DevOpsCompactWindowTest", "2"),
             ("BackgroundOperationsPanelTest", "2"),
             ("CommandPaletteWindowTest", "2"),

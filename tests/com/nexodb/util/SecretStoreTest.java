@@ -14,9 +14,73 @@ public final class SecretStoreTest {
         testUnsupportedNeverPersists();
         testNativeBackend(SecretStore.Backend.MACOS_KEYCHAIN);
         testNativeBackend(SecretStore.Backend.LINUX_SECRET_SERVICE);
+        testKeychainReadback();
+        if (Boolean.getBoolean("adisdb.test.nativeMacKeychain")) testRealKeychain();
         if (!Boolean.getBoolean("adisdb.test.skipNativeSecretStore")
                 && SecretStore.detectBackend() == SecretStore.Backend.WINDOWS_DPAPI) testWindowsCompatibility();
         System.out.println("SecretStoreTest: OK");
+    }
+
+    private static void testKeychainReadback() throws Exception {
+        var commands = new FakeSecureStore();
+        var store = new SecretStore(null, SecretStore.Backend.MACOS_KEYCHAIN, commands);
+        String id = "qa-keychain";
+        commands.values.put(id + "|com.nexodb.studio.credentials", new byte[0]);
+        if (store.load(id) != null) throw new AssertionError("An empty legacy item must prompt again");
+        commands.values.put(id + "|com.nexodb.studio.credentials", "known-password".getBytes(StandardCharsets.UTF_8));
+        equalSecret("known-password".toCharArray(), store.load(id));
+        commands.ignoreSave = true;
+        try {
+            store.save(id, "not-written".toCharArray());
+            throw new AssertionError("An exit code alone did not prove that the keychain saved the credential");
+        } catch (java.io.IOException expected) {
+            equalSecret("known-password".toCharArray(), store.load(id));
+        }
+        commands.ignoreSave = false;
+        store.save(id, new char[0]);
+        equalSecret(new char[0], store.load(id));
+        var changed = "\"'  mañana \\ 🔒 \n".repeat(12).toCharArray();
+        store.save(id, changed);
+        equalSecret(changed, store.load(id));
+        commands.locked = true;
+        try {
+            store.load(id);
+            throw new AssertionError("Keychain access denial was treated as an absent credential");
+        } catch (java.io.IOException expected) {
+            if (!expected.getMessage().contains("desbloqueado")) throw expected;
+        }
+        commands.locked = false;
+        store.delete(id);
+        if (store.load(id) != null) throw new AssertionError("Deleting a profile must erase both keychain entries");
+        Arrays.fill(changed, '\0');
+    }
+
+    private static void testRealKeychain() throws Exception {
+        if (SecretStore.detectBackend() != SecretStore.Backend.MACOS_KEYCHAIN) {
+            throw new AssertionError("This test requires macOS and an unlocked keychain");
+        }
+        String id = "adisdb-test-" + UUID.randomUUID();
+        var store = new SecretStore();
+        var expected = " QA ñ & \"' \\ \n".toCharArray();
+        try {
+            store.save(id, expected);
+            equalSecret(expected, new SecretStore().load(id));
+            store.save(id, new char[0]);
+            equalSecret(new char[0], new SecretStore().load(id));
+        } finally {
+            store.delete(id);
+            Arrays.fill(expected, '\0');
+        }
+        if (store.has(id)) throw new AssertionError("The test Keychain item was not removed");
+        System.out.println("macOS Keychain native: OK (Unicode, punctuation, empty value, fresh store instance and cleanup)");
+    }
+
+    private static void equalSecret(char[] expected, char[] actual) {
+        try {
+            if (!Arrays.equals(expected, actual)) throw new AssertionError("Credential readback differed");
+        } finally {
+            if (actual != null) Arrays.fill(actual, '\0');
+        }
     }
 
     private static void testUnsupportedNeverPersists() throws Exception {
@@ -94,6 +158,8 @@ public final class SecretStoreTest {
     private static final class FakeSecureStore implements SecretStore.CommandRunner {
         private final Map<String, byte[]> values = new HashMap<>();
         private boolean secretAppearedInArguments;
+        private boolean ignoreSave;
+        private boolean locked;
 
         @Override
         public SecretStore.CommandResult run(List<String> command, byte[] input) {
@@ -101,21 +167,32 @@ public final class SecretStoreTest {
             if (joined.contains("clave segura")) secretAppearedInArguments = true;
             String id = argumentAfter(command, "-a");
             if (id == null) id = argumentAfter(command, "profile");
-            if (command.contains("add-generic-password") || command.contains("store")) {
+            String service = argumentAfter(command, "-s");
+            String key = id + "|" + service;
+            if (command.equals(List.of("/usr/bin/security", "-i"))) {
+                String line = new String(input, StandardCharsets.UTF_8);
+                var request = java.util.regex.Pattern.compile("add-generic-password -U -a \"([^\"]+)\" -s (\\S+) -w \"([A-Za-z0-9+/=]*)\"\\n")
+                        .matcher(line);
+                if (!request.matches()) throw new AssertionError("Unexpected Keychain stdin command");
+                if (!ignoreSave) values.put(request.group(1) + "|" + request.group(2), request.group(3).getBytes(StandardCharsets.UTF_8));
+                return ok(new byte[0]);
+            }
+            if (command.contains("store")) {
                 int end = input.length;
                 while (end > 0 && (input[end - 1] == '\n' || input[end - 1] == '\r')) end--;
-                values.put(id, Arrays.copyOf(input, end));
+                values.put(key, Arrays.copyOf(input, end));
                 return ok(new byte[0]);
             }
             if (command.contains("find-generic-password") || command.contains("lookup")) {
-                byte[] value = values.get(id);
-                if (value == null) return new SecretStore.CommandResult(1, new byte[0], "not found");
+                if (locked) return new SecretStore.CommandResult(36, new byte[0], "User interaction is not allowed.");
+                byte[] value = values.get(key);
+                if (value == null) return new SecretStore.CommandResult(service == null ? 1 : 44, new byte[0], "not found");
                 byte[] output = Arrays.copyOf(value, value.length + 1);
                 output[output.length - 1] = '\n';
                 return ok(output);
             }
             if (command.contains("delete-generic-password") || command.contains("clear")) {
-                values.remove(id);
+                values.remove(key);
                 return ok(new byte[0]);
             }
             return new SecretStore.CommandResult(2, new byte[0], "unexpected command");

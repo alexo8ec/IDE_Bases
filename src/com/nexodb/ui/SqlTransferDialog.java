@@ -29,6 +29,7 @@ public final class SqlTransferDialog extends CenteredDialog {
     private final JButton browse=button("Examinar…"),review=button("Revisar archivo"),start=button("Crear respaldo"),close=button("Cerrar"),cancel=button("Cancelar operación");
     private final JComboBox<String> mode=new JComboBox<>(new String[]{"Estructura y datos","Solo estructura","Solo datos"});
     private final JCheckBox create=check("Incluir CREATE DATABASE y USE",false),drop=check("Incluir DROP para reemplazar objetos",false),fk=check("Desactivar claves foráneas durante la restauración",true),consistent=check("Lectura consistente (tablas InnoDB)",true),omit=check("Omitir DEFINER para facilitar la restauración",true);
+    private final JCheckBox includeDependencies = check("Incluir tablas relacionadas por claves foráneas y disparadores", true);
     private final JCheckBox createTarget=check("Crear la base de destino si no existe",false),preserve=check("Respetar los nombres de bases del archivo",false);
     private final ObjectsModel objects=new ObjectsModel();
     private final JTable table=new JTable(objects);
@@ -104,7 +105,15 @@ public final class SqlTransferDialog extends CenteredDialog {
         }
         options.add(summary,BorderLayout.CENTER);options.add(selection,BorderLayout.SOUTH);center.add(options,BorderLayout.NORTH);
         table.setRowHeight(25);table.setAutoCreateRowSorter(true);table.getColumnModel().getColumn(0).setMaxWidth(45);table.getColumnModel().getColumn(1).setPreferredWidth(120);table.getColumnModel().getColumn(2).setPreferredWidth(450);center.add(new JScrollPane(table),BorderLayout.CENTER);inputs.add(table);
-        JPanel lower=new JPanel(new BorderLayout(6,6));lower.add(label("Se incluyen todas las filas. Selecciona también las dependencias de vistas y rutinas."),BorderLayout.NORTH);
+        JPanel lower=new JPanel(new BorderLayout(6,6));
+        JPanel scope = new JPanel(new GridLayout(0, 1));
+        if (SqlBackupService.supported(profile.type())) {
+            scope.add(includeDependencies);
+            inputs.add(includeDependencies);
+            mode.addActionListener(e -> updateStart());
+        }
+        scope.add(label("Se incluyen todas las filas. Selecciona también las dependencias de vistas y rutinas."));
+        lower.add(scope, BorderLayout.NORTH);
         lower.add(advanced(List.of(create,drop,fk,consistent,omit)),BorderLayout.CENTER);center.add(lower,BorderLayout.SOUTH);body.add(center,BorderLayout.CENTER);
     }
     private void buildImport(JPanel body){
@@ -149,21 +158,45 @@ public final class SqlTransferDialog extends CenteredDialog {
         if(!LicenseGate.ensure(this))return;
         if(table.isEditing())table.getCellEditor().stopCellEditing();List<SqlBackupService.ObjectInfo> selected=objects.selected();if(selected.isEmpty())return;
         String selectedDatabase=selectedDatabase();Path target;try{target=Path.of(file.getText().trim()).toAbsolutePath();}catch(Exception error){showError(error);return;}
+        var selectedMode = SqlBackupService.Mode.values()[mode.getSelectedIndex()];
+        var options = new SqlBackupService.Options(selectedMode, create.isSelected(), drop.isSelected(),
+                fk.isSelected(), consistent.isSelected(), omit.isSelected());
+        if (SqlBackupService.supported(profile.type()) && includeDependencies.isSelected()
+                && selectedMode != SqlBackupService.Mode.DATA) {
+            List<SqlBackupService.ObjectInfo> available = objects.values;
+            run("Revisando dependencias del respaldo…", () -> SqlBackupService.tableDependencies(
+                    dedicated.connection(), profile.type(), selectedDatabase, available, selected, control),
+                    additional -> confirmBackup(selectedDatabase, target, options, selected, additional));
+        } else {
+            confirmBackup(selectedDatabase, target, options, selected, List.of());
+        }
+    }
+
+    private void confirmBackup(String selectedDatabase, Path target, SqlBackupService.Options options,
+                               List<SqlBackupService.ObjectInfo> selected, List<SqlBackupService.ObjectInfo> additional) {
         if(Files.exists(target)&&JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("¿Reemplazar el archivo existente?")+"\n"+target,tr("Respaldo SQL"),JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
-        var selectedMode=SqlBackupService.Mode.values()[mode.getSelectedIndex()];List<String> nonTransactional=SqlBackupService.supported(profile.type())?SqlBackupService.nonTransactional(selected):List.of();
-        if(consistent.isSelected()&&selectedMode!=SqlBackupService.Mode.STRUCTURE&&!nonTransactional.isEmpty()&&JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay tablas que no son InnoDB. Su lectura no garantiza un estado consistente si cambian durante el respaldo. ¿Continuar?")+"\n"+String.join(", ",nonTransactional.subList(0,Math.min(nonTransactional.size(),12))),tr("Lectura del respaldo"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
-        var options=new SqlBackupService.Options(selectedMode,create.isSelected(),drop.isSelected(),fk.isSelected(),consistent.isSelected(),omit.isSelected());
-        if(!Confirmations.ask(this,"Crear respaldo SQL",profile.name()+" · "+selectedDatabase+"\n"+tr("Se guardarán %s objetos en el archivo indicado. No se modificarán los datos de origen.",selected.size())+"\n"+target+"\n"+tr("¿Crear el respaldo?")))return;
+        List<SqlBackupService.ObjectInfo> scope = new ArrayList<>(selected);
+        scope.addAll(additional);
+        List<String> nonTransactional=SqlBackupService.supported(profile.type())?SqlBackupService.nonTransactional(scope):List.of();
+        if(options.consistent()&&options.mode()!=SqlBackupService.Mode.STRUCTURE&&!nonTransactional.isEmpty()&&JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Hay tablas que no son InnoDB. Su lectura no garantiza un estado consistente si cambian durante el respaldo. ¿Continuar?")+"\n"+String.join(", ",nonTransactional.subList(0,Math.min(nonTransactional.size(),12))),tr("Lectura del respaldo"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+        String detail = profile.name() + " · " + selectedDatabase + "\n"
+                + tr("Se guardarán %s objetos en el archivo indicado. No se modificarán los datos de origen.", scope.size())
+                + "\n" + target;
+        if (!additional.isEmpty()) {
+            detail += "\n\n" + tr("Tablas relacionadas que se agregarán (%s)", additional.size()) + "\n"
+                    + String.join("\n", additional.stream().map(SqlBackupService.ObjectInfo::name).toList());
+        }
+        if (!Confirmations.ask(this, "Crear respaldo SQL", detail + "\n\n" + tr("¿Crear el respaldo?"))) return;
         run("Creando respaldo…", () -> {
             Consumer<SqlBackupService.Progress> progress =
                     item -> updateProgress(item.object() + " · " + item.rows() + " " + tr("filas"));
             if (SqlBackupService.supported(profile.type())) {
-                var result = SqlBackupService.write(dedicated.connection(), profile.type(), selectedDatabase, selected,
+                var result = SqlBackupService.write(dedicated.connection(), profile.type(), selectedDatabase, scope,
                         options, target, control, progress);
                 return new PortableBackupService.Report(result.objects(), result.rows(), result.file());
             }
             var report = PortableBackupService.write(transferConnection(selectedDatabase).connection(), profile.type(),
-                    selectedDatabase, selected, options, target, control, progress);
+                    selectedDatabase, scope, options, target, control, progress);
             updateProgress(tr("Calculando la integridad del respaldo…"));
             try {
                 BackupCatalog.record(report.file(), "", "Escritorio", profile.type(), selectedDatabase, report.rows());
@@ -177,7 +210,7 @@ public final class SqlTransferDialog extends CenteredDialog {
         },report->{
             status.setText(tr("Respaldo completo: %s objetos · %s filas", report.objects(), report.rows()));
             String summary = status.getText() + "\n" + report.file();
-            if (selectedMode != SqlBackupService.Mode.DATA && BackupRehearsal.supported(profile.type())) {
+            if (options.mode() != SqlBackupService.Mode.DATA && BackupRehearsal.supported(profile.type())) {
                 Object[] actions = {tr("Cerrar"), tr(BackupRehearsalPanel.TITLE)};
                 int choice = JOptionPane.showOptionDialog(DialogPosition.owner(this), summary, tr("Respaldo SQL"),
                         JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, actions, actions[0]);
@@ -222,6 +255,7 @@ public final class SqlTransferDialog extends CenteredDialog {
     private void updateProgress(String text){SwingUtilities.invokeLater(()->{if(!closed)status.setText(text);});}
     private void updateStart(){
         boolean busy=worker!=null;for(JComponent input:inputs)input.setEnabled(!busy&&dedicated!=null);review.setEnabled(!busy&&dedicated!=null&&!file.getText().isBlank());close.setEnabled(!busy);cancel.setVisible(busy);progress.setVisible(busy);progress.setIndeterminate(busy);
+        includeDependencies.setEnabled(!busy && dedicated != null && mode.getSelectedIndex() != SqlBackupService.Mode.DATA.ordinal());
         start.setEnabled(!busy&&dedicated!=null&&!selectedDatabase().isBlank()&&!file.getText().isBlank()&&(importing?analysis!=null&&analysis.statements()>0:!objects.selected().isEmpty()));
         if(!importing){summary.setText(tr("%s de %s objetos seleccionados",objects.selected().size(),objects.getRowCount()));for(var entry:groups.entrySet()){var matches=objects.values.stream().filter(o->o.kind()==entry.getKey()).toList();entry.getValue().setSelected(!matches.isEmpty()&&objects.selected.containsAll(matches));}}
     }

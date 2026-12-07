@@ -7,6 +7,8 @@ import java.nio.file.*;
 import java.sql.*;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import static com.nexodb.util.I18n.tr;
 
 /** MySQL/MariaDB native DDL and streamed, unlimited data. Always use a dedicated connection. */
 public final class SqlBackupService {
@@ -64,6 +66,61 @@ public final class SqlBackupService {
         return List.copyOf(result);
     }
     public static List<String> nonTransactional(List<ObjectInfo> objects){return objects.stream().filter(o->o.kind()==Kind.TABLE&&!o.engine().equalsIgnoreCase("InnoDB")).map(ObjectInfo::name).toList();}
+
+    /** Expands a reviewed table selection using in-schema foreign keys and direct trigger writes. */
+    public static List<ObjectInfo> tableDependencies(Connection connection, DatabaseType type, String database,
+                                                     List<ObjectInfo> available, List<ObjectInfo> selected,
+                                                     SqlTransferControl control) throws SQLException {
+        if (!supported(type)) throw new IllegalArgumentException("MySQL/MariaDB required");
+        boolean caseInsensitive;
+        try (Statement statement = connection.createStatement()) {
+            control.active(statement);
+            try (ResultSet rows = statement.executeQuery("SELECT @@lower_case_table_names")) {
+                caseInsensitive = rows.next() && rows.getInt(1) != 0;
+            }
+        } finally {
+            control.active(null);
+        }
+        UnaryOperator<String> keyName = caseInsensitive ? name -> name.toLowerCase(Locale.ROOT) : name -> name;
+        Map<String, ObjectInfo> tables = new LinkedHashMap<>();
+        for (ObjectInfo object : available) if (object.kind() == Kind.TABLE) tables.put(keyName.apply(object.name()), object);
+        Set<String> roots = new LinkedHashSet<>();
+        for (ObjectInfo object : selected) {
+            control.check();
+            if (object.kind() == Kind.TABLE) roots.add(object.name());
+            if (object.kind() == Kind.TRIGGER) {
+                roots.add(object.parent());
+                var trigger = definition(connection, database, object, false, control);
+                roots.addAll(SqlScriptTools.mysqlTriggerWrites(trigger.sql(), database, caseInsensitive));
+            }
+        }
+        if (roots.isEmpty()) return List.of();
+        control.check();
+        var foreignKeys = ForeignKeyDefinition.readAll(connection, type, database,
+                tables.values().stream().map(ObjectInfo::name).toList());
+        Map<String, Set<String>> parents = new HashMap<>();
+        for (var key : foreignKeys) {
+            if (keyName.apply(database).equals(keyName.apply(key.parentDatabase()))) {
+                parents.computeIfAbsent(keyName.apply(key.table()), ignored -> new LinkedHashSet<>()).add(key.parentTable());
+            }
+        }
+        Set<String> included = new HashSet<>();
+        var pending = new ArrayDeque<>(roots);
+        while (!pending.isEmpty()) {
+            control.check();
+            String table = pending.removeFirst();
+            String key = keyName.apply(table);
+            if (!included.add(key)) continue;
+            if (!tables.containsKey(key)) {
+                throw new SQLException(tr("La tabla requerida %s no aparece en el catálogo del respaldo. Actualiza la lista y verifica los permisos de lectura.", quote(table)));
+            }
+            pending.addAll(parents.getOrDefault(key, Set.of()));
+        }
+        var original = new HashSet<>(selected);
+        return tables.entrySet().stream().filter(entry -> included.contains(entry.getKey()) && !original.contains(entry.getValue()))
+                .map(Map.Entry::getValue).toList();
+    }
+
     private static void execute(Connection connection,String sql,SqlTransferControl control)throws SQLException {
         control.check();try(Statement s=connection.createStatement()){control.active(s);s.execute(sql);}finally{control.active(null);}
     }

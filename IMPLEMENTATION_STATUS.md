@@ -1,7 +1,25 @@
 # AdisDB — estado de implementación
 
+## En desarrollo · Creación de bases desde el Explorador
+
+- **Nueva base de datos** muestra el servidor, la cuenta efectiva y el SQL. La confirmación exige el nombre exacto. El ejecutor comprueba de nuevo la sesión física, el contexto y el estado de la transacción antes de crear la base. Los nombres se validan con el límite del motor para impedir el truncamiento de PostgreSQL. H2 indica cómo crear la base al configurar la conexión por archivo.
+- El registro local correlaciona la autorización y el resultado. Si se pierde la respuesta después del envío, la sesión exige reconectar y comprobar si la base existe. PostgreSQL verificó ese caso después de aplicar una creación real en el clúster temporal. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-de-bases-desde-el-explorador)
+- Los lanzadores de compilación y pruebas en Windows pasan la lista de archivos a `javac` mediante un archivo de argumentos. El árbol de fuentes con rutas absolutas superaba el límite de longitud del proceso de Windows.
+
+## En desarrollo · Llavero de macOS y reconexión
+
+- El guardado en el Llavero usa la entrada estándar de `security` y comprueba el valor desde una nueva lectura. Los perfiles conservan sus identificadores y las entradas anteriores siguen disponibles. Se pide una contraseña si una entrada de la versión anterior está vacía o el Llavero deniega la lectura.
+- Si MySQL o MariaDB rechaza un intento sin contraseña, AdisDB ofrece ingresarla una vez y conserva la credencial SSH de ese intento. Al conectarse correctamente, guarda las credenciales que se hayan marcado para recordar. El ensayo del Llavero real requiere un Mac con el Llavero desbloqueado.
+
+## En desarrollo · Control de sesiones y tareas programadas
+
+- El monitor vuelve a comprobar el servidor, la sesión física, el usuario efectivo y la identidad de la sesión seleccionada antes de actuar. Para cancelar, también comprueba la identidad de la consulta activa. La auditoría registra el resultado y una huella, sin guardar el SQL observado.
+- En SQL Server, el monitor ofrece **Cerrar sesión** para una sesión ajena y reserva **Cancelar consulta** para motores que pueden interrumpir una consulta sin desconectar al usuario. En MySQL, la acción depende de que Performance Schema identifique la consulta activa. El monitor conserva la lectura de sesiones cuando esos datos de instrumentación no están disponibles.
+- El programador verifica otra vez los perfiles aprobados antes de registrar y ejecutar una escritura. Las pruebas cambiaron el perfil al preparar una conexión. El script y la migración se detuvieron antes de modificar las tablas de prueba. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--control-de-sesiones-y-tareas-programadas)
+
 ## En desarrollo · Respaldo SQL desde el editor
 
+- El diálogo de MySQL y MariaDB permite incluir tablas del mismo esquema necesarias para claves foráneas y escrituras directas de los disparadores seleccionados. Muestra el alcance ampliado antes de guardar. El diagnóstico de un respaldo que crea una sola tabla con un nombre distinto al de los `INSERT` indica ambos nombres y líneas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--respaldo-sql-desde-el-editor)
 - Consulta SQL usa la comprobación del importador antes de preparar la ejecución de un respaldo completo de MySQL o MariaDB. Si los `INSERT` apuntan a una tabla distinta de la que crea el archivo, muestra el nombre y la línea en **Mensajes**. Los respaldos de solo datos pueden seguir cargándose sobre tablas existentes. [Prueba](tests/com/nexodb/ui/SqlTransferWindowTest.java)
 - El diagnóstico de las claves foráneas que el motor rechaza al crear una tabla conserva el mensaje técnico y explica qué revisar en la definición, el índice y los tipos de la tabla referenciada. [Prueba](tests/com/nexodb/db/SqlScriptReaderTest.java)
 

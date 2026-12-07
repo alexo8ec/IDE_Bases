@@ -33,6 +33,10 @@ La revisión 0.19.180 comprobó el catálogo, el esquema o el archivo con consul
 
 El candidato local mantuvo los resultados de escala del editor y comprobó la selección de esquema y la consulta en Oracle Free al 200 %. Oracle y SQL Server de servidor verificaron la reanudación y las claves compuestas con demoras TCP locales. La nota ponderada sigue en 7,12 y la de experiencia y modelado en 8. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--reanudación-en-oracle-y-sql-server)
 
+Se verificó el control de sesiones en PostgreSQL, MySQL, MariaDB, Oracle, SQL Server y H2. Las pruebas de tareas programadas bloquearon la escritura ante cambios de los perfiles aprobados después de iniciar la preparación. La cobertura de las demás operaciones administrativas sigue parcial. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--control-de-sesiones-y-tareas-programadas)
+
+La creación de bases amplía la revisión de operaciones administrativas. PostgreSQL, MySQL, MariaDB y SQL Server Developer comprobaron la ejecución en un destino desechable. PostgreSQL también verificó el flujo gráfico al 200 % y la auditoría cuando se pierde la respuesta. El criterio sigue parcial por la cobertura de las demás operaciones de administración y motores. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-de-bases-desde-el-explorador)
+
 ![Puntuaciones vigentes de AdisDB por dimensión](docs/images/excellence-current.svg)
 
 ![Radar base de madurez de AdisDB 0.19.132](docs/images/excellence-0.19.132.svg)

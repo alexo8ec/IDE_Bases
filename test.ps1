@@ -11,7 +11,10 @@ if (Test-Path $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
 $tests = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'tests') -Filter '*.java' -Recurse | ForEach-Object { $_.FullName }
 $issuerSupport = @((Join-Path $projectRoot 'license-issuer/src/com/nexodb/issuer/IssuerAuthority.java'), (Join-Path $projectRoot 'license-issuer/src/com/nexodb/issuer/IssuerVault.java'))
-& javac -encoding UTF-8 -cp $mainClasspath -d $testRoot $tests $issuerSupport
+$testArguments = Join-Path $testRoot 'javac-tests.args'
+$quotedTests = (@($tests) + $issuerSupport) | ForEach-Object { '"' + $_.Replace('\', '/') + '"' }
+[System.IO.File]::WriteAllLines($testArguments, [string[]]$quotedTests, [System.Text.UTF8Encoding]::new($false))
+& javac '-J-Dfile.encoding=UTF-8' -encoding UTF-8 -cp $mainClasspath -d $testRoot "@$testArguments"
 if ($LASTEXITCODE -ne 0) { throw 'La compilacion de pruebas fallo.' }
 $testClasspath = "$testRoot;$mainClasspath"
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.PlanDiagnosticsTest
@@ -173,7 +176,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de resultado de conexion fallaron.
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.ComparisonWindowTest
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de casillas en la ventana de comparacion fallo.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.AdvancedDataCompareTest
-if ($LASTEXITCODE -ne 0) { throw 'La prueba de mapeo avanzado de datos fallo.' }
+if ($LASTEXITCODE -ne 0) { throw 'Falló la comparación de datos avanzada.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Dsun.java2d.uiScale=2' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.MappedComparisonWindowTest
+if ($LASTEXITCODE -ne 0) { throw 'Falló la prueba del informe HTML en la ventana de comparación.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.DataQualityServiceTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de perfil, enmascaramiento y datos de prueba fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.DataQualityPanelTest

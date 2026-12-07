@@ -1,6 +1,38 @@
 # Matriz de pruebas de AdisDB
 
+## En desarrollo · Creación de bases desde el Explorador
+
+| Escenario | Evidencia |
+|---|---|
+| PostgreSQL 16.9 con TLS | El clúster desechable verificó la creación con el nombre exacto, el rechazo de duplicados y de identificadores demasiado largos, solo lectura, transacción y cambio de rol o sesión física. El servidor también rechazó un rol sin `CREATEDB`. Una pérdida de respuesta simulada después de aplicar la creación dejó la operación como indeterminada, con una huella común para aprobación y resultado. [Registro](../build/qa-create-database/postgres.log) |
+| Ventana del Explorador | En PostgreSQL, al 200 %, la revisión mostró cuenta y SQL, conservó Cancelar por defecto, rechazó el nombre escrito con mayúsculas distintas y creó la base aprobada. [Prueba](../tests/com/nexodb/ui/NativeDatabaseCreationWindowTest.java) |
+| MySQL 8.4.13 y MariaDB 12.3.3 | Los ensayos desechables verificaron nombre exacto, duplicados, límite del identificador, cambio de catálogo y Auto-commit desactivado tanto mediante JDBC como directamente en el servidor. [MySQL](../build/qa-create-database/mysql.log) · [MariaDB](../build/qa-create-database/mariadb.log) |
+| SQL Server 2022 CU15 Developer | La instancia desechable en Debian verificó nombre exacto, duplicados, límite de 123 caracteres con el nombre de registro generado e `IMPLICIT_TRANSACTIONS ON`. [Registro](../build/qa-oracle-toolbar-native/sqlserver-create-database/debian-console.log) |
+| Compilación y suite de Windows | `test.ps1` terminó con código 0 desde la ruta de OneDrive. El JAR de la suite y el del candidato probado en los motores contienen los mismos 1.331 archivos con las mismas huellas. [Suite Windows](../build/qa-create-database/windows-suite.log) · [Comparación de JAR](../build/qa-create-database/build-content-check.log) |
+| Snowflake | Se conserva la acción. Queda verificar la cuenta, los roles secundarios y el caso de transacción abierta en una cuenta desechable. |
+
+## En desarrollo · Llavero de macOS y reconexión
+
+| Escenario | Resultado |
+|---|---|
+| Contrato del Llavero | El doble de prueba verificó el envío de la credencial por entrada estándar, el guardado con lectura posterior, la lectura de entradas antiguas, Unicode, valores vacíos y la distinción entre entrada ausente y Llavero bloqueado. [Prueba](../tests/com/nexodb/util/SecretStoreTest.java) |
+| Reconexión con contraseña faltante | En Windows, MySQL 8.4.13 y MariaDB 12.3.3 rechazaron una credencial vacía de prueba. El IDE pidió la contraseña una vez, abrió la sesión con la cuenta esperada y guardó el valor ingresado. [MySQL](../build/qa-keychain-reconnect/mysql-reentry.log) · [MariaDB](../build/qa-keychain-reconnect/mariadb-reentry.log) |
+| Candidatos macOS | Los ZIP Intel y Apple Silicon contienen el JAR revisado y Java 17 de su arquitectura. Coinciden con sus SHA-256. Quedan el arranque en macOS y la prueba del Llavero real mediante `-Dadisdb.test.nativeMacKeychain=true` en `SecretStoreTest`. [Verificación de paquetes](../build/qa-keychain-reconnect/package-check.log) |
+
+## En desarrollo · Control de sesiones y tareas programadas
+
+| Escenario | Evidencia |
+|---|---|
+| Consulta reemplazada y permisos | PostgreSQL 16.9 sobre TLS local rechazó una revisión de la misma sentencia tras reiniciarla, un cambio de rol y una reconexión. Un rol limitado pudo cancelar una consulta ordinaria y la conexión del cliente quedó abierta. El servidor denegó cancelar la consulta de un superusuario. [Registro](../build/qa-server-control/postgres-final.log) |
+| Cancelación sin desconectar | MySQL 8.4.13, MariaDB 12.3.3 y H2 interrumpieron la consulta de prueba y conservaron la conexión. El cierre posterior se ejecutó como una acción aparte. [MySQL](../build/qa-server-control/mysql-final.log) · [MariaDB](../build/qa-server-control/mariadb-final.log) · [H2](../build/qa-server-control/h2-final.log) |
+| Cierre en SQL Server | LocalDB 17.0.4025.3 y SQL Server 2022 CU15 Developer rechazaron una petición de cancelación y una revisión con identidad antigua. La conexión solo se cerró tras confirmar el cierre de la sesión observada. [LocalDB](../build/qa-server-control/localdb.log) · [Servidor](../build/qa-oracle-toolbar-native/sqlserver-oracle-activity-final/debian-console.log) |
+| Identidad de consulta Oracle | Oracle Free 23.26.4 canceló por `SQL_ID` y mantuvo la sesión. Después confirmó el cierre explícito del destino. [Registro](../build/qa-oracle-toolbar-native/sqlserver-oracle-activity-final/debian-console.log) |
+| Perfil modificado en una tarea | H2 confirmó que el programador bloquea un script si cambia su perfil de escritura y una migración si cambia su destino mientras se prepara la conexión. Continuaron pasando la recuperación por interrupción y el bloqueo entre ejecutores. [Prueba](../tests/com/nexodb/db/ScheduledTaskProcessLockTest.java) · [Batería Windows](../build/qa-server-control/windows-suite.log) |
+| Selección en el escritorio | En una ventana real con H2, el monitor deshabilitó las acciones sobre la conexión propia. Tras ordenar las filas, se seleccionó otra sesión y se rechazó la confirmación de cierre. La conexión seleccionada siguió abierta. [Registro](../build/qa-server-control/window-final.log) |
+
 ## En desarrollo · Respaldo SQL desde el editor
+
+En MariaDB 12.3.3 se seleccionaron una tabla y su disparador. El IDE propuso tres tablas adicionales antes de guardar. Cancelar la confirmación dejó el destino vacío. El respaldo de prueba restauró 1.205 filas vinculadas, rechazó una fila huérfana y ejecutó el disparador sobre la tabla auxiliar. [Registro nativo](../build/qa-related-sql-backup/mariadb-native.log)
 
 En Windows con MariaDB 12.3.3 y JDBC 4.0.0, el editor rechazó el respaldo sintético cuyo `CREATE TABLE` tenía otro nombre, antes de pedir autorización de escritura. Con el respaldo original, el importador verificó 1.205 filas de la tabla principal, claves foráneas y disparadores. También pasaron las pruebas de diagnóstico de claves foráneas y de respaldos de solo datos. [Registro](../build/qa-backup-editor-review/windows-native.log)
 

@@ -11,6 +11,8 @@ import java.sql.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class ScheduledTaskProcessLockTest {
     public static void main(String[] args)throws Exception{
@@ -31,6 +33,7 @@ public final class ScheduledTaskProcessLockTest {
         equal(SqlBackupService.Mode.STRUCTURE_AND_DATA,ScheduledTasks.backupOptions().mode());equal(true,ScheduledTasks.backupOptions().drop());equal(true,ScheduledTasks.backupOptions().disableForeignKeys());
         Instant now=Instant.parse("2026-11-19T20:00:00Z");ScheduledTasks.Task anchored=new ScheduledTasks.Task(task.id(),task.name(),task.profile(),task.database(),task.kind(),task.script(),task.hash(),task.output(),5,now,true,task.retention());ScheduledTasks.Task handoff=ScheduledTasks.afterRun(anchored,false,true,now);equal(true,handoff.enabled());equal(now.plusSeconds(60),handoff.next());ScheduledTasks.Task cancelled=ScheduledTasks.afterRun(anchored,false,false,now);equal(false,cancelled.enabled());ScheduledTasks.Task completed=ScheduledTasks.afterRun(anchored,true,false,now);equal(true,completed.enabled());equal(now.plusSeconds(300),completed.next());ScheduledTasks.Task daily=new ScheduledTasks.Task(task.id(),task.name(),task.profile(),task.database(),task.kind(),task.script(),task.hash(),task.output(),1440,Instant.parse("2026-11-19T15:30:00Z"),true,task.retention());equal(Instant.parse("2026-11-20T15:30:00Z"),ScheduledTasks.nextScheduled(daily,Instant.parse("2026-11-19T16:45:00Z")));
         if (Files.isRegularFile(Path.of("build/h2-test.jar"))) {
+            verifyProfileChangeBeforeWrite(Files.createDirectory(folder.resolve("profile-drift")));
             verifyInterruptedWrite(folder);
             verifyInterruptedMigration(Files.createDirectory(folder.resolve("migration")));
             System.out.println("ScheduledTaskProcessLockTest: real commit before process exit, review persisted, stale runner isolation and migration recovery OK");
@@ -38,6 +41,34 @@ public final class ScheduledTaskProcessLockTest {
             System.out.println("ScheduledTaskProcessLockTest: interrupted SQL fixture skipped (H2 test driver unavailable)");
         }
         System.out.println("ScheduledTaskProcessLockTest: OK (cross-process exclusion, read-only handoff and retention)");
+    }
+
+    private static void verifyProfileChangeBeforeWrite(Path directory) throws Exception {
+        var original = writeProfile(directory);
+        var replacement = writeProfile(Files.createDirectory(directory.resolve("replacement")));
+        for (var profile : List.of(original, replacement)) {
+            try (var connection = JdbcSession.open(profile, new char[0])) {
+                connection.execute("CREATE TABLE EVENTS(ID INT)", 1);
+            }
+        }
+        var active = new AtomicReference<>(original);
+        var changeWhenOpening = new AtomicBoolean();
+        Path script = directory.resolve("write.sql");
+        Files.writeString(script, "INSERT INTO EVENTS VALUES(1);");
+        var task = writeTask(directory, original, script);
+        var store = directory.resolve("write-tasks.properties");
+        try (var tasks = new ScheduledTasks(store, id -> active.get(), id -> {
+            if (changeWhenOpening.getAndSet(false)) active.set(replacement);
+            return new char[0];
+        }, message -> {}, false)) {
+            tasks.put(task);
+            changeWhenOpening.set(true);
+            require(tasks.runNow(task.id()) && tasks.awaitIdle(Duration.ofSeconds(10)), "The reviewed SQL task did not finish");
+            require(tasks.state(task.id()).status().contains("cambió antes de escribir"), tasks.state(task.id()).status());
+            equal(false, tasks.requiresReview(task.id()));
+            equal(0, countWrites(original));
+            equal(0, countWrites(replacement));
+        }
     }
 
     private static void verifyInterruptedWrite(Path directory) throws Exception {
@@ -104,6 +135,24 @@ public final class ScheduledTaskProcessLockTest {
         var task = new ScheduledTasks.Task("migration", "Related tables", source.id(), "PUBLIC",
                 ScheduledTasks.Kind.MIGRATION, recipe.toString(), SqlFiles.diskHash(recipe),
                 directory.toString(), 5, Instant.now().minusSeconds(1), true);
+        try (var scheduler = migrationScheduler(directory)) {
+            scheduler.putMigration(task, scheduler.reviewMigration(task, new char[0], new char[0]));
+        }
+        Path changedDirectory = Files.createDirectory(directory.resolve("changed"));
+        var changed = migrationProfile(changedDirectory, "destination");
+        var activeDestination = new AtomicReference<>(destination);
+        Path store = directory.resolve("tasks.properties");
+        try (var scheduler = new ScheduledTasks(store, id -> id.equals(source.id()) ? source : activeDestination.get(), key -> {
+            if (key.equals(ScheduledTaskSecrets.destinationKey(task.id()))) activeDestination.set(changed);
+            return new char[0];
+        }, message -> {}, false)) {
+            require(scheduler.runNow(task.id()) && scheduler.awaitIdle(Duration.ofSeconds(15)), "Destination review timed out");
+            require(scheduler.state(task.id()).status().contains("destino cambió antes de escribir"), scheduler.state(task.id()).status());
+            equal(false, scheduler.requiresReview(task.id()));
+            try (var target = JdbcSession.open(destination, new char[0])) {
+                equal("0", StoredObjectService.scalar(target.connection(), "SELECT COUNT(*) FROM PARENT"));
+            }
+        }
         try (var scheduler = migrationScheduler(directory)) {
             scheduler.putMigration(task, scheduler.reviewMigration(task, new char[0], new char[0]));
         }

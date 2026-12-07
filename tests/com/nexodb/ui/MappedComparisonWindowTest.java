@@ -1,0 +1,161 @@
+package com.nexodb.ui;
+
+import com.nexodb.db.JdbcSession;
+import com.nexodb.model.ConnectionProfile;
+import com.nexodb.model.DatabaseType;
+import com.nexodb.util.I18n;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Window;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+
+public final class MappedComparisonWindowTest {
+    public static void main(String[] args) throws Exception {
+        I18n.initialize("es");
+        com.formdev.flatlaf.FlatLightLaf.setup();
+        Path directory = Files.createTempDirectory("adisdb-mapped-ui-");
+        Path report = directory.resolve("private-report.html");
+        try (var left = JdbcSession.open(profile("mapped_left"), new char[0]);
+             var right = JdbcSession.open(profile("mapped_right"), new char[0])) {
+            left.execute("CREATE TABLE LEFT_ROWS(id INT PRIMARY KEY, label VARCHAR(20))", 10);
+            left.execute("INSERT INTO LEFT_ROWS VALUES(1,'secret-left'),(2,'outside')", 10);
+            right.execute("CREATE TABLE RIGHT_ROWS(code INT PRIMARY KEY, title VARCHAR(20))", 10);
+            right.execute("INSERT INTO RIGHT_ROWS VALUES(1,'secret-right')", 10);
+            var dialog = edt(() -> {
+                var window = new MappedComparisonDialog(null, left, List.of(left, right));
+                window.setModal(false);
+                window.setVisible(true);
+                return window;
+            });
+            try { verify(dialog, report, args.length == 0 ? null : Path.of(args[0])); }
+            finally {
+                edt(() -> {
+                    for (Window popup : dialog.getOwnedWindows()) popup.dispose();
+                    dialog.dispose();
+                    return null;
+                });
+            }
+        } finally {
+            Files.deleteIfExists(report);
+            Files.deleteIfExists(directory);
+        }
+        System.out.println("MappedComparisonWindowTest: OK (discarded stale comparison, labeled unequal coverage, saved private HTML, visible actions)");
+    }
+
+    private static void verify(MappedComparisonDialog dialog, Path report, Path preview) throws Exception {
+        JButton run = field(dialog, "run", JButton.class);
+        JButton save = field(dialog, "saveReport", JButton.class);
+        var status = field(dialog, "status", JLabel.class);
+        var details = field(dialog, "details", DefaultTableModel.class);
+        edt(() -> {
+            var left = field(dialog, "left", Object.class);
+            var right = field(dialog, "right", Object.class);
+            field(left, "table", JTextField.class).setText("LEFT_ROWS");
+            var query = field(right, "query", JTextArea.class);
+            query.setText("SELECT code, title FROM RIGHT_ROWS");
+            var mapping = field(dialog, "mapping", DefaultTableModel.class);
+            mapping.setValueAt("ID", 0, 0);
+            mapping.setValueAt("CODE", 0, 1);
+            mapping.addRow(new Object[]{"LABEL", "TITLE", false});
+            field(dialog, "limit", JSpinner.class).setValue(1);
+            run.doClick(0);
+            query.setText("SELECT code, title FROM RIGHT_ROWS WHERE 'private-predicate'='private-predicate'");
+            return null;
+        });
+        await(() -> edt(run::isEnabled));
+        edt(() -> {
+            require(!save.isEnabled() && details.getRowCount() == 0 && status.getText().startsWith("Cambió la configuración"),
+                    "A result from an edited comparison was published");
+            run.doClick(0);
+            return null;
+        });
+        await(() -> edt(save::isEnabled));
+        edt(() -> {
+            require(status.getText().contains("Comparación parcial") && status.getText().contains("sin determinar")
+                    && details.getRowCount() == 1 && save.getVisibleRect().width == save.getWidth(),
+                    "The partial comparison or its report action was hard to read");
+            if (preview != null) {
+                var root = dialog.getContentPane();
+                var image = new java.awt.image.BufferedImage(root.getWidth(), root.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+                var graphics = image.createGraphics();
+                try { root.printAll(graphics); } finally { graphics.dispose(); }
+                javax.imageio.ImageIO.write(image, "png", preview.toFile());
+            }
+            return null;
+        });
+        SwingUtilities.invokeLater(() -> save.doClick(0));
+        await(() -> edt(() -> {
+            for (Window window : Window.getWindows()) {
+                if (window == dialog || !window.isShowing()) continue;
+                JFileChooser picker = chooser(window);
+                if (picker == null) continue;
+                picker.setSelectedFile(report.toFile());
+                picker.approveSelection();
+                return true;
+            }
+            return false;
+        }));
+        await(() -> Files.isRegularFile(report));
+        String html = Files.readString(report);
+        require(html.contains("Comparación parcial") && html.contains("Columna modificada")
+                && !html.contains("secret-left") && !html.contains("secret-right") && !html.contains("private-predicate"),
+                "The saved HTML did not preserve coverage or redact data");
+        edt(() -> {
+            var limit = field(dialog, "limit", JSpinner.class);
+            ((JSpinner.DefaultEditor) limit.getEditor()).getTextField().setText("2");
+            require(!save.isEnabled() && details.getRowCount() == 0, "A typed limit left a stale export enabled");
+            return null;
+        });
+    }
+
+    private static JFileChooser chooser(Component component) {
+        if (component instanceof JFileChooser picker) return picker;
+        if (component instanceof Container parent) {
+            for (Component child : parent.getComponents()) {
+                var found = chooser(child);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static ConnectionProfile profile(String id) {
+        String database = "mem:" + id;
+        String driver = Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString();
+        return new ConnectionProfile(id, id, DatabaseType.H2, "", 0, database, "sa", "jdbc:h2:" + database,
+                "org.h2.Driver", driver, false);
+    }
+
+    private static <T> T field(Object target, String name, Class<T> type) throws ReflectiveOperationException {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return type.cast(field.get(target));
+    }
+
+    private static void await(Callable<Boolean> ready) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            if (ready.call()) return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Timed out waiting for the comparison window");
+    }
+
+    private static <T> T edt(Callable<T> action) throws Exception {
+        var result = new FutureTask<>(action);
+        SwingUtilities.invokeAndWait(result);
+        return result.get();
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

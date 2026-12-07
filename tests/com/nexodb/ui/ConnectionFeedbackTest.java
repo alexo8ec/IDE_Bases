@@ -14,6 +14,7 @@ public final class ConnectionFeedbackTest {
     public static void main(String[] args)throws Exception {
         verifySavedCredentials();
         verifyInterruptedCatalog();
+        verifyMissingPassword();
         I18n.initialize("en");
         SwingUtilities.invokeAndWait(()->{
             try {
@@ -39,6 +40,22 @@ public final class ConnectionFeedbackTest {
             throw new AssertionError("El diagnóstico SSH perdió el mensaje útil: " + sshMessage);
         }
         I18n.initialize("es");System.out.println("ConnectionFeedbackTest: OK (credential recovery, both themes, no password/URL)");
+    }
+
+    private static void verifyMissingPassword() {
+        I18n.initialize("es");
+        var denied = new java.sql.SQLException("Access denied for user 'fixture'@'localhost' (using password: NO)", "28000", 1045);
+        var failure = new java.util.concurrent.ExecutionException(new IllegalStateException("Conexión rechazada", denied));
+        if (!ConnectionDialog.missingDatabasePassword(failure)
+                || !ConnectionDialog.connectionFailureMessage(failure).contains("no recibió una contraseña")
+                || ConnectionDialog.connectionFailureMessage(failure).contains("fixture")) {
+            throw new AssertionError("Expected a useful password prompt without the server's identity details");
+        }
+        var wrongPassword = new java.sql.SQLException("Access denied for user 'fixture'@'localhost' (using password: YES)", "28000", 1045);
+        var offline = new java.sql.SQLException("Connection refused", "08001");
+        if (ConnectionDialog.missingDatabasePassword(wrongPassword) || ConnectionDialog.missingDatabasePassword(offline)) {
+            throw new AssertionError("Only a server rejection of an empty password should trigger the retry");
+        }
     }
 
     private static void verifyInterruptedCatalog() throws Exception {
