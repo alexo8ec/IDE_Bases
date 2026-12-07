@@ -1,10 +1,17 @@
 # AdisDB — estado de implementación
 
+## 0.19.177 · Consultas y planes nativos de MongoDB
+
+- El Explorador NoSQL usa las interfaces públicas del controlador oficial para el catálogo y los cursores. La agregación aplica un límite en el servidor, cierra el cursor y rechaza las etapas de escritura. En el navegador se pueden listar bases antes de elegir una colección.
+- **Ver plan de consulta** presenta los operadores de MongoDB y el JSON del plan. **Medir ejecución** incorpora los documentos devueltos, los documentos examinados y las claves examinadas. El resultado de la prueba nativa pasó de 1.000 documentos examinados a uno tras crear un índice de prueba. [Matriz de pruebas](docs/TEST_MATRIX.md#019177--consultas-y-planes-nativos-de-mongodb)
+- La cuenta de lectura de MongoDB 8.0.17 consultó el catálogo, aplicó filtro, proyección y orden, y obtuvo el plan. El servidor rechazó una escritura de esa cuenta. El explorador también rechazó `$out` y `$merge` con una cuenta de prueba que tenía permiso de escritura. [Laboratorio](tools/verify-mongo-desktop.py)
+
 ## 0.19.176 · Revisión SQL y bloqueos de PostgreSQL
 
 - **Asistente de IA → Revisión SQL** clasifica el borrador por dialecto mientras se edita. Distingue lecturas aparentes, cambios de sesión y operaciones que requieren revisión. Señala por línea referencias que el análisis local puede comprobar. La configuración del proveedor queda en su propia pestaña. La regresión cubre un proveedor simulado y una ventana compacta al 200 %. [Prueba gráfica](tests/com/nexodb/ui/AiRequestReviewWindowTest.java)
 - **PostgreSQL → Administración del motor → Bloqueos** muestra el PID en espera, quién lo bloquea, el evento y la edad de la consulta. La conexión auxiliar comprueba la base y el rol. En PostgreSQL 16.9 se observó una espera real y su desaparición al liberar la transacción, con una prueba adicional de visibilidad para un rol restringido. [Prueba nativa](tests/com/nexodb/db/NativePostgresLockMonitorTest.java)
 - En Debian x64 y ARM64, `dpkg -i` instaló la 0.19.175. La extracción temporal con cuenta restringida falló por los permisos de los directorios de licencias de Java. El paquete ajusta el permiso del propietario en esos directorios y la prueba escribe su registro en la carpeta temporal. [Matriz de pruebas](docs/TEST_MATRIX.md#019176--revisión-sql-y-bloqueos-de-postgresql)
+- La batería de Windows pasó y los cinco paquetes del actualizador contienen 1.311 entradas idénticas. Se verificaron los SHA-256, la actualización desde 0.19.175 y los 18 archivos de distribución rastreados. [Registro](build/qa-review-and-locks-019176/package-check.log)
 
 ## 0.19.175 · Tareas guardadas en la CLI y empaquetado Debian
 

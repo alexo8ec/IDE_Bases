@@ -96,6 +96,7 @@ def tar_bytes(entries):
                     if original.islnk():
                         linked=source.archive.getmember(original.linkname); info.type=tarfile.REGTYPE; info.linkname=''; info.size=linked.size
                     if info.isfile():
+                        info.mode |= 0o600
                         with source.archive.extractfile(original) as stream: archive.addfile(info,stream)
                     else: archive.addfile(info)
                 elif isinstance(source,Path):

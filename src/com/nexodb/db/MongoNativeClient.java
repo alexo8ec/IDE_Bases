@@ -1,9 +1,13 @@
 package com.nexodb.db;
 
 import java.net.*;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /** Reflection bridge to the official MongoDB Sync Driver jars selected by the user. */
@@ -15,9 +19,18 @@ public final class MongoNativeClient implements AutoCloseable {
         }
     }
 
+    public record Explanation(String json, List<String> stages, Long returned, Long documentsExamined, Long keysExamined) {
+        public Explanation { stages = List.copyOf(stages); }
+    }
+
     private static final int MAX_DATABASES = 500;
     private static final int MAX_COLLECTIONS = 5_000;
     private static final int MAX_DOCUMENTS = 1_000;
+    private static final int MAX_PREVIEW_CHARS = 2_000_000;
+    private static final int QUERY_TIMEOUT_SECONDS = 8;
+    private static final ClassValue<List<Method>> API_METHODS = new ClassValue<>() {
+        @Override protected List<Method> computeValue(Class<?> type) { return publicMethods(type); }
+    };
     private final URLClassLoader loader;
     private final Object client;
 
@@ -95,6 +108,54 @@ public final class MongoNativeClient implements AutoCloseable {
     public List<String> find(String database, String collection, String filterJson,
                              String projectionJson, String sortJson, int skip, int limit,
                              BooleanSupplier cancelled) throws Exception {
+        checkCancelled(cancelled);
+        return documents(findIterable(database, collection, filterJson, projectionJson, sortJson, skip, limit), cancelled);
+    }
+
+    public Explanation explainFind(String database, String collection, String filterJson,
+                                   String projectionJson, String sortJson, int skip, int limit,
+                                   boolean executionStats, BooleanSupplier cancelled) throws Exception {
+        checkCancelled(cancelled);
+        Object operation = findIterable(database, collection, filterJson, projectionJson, sortJson, skip, limit);
+        Class<?> verbosity = Class.forName("com.mongodb.ExplainVerbosity", true, loader);
+        Object mode = verbosity.getField(executionStats ? "EXECUTION_STATS" : "QUERY_PLANNER").get(null);
+        Object plan = invokeCompatible(operation, "explain", mode);
+        checkCancelled(cancelled);
+        Class<?> settingsType = Class.forName("org.bson.json.JsonWriterSettings", true, loader);
+        Object builder = settingsType.getMethod("builder").invoke(null);
+        var settings = invoke(invokeCompatible(builder, "indent", true), "build");
+        String json = Objects.toString(invoke(plan, "toJson", settingsType, settings), "{}");
+        if (json.length() > MAX_PREVIEW_CHARS) throw new IllegalArgumentException("El plan supera el límite de la vista previa.");
+        Map<?, ?> report = asMap(plan);
+        var stages = new LinkedHashSet<String>();
+        collectStages(asMap(report.get("queryPlanner")).get("winningPlan"), stages, 0);
+        Map<?, ?> counters = asMap(report.get("executionStats"));
+        return new Explanation(json, List.copyOf(stages), metric(counters, "nReturned"), metric(counters, "totalDocsExamined"),
+                metric(counters, "totalKeysExamined"));
+    }
+
+    private static Map<?, ?> asMap(Object object) {
+        return object instanceof Map<?, ?> values ? values : Map.of();
+    }
+
+    private static Long metric(Map<?, ?> statistics, String name) {
+        return statistics.get(name) instanceof Number value ? value.longValue() : null;
+    }
+
+    private static void collectStages(Object node, Set<String> stages, int depth) {
+        if (depth >= 16 || stages.size() >= 10) return;
+        if (node instanceof Map<?, ?> values) {
+            if (values.get("stage") instanceof String name) stages.add(name);
+            for (var key : List.of("queryPlan", "inputStage", "inputStages", "outerStage", "innerStage", "shards", "winningPlan")) {
+                collectStages(values.get(key), stages, depth + 1);
+            }
+        } else if (node instanceof List<?> values) {
+            for (Object item : values) collectStages(item, stages, depth + 1);
+        }
+    }
+
+    private Object findIterable(String database, String collection, String filterJson,
+                                String projectionJson, String sortJson, int skip, int limit) throws Exception {
         String dbName = requireName(database, "base");
         String collectionName = requireName(collection, "colección");
         if (skip < 0) throw new IllegalArgumentException("El desplazamiento no puede ser negativo.");
@@ -108,12 +169,7 @@ public final class MongoNativeClient implements AutoCloseable {
         if (sort != null) iterable = invokeCompatible(iterable, "sort", sort);
         if (skip > 0) iterable = invokeCompatible(iterable, "skip", skip);
         Object limited = invokeCompatible(iterable, "limit", clampLimit(limit, MAX_DOCUMENTS));
-        List<String> rows = new ArrayList<>();
-        for (Object document : iterable(limited)) {
-            checkCancelled(cancelled);
-            rows.add(Objects.toString(invoke(document, "toJson"), "{}"));
-        }
-        return List.copyOf(rows);
+        return invokeCompatible(limited, "maxTime", (long) QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     /** Executes a bounded aggregation pipeline supplied as a BSON JSON array. */
@@ -121,15 +177,41 @@ public final class MongoNativeClient implements AutoCloseable {
                                   int limit, BooleanSupplier cancelled) throws Exception {
         String dbName = requireName(database, "base");
         String collectionName = requireName(collection, "colección");
-        List<Object> pipeline = parsePipeline(pipelineJson);
+        checkCancelled(cancelled);
+        List<Object> pipeline = new ArrayList<>(parsePipeline(pipelineJson));
+        for (Object stage : pipeline) {
+            if (!(stage instanceof Map<?, ?> document) || document.size() != 1) {
+                throw new IllegalArgumentException("Cada etapa de agregación debe contener un operador.");
+            }
+            if (document.containsKey("$out") || document.containsKey("$merge")) {
+                throw new IllegalArgumentException("Las etapas $out y $merge escriben en otra colección.");
+            }
+        }
+        pipeline.add(parseDocument("{\"$limit\":" + clampLimit(limit, MAX_DOCUMENTS) + "}", "límite"));
         Object db = invoke(client, "getDatabase", String.class, dbName);
         Object coll = invoke(db, "getCollection", String.class, collectionName);
         Object iterable = invokeCompatible(coll, "aggregate", pipeline);
-        Object limited = invokeCompatible(iterable, "limit", clampLimit(limit, MAX_DOCUMENTS));
+        return documents(invokeCompatible(iterable, "maxTime", (long) QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS), cancelled);
+    }
+
+    private static List<String> documents(Object operation, BooleanSupplier cancelled) throws Exception {
         List<String> rows = new ArrayList<>();
-        for (Object document : iterable(limited)) {
-            checkCancelled(cancelled);
-            rows.add(Objects.toString(invoke(document, "toJson"), "{}"));
+        int length = 0;
+        checkCancelled(cancelled);
+        Object cursor = invoke(operation, "iterator");
+        if (!(cursor instanceof Iterator<?> files) || !(cursor instanceof AutoCloseable handle)) {
+            throw new IllegalStateException("El controlador MongoDB no devolvió un cursor de documentos.");
+        }
+        try (handle) {
+            while (files.hasNext()) {
+                checkCancelled(cancelled);
+                String json = Objects.toString(invoke(files.next(), "toJson"), "{}");
+                length += json.length();
+                if (length > MAX_PREVIEW_CHARS) {
+                    throw new IllegalArgumentException("La vista previa de documentos supera el límite. Reduce las filas o los campos.");
+                }
+                rows.add(json);
+            }
         }
         return List.copyOf(rows);
     }
@@ -268,16 +350,16 @@ public final class MongoNativeClient implements AutoCloseable {
         Class<?>[] signature = new Class<?>[half];
         Object[] values = new Object[half];
         for (int i = 0; i < half; i++) { signature[i] = (Class<?>) signatureAndValues[i * 2]; values[i] = signatureAndValues[i * 2 + 1]; }
-        try { return target.getClass().getMethod(name, signature).invoke(target, values); }
-        catch (java.lang.reflect.InvocationTargetException error) {
-            Throwable cause = error.getCause();
-            if (cause instanceof Exception ex) throw ex;
-            throw error;
+        for (Method method : API_METHODS.get(target.getClass())) {
+            if (method.getName().equals(name) && Arrays.equals(method.getParameterTypes(), signature)) {
+                return call(target, method, values);
+            }
         }
+        throw new NoSuchMethodException(target.getClass().getName() + "." + name);
     }
 
     private static Object invokeCompatible(Object target, String name, Object... values) throws Exception {
-        for (java.lang.reflect.Method method : target.getClass().getMethods()) {
+        for (Method method : API_METHODS.get(target.getClass())) {
             if (!method.getName().equals(name) || method.getParameterCount() != values.length) continue;
             Class<?>[] parameters = method.getParameterTypes();
             boolean compatible = true;
@@ -288,14 +370,39 @@ public final class MongoNativeClient implements AutoCloseable {
                 if (!parameter.isAssignableFrom(value.getClass())) { compatible = false; break; }
             }
             if (!compatible) continue;
-            try { return method.invoke(target, values); }
-            catch (java.lang.reflect.InvocationTargetException error) {
-                Throwable cause = error.getCause();
-                if (cause instanceof Exception ex) throw ex;
-                throw error;
-            }
+            return call(target, method, values);
         }
         throw new NoSuchMethodException(target.getClass().getName() + "." + name);
+    }
+
+    private static Object call(Object target, Method method, Object[] values) throws Exception {
+        try {
+            return method.invoke(target, values);
+        } catch (InvocationTargetException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof Exception failure) throw failure;
+            throw error;
+        }
+    }
+
+    private static List<Method> publicMethods(Class<?> implementation) {
+        // FindIterable and AggregateIterable have non-public implementation classes in the driver.
+        var methods = new LinkedHashSet<Method>();
+        var examined = new HashSet<Class<?>>();
+        var types = new ArrayDeque<Class<?>>();
+        types.add(implementation);
+        while (!types.isEmpty()) {
+            Class<?> type = types.removeFirst();
+            if (!examined.add(type)) continue;
+            if (Modifier.isPublic(type.getModifiers())) {
+                for (Method method : type.getMethods()) {
+                    if (Modifier.isPublic(method.getDeclaringClass().getModifiers())) methods.add(method);
+                }
+            }
+            Collections.addAll(types, type.getInterfaces());
+            if (type.getSuperclass() != null) types.add(type.getSuperclass());
+        }
+        return List.copyOf(methods);
     }
 
     private static Class<?> wrap(Class<?> type) {

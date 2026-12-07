@@ -1,6 +1,6 @@
 # AdisDB
 
-En el candidato local **0.19.176**, AdisDB revisa las propuestas SQL del asistente y muestra qué sesiones están esperando un bloqueo en PostgreSQL. Desde la terminal puedes listar y ejecutar tareas guardadas. [Tareas guardadas desde la terminal](#tareas-guardadas-desde-la-terminal)
+En el candidato local **0.19.177**, AdisDB consulta documentos y analiza sus planes desde el Explorador NoSQL de MongoDB. El asistente revisa sus propuestas SQL y PostgreSQL muestra las sesiones en espera por bloqueos. [Matriz de capacidades](docs/DATABASE_ENGINE_CAPABILITIES.md)
 
 Database DevOps muestra la base y el esquema comparados. En PostgreSQL, pulsa **Comparar ahora** después de cambiar el esquema de la sesión. En SQL Server, elige el esquema al abrir DevOps. Puedes abrir pestañas independientes para otros esquemas de la misma base. Si cancelas la lectura, la interfaz queda disponible y se conserva el resultado anterior. Desplaza el área central o arrastra el separador para ver el selector de cambios y la revisión de **Tres vías**. **Diseñar migración** y **Validar sandbox** quedan en el pie.
 
@@ -9,6 +9,8 @@ Abre **Herramientas avanzadas → Operaciones en segundo plano** para seguir con
 En el **Asistente de IA**, **Generar propuesta** muestra el contenido y el destino antes de enviar. **Revisión SQL** analiza el borrador localmente y señala cambios de sesión, operaciones que requieren revisión e incidencias por línea. **Abrir SQL en consulta nueva** abre el borrador asociado a la conexión y base revisadas.
 
 En PostgreSQL, abre **Base de datos → Administración específica del motor → Bloqueos** para ver el PID que espera y cuál lo bloquea. **Actualizar** toma una nueva muestra. Si la sesión está ejecutando SQL, abre el monitor desde otra conexión a la misma base.
+
+En **Herramientas avanzadas → Explorador NoSQL nativo → MongoDB**, configura el servidor y la carpeta del controlador oficial en **Conexión**. En **Consulta**, escribe el filtro y pulsa **Ver plan de consulta**. Activa **Medir ejecución** para ejecutar la lectura y observar los documentos y claves examinados.
 
 En SQL Server, abre **Base de datos → Administración específica del motor → Query Store** para ver el historial disponible de la base activa. Selecciona una consulta para revisar su SQL capturado o el último plan histórico.
 

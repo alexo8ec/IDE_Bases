@@ -68,6 +68,8 @@ def deb(path, platform):
             if member.isdir():
                 check(member.mode & 0o700 == 0o700, 'Directory owner cannot install package entries: ' + member.name)
                 directories.add(location)
+            if member.isfile():
+                check(member.mode & 0o600 == 0o600, 'File owner cannot install package entry: ' + member.name)
             if member.issym():
                 resolved=posixpath.normpath(posixpath.join(posixpath.dirname(member.name),member.linkname))
                 safe(resolved); check(resolved.startswith('opt/nexodb-studio/runtime/'),'Runtime link leaves bundle')

@@ -1,5 +1,16 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.177 · Consultas y planes nativos de MongoDB
+
+| Flujo | Evidencia |
+|---|---|
+| Reproducción con la versión anterior | En MongoDB Community 8.0.17 con Java Sync Driver 5.4.0, la 0.19.176 falló al invocar métodos a través de una clase interna del controlador. [Registro](../build/qa-mongo-native-next/native-window.log) |
+| Lectura y agregación | Un rol de lectura listó la colección, consultó documentos con proyección y orden y agregó tres resultados con límite. El servidor rechazó insertar un documento desde esa cuenta. El explorador rechazó `$out` y `$merge` con la cuenta administradora. [Prueba](../labs/mongo/NativeMongoExplainTest.java) |
+| Plan y métricas | La colección temporal pasó de escanear 1.000 documentos a examinar uno con el índice. Se verificó la selección de modo y el total de 1.000 documentos al terminar la prueba. [Interpretación de planes MongoDB](https://www.mongodb.com/docs/v8.0/tutorial/analyze-query-plan/) |
+| Escritorio | Al 200 % en Windows, se verificaron conexión y consulta en pestañas, disponibilidad del botón para un perfil de lectura, visibilidad del plan y exactitud del resumen. [Prueba](../labs/mongo/NativeMongoExplainWindowTest.java) · [Captura](../build/qa-mongo-native-next/native-window/mongo-plan.png) |
+
+Ejecuta [el laboratorio MongoDB](../tools/verify-mongo-desktop.py) indicando `--mongod`, `--drivers`, `--jar`, `--report` y, para comprobar la ventana, `--graphical`. Crea una instancia temporal en loopback con datos y roles generados para la prueba.
+
 ## 0.19.176 · Revisión SQL y bloqueos de PostgreSQL
 
 | Flujo | Evidencia |

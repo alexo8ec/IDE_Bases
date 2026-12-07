@@ -1,10 +1,16 @@
 # Changelog
 
+## 0.19.177 — consultas y planes nativos de MongoDB
+
+- El Explorador NoSQL obtiene bases, colecciones y documentos con el controlador oficial de MongoDB. La agregación aplica el límite en el servidor y reserva las etapas que escriben para flujos de escritura.
+- **Ver plan de consulta** usa el filtro, la proyección y el orden visibles. **Medir ejecución** muestra los operadores y los conteos que informa MongoDB. La conexión tiene su propia pestaña para dejar espacio al resultado.
+- Se ajustaron los permisos del Java incluido en Debian para que `dpkg` pueda copiar y cerrar sus archivos en un directorio de prueba sin elevación.
+
 ## 0.19.176 — revisión SQL del asistente y bloqueos PostgreSQL
 
 - El asistente revisa el SQL propuesto mientras lo editas. Señala cambios de sesión, operaciones que requieren revisión e incidencias de la consulta. La configuración del proveedor ocupa una pestaña propia.
 - El administrador de PostgreSQL muestra el PID en espera, el PID que bloquea, el evento y la edad de la consulta activa. Indica cuándo los permisos limitan la muestra y conserva las sesiones del servidor.
-- Los paquetes Debian permiten verificar la instalación en un directorio temporal con una cuenta sin privilegios. Java conserva sus archivos y avisos de licencia.
+- Se ajustaron los permisos de los directorios del Java incluido para facilitar la extracción temporal en Debian.
 
 ## 0.19.175 — tareas guardadas desde la CLI e instalación en Linux
 
