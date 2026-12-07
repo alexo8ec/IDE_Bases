@@ -1,8 +1,35 @@
 {
   "version": "0.19.152",
   "channel": "STABLE",
-  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.19.152-win64.zip",
+  "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
   "sha256": "60bb702ac2857c7d26cf3a951b2df5744e5b71fb5f2d9c5886b2065d06691287",
-  "sizeBytes": 40305747,
-  "notes": "AdisDB 0.19.152: Los respaldos estructurales de H2 conservan claves foráneas simples y compuestas, acciones referenciales y restricciones únicas con su tratamiento de valores nulos. Al restaurar tablas con dependencias entre sí, H2 procesa el reemplazo como un grupo. Si una tabla ajena al respaldo las referencia, H2 conserva el grupo y rechaza el reemplazo."
+  "notes": "AdisDB 0.19.152: Los respaldos estructurales de H2 conservan claves foráneas simples y compuestas, acciones referenciales y restricciones únicas con su tratamiento de valores nulos. Al restaurar tablas con dependencias entre sí, H2 procesa el reemplazo como un grupo. Si una tabla ajena al respaldo las referencia, H2 conserva el grupo y rechaza el reemplazo.",
+  "platforms": {
+    "windows-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
+      "sha256": "60bb702ac2857c7d26cf3a951b2df5744e5b71fb5f2d9c5886b2065d06691287",
+      "sizeBytes": 40305747
+    },
+    "linux-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
+      "sha256": "0d649b4faf199f05529fae2b763cf091373e4332d6c5dcf1052573af9f45e443",
+      "sizeBytes": 61762206
+    },
+    "linux-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
+      "sha256": "a8ee27663c9dc5ba3765a5d0c68dbf5b69039ec9884e9283e771bc2a27405648",
+      "sizeBytes": 61144794
+    },
+    "macos-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
+      "sha256": "20ac3f1cda7d46198348a21c1f53a6f96e0d082e9905634753e901fe26614b4f",
+      "sizeBytes": 53282664
+    },
+    "macos-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
+      "sha256": "2004929780e75f5445f89f3638329ba7f90a544c75accd0add935f7c23a563d3",
+      "sizeBytes": 58440974
+    }
+  },
+  "sizeBytes": 40305747
 }

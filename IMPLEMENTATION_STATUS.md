@@ -5,6 +5,7 @@
 - El escritor conserva claves foráneas simples y compuestas, referencias a restricciones únicas y acciones de actualización y borrado. La definición `UNIQUE` conserva el tratamiento explícito de nulos que publica H2.
 - Las relaciones se crean después de cargar las filas. Si el respaldo incluye reemplazo, H2 valida como grupo las tablas seleccionadas y rechaza eliminarlas cuando una tabla externa las referencia. Los respaldos con estructura dejan intacto el ajuste global de integridad referencial.
 - Se probó el respaldo y la restauración en H2 2.4.240 con una base de origen y otra de destino desechables. Pasaron las referencias cíclicas, la protección de una tabla externa, las cascadas y el rechazo de huérfanos. Los respaldos anteriores requieren regenerarse para recuperar claves omitidas. [Matriz de pruebas](docs/TEST_MATRIX.md)
+- Pasaron la batería de Windows y la transición del paquete 0.19.151 al 0.19.152. Los seis paquetes quedaron con nombres fijos y sus SHA-256 en los 18 archivos de distribución rastreados por Git. Los cinco paquetes del actualizador contienen las mismas 1.204 entradas del JAR probado. Quedan el arranque y las pruebas gráficas nativas de este corte en Linux y macOS. [Informe de paquetes](dist/publication-report.json)
 
 ## 0.19.151 · Apertura y navegación en diagramas ER extensos
 

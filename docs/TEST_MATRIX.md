@@ -7,6 +7,7 @@
 | Claves y restricciones | `REAL_ENGINE_VERIFIED` en H2 2.4.240 | `H2BackupRelationshipsTest` restaura una clave compuesta y otra que referencia una restricción única en un esquema de nombre distinto. Comprueba semántica de nulos, datos huérfanos y cascadas. [Fallo reproducido en 0.19.151](../build/qa-backup-relations-next/baseline.log) · [Prueba dirigida](../build/qa-backup-019152/targeted.log) |
 | Reemplazo con dependencias | `REAL_ENGINE_VERIFIED` en H2 2.4.240 | Un vínculo externo bloquea el reemplazo del grupo y las tablas y filas siguen presentes. Al quitar esa referencia en el laboratorio, se restaura el grupo y se recupera la relación cíclica. |
 | Respaldo lógico y CLI | `PASSED` | Pasaron `PortableBackupServiceTest` y `BackupCliTest` con H2 y SQLite desechables. La batería de escritorio incorpora la prueba de relaciones H2. [Pruebas dirigidas](../build/qa-backup-019152/targeted.log) |
+| Distribución del candidato | `PASSED` en Windows y `BUILD_VERIFIED` en cinco combinaciones de sistema y arquitectura | Pasaron las 1.204 entradas del JAR, los SHA-256, la selección por plataforma, el arranque con Java incluido en Windows y la transición local 0.19.151 → 0.19.152. [Paquetes](../dist/publication-report.json) · [Registro](../build/qa-backup-019152/package-check.log) |
 
 ## 0.19.151 · Diagramas ER extensos
 
