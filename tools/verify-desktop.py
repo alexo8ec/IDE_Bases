@@ -136,6 +136,7 @@ def graphical_regressions(build):
             ("BackgroundOperationsPanelTest", "2"),
             ("CommandPaletteWindowTest", "2"),
             ("AiRequestReviewWindowTest", "2"),
+            ("DataSearchWindowTest", "2"),
         )
         sources = [tests / "MetadataFixture.java", tests / "ui" / "ButtonContrastTest.java"]
         sources.extend(tests / "ui" / f"{test}.java" for test in dict.fromkeys(name for name, _ in scenarios))

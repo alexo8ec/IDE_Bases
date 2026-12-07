@@ -1,5 +1,7 @@
 # Matriz de paridad profesional
 
+AdisDB 0.19.177 muestra el plan nativo de MongoDB y, al medir la consulta, presenta los documentos y las claves examinados. Pasó el recorrido con el controlador oficial y un rol de lectura. La cobertura de MongoDB aún requiere más versiones, topologías y operaciones de escritura con revisión. [Matriz de pruebas](TEST_MATRIX.md#019177--consultas-y-planes-nativos-de-mongodb)
+
 AdisDB 0.19.176 añade la revisión local del SQL del asistente y el monitor de esperas de PostgreSQL. La interfaz presenta los PID y el evento bajo el rol activo. Quedan el seguimiento histórico de las esperas, diagnósticos equivalentes por motor y las evaluaciones por modelo y dialecto con un proveedor real. [Matriz de pruebas](TEST_MATRIX.md#019176--revisión-sql-y-bloqueos-de-postgresql)
 
 AdisDB 0.19.175 ejecuta tareas guardadas y revisadas desde la CLI. En SQLite pasaron una transferencia de tablas relacionadas y una restauración. La matriz de automatización todavía requiere esos recorridos en otros motores y promoción en staging. [Matriz de pruebas](TEST_MATRIX.md#019175--tareas-guardadas-en-la-cli-y-empaquetado-debian)

@@ -320,6 +320,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seguridad de consultas fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.WorkbenchToolsWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas visuales de herramientas fallaron.' }
+    & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.DataSearchWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'La búsqueda de datos falló en una ventana compacta.' }
     & java '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.CommandPaletteWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'La revisión del centro de comandos falló.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Dflatlaf.uiScale=2' -cp $testClasspath com.nexodb.ui.DevOpsCompactWindowTest

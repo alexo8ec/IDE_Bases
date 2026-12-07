@@ -50,6 +50,8 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/adisdb-candidate
+      - name: Verificar el transporte local de revisión de migraciones
+        run: python tools/verify-mcp-migration.py --jar build/nexodb-studio.jar
       - name: Verificar paquete, actualizador, reconexión y respaldos
         env:
           ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}

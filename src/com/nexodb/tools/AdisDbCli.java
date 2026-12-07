@@ -36,6 +36,7 @@ public final class AdisDbCli {
                       backup rehearse <backup.sql> [--pg-bin <directory>]
                       task list
                       task run <task-id>
+                      mcp migration-review <ENGINE> <artifact>
                       migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]
                       migration plan <ENGINE> <directory> [--require-approval]
                       migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>""");
@@ -44,6 +45,7 @@ public final class AdisDbCli {
         if (args[0].equals("compare")) return compare(args, out, err);
         if (args[0].equals("backup")) return BackupCli.run(args, out, err);
         if (args[0].equals("task")) return TaskCli.run(args, out, err);
+        if (args[0].equals("mcp")) return McpMigrationReview.run(args, System.in, out, err);
         if (args.length >= 2 && args[0].equals("migration") && args[1].equals("promote")) {
             if (args.length != 7) {
                 err.println("Uso: --cli migration promote <ENGINE> <directorio> <ambiente> <destino> <confirmación>");
@@ -78,22 +80,7 @@ public final class AdisDbCli {
             Path artifact = Path.of(args[3]).toRealPath();
             if (!Files.isDirectory(artifact)) throw new IllegalArgumentException("Se requiere la carpeta de un artefacto.");
             if (args[1].equals("plan")) return plan(out, engine, artifact, args.length == 5);
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("engine", engine.name());
-            result.put("upStatements", count(artifact.resolve("up.sql"), engine, true));
-            result.put("verifyStatements", count(artifact.resolve("verify.sql"), engine, true));
-            result.put("downStatements", count(artifact.resolve("down.sql"), engine, false));
-            Path metadata = artifact.resolve("metadata.json");
-            if (Files.exists(metadata, LinkOption.NOFOLLOW_LINKS)) {
-                if (!Files.isRegularFile(metadata, LinkOption.NOFOLLOW_LINKS) || Files.size(metadata) > 1024 * 1024) {
-                    throw new IllegalArgumentException("metadata.json debe ser un archivo local de hasta 1 MB.");
-                }
-                var values = Json.object(Files.readString(metadata, StandardCharsets.UTF_8));
-                if (values.get("engine") instanceof String declared && !engine.name().equalsIgnoreCase(declared)) {
-                    throw new IllegalArgumentException("El motor del artefacto es " + declared + ".");
-                }
-            }
-            result.put("artifactHash", MigrationApprovalService.artifactHash(artifact));
+            Map<String, Object> result = reviewArtifact(artifact, engine);
             if (args.length == 5) {
                 String problem = approvalProblem(artifact, engine);
                 if (problem != null) throw new IllegalArgumentException(problem);
@@ -123,6 +110,26 @@ public final class AdisDbCli {
                     java.util.Objects.toString(error.getMessage(), error.getClass().getSimpleName()))));
             return 1;
         }
+    }
+
+    static Map<String, Object> reviewArtifact(Path artifact, DatabaseType engine) throws Exception {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("engine", engine.name());
+        result.put("upStatements", count(artifact.resolve("up.sql"), engine, true));
+        result.put("verifyStatements", count(artifact.resolve("verify.sql"), engine, true));
+        result.put("downStatements", count(artifact.resolve("down.sql"), engine, false));
+        Path metadata = artifact.resolve("metadata.json");
+        if (Files.exists(metadata, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(metadata, LinkOption.NOFOLLOW_LINKS) || Files.size(metadata) > 1024 * 1024) {
+                throw new IllegalArgumentException("metadata.json debe ser un archivo local de hasta 1 MB.");
+            }
+            var values = Json.object(Files.readString(metadata, StandardCharsets.UTF_8));
+            if (values.get("engine") instanceof String declared && !engine.name().equalsIgnoreCase(declared)) {
+                throw new IllegalArgumentException("El motor del artefacto es " + declared + ".");
+            }
+        }
+        result.put("artifactHash", MigrationApprovalService.artifactHash(artifact));
+        return result;
     }
 
     private static int compare(String[] args, PrintStream out, PrintStream err) {
@@ -176,7 +183,7 @@ public final class AdisDbCli {
         return validation.executable() ? 0 : 1;
     }
 
-    private static String approvalProblem(Path artifact, DatabaseType engine) {
+    static String approvalProblem(Path artifact, DatabaseType engine) {
         if (!MigrationApprovalService.isProtectedArtifact(artifact)) {
             return "El artefacto debe exigir aprobación en sus metadatos.";
         }

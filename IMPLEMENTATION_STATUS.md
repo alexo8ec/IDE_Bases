@@ -5,6 +5,7 @@
 - El Explorador NoSQL usa las interfaces públicas del controlador oficial para el catálogo y los cursores. La agregación aplica un límite en el servidor, cierra el cursor y rechaza las etapas de escritura. En el navegador se pueden listar bases antes de elegir una colección.
 - **Ver plan de consulta** presenta los operadores de MongoDB y el JSON del plan. **Medir ejecución** incorpora los documentos devueltos, los documentos examinados y las claves examinadas. El resultado de la prueba nativa pasó de 1.000 documentos examinados a uno tras crear un índice de prueba. [Matriz de pruebas](docs/TEST_MATRIX.md#019177--consultas-y-planes-nativos-de-mongodb)
 - La cuenta de lectura de MongoDB 8.0.17 consultó el catálogo, aplicó filtro, proyección y orden, y obtuvo el plan. El servidor rechazó una escritura de esa cuenta. El explorador también rechazó `$out` y `$merge` con una cuenta de prueba que tenía permiso de escritura. [Laboratorio](tools/verify-mongo-desktop.py)
+- Los cinco paquetes del actualizador contienen 1.314 entradas idénticas a las verificadas. Pasó la transición local de Windows desde 0.19.176 y Git rastrea los 18 archivos de entrega. [Verificación de paquetes](build/qa-mongo-query-plans-019177/package-check.log)
 
 ## 0.19.176 · Revisión SQL y bloqueos de PostgreSQL
 

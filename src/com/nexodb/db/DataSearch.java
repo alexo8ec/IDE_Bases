@@ -17,6 +17,16 @@ public final class DataSearch {
         for(List<Term> terms:groups){List<String> ands=new ArrayList<>();for(Term term:terms){List<String> likes=new ArrayList<>();for(String column:columns){String identifier=VisualQuery.quote(column,quote);String cast=switch(type){case MYSQL,MARIADB->"CAST("+identifier+" AS CHAR)";case SQLSERVER->"CAST("+identifier+" AS NVARCHAR(MAX))";case POSTGRESQL,SQLITE->"CAST("+identifier+" AS TEXT)";default->"CAST("+identifier+" AS VARCHAR(4000))";};likes.add("COALESCE("+cast+", '') LIKE ? ESCAPE '!'");parameters.add("%"+term.value().replace("!","!!").replace("%","!%").replace("_","!_")+"%");}ands.add((term.excluded()?"NOT ":"")+"("+String.join(" OR ",likes)+")");}if(!ands.isEmpty())ors.add("("+String.join(" AND ",ands)+")");}
         return new Condition(String.join(" OR ",ors),List.copyOf(parameters));
     }
-    public static String literal(DatabaseType type,String value){if(type==DatabaseType.MYSQL||type==DatabaseType.MARIADB)return "CONVERT(X'"+HexFormat.of().formatHex(value.getBytes(StandardCharsets.UTF_8))+"' USING utf8mb4)";return "'"+value.replace("'","''")+"'";}
+    public static String literal(DatabaseType type, String value) {
+        if (type == DatabaseType.MYSQL || type == DatabaseType.MARIADB) {
+            return "CONVERT(X'" + HexFormat.of().formatHex(value.getBytes(StandardCharsets.UTF_8)) + "' USING utf8mb4)";
+        }
+        String quoted = value.replace("'", "''");
+        return switch (type) {
+            case POSTGRESQL -> "E'" + quoted.replace("\\", "\\\\") + "'";
+            case SQLSERVER -> "N'" + quoted + "'";
+            default -> "'" + quoted + "'";
+        };
+    }
     public static String inline(DatabaseType type,Condition condition){String sql=condition.sql();List<SqlScriptTools.Token> placeholders=SqlScriptTools.tokens(sql).stream().filter(t->t.text().equals("?")&&sql.charAt(t.start())=='?').toList();if(placeholders.size()!=condition.parameters().size())throw new IllegalArgumentException("Invalid search placeholders");StringBuilder result=new StringBuilder(sql);for(int i=placeholders.size()-1;i>=0;i--){var token=placeholders.get(i);result.replace(token.start(),token.end(),literal(type,condition.parameters().get(i)));}return result.toString();}
 }

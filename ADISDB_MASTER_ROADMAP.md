@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**Candidato local 0.19.176.** Se verificaron el monitor de bloqueos de PostgreSQL con roles reales y el análisis local del SQL propuesto por un proveedor simulado. La instalación de 0.19.175 pasó en Debian x64 y ARM64 con los archivos de distribución. [Matriz de pruebas](docs/TEST_MATRIX.md#019176--revisión-sql-y-bloqueos-de-postgresql)
+**Candidato local 0.19.177.** Se verificó el explorador y el plan de MongoDB con un rol de lectura. La actualización local de Windows desde 0.19.176 pasó y los paquetes de Linux y macOS quedaron preparados para distribución. [Matriz de pruebas](docs/TEST_MATRIX.md#019177--consultas-y-planes-nativos-de-mongodb)
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)
 

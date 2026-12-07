@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.178 — búsqueda de datos y revisión de migraciones
+
+- Buscar datos muestra las tablas marcadas, permite filtrar y marcar las visibles y presenta progreso y cancelación. El resultado se abre con Enter y conserva la conexión y el catálogo elegidos.
+- La búsqueda usa una conexión auxiliar de solo lectura. En PostgreSQL y SQL Server el alcance identifica el esquema y se conservan los identificadores que distinguen mayúsculas de minúsculas.
+- El servidor MCP local permite revisar el motor, la huella SHA-256, el número de sentencias y el estado de aprobación de un artefacto seleccionado al iniciarlo.
+
 ## 0.19.177 — consultas y planes nativos de MongoDB
 
 - El Explorador NoSQL obtiene bases, colecciones y documentos con el controlador oficial de MongoDB. La agregación aplica el límite en el servidor y reserva las etapas que escriben para flujos de escritura.

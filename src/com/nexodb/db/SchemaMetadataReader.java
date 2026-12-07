@@ -42,14 +42,52 @@ public final class SchemaMetadataReader {
         return read(session, database, null);
     }
     public static List<DbObject> listObjects(JdbcSession session, String database) throws SQLException {
+        return listObjects(session, database, null);
+    }
+    public static List<DbObject> listObjects(JdbcSession session, String database, String schema) throws SQLException {
         synchronized (session.connection()) {
             var metadata = session.connection().getMetaData();
             boolean catalog = catalogNamespace(session.profile().type());
+            String namespace = catalog ? schema : database;
+            String pattern = namespace == null ? null : escapePattern(namespace, safeEscape(metadata));
             List<DbObject> names = new ArrayList<>();
-            try (ResultSet rows = metadata.getTables(catalog ? database : null, catalog ? null : escapePattern(database, metadata.getSearchStringEscape()), "%", new String[]{"TABLE","VIEW"})) {
-                while (rows.next()) { checkInterrupted(); names.add(new DbObject("VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? "VIEW" : "TABLE", rows.getString("TABLE_NAME"), Map.of())); }
+            try (ResultSet rows = metadata.getTables(catalog ? database : null, pattern, "%", new String[]{"TABLE","VIEW"})) {
+                while (rows.next()) {
+                    checkInterrupted();
+                    if (schema != null && !schema.equals(rows.getString("TABLE_SCHEM"))) continue;
+                    names.add(new DbObject("VIEW".equalsIgnoreCase(rows.getString("TABLE_TYPE")) ? "VIEW" : "TABLE",
+                            rows.getString("TABLE_NAME"), Map.of()));
+                }
             }
             return List.copyOf(names);
+        }
+    }
+
+    /** Read search columns by exact table name, including quoted identifiers that differ only by case. */
+    public static Map<String, List<String>> searchColumns(JdbcSession session, String database, String schema,
+                                                          List<String> tables, SqlTransferControl control) throws SQLException {
+        synchronized (session.connection()) {
+            var metadata = session.connection().getMetaData();
+            boolean catalog = catalogNamespace(session.profile().type());
+            String namespace = catalog ? schema : database;
+            String escape = safeEscape(metadata);
+            String schemaPattern = namespace == null ? null : escapePattern(namespace, escape);
+            Map<String, List<String>> columns = new LinkedHashMap<>();
+            tables.forEach(table -> columns.put(table, new ArrayList<>()));
+            List<String> patterns = tables.size() <= 2 ? tables.stream().map(table -> escapePattern(table, escape)).toList() : List.of("%");
+            for (String pattern : patterns) {
+                control.check();
+                try (ResultSet rows = metadata.getColumns(catalog ? database : null, schemaPattern, pattern, "%")) {
+                    while (rows.next()) {
+                        control.check();
+                        List<String> table = columns.get(rows.getString("TABLE_NAME"));
+                        if (table == null || schema != null && !schema.equals(rows.getString("TABLE_SCHEM"))) continue;
+                        String type = Objects.toString(rows.getString("TYPE_NAME"), "").toUpperCase(Locale.ROOT);
+                        if (!type.matches(".*(BLOB|BINARY|GEOMETRY|POINT|IMAGE|BYTEA).*")) table.add(rows.getString("COLUMN_NAME"));
+                    }
+                }
+            }
+            return columns;
         }
     }
     public static SchemaDef read(JdbcSession session, String database, Set<String> selected) throws SQLException {

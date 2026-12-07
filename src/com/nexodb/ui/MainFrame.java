@@ -9,6 +9,7 @@ import com.nexodb.db.AiSchemaContext;
 import com.nexodb.db.PostgresSupport;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
+import com.nexodb.db.SchemaMetadataReader;
 import com.nexodb.db.SchemaObjectLister;
 import com.nexodb.db.StoredObjectService;
 import com.nexodb.db.StoredObjectWriteReview;
@@ -1756,7 +1757,10 @@ public final class MainFrame extends JFrame {
         if(!requireDatabase())return;JdbcSession origin=session;String database=queryPanel.activeDatabase();
         if(origin.profile().type()==DatabaseType.MONGODB||origin.profile().type()==DatabaseType.GENERIC){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("El diseñador visual requiere un motor relacional reconocido. El editor SQL sigue disponible para esta conexión."));return;}
         java.util.function.Consumer<String> open=sql->insertTemplate(origin,sql);
-        if(tool.equals("search")){addToolTab(tr("Buscar datos")+" · "+database,new DataSearchPanel(origin,database,sql->{activateSession(origin);queryPanel.runSql(sql);workspaceTabs.setSelectedIndex(0);}));return;}
+        if (tool.equals("search")) {
+            openDataSearch(origin, database, null, "");
+            return;
+        }
         boolean designer = tool.equals("designer");
         withVisualNamespace(origin, database, null, namespace -> addToolTab(
                 tr(designer ? "Diseñador de esquemas" : "Constructor visual de consultas") + " · " + namespace.label(),
@@ -4169,12 +4173,25 @@ public final class MainFrame extends JFrame {
             return;
         }
         String table = item.kind() == SchemaItem.Kind.TABLE ? item.name() : "";
-        addToolTab(tr("Buscar datos") + " · " + (table.isBlank() ? namespace : table),
-                new DataSearchPanel(target, namespace, table, query -> {
-                    selectObjectDatabase(target, item);
-                    queryPanel.runSql(query);
-                    workspaceTabs.setSelectedIndex(0);
-                }));
+        openDataSearch(target, namespace, item.schema(), table);
+    }
+
+    private void openDataSearch(JdbcSession target, String database, String schema, String table) {
+        withVisualNamespace(target, database, schema, namespace ->
+                addToolTab(tr("Buscar datos") + " · " + (table.isBlank() ? namespace.label() : table),
+                        new DataSearchPanel(target, namespace.database(), namespace.schema(), table, sql -> {
+                            if (!target.isOpen()) return;
+                            activateSession(target);
+                            String required = namespace.requiredCatalog();
+                            if (required == null && SchemaMetadataReader.catalogNamespace(target.profile().type())) {
+                                required = namespace.database();
+                            }
+                            if (required != null) queryPanel.selectDatabase(required);
+                            if (queryPanel.openScopedQuery(sql, target, required)) {
+                                workspaceTabs.setSelectedIndex(0);
+                                queryPanel.executeCurrent();
+                            }
+                        })));
     }
 
     private void openObjectBackupTask(JdbcSession target, SchemaItem item) {
@@ -4691,7 +4708,7 @@ public final class MainFrame extends JFrame {
         int index = workspaceTabs.indexOfComponent(component);
         tab.add(new JLabel(title, workspaceTabs.getIconAt(index), JLabel.LEADING));
         JButton close = UiDesign.tabClose("Cerrar pestaña");
-        close.addActionListener(e -> {if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;if(component instanceof SqlProjectPanel project&&!project.canClose())return;if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return;if(component instanceof StoredProcedureDebugPanel debug){if(!debug.canClose())return;debug.dispose();}if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;if(component instanceof AiAssistantPanel ai)ai.dispose();if(component instanceof VisualDatabasePanel visual)visual.disposePanel();if(component instanceof DatabaseDevOpsPanel devOps)devOps.disposePanel();if(component instanceof DataQualityPanel quality)quality.disposePanel();if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();if(component instanceof DataLineagePanel lineage)lineage.disposePanel();if(component instanceof MigrationPanel migrations)migrations.disposePanel();if(component instanceof BackgroundOperationsPanel operations)operations.disposePanel();if(component instanceof ServerMonitorPanel monitor)monitor.disposePanel();if(component instanceof EngineAdministrationPanel engine)engine.disposePanel();if(component instanceof PostgresLockMonitorPanel locks)locks.disposePanel();if(component instanceof AuditPanel audit)audit.disposePanel();if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report){if(!report.canClose())return;report.dispose();}workspaceTabs.remove(component);});
+        close.addActionListener(e -> {if(component instanceof TableWorkbenchPanel table&&!table.canClose())return;if(component instanceof SqlProjectPanel project&&!project.canClose())return;if(component instanceof StoredObjectEditorPanel editor&&!editor.canClose())return;if(component instanceof StoredProcedureDebugPanel debug){if(!debug.canClose())return;debug.dispose();}if(component instanceof ExecutionPlanPanel plan&&!plan.canClose())return;if(component instanceof AiAssistantPanel ai)ai.dispose();if(component instanceof VisualDatabasePanel visual)visual.disposePanel();if(component instanceof DatabaseDevOpsPanel devOps)devOps.disposePanel();if(component instanceof DataQualityPanel quality)quality.disposePanel();if(component instanceof DataSearchPanel search)search.disposePanel();if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();if(component instanceof DataLineagePanel lineage)lineage.disposePanel();if(component instanceof MigrationPanel migrations)migrations.disposePanel();if(component instanceof BackgroundOperationsPanel operations)operations.disposePanel();if(component instanceof ServerMonitorPanel monitor)monitor.disposePanel();if(component instanceof EngineAdministrationPanel engine)engine.disposePanel();if(component instanceof PostgresLockMonitorPanel locks)locks.disposePanel();if(component instanceof AuditPanel audit)audit.disposePanel();if(component instanceof com.nexodb.reporting.ui.ReportDesignerPanel report){if(!report.canClose())return;report.dispose();}workspaceTabs.remove(component);});
         tab.add(close);
         return tab;
     }
@@ -5095,6 +5112,7 @@ public final class MainFrame extends JFrame {
         for (Component component : workspaceTabs.getComponents()) {
             if (component instanceof DatabaseDevOpsPanel devOps) devOps.disposePanel();
             else if (component instanceof DataQualityPanel quality) quality.disposePanel();
+            else if (component instanceof DataSearchPanel search) search.disposePanel();
         }
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataDictionaryPanel dictionary)dictionary.disposePanel();
         for(Component component:workspaceTabs.getComponents())if(component instanceof DataLineagePanel lineage)lineage.disposePanel();
