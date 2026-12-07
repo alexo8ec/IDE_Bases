@@ -37,6 +37,12 @@ Se verificó el control de sesiones en PostgreSQL, MySQL, MariaDB, Oracle, SQL S
 
 La creación de bases amplía la revisión de operaciones administrativas. PostgreSQL, MySQL, MariaDB y SQL Server Developer comprobaron la ejecución en un destino desechable. PostgreSQL también verificó el flujo gráfico al 200 % y la auditoría cuando se pierde la respuesta. El criterio sigue parcial por la cobertura de las demás operaciones de administración y motores. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-de-bases-desde-el-explorador)
 
+La comparación de tablas y consultas aporta evidencia a transferencias, automatización y experiencia de usuario. PostgreSQL comprobó el alcance parcial y los conteos por columna, H2 verificó el informe desde la CLI y el programador, y la ventana al 200 % descartó resultados anteriores tras editar la configuración. Los criterios existentes conservan su puntuación mientras queda abierta la matriz por motor y los recorridos con operadores. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--informes-de-tablas-y-consultas-comparadas)
+
+El diagrama de SQL Server amplía la revisión al crear y eliminar relaciones, con cuenta efectiva, protección ante objetos recreados y auditoría. LocalDB en Windows y SQL Server Developer en Debian comprobaron el flujo gráfico al 200 %, los permisos por operación y la conservación de los datos. La nota de experiencia y modelado se mantiene en 8 mientras falten recorridos con operadores, macOS y más motores. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-y-eliminación-revisadas-de-claves-foráneas-en-sql-server)
+
+PostgreSQL 16.9 verificó la creación y eliminación revisadas con cambios concurrentes de estructura y de rol. En Windows al 200 % también pasaron las confirmaciones y el ajuste del diálogo al área útil. La evidencia amplía los recorridos del diseñador incluidos en la nota de 8. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-y-eliminación-revisadas-de-claves-foráneas-en-postgresql)
+
 ![Puntuaciones vigentes de AdisDB por dimensión](docs/images/excellence-current.svg)
 
 ![Radar base de madurez de AdisDB 0.19.132](docs/images/excellence-0.19.132.svg)

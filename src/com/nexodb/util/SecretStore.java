@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 /** Stores credentials in the operating system's secure store. */
 public final class SecretStore {
     enum Backend { WINDOWS_DPAPI, MACOS_KEYCHAIN, LINUX_SECRET_SERVICE, NONE }
+    public enum Presence { MISSING, SAVED, UNREADABLE }
 
     interface CommandRunner {
         CommandResult run(List<String> command, byte[] input) throws IOException, InterruptedException;
@@ -122,6 +123,21 @@ public final class SecretStore {
         } catch (IOException | InterruptedException ignored) {
             if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
             return false;
+        }
+    }
+
+    /** An inaccessible credential may still exist. Use this when offering to edit or remove it. */
+    public synchronized Presence presence(String profileId) {
+        try {
+            char[] secret = load(profileId);
+            if (secret == null) return Presence.MISSING;
+            Arrays.fill(secret, '\0');
+            return Presence.SAVED;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return Presence.UNREADABLE;
+        } catch (IOException | IllegalArgumentException | SecurityException error) {
+            return Presence.UNREADABLE;
         }
     }
 

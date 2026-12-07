@@ -25,6 +25,7 @@ public final class SecretStoreTest {
         var commands = new FakeSecureStore();
         var store = new SecretStore(null, SecretStore.Backend.MACOS_KEYCHAIN, commands);
         String id = "qa-keychain";
+        if (store.presence(id) != SecretStore.Presence.MISSING) throw new AssertionError("Expected a missing item");
         commands.values.put(id + "|com.nexodb.studio.credentials", new byte[0]);
         if (store.load(id) != null) throw new AssertionError("An empty legacy item must prompt again");
         commands.values.put(id + "|com.nexodb.studio.credentials", "known-password".getBytes(StandardCharsets.UTF_8));
@@ -41,8 +42,10 @@ public final class SecretStoreTest {
         equalSecret(new char[0], store.load(id));
         var changed = "\"'  mañana \\ 🔒 \n".repeat(12).toCharArray();
         store.save(id, changed);
+        if (store.presence(id) != SecretStore.Presence.SAVED) throw new AssertionError("Expected a saved item");
         equalSecret(changed, store.load(id));
         commands.locked = true;
+        if (store.presence(id) != SecretStore.Presence.UNREADABLE) throw new AssertionError("A locked Keychain is not a missing item");
         try {
             store.load(id);
             throw new AssertionError("Keychain access denial was treated as an absent credential");

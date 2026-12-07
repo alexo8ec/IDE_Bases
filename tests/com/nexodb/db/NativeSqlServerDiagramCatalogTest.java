@@ -17,14 +17,18 @@ public final class NativeSqlServerDiagramCatalogTest {
         com.nexodb.util.I18n.initialize("es");
         int port = Integer.parseInt(args[0]);
         if (port < 1024 || port == 1433 || !args[1].matches("[0-9a-f]{32}")) throw new AssertionError("Invalid lab target");
+        boolean server = args.length == 4 && "--developer".equals(args[3]);
+        if (!server && args.length != 3) throw new AssertionError("Invalid fixture arguments");
         String url = "jdbc:sqlserver://127.0.0.1:" + port + ";databaseName=master;encrypt=false;loginTimeout=8";
-        var profile = new ConnectionProfile("localdb-model", "LocalDB diagram fixture", DatabaseType.SQLSERVER,
-                "127.0.0.1", port, "master", "", url, DatabaseType.SQLSERVER.driverClass(),
-                Path.of(args[2]).toAbsolutePath().toString(), AuthenticationMode.WINDOWS, SshConfig.disabled(), false);
-        try (var session = JdbcSession.open(profile, new char[0])) {
+        var profile = new ConnectionProfile("sqlserver-model", "SQL Server diagram fixture", DatabaseType.SQLSERVER,
+                "127.0.0.1", port, "master", server ? "sa" : "", url, DatabaseType.SQLSERVER.driverClass(),
+                Path.of(args[2]).toAbsolutePath().toString(), server ? AuthenticationMode.DATABASE : AuthenticationMode.WINDOWS,
+                SshConfig.disabled(), false);
+        char[] credential = server ? java.util.Objects.requireNonNull(System.getenv("MSSQL_SA_PASSWORD")).toCharArray() : new char[0];
+        try (var session = JdbcSession.open(profile, credential)) {
             var conn = session.connection();
             if (!args[1].equals(StoredObjectService.scalar(conn, "SELECT token FROM dbo.adisdb_checkpoint_marker"))
-                    || !"4".equals(StoredObjectService.scalar(conn, "SELECT SERVERPROPERTY('EngineEdition')"))) {
+                    || !(server ? "3" : "4").equals(StoredObjectService.scalar(conn, "SELECT SERVERPROPERTY('EngineEdition')"))) {
                 throw new AssertionError("Missing disposable fixture");
             }
             conn.setCatalog("adisdb_diagram");
@@ -75,6 +79,7 @@ public final class NativeSqlServerDiagramCatalogTest {
             try {
                 System.setProperty("nexodb.disableDraftPersistence", "false");
                 verifyRestrictedUser(session, expectedSales);
+                verifyCreationAndRemoval(session);
                 var audit = com.nexodb.util.AuditLog.configured().entries().stream()
                         .filter(row -> row.action().equals("DIAGRAM_FOREIGN_KEY_REPLACE")).toList();
                 if (!audit.stream().anyMatch(row -> row.outcome().equals("BLOCKED"))
@@ -119,6 +124,8 @@ public final class NativeSqlServerDiagramCatalogTest {
             }
             System.out.println("NativeSqlServerDiagramCatalogTest: OK (" + conn.getMetaData().getDatabaseProductVersion()
                     + ", homonymous schemas and keys, composite column order, dedicated catalog, qualified SELECT, guarded create/drop in the chosen schema, unchanged editor database)");
+        } finally {
+            java.util.Arrays.fill(credential, '\0');
         }
     }
 
@@ -317,7 +324,33 @@ public final class NativeSqlServerDiagramCatalogTest {
             throw new AssertionError("The documented SQL Server action was not installed");
         }
         System.out.println("NativeSqlServerReplacementWindowTest: OK (visual preview, default No, same-name replacement with CASCADE and SET DEFAULT)");
-        SqlServerDiagramCatalog.apply(session, "adisdb_diagram", defaulted.dropSql(DatabaseType.SQLSERVER, "\""));
+        javax.swing.SwingUtilities.invokeLater(() -> invokeUnchecked(designer, "deleteRelationship",
+                new Class<?>[]{ForeignKeyDefinition.class}, defaulted));
+        await(() -> dialog("Eliminar relación") != null);
+        edt(() -> { clickButton(dialog("Eliminar relación"), "Aplicar relación…"); return null; });
+        await(() -> confirmation() != null);
+        edt(() -> {
+            var pane = confirmation();
+            var message = ((javax.swing.JTextArea) ((javax.swing.JScrollPane) pane.getMessage()).getViewport().getView()).getText();
+            if (!"No".equals(pane.getInitialValue()) || !message.contains("Cuenta de ejecución:")
+                    || !message.contains("DROP CONSTRAINT [diagram_ui_fk]")) {
+                throw new AssertionError("Removal review omitted the effective account or exact DDL");
+            }
+            pane.setValue("No");
+            return null;
+        });
+        await(() -> confirmation() == null);
+        if (!SqlServerDiagramCatalog.readForeignKeys(session.connection(), "adisdb_diagram", "sales", List.of("stock")).contains(defaulted)) {
+            throw new AssertionError("Cancelling removal changed the foreign key");
+        }
+        edt(() -> { clickButton(dialog("Eliminar relación"), "Aplicar relación…"); return null; });
+        await(() -> confirmation() != null);
+        edt(() -> { confirmation().setValue("Sí"); return null; });
+        await(() -> dialog("Eliminar relación") == null);
+        if (SqlServerDiagramCatalog.readForeignKeys(session.connection(), "adisdb_diagram", "sales", List.of("stock")).contains(defaulted)) {
+            throw new AssertionError("The reviewed foreign key was not removed in the diagram");
+        }
+        System.out.println("NativeSqlServerRemovalWindowTest: OK (effective account, default No, cancelled, reviewed and removed)");
     }
 
     private static void changeReferencedSchema(com.nexodb.ui.VisualDatabasePanel designer,
@@ -544,6 +577,116 @@ public final class NativeSqlServerDiagramCatalogTest {
             connection.setCatalog("master");
         }
         System.out.println("NativeSqlServerForeignKeyPrivileges: OK (principal drift rejected, reader denied, schema ALTER, SELECT and parent REFERENCES allowed)");
+    }
+
+    private static void verifyCreationAndRemoval(JdbcSession session) throws Exception {
+        String database = "adisdb_diagram";
+        var connection = session.connection();
+        var key = new ForeignKeyDefinition("sales", "review_child", "fk_review_guard", "archive", "review_parent",
+                List.of(new ForeignKeyDefinition.ColumnPair("parent_id", "id")), "NO ACTION", "NO ACTION");
+        String createParent = "CREATE TABLE adisdb_diagram.archive.review_parent(id int PRIMARY KEY)";
+        try (var command = connection.createStatement(); var other = session.openAuxiliary(false);
+             var rival = other.connection().createStatement()) {
+            command.execute(createParent);
+            command.execute("CREATE TABLE adisdb_diagram.sales.review_child(id int PRIMARY KEY, parent_id int NOT NULL)");
+            command.execute("INSERT INTO adisdb_diagram.archive.review_parent VALUES (13)");
+            command.execute("INSERT INTO adisdb_diagram.sales.review_child VALUES (1, 13)");
+            var outdatedCreation = SqlServerForeignKeyReview.prepareCreation(session, database, key);
+            rival.execute("DROP TABLE adisdb_diagram.archive.review_parent");
+            rival.execute(createParent);
+            rival.execute("INSERT INTO adisdb_diagram.archive.review_parent VALUES (13)");
+            expectReviewedFailure(outdatedCreation, "Las tablas de la relación cambiaron");
+            if (!SqlServerDiagramCatalog.readForeignKeys(connection, database, "sales", List.of("review_child")).isEmpty()) {
+                throw new AssertionError("A stale approval created a key on the replacement table");
+            }
+            SqlServerForeignKeyReview.prepareCreation(session, database, key).execute();
+            verifyTargetPrincipal(session, key);
+            var outdatedRemoval = SqlServerForeignKeyReview.prepareRemoval(session, database, key);
+            SqlServerDiagramCatalog.apply(other, database, key.dropSql(DatabaseType.SQLSERVER, "["));
+            SqlServerDiagramCatalog.apply(other, database, key.createSql(DatabaseType.SQLSERVER, "["));
+            expectReviewedFailure(outdatedRemoval, "La relación cambió");
+            if (!SqlServerDiagramCatalog.readForeignKeys(connection, database, "sales", List.of("review_child")).equals(List.of(key))) {
+                throw new AssertionError("A stale approval removed a same-named key");
+            }
+            connection.setCatalog(database);
+            command.execute("CREATE USER review_writer WITHOUT LOGIN");
+            command.execute("GRANT ALTER ON OBJECT::sales.review_child TO review_writer");
+            command.execute("GRANT REFERENCES ON OBJECT::archive.review_parent TO review_writer");
+            command.execute("EXECUTE AS USER = 'review_writer'");
+            try {
+                if (!"0".equals(StoredObjectService.scalar(connection,
+                        "SELECT HAS_PERMS_BY_NAME('sales.review_child','OBJECT','SELECT')"))) {
+                    throw new AssertionError("Limited writer unexpectedly has SELECT privileges");
+                }
+                SqlServerForeignKeyReview.prepareRemoval(session, database, key).execute();
+                try {
+                    SqlServerForeignKeyReview.prepareCreation(session, database, key).execute();
+                    throw new AssertionError("The server accepted validation of existing rows without SELECT");
+                } catch (java.sql.SQLException denied) {
+                    if (denied.getErrorCode() != 229) throw denied;
+                }
+            } finally { command.execute("REVERT"); }
+            command.execute("GRANT SELECT ON OBJECT::sales.review_child TO review_writer");
+            command.execute("GRANT SELECT ON OBJECT::archive.review_parent TO review_writer");
+            command.execute("EXECUTE AS USER = 'review_writer'");
+            try {
+                SqlServerForeignKeyReview.prepareCreation(session, database, key).execute();
+            } finally { command.execute("REVERT"); }
+            command.execute("ALTER TABLE sales.review_child NOCHECK CONSTRAINT fk_review_guard");
+            var approved = SqlServerForeignKeyReview.prepareRemoval(session, database, key);
+            approved.execute();
+            expectReviewedFailure(approved, "Vuelve a revisar");
+            if (!SqlServerDiagramCatalog.readForeignKeys(connection, database, "sales", List.of("review_child")).isEmpty()
+                    || !"1".equals(StoredObjectService.scalar(connection, "SELECT COUNT(*) FROM sales.review_child"))) {
+                throw new AssertionError("Dropping a disabled foreign key did not preserve the data");
+            }
+            var audit = com.nexodb.util.AuditLog.configured().entries();
+            for (String action : List.of("DIAGRAM_FOREIGN_KEY_CREATE", "DIAGRAM_FOREIGN_KEY_DROP")) {
+                if (audit.stream().noneMatch(row -> row.action().equals(action) && row.scope().equals("adisdb_diagram / sales / review_child")
+                        && row.outcome().equals("EXECUTED") && row.fingerprint().matches("[0-9a-f]{16}"))) {
+                    throw new AssertionError("Missing audit event for " + action);
+                }
+            }
+        } finally {
+            connection.setCatalog("master");
+            try (var cleanup = connection.createStatement()) {
+                cleanup.execute("DROP TABLE IF EXISTS adisdb_diagram.sales.review_child");
+                cleanup.execute("DROP TABLE IF EXISTS adisdb_diagram.archive.review_parent");
+            }
+        }
+        System.out.println("NativeSqlServerForeignKeyCreateDropReview: OK (recreated table and key, removal with ALTER, creation with validation grants, disabled key, rows and audit)");
+    }
+
+    private static void verifyTargetPrincipal(JdbcSession session, ForeignKeyDefinition key) throws Exception {
+        var connection = session.connection();
+        try (var command = connection.createStatement()) {
+            String fixturePassword = "Qa9!" + java.util.UUID.randomUUID().toString();
+            command.execute("CREATE LOGIN review_login WITH PASSWORD = N'" + fixturePassword + "'");
+            command.execute("EXEC adisdb_diagram.sys.sp_executesql N'CREATE USER target_alias FOR LOGIN review_login; "
+                    + "GRANT VIEW DEFINITION TO target_alias;'");
+            command.execute("EXECUTE AS LOGIN = 'review_login'");
+            try {
+                String editorUser = StoredObjectService.scalar(connection, "SELECT USER_NAME()");
+                var review = SqlServerForeignKeyReview.prepareRemoval(session, "adisdb_diagram", key);
+                if ("target_alias".equals(editorUser) || !"review_login / target_alias".equals(review.account())
+                        || !"master".equals(connection.getCatalog())) {
+                    throw new AssertionError("The review displayed the editor's user instead of the destination principal");
+                }
+            } finally {
+                command.execute("REVERT");
+                command.execute("EXEC adisdb_diagram.sys.sp_executesql N'DROP USER target_alias;'");
+                command.execute("DROP LOGIN review_login");
+            }
+        }
+    }
+
+    private static void expectReviewedFailure(SqlServerForeignKeyReview review, String message) throws Exception {
+        try {
+            review.execute();
+            throw new AssertionError("An obsolete or consumed approval was executed");
+        } catch (java.sql.SQLException expected) {
+            if (!expected.getMessage().contains(message)) throw expected;
+        }
     }
 
     private static void verifyReplacement(JdbcSession session, ForeignKeyDefinition previous) throws Exception {

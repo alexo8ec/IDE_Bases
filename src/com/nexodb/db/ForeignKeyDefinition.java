@@ -18,6 +18,9 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
                     ? tr("Completa el nombre y las columnas de la relación (máximo 128 caracteres).")
                     : tr("Completa el nombre y las columnas de la relación (máximo 64 caracteres)."));
         }
+        if (type == DatabaseType.POSTGRESQL && name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 63) {
+            throw new IllegalArgumentException(tr("El nombre de la clave foránea en PostgreSQL admite hasta 63 bytes."));
+        }
         Set<String> local=new HashSet<>(),parent=new HashSet<>();
         for(ColumnPair pair:columns){
             if(pair.local()==null||pair.local().isBlank()||pair.referenced()==null||pair.referenced().isBlank()||!local.add(pair.local())||!parent.add(pair.referenced()))throw new IllegalArgumentException(tr("Selecciona columnas distintas y completas en cada fila de la relación."));
@@ -250,13 +253,13 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
         }
     }
 
-    private record PostgresWriteContext(JdbcWriteContext jdbc, String role) {
+    record PostgresWriteContext(JdbcWriteContext jdbc, String role, boolean readOnly) {
         static PostgresWriteContext read(JdbcSession session) throws SQLException {
             var jdbc = JdbcWriteContext.read(session);
             try (var statement = session.connection().createStatement();
                  var rows = statement.executeQuery("SELECT current_user")) {
                 if (!rows.next()) throw new SQLException(tr("No se pudo identificar el usuario de la sesión."));
-                return new PostgresWriteContext(jdbc, rows.getString(1));
+                return new PostgresWriteContext(jdbc, rows.getString(1), session.connection().isReadOnly());
             }
         }
     }
@@ -281,6 +284,7 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
         }
 
         public String sql() { return sql; }
+        public String account() { return context.role(); }
 
         public void execute() throws SQLException {
             var connection = session.connection();
@@ -295,7 +299,7 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
         }
     }
 
-    private static SQLException staleReview() {
+    static SQLException staleReview() {
         return new SQLException(tr("Cambió la sesión o el contexto del objeto. Vuelve a revisar la operación."));
     }
 
@@ -314,6 +318,19 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
 
     private static void applyPostgresReplacement(Connection connection, ForeignKeyDefinition previous,
                                                  String quote, String ddl, Long reviewedId) throws SQLException {
+        applyPostgresChange(connection, tr("Otra sesión está usando la tabla. La relación anterior se conservó."), statement -> {
+            statement.execute("LOCK TABLE " + VisualQuery.qualified(previous.database(), previous.table(), quote)
+                    + " IN ACCESS EXCLUSIVE MODE");
+            long constraintId = verifyPostgresConstraint(connection, previous);
+            if (reviewedId != null && constraintId != reviewedId) throw staleReview();
+            statement.execute(ddl);
+        });
+    }
+
+    @FunctionalInterface
+    interface PostgresChange { void run(Statement statement) throws SQLException; }
+
+    static void applyPostgresChange(Connection connection, String lockMessage, PostgresChange change) throws SQLException {
         boolean readOnly = connection.isReadOnly();
         boolean started = false, committing = false;
         SQLException failure = null;
@@ -323,11 +340,7 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
             started = true;
             limitLockWait(connection);
             try (var statement = connection.createStatement()) {
-                statement.execute("LOCK TABLE " + VisualQuery.qualified(previous.database(), previous.table(), quote)
-                        + " IN ACCESS EXCLUSIVE MODE");
-                long constraintId = verifyPostgresConstraint(connection, previous);
-                if (reviewedId != null && constraintId != reviewedId) throw staleReview();
-                statement.execute(ddl);
+                change.run(statement);
             }
             committing = true;
             connection.commit();
@@ -355,7 +368,7 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
             throw new SQLException(message, "08007", reset);
         }
         if (failure != null && "55P03".equals(failure.getSQLState())) {
-            throw new SQLException(tr("Otra sesión está usando la tabla. La relación anterior se conservó."),
+            throw new SQLException(lockMessage,
                     failure.getSQLState(), failure.getErrorCode(), failure);
         }
         if (failure != null) throw failure;

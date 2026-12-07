@@ -2247,28 +2247,112 @@ public final class MainFrame extends JFrame {
 
     private void newConnection() {
         ConnectionDialog.Result answer = new ConnectionDialog(this, null, secretStore).showDialog();
-        if (answer == null) return;
-        ConnectionProfile saved = profileStore.save(answer.profile());
-        char[] secret = persistSecret(saved, answer);
-        char[] sshSecret=persistSshSecret(saved,answer);
-        loadProfiles();
-        selectProfile(saved.id());
-        if (answer.connect()) connect(saved,secret,sshSecret,answer.rememberPassword(),answer.rememberSshSecret());
-        else {Arrays.fill(secret,'\0');Arrays.fill(sshSecret,'\0');}
+        if (answer != null) saveConnectionForm(null, answer);
     }
 
     private void editSelected() {
         ConnectionProfile selected = profileList.getSelectedValue();
-        if (selected == null) return;
-        ConnectionDialog.Result answer = new ConnectionDialog(this, selected, secretStore).showDialog();
-        if (answer == null) return;
+        if (selected == null || connectingProfiles.contains(selected.id()) || !readingConnectionCredentials.add(selected.id())) return;
+        setBusy(true);
+        updateConnectionActions();
+        new SwingWorker<List<SecretStore.Presence>, Void>() {
+            @Override protected List<SecretStore.Presence> doInBackground() {
+                return List.of(usesDatabasePassword(selected) ? secretStore.presence(selected.id()) : SecretStore.Presence.MISSING,
+                        selected.ssh().enabled() ? secretStore.presence(SshConfig.secretId(selected.id())) : SecretStore.Presence.MISSING);
+            }
+
+            @Override protected void done() {
+                setBusy(false);
+                boolean handedOff = false;
+                try {
+                    if (!isDisplayable() || !profileModel.contains(selected)) return;
+                    var presence = get();
+                    ConnectionDialog.Result answer = new ConnectionDialog(MainFrame.this, selected, secretStore,
+                            presence.get(0), presence.get(1)).showDialog();
+                    if (answer != null) {
+                        saveConnectionForm(selected, answer);
+                        handedOff = true;
+                    }
+                } catch (Exception error) {
+                    showError(tr("No se pudieron recuperar las credenciales"), rootCause(error));
+                } finally {
+                    if (!handedOff) readingConnectionCredentials.remove(selected.id());
+                    updateConnectionActions();
+                }
+            }
+        }.execute();
+    }
+
+    private void saveConnectionForm(ConnectionProfile previous, ConnectionDialog.Result answer) {
         ConnectionProfile saved = profileStore.save(answer.profile());
-        char[] secret = persistSecret(saved, answer);
-        char[] sshSecret=persistSshSecret(saved,answer);
+        readingConnectionCredentials.add(saved.id());
         loadProfiles();
         selectProfile(saved.id());
-        if (answer.connect()) connect(saved,secret,sshSecret,answer.rememberPassword(),answer.rememberSshSecret());
-        else {Arrays.fill(secret,'\0');Arrays.fill(sshSecret,'\0');}
+        JdbcSession current = sessions.get(saved.id());
+        boolean reuse = answer.connect() && saved.equals(previous) && current != null && current.isOpen()
+                && answer.password().length == 0 && answer.sshSecret().length == 0;
+        setBusy(true);
+        new SwingWorker<SavedConnectionCredentials, Void>() {
+            @Override protected SavedConnectionCredentials doInBackground() throws Exception {
+                boolean open = answer.connect() && !reuse;
+                char[] database = null, ssh = null;
+                try {
+                    database = formCredential(saved.id(), answer.password(), answer.rememberPassword(),
+                            answer.forgetPassword(), previous != null, open, secretStore);
+                    ssh = formCredential(SshConfig.secretId(saved.id()), answer.sshSecret(),
+                            answer.rememberSshSecret(), answer.forgetSshSecret(), previous != null, open, secretStore);
+                    return new SavedConnectionCredentials(database, ssh, false);
+                } catch (Exception error) {
+                    clearCredential(database);
+                    clearCredential(ssh);
+                    throw error;
+                } finally {
+                    clearCredential(answer.password());
+                    clearCredential(answer.sshSecret());
+                }
+            }
+
+            @Override protected void done() {
+                readingConnectionCredentials.remove(saved.id());
+                setBusy(false);
+                updateConnectionActions();
+                SavedConnectionCredentials credentials;
+                try { credentials = get(); }
+                catch (Exception error) {
+                    showError(tr("No se pudo guardar la contraseña en el almacén seguro"), rootCause(error));
+                    return;
+                }
+                if (!isDisplayable() || !profileModel.contains(saved)) {
+                    clearCredential(credentials.database());
+                    clearCredential(credentials.ssh());
+                    return;
+                }
+                if (reuse) {
+                    connectProfile(saved);
+                } else if (answer.connect()) {
+                    connectWithCredentials(saved, credentials, false, answer.rememberPassword(), answer.rememberSshSecret());
+                }
+            }
+        }.execute();
+    }
+
+    static char[] formCredential(String id, char[] entered, boolean remember, boolean forget, boolean existingProfile,
+                                 boolean connect, SecretStore store) throws Exception {
+        if (!remember) {
+            if (forget) store.delete(id);
+            return connect ? entered.clone() : null;
+        }
+        if (!connect) {
+            // A blank edit preserves an existing entry, including one that is temporarily unreadable.
+            if (entered.length > 0 || !existingProfile) store.save(id, entered);
+            return null;
+        }
+        if (entered.length > 0 || !existingProfile) return entered.clone();
+        try {
+            return store.load(id);
+        } catch (IOException | IllegalArgumentException | SecurityException error) {
+            return null; // Prompt before opening JDBC if the requested stored credential is unavailable.
+        }
     }
 
     private void deleteSelected() {
@@ -2352,12 +2436,16 @@ public final class MainFrame extends JFrame {
 
     record SavedConnectionCredentials(char[] database, char[] ssh, boolean unreadable) {}
 
+    private static boolean usesDatabasePassword(ConnectionProfile profile) {
+        return profile.type() != DatabaseType.SQLITE && profile.authenticationMode() != AuthenticationMode.WINDOWS;
+    }
+
     static SavedConnectionCredentials readConnectionCredentials(ConnectionProfile profile, CredentialLookup lookup)
             throws InterruptedException {
         char[] database = new char[0], ssh = new char[0];
         boolean unreadable = false;
         try {
-            if (profile.type() != DatabaseType.SQLITE && profile.authenticationMode() != AuthenticationMode.WINDOWS) {
+            if (usesDatabasePassword(profile)) {
                 try { database = lookup.load(profile.id()); }
                 catch (IOException | IllegalArgumentException | SecurityException error) { database = null; unreadable = true; }
             }
@@ -2379,14 +2467,17 @@ public final class MainFrame extends JFrame {
     }
 
     private void connectWithCredentials(ConnectionProfile profile, SavedConnectionCredentials saved) {
-        connectWithCredentials(profile, saved, false, false);
+        connectWithCredentials(profile, saved, false, false, false);
     }
 
     private void connectWithCredentials(ConnectionProfile profile, SavedConnectionCredentials saved,
-                                        boolean rejectedEmptyPassword, boolean keepSshPreference) {
+                                        boolean rejectedEmptyPassword, boolean keepDatabasePreference, boolean keepSshPreference) {
         char[] databaseSecret = saved.database(), sshSecret = saved.ssh();
         boolean needDatabase = databaseSecret == null, needSsh = sshSecret == null;
-        if(!needDatabase&&!needSsh){connect(profile,databaseSecret,sshSecret,false,false);return;}
+        if (!needDatabase && !needSsh) {
+            connect(profile, databaseSecret, sshSecret, keepDatabasePreference, keepSshPreference);
+            return;
+        }
         JPanel panel=new JPanel(new GridBagLayout());GridBagConstraints g=new GridBagConstraints();g.insets=new Insets(4,4,4,4);g.fill=GridBagConstraints.HORIZONTAL;g.gridx=0;g.gridy=0;g.weightx=0;
         JPasswordField databasePassword=new JPasswordField(24),sshPassword=new JPasswordField(24);JCheckBox rememberDatabase=new JCheckBox(tr("Recordar contraseña de base de datos"),SecretStore.isSupported()),rememberSsh=new JCheckBox("Recordar contraseña/frase SSH",SecretStore.isSupported());
         if(needDatabase){panel.add(new JLabel(tr("Contraseña de base de datos:")),g);g.gridx=1;g.weightx=1;panel.add(databasePassword,g);g.gridx=1;g.gridy++;panel.add(rememberDatabase,g);g.gridy++;}
@@ -2410,46 +2501,8 @@ public final class MainFrame extends JFrame {
         if(needDatabase)databaseSecret=databasePassword.getPassword();if(needSsh)sshSecret=sshPassword.getPassword();
         databasePassword.setText("");
         sshPassword.setText("");
-        connect(profile,databaseSecret,sshSecret,needDatabase&&rememberDatabase.isSelected(),
+        connect(profile,databaseSecret,sshSecret,needDatabase ? rememberDatabase.isSelected() : keepDatabasePreference,
                 needSsh ? rememberSsh.isSelected() : keepSshPreference, !rejectedEmptyPassword);
-    }
-
-    private char[] persistSecret(ConnectionProfile profile, ConnectionDialog.Result answer) {
-        char[] entered = answer.password();
-        try {
-            if (!answer.rememberPassword()) {
-                secretStore.delete(profile.id());
-                return entered;
-            }
-            if (entered.length == 0) {
-                char[] stored = secretStore.load(profile.id());
-                if (stored != null) return stored;
-            }
-            if (!answer.connect()) secretStore.save(profile.id(), entered);
-        } catch (Exception error) {
-            showError(tr("No se pudo guardar la contraseña en el almacén seguro"), error);
-        }
-        return entered;
-    }
-
-    private char[] persistSshSecret(ConnectionProfile profile,ConnectionDialog.Result answer){
-        char[] entered=answer.sshSecret();String id=SshConfig.secretId(profile.id());
-        try{
-            if(!profile.ssh().enabled()||!answer.rememberSshSecret()){secretStore.delete(id);return entered;}
-            if(entered.length==0){char[] stored=secretStore.load(id);if(stored!=null)return stored;}
-            if(!answer.connect())secretStore.save(id,entered);
-        }catch(Exception error){showError(tr("No se pudo guardar la contraseña SSH en el almacén seguro"),error);}
-        return entered;
-    }
-
-    private void connect(ConnectionProfile profile, char[] password) {
-        char[] sshSecret=new char[0];try{String id=SshConfig.secretId(profile.id());if(profile.ssh().enabled()&&secretStore.has(id)){char[] stored=secretStore.load(id);if(stored!=null)sshSecret=stored;}}catch(Exception error){showError("Windows no pudo recuperar la contraseña SSH",error);}
-        connect(profile,password,sshSecret,false,false);
-    }
-
-    private void connect(ConnectionProfile profile, char[] password, boolean rememberAfterSuccess) {
-        char[] sshSecret=new char[0];try{String id=SshConfig.secretId(profile.id());if(profile.ssh().enabled()&&secretStore.has(id)){char[] stored=secretStore.load(id);if(stored!=null)sshSecret=stored;}}catch(Exception error){showError("Windows no pudo recuperar la contraseña SSH",error);}
-        connect(profile,password,sshSecret,rememberAfterSuccess,false);
     }
 
     private void connect(ConnectionProfile profile,char[] password,char[] sshSecret,boolean rememberAfterSuccess,boolean rememberSshAfterSuccess) {
@@ -2498,7 +2551,7 @@ public final class MainFrame extends JFrame {
                 } catch (Exception error) {
                     if (allowPasswordRetry && password.length == 0 && profile.authenticationMode() == AuthenticationMode.DATABASE
                             && (profile.type() == DatabaseType.MYSQL || profile.type() == DatabaseType.MARIADB)
-                            && ConnectionDialog.missingDatabasePassword(error)) {
+                            && ConnectionDialog.mysqlRejectedBlankPassword(error)) {
                         sshForRetry = sshSecret.clone();
                     }
                     throw error;
@@ -2552,7 +2605,7 @@ public final class MainFrame extends JFrame {
                                 return;
                             }
                             setStatus(new Object[]{UiLanguage.key("Ingresa la contraseña para reconectar.")});
-                            connectWithCredentials(profile, new SavedConnectionCredentials(null, sshForRetry, false), true,
+                            connectWithCredentials(profile, new SavedConnectionCredentials(null, sshForRetry, false), true, false,
                                     rememberSshAfterSuccess);
                         });
                     } else if (reconnecting && CatalogConnectionFailure.isTransportFailure(ex)) {

@@ -40,6 +40,8 @@ final class MappedComparisonDialog extends CenteredDialog {
             profile = new JComboBox<>(sessions.stream().map(Session::new).toArray(Session[]::new));
             profile.setSelectedItem(new Session(selected));
             profile.addActionListener(e -> selectDatabase());
+            query.setLineWrap(true);
+            query.setWrapStyleWord(true);
             selectDatabase();
         }
 
@@ -169,11 +171,13 @@ final class MappedComparisonDialog extends CenteredDialog {
         @Override public Class<?> getColumnClass(int column) { return column == 2 ? Boolean.class : String.class; }
     };
     private final JTable columns = new JTable(mapping);
+    private final JTabbedPane reviewTabs = new JTabbedPane();
     private final DefaultTableModel details = new DefaultTableModel(
             new Object[]{tr("Estado"), tr("Clave"), tr("Columna origen"), tr("Columna destino"),
                     tr("Valor origen"), tr("Valor destino")}, 0) {
         @Override public boolean isCellEditable(int row, int column) { return false; }
     };
+    private final JTable differences = new JTable(details);
     private final JSpinner limit = new JSpinner(new SpinnerNumberModel(5_000, 1, 20_000, 500));
     private final JCheckBox includeValues = new JCheckBox(tr("Incluir claves y valores de muestra en JSON"));
     private final JLabel status = new JLabel(tr("Introduce los nombres exactos de las columnas o sus alias."));
@@ -208,19 +212,21 @@ final class MappedComparisonDialog extends CenteredDialog {
         });
         edit.add(add);
         edit.add(remove);
-        edit.add(new JLabel(tr("Filas por lado")));
-        edit.add(limit);
         maps.add(edit, BorderLayout.SOUTH);
-        var sample = new JScrollPane(new JTable(details));
+        var sample = new JScrollPane(differences);
         sample.setBorder(BorderFactory.createTitledBorder(tr("Muestra de hasta 200 diferencias")));
-        var split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, maps, sample);
-        split.setResizeWeight(.42);
-        root.add(split);
+        reviewTabs.addTab(tr("Mapeo de columnas"), maps);
+        reviewTabs.addTab(tr("Diferencias"), sample);
+        root.add(reviewTabs, BorderLayout.CENTER);
 
         var footer = new JPanel(new BorderLayout());
         var messages = new JPanel(new GridLayout(0, 1));
         messages.add(status);
-        messages.add(includeValues);
+        var options = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        options.add(new JLabel(tr("Filas por lado")));
+        options.add(limit);
+        options.add(includeValues);
+        messages.add(options);
         footer.add(messages, BorderLayout.NORTH);
         var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         actions.add(open);
@@ -351,6 +357,7 @@ final class MappedComparisonDialog extends CenteredDialog {
                                 item.sourceColumn(), item.targetColumn(), item.sourceValue(), item.targetValue()});
                         reviewed = new Reviewed(requested, result);
                         saveReport.setEnabled(!savingReport);
+                        reviewTabs.setSelectedIndex(1);
                         status.setText(result.summary());
                     } catch (Exception failure) {
                         if (cancellation.cancelled()) status.setText(tr("Comparación cancelada."));

@@ -28,6 +28,64 @@ public final class NativePostgresDiagramForeignKeysTest {
             }
             verify(session.connection());
             verifyReview(session);
+            verifyCreationAndRemoval(session);
+        }
+    }
+
+    private static void verifyCreationAndRemoval(JdbcSession session) throws Exception {
+        var connection = session.connection();
+        String parent = "CREATE TABLE model.review_parent(id int PRIMARY KEY)";
+        var key = new ForeignKeyDefinition("model", "change_child", "change_fk", "model", "review_parent",
+                List.of(new ForeignKeyDefinition.ColumnPair("parent_id", "id")), "NO ACTION", "NO ACTION");
+        try (var command = connection.createStatement(); var other = session.openAuxiliary(false);
+             var rival = other.connection().createStatement()) {
+            command.execute(parent);
+            command.execute("CREATE TABLE model.change_child(id int PRIMARY KEY, parent_id int)");
+            command.execute("INSERT INTO model.change_child VALUES (1, NULL)");
+            var staleCreation = PostgresForeignKeyReview.prepareCreation(session, key, "\"");
+            rival.execute("DROP TABLE model.review_parent");
+            rival.execute(parent);
+            expectStale(staleCreation, "Las tablas de la relación cambiaron");
+            if (!ForeignKeyDefinition.read(connection, DatabaseType.POSTGRESQL, "model", "change_child").isEmpty()) {
+                throw new AssertionError("A stale creation changed the replacement table");
+            }
+            var create = PostgresForeignKeyReview.prepareCreation(session, key, "\"");
+            if (!"qa".equals(create.account())) throw new AssertionError("Incorrect effective role");
+            create.execute();
+            expectStale(create, "Vuelve a revisar");
+            var removal = PostgresForeignKeyReview.prepareRemoval(session, key, "\"");
+            rival.execute(key.dropSql(DatabaseType.POSTGRESQL, "\""));
+            rival.execute(key.createSql(DatabaseType.POSTGRESQL, "\""));
+            expectStale(removal, "Vuelve a revisar");
+            var staleRole = PostgresForeignKeyReview.prepareRemoval(session, key, "\"");
+            command.execute("CREATE ROLE review_reader");
+            command.execute("GRANT USAGE ON SCHEMA model TO review_reader");
+            command.execute("SET ROLE review_reader");
+            try {
+                expectStale(staleRole, "Vuelve a revisar");
+                try {
+                    PostgresForeignKeyReview.prepareRemoval(session, key, "\"").execute();
+                    throw new AssertionError("Reader removed the foreign key");
+                } catch (SQLException denied) {
+                    if (!"42501".equals(denied.getSQLState())) throw denied;
+                }
+            } finally { command.execute("RESET ROLE"); }
+            command.execute("ALTER TABLE model.change_child ALTER CONSTRAINT change_fk DEFERRABLE");
+            command.execute("COMMENT ON CONSTRAINT change_fk ON model.change_child IS 'fixture'");
+            PostgresForeignKeyReview.prepareRemoval(session, key, "\"").execute();
+            if (!ForeignKeyDefinition.read(connection, DatabaseType.POSTGRESQL, "model", "change_child").isEmpty()
+                    || !"1".equals(StoredObjectService.scalar(connection, "SELECT count(*) FROM model.change_child"))
+                    || !connection.getAutoCommit()) throw new AssertionError("Reviewed removal changed rows or transaction settings");
+        }
+        System.out.println("NativePostgresForeignKeyCreateDropReview: OK (recreated parent and key, role drift, reader denied, deferred key and row preserved)");
+    }
+
+    private static void expectStale(PostgresForeignKeyReview review, String message) throws SQLException {
+        try {
+            review.execute();
+            throw new AssertionError("A stale or previously consumed review executed");
+        } catch (SQLException denied) {
+            if (!denied.getMessage().contains(message)) throw denied;
         }
     }
 

@@ -43,6 +43,9 @@ public final class ComparisonAndSymbolsTest {
         var columns = List.of(new DataComparison.Column("ID", "K", true),
                 new DataComparison.Column("LABEL", "VALUE_TEXT", false), new DataComparison.Column("AMOUNT", "VALUE_NUM", false));
         var recipe = new DataComparison.Recipe(leftSide, rightSide, columns, 20, false);
+        var filteredSource = new DataComparison.Source(leftSide.profile(), "PUBLIC", "", "",
+                "SELECT ID, LABEL, AMOUNT FROM CLIENTS WHERE ID=2 AND 'secret-filter'='secret-filter'");
+        var partialRecipe = new DataComparison.Recipe(filteredSource, rightSide, columns, 1, true);
         Path file = directory.resolve("compare.json");
         recipe.save(file);
         equal(recipe, DataComparison.load(file));
@@ -85,7 +88,7 @@ public final class ComparisonAndSymbolsTest {
             equal(0, limited.additional());
             equal(true, limited.sourcePartial());
             equal(true, limited.targetPartial());
-            verifyAsymmetricReport(directory, recipe, left, right);
+            verifyAsymmetricReport(directory, partialRecipe, left, right);
             var invalid = new DataComparison.Source(target.id(), "PUBLIC", "", "", "SELECT * FROM CUSTOMERS; DELETE FROM CUSTOMERS");
             try {
                 DataComparison.compare(new DataComparison.Recipe(leftSide, invalid, columns, 20, false),
@@ -94,6 +97,7 @@ public final class ComparisonAndSymbolsTest {
             } catch (java.io.IOException expected) {}
         }
         var profiles = Map.of(source.id(), source, target.id(), target);
+        verifyAsymmetricAutomation(directory, partialRecipe, profiles);
         var store = directory.resolve("tasks.properties");
         var task = new ScheduledTasks.Task("compare", "Compare", source.id(), "PUBLIC", ScheduledTasks.Kind.COMPARISON,
                 file.toString(), SqlFiles.diskHash(file), directory.toString(), 0, Instant.now().minusSeconds(1), true, 0);
@@ -118,11 +122,8 @@ public final class ComparisonAndSymbolsTest {
         }
     }
 
-    private static void verifyAsymmetricReport(Path directory, DataComparison.Recipe recipe, JdbcSession left, JdbcSession right)
+    private static void verifyAsymmetricReport(Path directory, DataComparison.Recipe options, JdbcSession left, JdbcSession right)
             throws Exception {
-        var single = new DataComparison.Source(recipe.source().profile(), "PUBLIC", "", "",
-                "SELECT ID, LABEL, AMOUNT FROM CLIENTS WHERE ID=2 AND 'secret-filter'='secret-filter'");
-        var options = new DataComparison.Recipe(single, recipe.target(), recipe.columns(), 1, true);
         var result = DataComparison.compare(options, left, right, new SqlTransferControl());
         equal(false, result.sourcePartial());
         equal(true, result.targetPartial());
@@ -134,15 +135,20 @@ public final class ComparisonAndSymbolsTest {
         Path report = directory.resolve("partial.html");
         result.writeHtml(options, report);
         checkHtml(report, "Comparación parcial", "sin determinar", "al menos 1", "lectura completa", "límite alcanzado");
+    }
 
+    private static void verifyAsymmetricAutomation(Path directory, DataComparison.Recipe options, Map<String, ConnectionProfile> profiles)
+            throws Exception {
         Path file = directory.resolve("partial.json");
         options.save(file);
         Path html = directory.resolve("cli-partial.html");
-        var sink = new java.io.PrintStream(new java.io.ByteArrayOutputStream());
-        equal(4, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--html", html.toString()}, sink, sink));
+        var output = new java.io.ByteArrayOutputStream();
+        var errors = new java.io.ByteArrayOutputStream();
+        int code = com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--html", html.toString()},
+                new java.io.PrintStream(output), new java.io.PrintStream(errors));
+        if (code != 4) throw new AssertionError("Expected partial exit code, received " + code + ": " + errors);
         checkHtml(html, "Comparación parcial", "sin determinar");
-        var profiles = Map.of(recipe.source().profile(), left.profile(), recipe.target().profile(), right.profile());
-        var task = new ScheduledTasks.Task("cmp-partial", "Partial comparison", recipe.source().profile(), "PUBLIC",
+        var task = new ScheduledTasks.Task("cmp-partial", "Partial comparison", options.source().profile(), "PUBLIC",
                 ScheduledTasks.Kind.COMPARISON, file.toString(), SqlFiles.diskHash(file), directory.toString(), 0,
                 Instant.now().plusSeconds(120), false, 0);
         try (var scheduler = new ScheduledTasks(directory.resolve("partial-task.properties"), profiles::get,

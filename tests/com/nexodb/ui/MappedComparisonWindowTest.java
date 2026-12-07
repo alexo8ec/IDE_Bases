@@ -55,10 +55,11 @@ public final class MappedComparisonWindowTest {
         JButton save = field(dialog, "saveReport", JButton.class);
         var status = field(dialog, "status", JLabel.class);
         var details = field(dialog, "details", DefaultTableModel.class);
+        var differences = field(dialog, "differences", JTable.class);
         edt(() -> {
             var left = field(dialog, "left", Object.class);
             var right = field(dialog, "right", Object.class);
-            field(left, "table", JTextField.class).setText("LEFT_ROWS");
+            field(left, "query", JTextArea.class).setText("SELECT id, label FROM LEFT_ROWS ORDER BY id");
             var query = field(right, "query", JTextArea.class);
             query.setText("SELECT code, title FROM RIGHT_ROWS");
             var mapping = field(dialog, "mapping", DefaultTableModel.class);
@@ -80,7 +81,9 @@ public final class MappedComparisonWindowTest {
         await(() -> edt(save::isEnabled));
         edt(() -> {
             require(status.getText().contains("Comparación parcial") && status.getText().contains("sin determinar")
-                    && details.getRowCount() == 1 && save.getVisibleRect().width == save.getWidth(),
+                    && details.getRowCount() == 1 && differences.isShowing()
+                    && differences.getVisibleRect().height >= differences.getRowHeight()
+                    && save.getVisibleRect().width == save.getWidth(),
                     "The partial comparison or its report action was hard to read");
             if (preview != null) {
                 var root = dialog.getContentPane();

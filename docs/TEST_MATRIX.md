@@ -1,5 +1,37 @@
 # Matriz de pruebas de AdisDB
 
+## En desarrollo · Creación y eliminación revisadas de claves foráneas en PostgreSQL
+
+| Escenario | Evidencia |
+|---|---|
+| PostgreSQL 16.9 y JDBC 42.7.14 con TLS | El clúster desechable rechazó las aprobaciones emitidas antes de recrear una tabla padre o una clave. Verificó cambios de rol, la denegación a un lector, el uso único, la conservación de filas y la eliminación de una restricción diferible. [Prueba](../tests/com/nexodb/db/NativePostgresDiagramForeignKeysTest.java) |
+| Diseñador en Windows al 200 % | El JAR que se incluyó en los paquetes pasó la creación, modificación y eliminación desde la ventana. Se verificaron el SQL y el rol visibles, la cancelación, la navegación entre esquemas y la ubicación del botón dentro del área útil. [Registro gráfico](../build/qa-postgres-relationship/postgres-diagram-final.log) · [Registro JDBC](../build/qa-postgres-relationship/postgres-guard-final.log) |
+| Windows x64 | El instalador declara 0.19.181, el ZIP inicia con el runtime incluido y la prueba comprobó sus módulos criptográficos. [Instalador y runtime](../build/qa-postgres-relationship/windows-package-check.log) · [Arranque del ZIP](../build/qa-postgres-relationship/windows-launch.log) |
+| H2 al 200 % | El JAR final conservó arrastrar columnas, el valor predeterminado **No**, la ejecución confirmada, la salida SQL sin ejecución y el diseño del lienzo. [Registro](../build/qa-postgres-relationship/h2-final-window.log) |
+| Suite general de Windows | `test.ps1` terminó con código 0. El JAR de la suite y el empaquetado solo difieren en el ajuste de la ventana del diseñador. La prueba nativa de PostgreSQL y la regresión gráfica en H2 se ejecutaron con el JAR empaquetado. [Suite](../build/qa-postgres-relationship/windows-suite.log) · [Cotejo de clase y JAR](../build/qa-postgres-relationship/build-check.log) |
+| Archivos para Windows, Linux y macOS | Los cinco archivos de plataforma incluyen el JAR final exacto. Se verificaron SHA-256, ejecutables por arquitectura y bibliotecas de conexión. Los ZIP de macOS Intel y Apple Silicon quedan pendientes de arranque en macOS. [Registro de archivos](../build/qa-postgres-relationship/archive-check.log) · [SHA-256 de la entrega](../build/qa-postgres-relationship/final-dist/SHA256SUMS.txt) |
+| Debian 12 x64 y ARM64 | Cada archivo `.deb` pasó SHA-256, desempaquetado aislado y arranque del lanzador como usuario sin privilegios. La CLI devolvió 0.19.181 en ambas arquitecturas. [x64](../build/qa-linux-x64/run-postgres-relationship-x64/debian-console.log) · [ARM64](../build/qa-linux-x64/run-postgres-relationship-arm64/debian-console.log) |
+
+## En desarrollo · Creación y eliminación revisadas de claves foráneas en SQL Server
+
+| Escenario | Evidencia |
+|---|---|
+| Aprobación y permisos | La prueba usa dos conexiones de laboratorio. Recrea una tabla padre y después una restricción con el mismo nombre. Exige rechazar ambas revisiones obsoletas. También comprueba el borrado de una restricción deshabilitada, la conservación de los datos y la auditoría de cada cambio. El rol de modificación puede eliminar la clave y el servidor exige lectura para validar las filas al crearla. [Prueba](../tests/com/nexodb/db/NativeSqlServerDiagramCatalogTest.java) |
+| LocalDB 17.0.4025.3 y Windows al 200 % | Pasaron la navegación entre esquemas, la creación de tablas y claves, la edición con reasignación del destino y la eliminación de una clave. El diálogo mostró la cuenta efectiva y dejó **No** seleccionado. Una cuenta con un alias diferente en la base destino comprobó que la revisión obtiene el usuario de esa base sin mover el editor. La cancelación conservó la relación. [Registro](../build/qa-reviewed-fk/localdb-release.log) |
+| SQL Server 2022 CU15 Developer y Debian al 200 % | El mismo recorrido pasó en un servidor desechable con el JAR final. Verificó el cambio entre esquemas, las aprobaciones obsoletas, los permisos efectivos, el alias de usuario en la base destino, la cancelación y la restauración del catálogo original de la sesión. [Registro](../build/qa-oracle-toolbar-native/sqlserver-reviewed-fk-release/debian-console.log) |
+| Compilado local | El JAR entregado coincide byte por byte con el del laboratorio final. El cotejo con el JAR de la suite general de Windows confirmó que las diferencias se limitan a la identificación del usuario destino y a la traducción de su etiqueta. Ambos cambios se probaron por separado. [Cotejo](../build/qa-reviewed-fk/release-check.log) |
+| Suite general de Windows | `test.ps1` terminó con código 0 con los servicios de prueba en loopback. Incluyó el diagrama al 200 %, las claves foráneas de H2 y la revisión de credenciales. [Registro](../build/qa-reviewed-fk/windows-suite-loopback.log) |
+| Reanudación en el compilado final | SQL Server 2022 CU15 Developer volvió a verificar las 50.002 filas con un usuario de permisos restringidos, cambios concurrentes y demora TCP añadida. Completó 2.016 de 2.019 consultas por clave en grupos. [Registro](../build/qa-oracle-toolbar-native/sqlserver-reviewed-fk-release/debian-console.log) |
+
+## En desarrollo · Informes de tablas y consultas comparadas
+
+| Escenario | Evidencia |
+|---|---|
+| PostgreSQL 16.9 con TLS | La comparación emparejó claves leídas en órdenes opuestos. Verificó 205 diferencias y el conteo por columna con una muestra de 200. Probó un lado parcial, el límite justo al final de la consulta, el escape de un alias en HTML y el rechazo de una lectura binaria que excedía el presupuesto. [Registro](../build/qa-mapped-comparison/postgres-final.log) |
+| H2 y automatización | Se verificaron rutas completas y parciales desde la CLI y el programador. La CLI conservó el JSON y devolvió `4` para el resultado parcial. La tarea registró `INCOMPLETE` y dejó los dos informes. El HTML excluyó el SQL, las claves y los valores de prueba. [Regresión](../tests/com/nexodb/db/ComparisonAndSymbolsTest.java) |
+| Ventana al 200 % | Con una comparación en curso, se editó el SQL y se descartó el resultado anterior. La comparación siguiente mostró que un lado era parcial, dejó visible una fila y exportó mediante el selector de archivos. Escribir un nuevo límite deshabilitó la exportación. [Prueba](../tests/com/nexodb/ui/MappedComparisonWindowTest.java) |
+| Debian 12 x64 y ARM64 | Ambos `.deb` contienen el JAR revisado. `dpkg` instaló cada paquete, el lanzador arrancó con una cuenta sin privilegios y la ventana de comparación al 200 % guardó el informe HTML. [x64](../build/qa-linux-x64/run-mapped-compare-x64/debian-console.log) · [ARM64](../build/qa-linux-x64/run-mapped-compare-arm64/debian-console.log) · [Contenido](../build/qa-mapped-comparison/artifact-check.log) |
+
 ## En desarrollo · Creación de bases desde el Explorador
 
 | Escenario | Evidencia |
@@ -15,6 +47,9 @@
 
 | Escenario | Resultado |
 |---|---|
+| Edición y recuperación de credenciales | El doble del Llavero distingue una entrada ausente, guardada e inaccesible. Un archivo DPAPI de prueba con una entrada ilegible se conservó al guardar con el campo vacío. Se devolvió una solicitud de credencial al intentar conectar y se probó el borrado explícito de una sola entrada. [Contrato del Llavero](../tests/com/nexodb/util/SecretStoreTest.java) · [Regresión del formulario](../tests/com/nexodb/ui/ConnectionFeedbackTest.java) |
+| Sesión activa y reconexión de la revisión | MySQL 8.4.13 y MariaDB 12.3.3, con servidores y cuentas desechables en Windows, verificaron que guardar el perfil intacto conserva la sesión JDBC, que la reconexión recupera una contraseña guardada y que un rechazo sin contraseña abre un único aviso para volver a ingresarla. [MySQL](../build/qa-macos-credential-edit/mysql-native.log) · [MariaDB](../build/qa-macos-credential-edit/mariadb-native.log) |
+| Compilados locales de la revisión para Mac | Ambos ZIP 0.19.181 pasaron la comprobación de CRC, SHA-256, JAR del candidato, arquitectura del runtime y versión de la aplicación. Se mantiene pendiente comprobar el arranque y el acceso al Llavero real en macOS. [Verificación de paquetes](../build/qa-macos-credential-edit/package-check.log) |
 | Contrato del Llavero | El doble de prueba verificó el envío de la credencial por entrada estándar, el guardado con lectura posterior, la lectura de entradas antiguas, Unicode, valores vacíos y la distinción entre entrada ausente y Llavero bloqueado. [Prueba](../tests/com/nexodb/util/SecretStoreTest.java) |
 | Reconexión con contraseña faltante | En Windows, MySQL 8.4.13 y MariaDB 12.3.3 rechazaron una credencial vacía de prueba. El IDE pidió la contraseña una vez, abrió la sesión con la cuenta esperada y guardó el valor ingresado. [MySQL](../build/qa-keychain-reconnect/mysql-reentry.log) · [MariaDB](../build/qa-keychain-reconnect/mariadb-reentry.log) |
 | Candidatos macOS | Los ZIP Intel y Apple Silicon contienen el JAR revisado y Java 17 de su arquitectura. Coinciden con sus SHA-256. Quedan el arranque en macOS y la prueba del Llavero real mediante `-Dadisdb.test.nativeMacKeychain=true` en `SecretStoreTest`. [Verificación de paquetes](../build/qa-keychain-reconnect/package-check.log) |

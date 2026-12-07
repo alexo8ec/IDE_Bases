@@ -379,6 +379,60 @@ public final class NativePostgresVisualToolsWindowTest {
             throw new AssertionError("Confirmed change was not installed on the expected table");
         }
         System.out.println("NativePostgresForeignKeyDialog: OK (cancel leaves FK, confirmed edit preserves name, diagram refresh)");
+        verifyCreateAndDropWindow(session, panel, updated);
+    }
+
+    private static void verifyCreateAndDropWindow(JdbcSession session, VisualDatabasePanel panel, ForeignKeyDefinition key)
+            throws Exception {
+        SwingUtilities.invokeLater(() -> {
+            try {
+                invoke(panel, "deleteRelationship", new Class<?>[]{ForeignKeyDefinition.class}, key);
+            } catch (Exception error) { throw new IllegalStateException(error); }
+        });
+        await(() -> dialog("Eliminar relación") != null);
+        reviewWindow("Eliminar relación", "DROP CONSTRAINT", "No");
+        if (!ForeignKeyDefinition.read(session.connection(), DatabaseType.POSTGRESQL, "inventory", "children").contains(key)) {
+            throw new AssertionError("Cancelled removal changed the foreign key");
+        }
+        reviewWindow("Eliminar relación", "DROP CONSTRAINT", "Sí");
+        await(() -> dialog("Eliminar relación") == null && diagramKey(panel, "children") == null);
+        SwingUtilities.invokeLater(() -> {
+            try {
+                invoke(panel, "showRelationship", new Class<?>[]{String.class, String.class, String.class, String.class,
+                        ForeignKeyDefinition.class}, "children", "item_id", "items", "id", null);
+            } catch (Exception error) { throw new IllegalStateException(error); }
+        });
+        await(() -> {
+            var form = dialog("Nueva clave foránea");
+            return form != null && component(form, ForeignKeyEditor.class, candidate -> true).grid.isEnabled();
+        });
+        reviewWindow("Nueva clave foránea", "ADD CONSTRAINT", "Sí");
+        await(() -> dialog("Nueva clave foránea") == null && diagramKey(panel, "children") != null);
+        var restored = ForeignKeyDefinition.read(session.connection(), DatabaseType.POSTGRESQL, "inventory", "children");
+        if (restored.size() != 1 || !"inventory".equals(restored.get(0).parentDatabase())
+                || !"items".equals(restored.get(0).parentTable()) || !key.columns().equals(restored.get(0).columns())) {
+            throw new AssertionError("The approved relationship was not created at the chosen endpoints");
+        }
+        System.out.println("NativePostgresForeignKeyCreateDropWindow: OK (account, DDL, default No, cancellation and both mutations)");
+    }
+
+    private static void reviewWindow(String title, String ddl, String answer) throws Exception {
+        edt(() -> {
+            component(dialog(title), javax.swing.JButton.class, button -> "Aplicar relación…".equals(button.getText())).doClick();
+            return null;
+        });
+        await(() -> confirmation() != null);
+        edt(() -> {
+            var pane = confirmation();
+            var details = (javax.swing.JScrollPane) pane.getMessage();
+            String text = ((javax.swing.JTextArea) details.getViewport().getView()).getText();
+            if (!"No".equals(pane.getInitialValue()) || !text.contains("Cuenta de ejecución: qa") || !text.contains(ddl)) {
+                throw new AssertionError("Confirmation omitted the DDL, role or safe default");
+            }
+            pane.setValue(answer);
+            return null;
+        });
+        await(() -> confirmation() == null);
     }
 
     private static ForeignKeyDefinition diagramKey(VisualDatabasePanel diagram, String table) throws Exception {

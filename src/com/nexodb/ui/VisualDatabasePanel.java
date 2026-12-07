@@ -484,6 +484,14 @@ public final class VisualDatabasePanel extends JPanel {
             String identifierQuote = quote;
             if (previous == null) {
                 String sql = next.createSql(type, identifierQuote);
+                if (type == DatabaseType.SQLSERVER && diagramSchema != null) {
+                    return new DdlChange(sql, () -> reviewedRelationship(
+                            SqlServerForeignKeyReview.prepareCreation(session, database, next)));
+                }
+                if (type == DatabaseType.POSTGRESQL) {
+                    return new DdlChange(sql, () -> reviewedRelationship(
+                            PostgresForeignKeyReview.prepareCreation(session, next, identifierQuote)));
+                }
                 return new DdlChange(sql, () -> applyRelationship(sql));
             }
 
@@ -491,10 +499,8 @@ public final class VisualDatabasePanel extends JPanel {
                     ? SqlServerForeignKeyReview.script(previous, next, database)
                     : next.replaceSql(previous, type, identifierQuote);
             if (type == DatabaseType.SQLSERVER && diagramSchema != null) {
-                return new DdlChange(sql, () -> {
-                    var review = SqlServerForeignKeyReview.prepare(session, database, previous, next);
-                    return new ReviewedDdl(review.changeSql(), review::execute);
-                });
+                return new DdlChange(sql, () -> reviewedRelationship(
+                        SqlServerForeignKeyReview.prepare(session, database, previous, next)));
             }
             if (type != DatabaseType.POSTGRESQL) {
                 return new DdlChange(sql, () -> ForeignKeyDefinition.replace(session, previous, next, identifierQuote));
@@ -502,7 +508,7 @@ public final class VisualDatabasePanel extends JPanel {
             String script = ForeignKeyDefinition.postgresReplacementScript(previous, next, referenceCatalog, identifierQuote);
             return new DdlChange(script, () -> {
                 var review = ForeignKeyDefinition.reviewPostgresReplacement(session, previous, next, identifierQuote);
-                return new ReviewedDdl(review.sql(), review::execute);
+                return new ReviewedDdl(review.sql(), review.account(), review::execute);
             });
         }, child);
     }
@@ -524,8 +530,25 @@ public final class VisualDatabasePanel extends JPanel {
         panel.add(UiLanguage.label("Se eliminará únicamente la restricción de clave foránea. Las tablas y los datos se conservarán."),
                 BorderLayout.SOUTH);
         panel.setPreferredSize(new Dimension(760, 300));
-        showRelationshipDialog(panel, "Eliminar relación",
-                () -> new DdlChange(script, () -> applyRelationship(script)), key.table());
+        showRelationshipDialog(panel, "Eliminar relación", () -> {
+            if (diagramSchema != null) {
+                return new DdlChange(script, () -> reviewedRelationship(
+                        SqlServerForeignKeyReview.prepareRemoval(session, database, key)));
+            }
+            if (session.profile().type() == DatabaseType.POSTGRESQL) {
+                return new DdlChange(script, () -> reviewedRelationship(
+                        PostgresForeignKeyReview.prepareRemoval(session, key, quote)));
+            }
+            return new DdlChange(script, () -> applyRelationship(script));
+        }, key.table());
+    }
+
+    private static ReviewedDdl reviewedRelationship(SqlServerForeignKeyReview review) {
+        return new ReviewedDdl(review.changeSql(), review.account(), review::execute);
+    }
+
+    private static ReviewedDdl reviewedRelationship(PostgresForeignKeyReview review) {
+        return new ReviewedDdl(review.sql(), review.account(), review::execute);
     }
 
     private void applyRelationship(String sql) throws Exception {
@@ -536,7 +559,9 @@ public final class VisualDatabasePanel extends JPanel {
     @FunctionalInterface
     private interface DdlAction { void run() throws Exception; }
 
-    private record ReviewedDdl(String sql, DdlAction execute) {}
+    private record ReviewedDdl(String sql, String account, DdlAction execute) {
+        ReviewedDdl(String sql, DdlAction execute) { this(sql, "", execute); }
+    }
 
     private record DdlChange(String sql, java.util.concurrent.Callable<ReviewedDdl> prepare) {
         DdlChange(String sql, DdlAction action) {
@@ -545,7 +570,7 @@ public final class VisualDatabasePanel extends JPanel {
     }
 
     private void showRelationshipDialog(JComponent form, String title, Supplier<DdlChange> change, String child) {
-        JDialog dialog = new CenteredDialog(SwingUtilities.getWindowAncestor(this), tr(title), Dialog.ModalityType.APPLICATION_MODAL);
+        JDialog dialog = new JDialog(DialogPosition.owner(this), tr(title), Dialog.ModalityType.APPLICATION_MODAL);
         dialog.add(form);
         if (form instanceof ForeignKeyEditor editor) {
             dialog.addWindowListener(new WindowAdapter() {
@@ -595,6 +620,7 @@ public final class VisualDatabasePanel extends JPanel {
 
             void confirm(ReviewedDdl reviewed) {
                 String destination = session.profile().name() + " · " + targetLabel() + " · " + child;
+                if (!reviewed.account().isBlank()) destination += "\n" + tr("Cuenta de ejecución:") + " " + reviewed.account();
                 if (!Confirmations.ask(dialog, title, destination + "\n\n" + reviewed.sql() + "\n"
                         + tr("¿Aplicar este cambio en la base de datos?"))) {
                     setState(false, "Revisa el SQL antes de aplicar el cambio.");
@@ -664,20 +690,25 @@ public final class VisualDatabasePanel extends JPanel {
     }
 
     private static void fitRelationshipDialog(JDialog dialog, JComponent form) {
+        dialog.setLocationRelativeTo(DialogPosition.owner(dialog.getOwner()));
         GraphicsConfiguration screen = dialog.getGraphicsConfiguration();
         Rectangle bounds = screen.getBounds();
         Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(screen);
-        int availableWidth = bounds.width - insets.left - insets.right;
-        int availableHeight = bounds.height - insets.top - insets.bottom;
-        if (dialog.getWidth() <= availableWidth && dialog.getHeight() <= availableHeight) return;
-        int width = Math.min(availableWidth, dialog.getWidth());
-        int height = Math.min(availableHeight, dialog.getHeight());
-        dialog.remove(form);
-        var scroll = new JScrollPane(form);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.getVerticalScrollBar().setUnitIncrement(20);
-        dialog.add(scroll, BorderLayout.CENTER);
-        dialog.setSize(width, height);
+        int left = bounds.x + insets.left + 6;
+        int top = bounds.y + insets.top + 6;
+        int right = bounds.x + bounds.width - insets.right - 6;
+        int bottom = bounds.y + bounds.height - insets.bottom - 6;
+        int width = Math.min(right - left, dialog.getWidth());
+        int height = Math.min(bottom - top, dialog.getHeight());
+        if (width != dialog.getWidth() || height != dialog.getHeight()) {
+            dialog.remove(form);
+            var scroll = new JScrollPane(form);
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            scroll.getVerticalScrollBar().setUnitIncrement(20);
+            dialog.add(scroll, BorderLayout.CENTER);
+        }
+        dialog.setBounds(Math.max(left, Math.min(dialog.getX(), right - width)),
+                Math.max(top, Math.min(dialog.getY(), bottom - height)), width, height);
     }
 
     private void columnMenu(Card card,String column,Component source,int x,int y){

@@ -3,6 +3,7 @@ package com.nexodb.ui;
 import com.formdev.flatlaf.*;
 import com.nexodb.model.*;
 import com.nexodb.util.I18n;
+import com.nexodb.util.SecretStore;
 import javax.swing.*;
 import javax.swing.text.JTextComponent;
 import javax.imageio.ImageIO;
@@ -13,6 +14,7 @@ import java.nio.file.*;
 public final class ConnectionFeedbackTest {
     public static void main(String[] args)throws Exception {
         verifySavedCredentials();
+        if (SecretStore.backendName().equals("Windows DPAPI")) verifyEditingUnavailableCredential();
         verifyInterruptedCatalog();
         verifyMissingPassword();
         I18n.initialize("en");
@@ -42,6 +44,29 @@ public final class ConnectionFeedbackTest {
         I18n.initialize("es");System.out.println("ConnectionFeedbackTest: OK (credential recovery, both themes, no password/URL)");
     }
 
+    private static void verifyEditingUnavailableCredential() throws Exception {
+        Path folder = Files.createTempDirectory("adisdb-credential-edit-");
+        Path vault = folder.resolve("secrets.dat");
+        var store = new SecretStore(vault);
+        // Invalid protected data simulates an entry that exists but cannot be read by this process.
+        String contents = "profile=invalid!\nssh=another-entry\n";
+        try {
+            Files.writeString(vault, contents);
+            if (store.presence("profile") != SecretStore.Presence.UNREADABLE) throw new AssertionError("Expected unreadable");
+            MainFrame.formCredential("profile", new char[0], true, false, true, false, store);
+            MainFrame.formCredential("profile", new char[0], false, false, true, false, store);
+            if (!Files.readString(vault).equals(contents)) throw new AssertionError("Saving the form altered a protected entry");
+            if (MainFrame.formCredential("profile", new char[0], true, false, true, true, store) != null) {
+                throw new AssertionError("Opening JDBC should wait for the missing password");
+            }
+            MainFrame.formCredential("profile", new char[0], false, true, true, false, store);
+            if (store.has("profile") || !store.has("ssh")) throw new AssertionError("Explicit removal affected the wrong entry");
+        } finally {
+            Files.deleteIfExists(vault);
+            Files.delete(folder);
+        }
+    }
+
     private static void verifyMissingPassword() {
         I18n.initialize("es");
         var denied = new java.sql.SQLException("Access denied for user 'fixture'@'localhost' (using password: NO)", "28000", 1045);
@@ -55,6 +80,10 @@ public final class ConnectionFeedbackTest {
         var offline = new java.sql.SQLException("Connection refused", "08001");
         if (ConnectionDialog.missingDatabasePassword(wrongPassword) || ConnectionDialog.missingDatabasePassword(offline)) {
             throw new AssertionError("Only a server rejection of an empty password should trigger the retry");
+        }
+        var localized = new java.sql.SQLException("Acceso denegado", "28000", 1045);
+        if (!ConnectionDialog.mysqlRejectedBlankPassword(localized) || ConnectionDialog.mysqlRejectedBlankPassword(offline)) {
+            throw new AssertionError("The MySQL blank password retry must recognize the native code regardless of language");
         }
     }
 

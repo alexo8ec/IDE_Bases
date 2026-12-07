@@ -24,7 +24,8 @@ import java.io.File;
 import java.util.Arrays;
 
 public final class ConnectionDialog extends CenteredDialog {
-    public record Result(ConnectionProfile profile,char[] password,char[] sshSecret,boolean connect,boolean rememberPassword,boolean rememberSshSecret) {}
+    public record Result(ConnectionProfile profile, char[] password, char[] sshSecret, boolean connect,
+                         boolean rememberPassword, boolean rememberSshSecret, boolean forgetPassword, boolean forgetSshSecret) {}
     private record ConnectionCheck(String server, String database, long elapsedMillis) {}
 
     private enum TlsMode {
@@ -75,6 +76,10 @@ public final class ConnectionDialog extends CenteredDialog {
     private final SecretStore secretStore;
     private final boolean hadStoredPassword;
     private final boolean hadStoredSshPassword;
+    private final boolean unreadablePassword;
+    private final boolean unreadableSshPassword;
+    private boolean forgetPasswordRequested;
+    private boolean forgetSshSecretRequested;
     private Result result;
     private boolean internalChange;
     private boolean nameProgrammaticChange;
@@ -88,12 +93,22 @@ public final class ConnectionDialog extends CenteredDialog {
     }
 
     public ConnectionDialog(Window owner, ConnectionProfile profile, SecretStore secretStore) {
+        this(owner, profile, secretStore,
+                profile == null ? SecretStore.Presence.MISSING : secretStore.presence(profile.id()),
+                profile == null || !profile.ssh().enabled() ? SecretStore.Presence.MISSING
+                        : secretStore.presence(SshConfig.secretId(profile.id())));
+    }
+
+    ConnectionDialog(Window owner, ConnectionProfile profile, SecretStore secretStore,
+                     SecretStore.Presence databaseSecret, SecretStore.Presence sshSecret) {
         super(owner, profile == null ? tr("Nueva conexión") : tr("Editar conexión"), ModalityType.APPLICATION_MODAL);
         UiLanguage.title(this, UiLanguage.key(profile == null ? "Nueva conexión" : "Editar conexión"));
         this.profileId = profile == null ? "" : profile.id();
         this.secretStore = secretStore;
-        this.hadStoredPassword = profile != null && secretStore.has(profile.id());
-        this.hadStoredSshPassword=profile!=null&&secretStore.has(SshConfig.secretId(profile.id()));
+        this.hadStoredPassword = databaseSecret == SecretStore.Presence.SAVED;
+        this.hadStoredSshPassword = sshSecret == SecretStore.Presence.SAVED;
+        this.unreadablePassword = databaseSecret == SecretStore.Presence.UNREADABLE;
+        this.unreadableSshPassword = sshSecret == SecretStore.Presence.UNREADABLE;
         JSpinner.NumberEditor portEditor = new JSpinner.NumberEditor(port, "0");
         portEditor.getFormat().setGroupingUsed(false);
         port.setEditor(portEditor);
@@ -111,8 +126,8 @@ public final class ConnectionDialog extends CenteredDialog {
             populate(profile);
             nameManuallyEdited = true;
         }
-        rememberPassword.setSelected(hadStoredPassword);
-        rememberSshPassword.setSelected(hadStoredSshPassword);
+        rememberPassword.setSelected(hadStoredPassword || unreadablePassword);
+        rememberSshPassword.setSelected(hadStoredSshPassword || unreadableSshPassword);
         UiLanguage.tooltip(rememberPassword, UiLanguage.key("Se protege con "), SecretStore.backendName(), UiLanguage.key("; nunca se guarda en el perfil."));
         updateAuthenticationUi();
         currentEngine = (DatabaseType) type.getSelectedItem();
@@ -325,7 +340,11 @@ public final class ConnectionDialog extends CenteredDialog {
         authentication.addItemListener(e -> {
             if (e.getStateChange() == ItemEvent.SELECTED) updateAuthenticationUi();
         });
-        rememberPassword.addActionListener(e -> updateAuthenticationUi());
+        rememberPassword.addActionListener(e -> {
+            forgetPasswordRequested = !rememberPassword.isSelected();
+            updateAuthenticationUi();
+        });
+        rememberSshPassword.addActionListener(e -> forgetSshSecretRequested = !rememberSshPassword.isSelected());
         sshEnabled.addActionListener(e->updateSshUi());
         sshAuthentication.addActionListener(e->updateSshUi());
         sshStrictHostKey.addActionListener(e->updateSshUi());
@@ -604,7 +623,10 @@ public final class ConnectionDialog extends CenteredDialog {
         if(ssh.enabled()){
             if(ssh.host().isBlank())return fail("Escribe el host del servidor SSH.",sshHost);
             if(ssh.username().isBlank())return fail("Escribe el usuario SSH.",sshUsername);
-            if(ssh.authentication()==SshConfig.Authentication.PASSWORD&&sshPassword.getPassword().length==0&&!(hadStoredSshPassword&&rememberSshPassword.isSelected()))return fail("Escribe la contraseña SSH o conserva la contraseña guardada.",sshPassword);
+            if (ssh.authentication() == SshConfig.Authentication.PASSWORD && sshPassword.getDocument().getLength() == 0
+                    && !((hadStoredSshPassword || unreadableSshPassword) && rememberSshPassword.isSelected())) {
+                return fail(tr("Escribe la contraseña SSH o conserva la contraseña guardada."), sshPassword);
+            }
             if (ssh.authentication() == SshConfig.Authentication.PRIVATE_KEY) {
                 try {
                     SshTunnel.validatePrivateKeyPath(ssh.privateKey());
@@ -652,6 +674,8 @@ public final class ConnectionDialog extends CenteredDialog {
             UiLanguage.text(authenticationNote, UiLanguage.key("<html>El usuario es obligatorio; la contraseña puede quedar vacía.<br>"), UiLanguage.key("La contraseña se solicita al conectar y no se guarda en disco."), "</html>");
         } else UiLanguage.text(authenticationNote, (windows
                 ? tr("<html>El usuario identifica la cuenta MariaDB (por ejemplo, root).<br>") + tr("La contraseña no se envía: se usa explícitamente la sesión actual de Windows mediante GSSAPI/SSPI.</html>")
+                : unreadablePassword && rememberPassword.isSelected() && password.getDocument().getLength() == 0
+                    ? tr("<html>No se pudo leer la contraseña guardada. Déjala vacía para conservarla o escribe una nueva.</html>")
                 : hadStoredPassword && rememberPassword.isSelected() && password.getDocument().getLength() == 0
                     ? tr("<html>La contraseña guardada está protegida por el almacén seguro del sistema y no se muestra.<br>") + tr("Déjala vacía para conservarla, o escribe otra para reemplazarla.</html>")
                     : tr("<html>El usuario es obligatorio; la contraseña puede quedar vacía.<br>")), UiLanguage.key("Si eliges recordarla se protege con el almacén seguro del sistema y no se guarda en el perfil.</html>"));
@@ -708,8 +732,13 @@ public final class ConnectionDialog extends CenteredDialog {
 
     private void accept(boolean connect) {
         if (!validateForm()) return;
-        result = new Result(profileFromForm(), type.getSelectedItem() == DatabaseType.SQLITE ? new char[0] : password.getPassword(),sshEnabled.isSelected()?sshPassword.getPassword():new char[0], connect,
-                SecretStore.isSupported() && password.isEnabled() && rememberPassword.isSelected(),SecretStore.isSupported()&&sshEnabled.isSelected()&&rememberSshPassword.isSelected());
+        boolean databaseEnabled = password.isEnabled() && type.getSelectedItem() != DatabaseType.SQLITE;
+        boolean sshActive = sshEnabled.isSelected();
+        result = new Result(profileFromForm(), databaseEnabled ? password.getPassword() : new char[0],
+                sshActive ? sshPassword.getPassword() : new char[0], connect,
+                databaseEnabled && rememberPassword.isEnabled() && rememberPassword.isSelected(),
+                sshActive && rememberSshPassword.isEnabled() && rememberSshPassword.isSelected(),
+                forgetPasswordRequested, forgetSshSecretRequested);
         dispose();
     }
 
@@ -720,39 +749,33 @@ public final class ConnectionDialog extends CenteredDialog {
         UiLanguage.text(status, UiLanguage.key("Probando conexión…"));
         ConnectionProfile profile = profileFromForm();
         char[] secret = type.getSelectedItem() == DatabaseType.SQLITE ? new char[0] : password.getPassword();
-        if (type.getSelectedItem() != DatabaseType.SQLITE && secret.length == 0 && hadStoredPassword && rememberPassword.isSelected()) {
-            try { secret = secretStore.load(profileId); }
-            catch (Exception error) {
-                button.setEnabled(true);
-                status.setForeground(UIManager.getColor("Label.foreground"));
-                UiLanguage.text(status, UiLanguage.key("Windows no pudo recuperar la contraseña protegida."));
-                return;
-            }
-        }
-        char[] testSecret = secret == null ? new char[0] : secret;
-        char[] tunnelSecret=profile.ssh().enabled()?sshPassword.getPassword():new char[0];
-        if(profile.ssh().enabled()&&tunnelSecret.length==0&&hadStoredSshPassword&&rememberSshPassword.isSelected()){
-            try{char[] stored=secretStore.load(SshConfig.secretId(profileId));tunnelSecret=stored==null?new char[0]:stored;}
-            catch(Exception error){button.setEnabled(true);status.setText("Windows no pudo recuperar la contraseña SSH protegida.");Arrays.fill(testSecret,'\0');return;}
-        }
-        char[] testTunnelSecret=tunnelSecret;
+        char[] tunnelSecret = profile.ssh().enabled() ? sshPassword.getPassword() : new char[0];
+        boolean useStoredDatabase = password.isEnabled() && profile.type() != DatabaseType.SQLITE
+                && secret.length == 0 && (hadStoredPassword || unreadablePassword) && rememberPassword.isSelected();
+        boolean useStoredSsh = profile.ssh().enabled() && tunnelSecret.length == 0
+                && (hadStoredSshPassword || unreadableSshPassword) && rememberSshPassword.isSelected();
         long started = System.nanoTime();
         new SwingWorker<ConnectionCheck, Void>() {
             private java.util.List<String> availableDatabases;
             @Override protected ConnectionCheck doInBackground() throws Exception {
-                try (JdbcSession session = JdbcSession.open(profile, testSecret,testTunnelSecret, value -> SwingUtilities.invokeLater(() -> {
-                    driverProgress.setVisible(true);
-                    driverProgress.setValue(value);
-                    driverProgress.setString(value < 100 ? tr("Descargando adaptador ") + value + "%" : tr("Adaptador verificado"));
-                    status.setText(value < 100 ? tr("Descargando el controlador oficial de ") + profile.type().displayName() + "…" : tr("Probando conexión…"));
-                }))) {
-                    String product = session.connection().getMetaData().getDatabaseProductName();
-                    String version = session.connection().getMetaData().getDatabaseProductVersion();
-                    if (PostgresSupport.needsDatabaseSelection(profile)) {
-                        availableDatabases = PostgresSupport.databases(session.connection());
+                char[] testSecret = secret, testTunnelSecret = tunnelSecret;
+                try {
+                    if (useStoredDatabase) testSecret = loadForTest(profileId, "Ingresa la contraseña de base de datos para probar la conexión.");
+                    if (useStoredSsh) testTunnelSecret = loadForTest(SshConfig.secretId(profileId), "Ingresa la contraseña o frase SSH para probar la conexión.");
+                    try (JdbcSession session = JdbcSession.open(profile, testSecret, testTunnelSecret, value -> SwingUtilities.invokeLater(() -> {
+                        driverProgress.setVisible(true);
+                        driverProgress.setValue(value);
+                        driverProgress.setString(value < 100 ? tr("Descargando adaptador ") + value + "%" : tr("Adaptador verificado"));
+                        status.setText(value < 100 ? tr("Descargando el controlador oficial de ") + profile.type().displayName() + "…" : tr("Probando conexión…"));
+                    }))) {
+                        String product = session.connection().getMetaData().getDatabaseProductName();
+                        String version = session.connection().getMetaData().getDatabaseProductVersion();
+                        if (PostgresSupport.needsDatabaseSelection(profile)) {
+                            availableDatabases = PostgresSupport.databases(session.connection());
+                        }
+                        return new ConnectionCheck(product + " " + version, session.connection().getCatalog(),
+                                (System.nanoTime() - started) / 1_000_000L);
                     }
-                    return new ConnectionCheck(product + " " + version, session.connection().getCatalog(),
-                            (System.nanoTime() - started) / 1_000_000L);
                 } finally {
                     Arrays.fill(testSecret, '\0');
                     Arrays.fill(testTunnelSecret,'\0');
@@ -784,6 +807,19 @@ public final class ConnectionDialog extends CenteredDialog {
                 }
             }
         }.execute();
+    }
+
+    private char[] loadForTest(String id, String message) throws Exception {
+        try {
+            char[] stored = secretStore.load(id);
+            if (stored != null) return stored;
+        } catch (java.io.IOException | IllegalArgumentException | SecurityException failure) {
+            throw new java.io.IOException(tr(message), failure);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        }
+        throw new java.io.IOException(tr(message));
     }
 
     private void showDriverError(Exception exception) {
@@ -859,6 +895,15 @@ public final class ConnectionDialog extends CenteredDialog {
                     && sql.getMessage() != null && sql.getMessage().toLowerCase(java.util.Locale.ROOT).contains("using password: no")) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    /** Call only for a MySQL-family connection whose database password argument was empty. */
+    static boolean mysqlRejectedBlankPassword(Throwable error) {
+        if (missingDatabasePassword(error)) return true;
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof java.sql.SQLException sql && sql.getErrorCode() == 1045) return true;
         }
         return false;
     }

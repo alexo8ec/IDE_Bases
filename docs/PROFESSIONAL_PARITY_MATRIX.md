@@ -1,5 +1,11 @@
 # Matriz de paridad profesional
 
+El diseñador de PostgreSQL comprueba la identidad de las tablas, columnas y claves antes de cambiar una relación, y muestra el rol que ejecutará el DDL. PostgreSQL 16.9 verificó el rechazo de aprobaciones antiguas y el flujo de creación y eliminación desde la ventana. [Matriz de pruebas](TEST_MATRIX.md#en-desarrollo--creación-y-eliminación-revisadas-de-claves-foráneas-en-postgresql)
+
+El diseñador de SQL Server extiende la revisión a la creación y eliminación de claves foráneas. La ventana muestra la cuenta efectiva, el destino y el SQL. LocalDB en Windows y SQL Server Developer en Debian verificaron que una aprobación queda invalidada si se recrea una tabla o una clave durante la revisión. Quedan los recorridos equivalentes en más motores y macOS. [Matriz de pruebas](TEST_MATRIX.md#en-desarrollo--creación-y-eliminación-revisadas-de-claves-foráneas-en-sql-server)
+
+Los pares arbitrarios y los resultados de consultas comparten el informe HTML con la CLI y el programador. El informe indica qué lado quedó incompleto y conserva el número de celdas modificadas por columna. PostgreSQL y H2 verificaron el flujo en escenarios de comparación. Quedan más combinaciones de motores, ordenamientos y roles en tareas programadas. [Matriz de pruebas](TEST_MATRIX.md#en-desarrollo--informes-de-tablas-y-consultas-comparadas)
+
 La creación de bases desde el Explorador muestra el SQL, el servidor y la cuenta efectiva antes de pedir el nombre exacto. Los ensayos pasaron en PostgreSQL, MySQL, MariaDB y SQL Server Developer. Sigue pendiente verificar Snowflake y extender la revisión a las demás rutas administrativas. [Matriz de pruebas](TEST_MATRIX.md#en-desarrollo--creación-de-bases-desde-el-explorador)
 
 La reanudación de transferencias relacionadas verificó 50.002 filas en Oracle Free y SQL Server Developer con una cuenta de permisos restringidos. Ambos ensayos comprobaron claves compuestas y cambios de otra sesión. En Oracle se automatizó también la comprobación del bloqueo y la conservación de las filas confirmadas al reintentar. [Matriz de pruebas](TEST_MATRIX.md#en-desarrollo--reanudación-en-oracle-y-sql-server)

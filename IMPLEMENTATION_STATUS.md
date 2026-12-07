@@ -1,5 +1,24 @@
 # AdisDB — estado de implementación
 
+## En desarrollo · Creación y eliminación revisadas de claves foráneas en PostgreSQL
+
+- El diseñador muestra el rol efectivo, el destino y el SQL. La creación compara los identificadores de las tablas y columnas antes y después de aplicar el DDL dentro de la misma transacción. La eliminación adquiere el bloqueo de la tabla hija y comprueba la identidad y los metadatos de la clave antes de borrar la restricción.
+- Una aprobación se usa una sola vez. Cambiar de rol o recrear una tabla o clave invalida la revisión anterior. La auditoría registra la decisión y el resultado sin copiar las definiciones ni las filas.
+- El formulario ajusta su tamaño y posición al área útil de la pantalla y mantiene las acciones fuera de la zona de desplazamiento. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-y-eliminación-revisadas-de-claves-foráneas-en-postgresql)
+- El candidato local 0.19.181 incluye el instalador y ZIP de Windows x64, los paquetes Debian x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon. Windows y Debian verificaron el lanzamiento. Los ZIP de macOS pasaron la comprobación de contenido y arquitectura. [Archivos y sumas](build/qa-postgres-relationship/final-dist/SHA256SUMS.txt)
+
+## En desarrollo · Creación y eliminación revisadas de claves foráneas en SQL Server
+
+- El diseñador muestra la cuenta efectiva de la base destino, el esquema y el SQL antes de crear, sustituir o eliminar una relación. La consulta del usuario conserva la base activa del editor. La ejecución mantiene la sesión física y rechaza revisiones usadas o hechas con otro usuario o contexto.
+- La creación comprueba la identidad de ambas tablas y de las columnas seleccionadas dentro de la transacción. La eliminación comprueba la identidad y definición de la restricción antes y después de adquirir el bloqueo. Las comprobaciones evitan que una confirmación antigua actúe sobre un objeto recreado con el mismo nombre.
+- El registro distingue creación, sustitución y eliminación. SQL Server conserva la validación de los datos y sus permisos efectivos. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-y-eliminación-revisadas-de-claves-foráneas-en-sql-server)
+
+## En desarrollo · Informes de tablas y consultas comparadas
+
+- El comparador mapeado identifica por separado la cobertura de origen y destino. Si el límite impide confirmar una ausencia, la interfaz y el informe dicen **sin determinar**. Los conteos que solo representan una parte de los hallazgos se muestran como mínimos. Los cambios por columna se cuentan incluso cuando la muestra de diferencias ya alcanzó 200 entradas.
+- La ventana descarta un resultado si cambian los orígenes, el SQL, el límite o el mapeo mientras se compara. Las pestañas **Mapeo de columnas** y **Diferencias** mantienen visible el resultado en una ventana compacta.
+- La ventana, el programador y la CLI reutilizan el informe HTML de cobertura y conteos. El HTML excluye el SQL, las claves y los valores. El JSON conserva su formato anterior y añade la cobertura por lado y los conteos por columna. El programador guarda el HTML junto al JSON. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--informes-de-tablas-y-consultas-comparadas)
+
 ## En desarrollo · Creación de bases desde el Explorador
 
 - **Nueva base de datos** muestra el servidor, la cuenta efectiva y el SQL. La confirmación exige el nombre exacto. El ejecutor comprueba de nuevo la sesión física, el contexto y el estado de la transacción antes de crear la base. Los nombres se validan con el límite del motor para impedir el truncamiento de PostgreSQL. H2 indica cómo crear la base al configurar la conexión por archivo.
@@ -8,6 +27,8 @@
 
 ## En desarrollo · Llavero de macOS y reconexión
 
+- Al editar un perfil se distingue una entrada ausente de una entrada que el almacén seguro no permite leer. Guardar un formulario con el campo vacío conserva la entrada. El almacén solo recibe una orden de borrado desde el formulario cuando se desmarca explícitamente el guardado. La lectura y la prueba de conexión consultan el almacén en segundo plano.
+- Guardar y conectar con un perfil intacto y sin credenciales nuevas reutiliza la sesión abierta. Si hay que abrir una sesión y falta una credencial marcada para recordar, se solicita antes de iniciar JDBC. El reintento tras el código 1045 de MySQL o MariaDB también funciona con mensajes localizados cuando el intento envió una contraseña vacía. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--llavero-de-macos-y-reconexión)
 - El guardado en el Llavero usa la entrada estándar de `security` y comprueba el valor desde una nueva lectura. Los perfiles conservan sus identificadores y las entradas anteriores siguen disponibles. Se pide una contraseña si una entrada de la versión anterior está vacía o el Llavero deniega la lectura.
 - Si MySQL o MariaDB rechaza un intento sin contraseña, AdisDB ofrece ingresarla una vez y conserva la credencial SSH de ese intento. Al conectarse correctamente, guarda las credenciales que se hayan marcado para recordar. El ensayo del Llavero real requiere un Mac con el Llavero desbloqueado.
 
