@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.193 — actualización de escritorio
+
+- PostgreSQL permite cambiar de base desde el Explorador, el selector de Consulta SQL o con `USE` al comienzo del bloque. AdisDB verifica la conexión de destino antes de ejecutar las sentencias siguientes.
+- La ventana de comparación dedica una pestaña a cada paso, desde las fuentes hasta las diferencias. Al terminar, abre los resultados y deja visible el botón de informe, incluso con escala alta.
+- Oracle incorpora administración de PDB, planes estimados y herramientas de Data Pump y depuración PL/SQL. El zoom predeterminado de macOS se mantiene en el 80 %.
+
+## 0.19.192 — cambio de base PostgreSQL y herramientas Oracle
+
+- El cambio de base PostgreSQL desde el Explorador, el selector de Consulta SQL y un `USE` al principio del bloque abre una sesión nueva. Se conserva la conexión activa mientras se verifica el nuevo destino.
+- Oracle incluye un plan estimado con operadores y predicados del servidor, administración de PDB y exportación e importación de tablas con Data Pump.
+- La ventana de comparación reserva espacio para los resultados y las acciones en tamaños compactos con escala alta.
+
 ## 0.19.191 — ayuda de firmas SQL en más motores
 
 - El editor muestra firmas de Oracle, MySQL, MariaDB y SQL Server, incluidas funciones anidadas, tipos explícitos y argumentos opcionales cuando el catálogo los declara.

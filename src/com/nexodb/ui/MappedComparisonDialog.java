@@ -13,8 +13,6 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Window;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -118,7 +116,7 @@ final class MappedComparisonDialog extends CenteredDialog {
                         names.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
                         names.setSelectedIndex(0);
                         var scroll = new JScrollPane(names);
-                        scroll.setPreferredSize(new java.awt.Dimension(360, 260));
+                        scroll.setPreferredSize(new Dimension(360, 260));
                         if (JOptionPane.showConfirmDialog(button, scroll, tr("Elegir tabla"),
                                 JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION && names.getSelectedIndex() >= 0) {
                             var item = items.get(names.getSelectedIndex());
@@ -177,8 +175,7 @@ final class MappedComparisonDialog extends CenteredDialog {
         @Override public Class<?> getColumnClass(int column) { return column == 2 ? Boolean.class : String.class; }
     };
     private final JTable columns = new JTable(mapping);
-    private final JTabbedPane reviewTabs = new JTabbedPane();
-    private final JSplitPane workspace;
+    private final JTabbedPane reviewTabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
     private final DefaultTableModel details = new DefaultTableModel(
             new Object[]{tr("Estado"), tr("Clave"), tr("Columna origen"), tr("Columna destino"),
                     tr("Valor origen"), tr("Valor destino")}, 0) {
@@ -189,10 +186,10 @@ final class MappedComparisonDialog extends CenteredDialog {
     private final JCheckBox includeValues = new JCheckBox(tr("Incluir claves y valores de muestra en JSON"));
     private final JCheckBox reviewDeletions = new JCheckBox(tr("Revisar filas que solo existen en el destino"));
     private final JLabel status = new JLabel(tr("Introduce los nombres exactos de las columnas o sus alias."));
-    private final JButton run = new JButton(tr("Comparar")), stop = new JButton(tr("Cancelar comparación"));
-    private final JButton open = new JButton(tr("Abrir receta…")), save = new JButton(tr("Guardar receta…"));
-    private final JButton saveReport = new JButton(tr("Guardar informe HTML…"));
-    private final JButton synchronize = new JButton(tr("Sincronizar filas…"));
+    private final JButton run = new JButton(tr("Comparar")), stop = new JButton(tr("Cancelar"));
+    private final JMenuItem open = new JMenuItem(tr("Abrir receta…")), save = new JMenuItem(tr("Guardar receta…"));
+    private final JButton saveReport = new JButton(tr("Informe"));
+    private final JMenuItem synchronize = new JMenuItem(tr("Sincronizar filas…"));
     private DataComparison.SynchronizationMode synchronizationMode = DataComparison.SynchronizationMode.REVIEWED_BATCH;
     private SqlTransferControl control;
     private Reviewed reviewed;
@@ -209,9 +206,17 @@ final class MappedComparisonDialog extends CenteredDialog {
         var inputs = new JPanel(new GridLayout(1, 2, 8, 0));
         inputs.add(left.form("Origen"));
         inputs.add(right.form("Destino"));
-        var inputScroll = new JScrollPane(inputs);
+        var inputArea = new JPanel(new BorderLayout(0, 6));
+        var options = wrappingRow(root, FlowLayout.LEFT);
+        options.add(new JLabel(tr("Filas por lado")));
+        options.add(limit);
+        options.add(includeValues);
+        options.add(reviewDeletions);
+        reviewDeletions.setToolTipText(tr("Las eliminaciones requieren mapear todas las columnas del destino y una confirmación adicional."));
+        inputArea.add(inputs, BorderLayout.CENTER);
+        inputArea.add(options, BorderLayout.SOUTH);
+        var inputScroll = new JScrollPane(inputArea);
         inputScroll.setBorder(BorderFactory.createEmptyBorder());
-        inputScroll.setMinimumSize(new Dimension(0, 0));
 
         var maps = new JPanel(new BorderLayout(0, 5));
         maps.add(new JScrollPane(columns));
@@ -227,45 +232,32 @@ final class MappedComparisonDialog extends CenteredDialog {
         edit.add(remove);
         maps.add(edit, BorderLayout.SOUTH);
         var sample = new JScrollPane(differences);
-        sample.setBorder(BorderFactory.createTitledBorder(tr("Muestra de hasta 200 diferencias")));
+        sample.setBorder(BorderFactory.createEmptyBorder());
+        sample.setToolTipText(tr("Muestra de hasta 200 diferencias"));
+        differences.setFillsViewportHeight(true);
+        reviewTabs.addTab(tr("Origen y destino"), inputScroll);
         reviewTabs.addTab(tr("Mapeo de columnas"), maps);
         reviewTabs.addTab(tr("Diferencias"), sample);
-        var sampleInsets = sample.getInsets();
-        int tabHeight = reviewTabs.getFontMetrics(reviewTabs.getFont()).getHeight();
-        int minimumReviewHeight = differences.getRowHeight()
-                + differences.getTableHeader().getPreferredSize().height
-                + sample.getHorizontalScrollBar().getPreferredSize().height
-                + sampleInsets.top + sampleInsets.bottom + tabHeight + 26;
-        reviewTabs.setMinimumSize(new Dimension(0, minimumReviewHeight));
-        workspace = new JSplitPane(JSplitPane.VERTICAL_SPLIT, inputScroll, reviewTabs);
-        workspace.setContinuousLayout(true);
-        workspace.setResizeWeight(0.35);
-        workspace.setBorder(BorderFactory.createEmptyBorder());
-        workspace.addComponentListener(new ComponentAdapter() {
-            @Override public void componentResized(ComponentEvent event) {
-                keepReviewVisible();
-            }
-        });
-        root.add(workspace, BorderLayout.CENTER);
+        root.add(reviewTabs, BorderLayout.CENTER);
 
         var footer = new JPanel(new BorderLayout());
-        var messages = new JPanel(new BorderLayout(0, 2));
-        messages.add(status, BorderLayout.NORTH);
         status.putClientProperty("html.disable", true);
         status.addPropertyChangeListener("text", change -> status.setToolTipText(status.getText()));
-        var options = wrappingRow(root, FlowLayout.LEFT);
-        options.add(new JLabel(tr("Filas por lado")));
-        options.add(limit);
-        options.add(includeValues);
-        reviewDeletions.setToolTipText(tr("Las eliminaciones requieren mapear todas las columnas del destino y una confirmación adicional."));
-        messages.add(reviewDeletions, BorderLayout.CENTER);
-        messages.add(options, BorderLayout.SOUTH);
-        footer.add(messages, BorderLayout.NORTH);
+        footer.add(status, BorderLayout.NORTH);
         var actions = wrappingRow(root, FlowLayout.RIGHT);
-        actions.add(open);
-        actions.add(save);
+        var extraActions = new JPopupMenu();
+        extraActions.add(open);
+        extraActions.add(save);
+        extraActions.addSeparator();
+        extraActions.add(synchronize);
+        var more = new JButton(IconFactory.of(IconFactory.Kind.SETTINGS, 16));
+        more.putClientProperty("JComponent.minimumWidth", 0);
+        more.setToolTipText(tr("Recetas y sincronización"));
+        more.getAccessibleContext().setAccessibleName(tr("Recetas y sincronización"));
+        more.addActionListener(event -> extraActions.show(more, 0, more.getHeight()));
+        actions.add(more);
+        saveReport.setToolTipText(tr("Guardar informe HTML…"));
         actions.add(saveReport);
-        actions.add(synchronize);
         actions.add(run);
         actions.add(stop);
         footer.add(actions, BorderLayout.SOUTH);
@@ -278,6 +270,12 @@ final class MappedComparisonDialog extends CenteredDialog {
         run.addActionListener(e -> start());
         stop.addActionListener(e -> cancel());
         stop.setEnabled(false);
+        stop.setVisible(false);
+        stop.addPropertyChangeListener("enabled", event -> {
+            stop.setVisible(stop.isEnabled());
+            run.setVisible(!stop.isEnabled());
+            footer.revalidate();
+        });
         saveReport.setEnabled(false);
         synchronize.setEnabled(false);
         synchronize.setToolTipText(tr("Compara dos tablas MySQL o MariaDB completas con la clave primaria del destino."));
@@ -296,13 +294,6 @@ final class MappedComparisonDialog extends CenteredDialog {
         var insets = getToolkit().getScreenInsets(screen);
         setSize(Math.min(1050, bounds.width - insets.left - insets.right - 24),
                 Math.min(670, bounds.height - insets.top - insets.bottom - 24));
-        workspace.setDividerLocation(Math.min(inputs.getPreferredSize().height, getHeight() / 3));
-    }
-
-    private void keepReviewVisible() {
-        int maxInputHeight = Math.max(0,
-                workspace.getHeight() - workspace.getDividerSize() - reviewTabs.getMinimumSize().height);
-        if (workspace.getDividerLocation() > maxInputHeight) workspace.setDividerLocation(maxInputHeight);
     }
 
     private static JPanel wrappingRow(JPanel workspace, int alignment) {
@@ -365,6 +356,7 @@ final class MappedComparisonDialog extends CenteredDialog {
             mapping.setRowCount(0);
             details.setRowCount(0);
             for (var column : saved.columns()) mapping.addRow(new Object[]{column.source(), column.target(), column.key()});
+            reviewTabs.setSelectedIndex(0);
             status.setText(tr("Receta cargada."));
         } catch (Exception failure) { error(failure); }
     }
@@ -433,8 +425,7 @@ final class MappedComparisonDialog extends CenteredDialog {
                         reviewed = new Reviewed(requested, result, review.synchronization());
                         saveReport.setEnabled(!savingReport);
                         synchronize.setEnabled(review.synchronization() != null);
-                        reviewTabs.setSelectedIndex(1);
-                        keepReviewVisible();
+                        reviewTabs.setSelectedIndex(2);
                         String block = review.synchronizationBlock();
                         status.setText(block.isBlank() ? result.summary() : result.summary() + " · " + tr(block));
                     } catch (Exception failure) {
@@ -480,7 +471,7 @@ final class MappedComparisonDialog extends CenteredDialog {
         });
         table.setRowSelectionInterval(0, 0);
         var grid = new JScrollPane(table);
-        grid.setPreferredSize(new java.awt.Dimension(540, 180));
+        grid.setPreferredSize(new Dimension(540, 180));
         var review = new JPanel(new BorderLayout(0, 6));
         var heading = new JPanel(new GridLayout(0, 1, 0, 4));
         heading.add(new JLabel(destination.profile().name() + " · " + plan.target() + " · " + plan.account()));
@@ -508,7 +499,7 @@ final class MappedComparisonDialog extends CenteredDialog {
         control = cancellation;
         synchronizing = true;
         for (var button : List.of(run, open, save, synchronize)) button.setEnabled(false);
-        stop.setText(tr("Cancelar sincronización"));
+        stop.setToolTipText(tr("Cancelar sincronización"));
         stop.setEnabled(true);
         status.setText(tr("Verificando y sincronizando las filas elegidas…"));
         new SwingWorker<MysqlRowSynchronization.Result, Void>() {
@@ -523,7 +514,7 @@ final class MappedComparisonDialog extends CenteredDialog {
                 synchronizing = false;
                 if (!isDisplayable()) return;
                 for (var button : List.of(run, open, save)) button.setEnabled(true);
-                stop.setText(tr("Cancelar comparación"));
+                stop.setToolTipText(tr("Cancelar comparación"));
                 stop.setEnabled(false);
                 invalidateResult();
                 try {

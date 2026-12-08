@@ -181,7 +181,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de resultado de conexion fallaron.
 if ($LASTEXITCODE -ne 0) { throw 'La prueba de casillas en la ventana de comparacion fallo.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.AdvancedDataCompareTest
 if ($LASTEXITCODE -ne 0) { throw 'Falló la comparación de datos avanzada.' }
-& java '-Dnexodb.disableDraftPersistence=true' '-Dsun.java2d.uiScale=2' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.MappedComparisonWindowTest
+& java '-Dnexodb.disableDraftPersistence=true' '-Dflatlaf.uiScale=2' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.ui.MappedComparisonWindowTest
 if ($LASTEXITCODE -ne 0) { throw 'Falló la prueba del informe HTML en la ventana de comparación.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp "$testClasspath;$projectRoot/build/h2-test.jar" com.nexodb.db.DataQualityServiceTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de perfil, enmascaramiento y datos de prueba fallaron.' }

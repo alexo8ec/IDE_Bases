@@ -1,5 +1,26 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.193 · Paquetes y actualizador
+
+- Los seis archivos de escritorio coinciden con las sumas SHA-256 de la entrega. El lector del actualizador selecciona correctamente sus cinco paquetes. Las notas salen del historial y conservan la entrada de la versión actual. [Informe](../dist/publication-report.json) · [Verificación del lector](../build/qa-release-019193/update-manifest-check-fixed.log)
+- Arrancó el lanzador portable Windows x64. La actualización de 0.19.186 a 0.19.193 pasó en una instalación temporal. La prueba gráfica del candidato final comprobó la primera fila, el botón de informe y la vuelta al mapeo y a las fuentes a 480 × 350 y escala del 200 %. [Paquetes y arranque](../build/qa-release-019193/packages-checked-fixed.log) · [Actualización](../build/qa-release-019193/windows-transition-fixed.log) · [Prueba gráfica](../build/qa-release-019193/windows-comparison-fixed.log)
+- Debian 12 instaló sobre la 0.19.181 los DEB definitivos de x64 y ARM64, abrió la CLI con una cuenta estándar y aprobó la misma prueba del comparador al 200 %. Antes de la corrección, ambas arquitecturas reproducían la fila recortada. [Debian x64](../build/qa-release-019193/debian-x64-fixed/debian-console.log) · [Debian ARM64](../build/qa-release-019193/debian-arm64-fixed/debian-console.log)
+- Los ZIP de macOS Intel y Apple Silicon contienen un ejecutable del procesador esperado y el JAR de escritorio verificado. Quedan pendientes el arranque gráfico en macOS y la firma pública.
+
+## 0.19.192 · Cambio de base PostgreSQL y comparador compacto
+
+- PostgreSQL 16.9 con TLS verificó el selector con un nombre sensible a mayúsculas, el clic en el Explorador y un `USE` seguido de `SELECT current_database()`. Los tres recorridos usaron conexiones nuevas al mismo servidor temporal. La pestaña de resultados conservó el nombre de su base. La prueba del lector añade identificadores entre comillas y rechazo de directivas mal formadas. [Prueba nativa](../build/qa-oracle-developer-019192/postgres-switch-final.log) · [Código de la prueba](../tests/com/nexodb/db/PostgresSupportTest.java)
+- La prueba de escritorio del comparador a 480 × 350 y escala FlatLaf al 200 % verificó la primera fila de diferencias, la visibilidad del informe y el rechazo de un resultado de comparación obsoleto en Windows. Los cinco trabajos remotos de 0.19.191 fallaron en ese recorrido. [Regresión local](../build/qa-oracle-developer-019192/comparison-200.log) · [Ejecución remota](https://github.com/alexo8ec/IDE_Bases/actions/runs/48044583148)
+- Se verificó la condición de publicación con dos diferencias reales entre revisiones. El cambio exclusivo del informe y la matriz de pruebas conserva el candidato. Una diferencia de código requiere recompilarlo. El push sigue protegido frente a cambios que lleguen durante el paso final.
+- La suite de Windows y el mismo ejecutor gráfico que usa GitHub Actions pasaron. El candidato local incluye el instalador y el ZIP de Windows, y paquetes para Linux y macOS en x64 y ARM64. Se verificaron los manifiestos, SHA-256, CPU y contenido de los paquetes. El ZIP de Windows arrancó con su runtime. [Puerta gráfica](../build/qa-oracle-developer-019192/desktop-gate-windows.log) · [Paquetes](../build/qa-oracle-developer-019192/packages-checked.log)
+- El actualizador reemplazó el ZIP estable 0.19.186 por el candidato final 0.19.192 en una instalación temporal de Windows y limpió sus archivos de trabajo. [Prueba del salto](../build/qa-oracle-developer-019192/windows-final-transition.log) · [Candidato local](../build/qa-oracle-developer-019192/final-release/dist/)
+
+### Oracle Free 23.26.4
+
+- El rol de PDB con acceso limitado verificó el plan estimado y sus predicados. Una función de prueba con efecto lateral permitió comprobar que Oracle preparó el plan sin ejecutar el SELECT. El esquema del editor se conservó.
+- Desde CDB$ROOT se comprobó que el diseño excluye la semilla, rechaza un cambio con revisión antigua y alterna la PDB entre montada, abierta en lectura y abierta en lectura/escritura. Se usó una imagen descartable. [Resultados de PDB y plan](../build/qa-oracle-toolbar-native/oracle-dev-019192-verify/debian-console.log)
+- La exportación e importación Data Pump y la observación de una variable PL/SQL siguen pendientes de un ciclo nativo completo. En los primeros ensayos Data Pump no confirmó el final del trabajo y Probe no se detuvo en la línea indicada. Después de ajustar ambas rutas, el Oracle Free descartable dejó de completar el arranque tanto en modo acelerado como en emulación de CPU. La última ejecución validó los hashes de entrada y se detuvo antes de ejecutar los ensayos. [Prueba reproducible](../tests/com/nexodb/db/NativeOracleDeveloperTest.java) · [Último arranque](../build/qa-oracle-developer-019192/oracle-final-tcg.log)
+
 ## 0.19.191 · Firmas por dialecto
 
 Se usaron instancias locales aisladas y objetos sintéticos. Las pruebas dirigidas cargaron el JAR candidato con SHA-256 `3d039c490a6694b1404f58cb5e6d4c0680a3ec2d12ef0bfddbc1f3018aa0add2`. El recorrido Oracle arrancó en una máquina virtual Debian x64 con una imagen Oracle Free fijada por digest. [Cotejo de compilaciones](../build/qa-datagrip-019191/jar-comparison.json)

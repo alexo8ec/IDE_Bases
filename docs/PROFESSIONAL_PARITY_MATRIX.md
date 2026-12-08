@@ -1,5 +1,19 @@
 # Matriz de paridad profesional
 
+## 0.19.192 · Oracle SQL Developer
+
+La evaluación conserva los cinco recorridos de Oracle de la 0.19.191. La administración de PDB y los planes estimados suman **2/2** dentro de Oracle Free 23.26.4. Con una cuenta restringida se verificaron los operadores, el catálogo y la ausencia de ejecución de la consulta. Desde la raíz se verificaron cierre, apertura en lectura, apertura en escritura, protección de la semilla y rechazo de una aprobación obsoleta.
+
+| Recorrido | Puntos verificados | Alcance |
+|---|---:|---|
+| Conexión y lectura de catálogo en PDB | 2/2 | Catálogo con cuenta de PDB. |
+| Exploración y análisis PL/SQL | 1/2 | Lectura de paquetes y firmas. La interacción del depurador requiere completar su ensayo nativo. |
+| Respaldo lógico y restauración | 2/2 | Respaldo SQL de AdisDB validado previamente. |
+| Administración de PDB y planes | 2/2 | Apertura y cierre revisados. Plan estimado con predicados y esquema explícito. |
+| Data Pump desde el IDE | 0/2 | Interfaz y trabajo Oracle implementados. Falta confirmar exportación, importación y conservación de filas y restricciones sobre el candidato. |
+
+**Puntuación verificada actual · 7/10.** Este resultado usa la edición Oracle Free y los roles definidos en el laboratorio. [Comparación histórica](#019191--comparación-por-recorridos) · [Oracle SQL Developer](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html)
+
 ## 0.19.191 · Comparación por recorridos
 
 Cada fila puntúa **cinco recorridos de AdisDB** frente al referente. Cada recorrido vale 2 puntos si el escenario descrito tiene evidencia reproducible, 1 si la cobertura es parcial y 0 si falta evidencia suficiente. El alcance varía según la especialidad del producto. Las referencias de los fabricantes fijan el alcance. Las notas se basan en ensayos de AdisDB, incluida evidencia de entregas anteriores que se indica en cada fila. Una comparación directa con el mismo servidor, hardware y conjunto de datos sigue pendiente.

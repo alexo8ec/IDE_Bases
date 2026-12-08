@@ -41,6 +41,12 @@ final class EngineAdministrationPanel extends JPanel {
             locks.addActionListener(event -> openPostgresLocks.run());
             actions.add(locks);
         }
+        if (origin.profile().type() == com.nexodb.model.DatabaseType.ORACLE) {
+            var tools = UiLanguage.button("Herramientas Oracle…");
+            tools.setIcon(IconFactory.of(IconFactory.Kind.DATABASE, 16));
+            tools.addActionListener(event -> new OracleToolsDialog(this, origin).setVisible(true));
+            actions.add(tools);
+        }
         actions.add(refresh);header.add(actions,BorderLayout.EAST);
         add(header,BorderLayout.NORTH);
         table.setName("engine-administration-capabilities"); table.setAutoCreateRowSorter(true); table.setFillsViewportHeight(true); table.setRowHeight(25); table.getColumnModel().getColumn(0).setPreferredWidth(220); table.getColumnModel().getColumn(1).setPreferredWidth(130); table.getColumnModel().getColumn(2).setPreferredWidth(620);

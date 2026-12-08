@@ -135,9 +135,6 @@ jobs:
           $channelDirectory = if ($env:ADISDB_CHANNEL -eq 'STABLE') { 'dist' } else { "dist/channels/$($env:ADISDB_CHANNEL.ToLowerInvariant())" }
           $candidate = Join-Path $env:RUNNER_TEMP 'adisdb-candidate'
           ./tools/copy-release-candidate.ps1 -Source $channelDirectory -Destination (Join-Path $candidate 'packages') -IncludeAndroid:(-not $desktopOnly)
-          if ($env:ADISDB_CHANNEL -eq 'STABLE') {
-            Copy-Item -LiteralPath README.md -Destination $candidate
-          }
 
       - name: Guardar candidato para verificación
         uses: actions/upload-artifact@v4

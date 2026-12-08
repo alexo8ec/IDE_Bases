@@ -34,6 +34,23 @@ public final class PostgresSupport {
         return replaceDatabase(profile, database, database);
     }
 
+    /** AdisDB editor directive. PostgreSQL itself does not accept USE. */
+    public static String editorUseTarget(String statement) {
+        if (!EDITOR_USE_START.matcher(statement).lookingAt()) return null;
+        var match = EDITOR_USE.matcher(statement);
+        if (!match.matches()) throw new IllegalArgumentException(tr("Escribe USE seguido de un nombre de base PostgreSQL."));
+        String name = match.group(1);
+        if (name.charAt(0) == '"') return name.substring(1, name.length()-1).replace("\"\"", "\"");
+        return name.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static final String EDITOR_TRIVIA = "(?:\\s++|--[^\\r\\n]*(?:\\r?\\n|$)|/\\*[\\s\\S]*?\\*/)*+";
+    private static final Pattern EDITOR_USE_START = Pattern.compile(EDITOR_TRIVIA + "USE(?=\\s|/\\*|--|;|$)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern EDITOR_USE = Pattern.compile(EDITOR_TRIVIA + "USE(?=\\s|/\\*|--)"
+            + EDITOR_TRIVIA + "(\"(?:[^\"]|\"\")+\"|[\\p{L}_][\\p{L}\\p{N}_$]*)"
+            + EDITOR_TRIVIA + ";?" + EDITOR_TRIVIA, Pattern.CASE_INSENSITIVE);
+
     static ConnectionProfile initialProfile(ConnectionProfile profile) {
         Matcher match = URL.matcher(profile.jdbcUrl());
         if (profile.type() == DatabaseType.POSTGRESQL && match.matches()

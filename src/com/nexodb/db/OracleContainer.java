@@ -72,7 +72,7 @@ public final class OracleContainer {
         }
     }
 
-    public static Inventory inspect(JdbcSession origin) throws SQLException {
+    public static Inventory inspect(JdbcSession origin) throws Exception {
         requireOracle(origin);
         Context selected = context(origin.connection());
         try (var auxiliary = origin.openAuxiliary(true)) {
@@ -109,7 +109,7 @@ public final class OracleContainer {
         return new Review(inventory.context(), selected, inventory.roles(), action);
     }
 
-    public static Pdb apply(JdbcSession origin, Review approval) throws SQLException {
+    public static Pdb apply(JdbcSession origin, Review approval) throws Exception {
         requireOracle(origin);
         if (!approval.context().root() || !approval.action().accepts(approval.pdb()))
             throw new SQLException("La aprobación requiere CDB$ROOT y una PDB administrable.");

@@ -207,6 +207,7 @@ public final class MainFrame extends JFrame {
         queryPanel.setDatabaseChangeConsumer(database -> {
             if (!objectSearch.getText().isBlank()) searchObjects();
         });
+        queryPanel.setPostgresDatabaseSwitch((database, ready) -> switchPostgresDatabase(session, database, ready));
         queryPanel.setColumnEditor((origin,target,column,delete)->{
             TableWorkbenchPanel panel=openTable(origin,target.table(),TableWorkbenchPanel.COLUMNS);
             if(panel!=null)panel.requestColumnAction(column,delete);
@@ -2219,12 +2220,18 @@ public final class MainFrame extends JFrame {
             @Override public void mousePressed(MouseEvent e) { showTreeMenuIfNeeded(e); }
             @Override public void mouseReleased(MouseEvent e) { showTreeMenuIfNeeded(e); }
             @Override public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() != 2) return;
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
                 TreePath path = objectTree.getPathForLocation(e.getX(), e.getY());
                 if (path == null) return;
                 LazyNode node = (LazyNode) path.getLastPathComponent();
                 SchemaItem item = node.item();
                 JdbcSession target = node.nodeSession();
+                if (e.getClickCount() == 1 && item.kind() == SchemaItem.Kind.SCHEMA && target != null
+                        && target.profile().type() == DatabaseType.POSTGRESQL) {
+                    activateDatabase(target, item);
+                    return;
+                }
+                if (e.getClickCount() != 2) return;
                 String interruptedId = interruptedNodeId(node);
                 if (interruptedId != null) retryConnection(interruptedId);
                 else if (item.kind() == SchemaItem.Kind.ROOT && target != null) activateSession(target);
@@ -4969,7 +4976,7 @@ public final class MainFrame extends JFrame {
                 && item.kind() == SchemaItem.Kind.SCHEMA
                 && !isCurrentPostgresDatabase(target, database)) {
             setStatus(new Object[]{UiLanguage.key("Base PostgreSQL descubierta: "), database,
-                    UiLanguage.key(". Usa «Usar esta base» para abrirla.")});
+                    UiLanguage.key(". Haz clic para abrirla.")});
             return;
         }
         if(database!=null&&!database.isBlank()){queryPanel.selectDatabase(database);setStatus(new Object[]{UiLanguage.key("Base activa: "),database});}
@@ -4986,12 +4993,33 @@ public final class MainFrame extends JFrame {
 
     private boolean isCurrentPostgresDatabase(JdbcSession target, String database) {
         return database != null && !database.isBlank()
-                && database.equalsIgnoreCase(currentPostgresDatabase(target));
+                && database.equals(currentPostgresDatabase(target));
     }
 
     /** Reopens a PostgreSQL profile on the selected database, retaining SSH settings. */
     private void switchPostgresDatabase(JdbcSession target, String database) {
+        switchPostgresDatabase(target, database, () -> {});
+    }
+
+    private void switchPostgresDatabase(JdbcSession target, String database, Runnable ready) {
         if (target == null || !target.isOpen() || database == null || database.isBlank()) return;
+        if (isCurrentPostgresDatabase(target, database)) { ready.run(); return; }
+        if (!queryPanel.canSwitchPostgresDatabase()) {
+            setStatus(tr("Termina la consulta o guarda los cambios antes de cambiar de base."));
+            return;
+        }
+        try {
+            if (!target.getAutoCommit() || com.nexodb.db.ManagedConnection.hasActiveTransaction(target.connection())) {
+                setStatus(tr("Confirma o revierte la transacción y activa Auto-commit antes de cambiar de base PostgreSQL."));
+                return;
+            }
+        } catch (SQLException error) {
+            showError(tr("No se pudo comprobar la transacción de PostgreSQL"), error);
+            return;
+        }
+        for (Component component : workspaceTabs.getComponents()) {
+            if (component instanceof TableWorkbenchPanel table && table.session() == target && !table.canClose()) return;
+        }
         ConnectionProfile base = profileStore.load().stream()
                 .filter(profile -> profile.id().equals(target.profile().id()))
                 .findFirst().orElse(target.profile());
@@ -5037,6 +5065,7 @@ public final class MainFrame extends JFrame {
             Arrays.fill(sshSecret, '\0');
             return;
         }
+        queryPanel.setExternalBusy(true);
         setBusy(true);
         setStatus(new Object[]{UiLanguage.key("Abriendo PostgreSQL: "), database, "…"});
         final char[] selectedPassword = password;
@@ -5045,9 +5074,14 @@ public final class MainFrame extends JFrame {
             @Override protected JdbcSession doInBackground() throws Exception {
                 try {
                     ConnectionProfile selected = PostgresSupport.withDatabase(base, database);
-                    return JdbcSession.open(selected, selectedPassword, selectedSshSecret, value ->
+                    JdbcSession opened = JdbcSession.open(selected, selectedPassword, selectedSshSecret, value ->
                             SwingUtilities.invokeLater(() -> setStatus(new Object[]{
                                     UiLanguage.key("Abriendo PostgreSQL: "), database, " (", value, "%)"})));
+                    if (!database.equals(currentPostgresDatabase(opened))) {
+                        opened.close();
+                        throw new SQLException("PostgreSQL abrió una base distinta de la seleccionada.");
+                    }
+                    return opened;
                 } finally {
                     Arrays.fill(selectedPassword, '\0');
                     Arrays.fill(selectedSshSecret, '\0');
@@ -5055,6 +5089,7 @@ public final class MainFrame extends JFrame {
             }
 
             @Override protected void done() {
+                boolean activated = false;
                 try {
                     JdbcSession next = get();
                     if (sessions.get(target.profile().id()) != target) {
@@ -5067,15 +5102,19 @@ public final class MainFrame extends JFrame {
                         removeWorkspaceTabs(previous);
                         closeSpecificSession(previous);
                     }
-                    activateSession(next);
-                    queryPanel.selectDatabase(database);
+                    if (session == target) {
+                        activateSession(next);
+                        activated = true;
+                    }
                     refreshConnectionObjects(next);
                     setStatus(new Object[]{UiLanguage.key("Base PostgreSQL activa: "), database});
                 } catch (Exception error) {
                     showError(tr("No se pudo abrir la base PostgreSQL"), rootCause(error));
                 } finally {
+                    queryPanel.setExternalBusy(false);
                     setBusy(false);
                 }
+                if (activated) ready.run();
             }
         }.execute();
     }

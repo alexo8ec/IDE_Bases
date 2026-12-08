@@ -46,6 +46,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -175,6 +176,8 @@ public final class QueryPanel extends JPanel {
     private final Consumer<String> statusConsumer;
     private final Consumer<Boolean> busyConsumer;
     private Consumer<String> databaseChangeConsumer = name -> {};
+    private java.util.function.BiConsumer<String,Runnable> postgresDatabaseSwitch;
+    private boolean restoringPostgresSelection;
     private String requestedDatabase="";
     private JdbcSession session;
     private QueryResult currentResult;
@@ -442,6 +445,9 @@ public final class QueryPanel extends JPanel {
     }
 
     private void setSession(JdbcSession session, boolean finishEditing) {
+        boolean keepPostgresReadOnly = readOnly.isSelected() && this.session != null && session != null
+                && this.session.profile().type() == DatabaseType.POSTGRESQL
+                && this.session.profile().id().equals(session.profile().id());
         if (finishEditing && this.session != session) for (int i=0;i<outputTabs.getTabCount();i++)
             if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel && panel.isShowing()) panel.finishEditing();
         this.session = session;
@@ -450,7 +456,7 @@ public final class QueryPanel extends JPanel {
         transactionsSupported = false;
         refreshToolbarScope();
         requestedDatabase="";
-        readOnly.setSelected(session == null || session.profile().readOnly());
+        readOnly.setSelected(session == null || session.profile().readOnly() || keepPostgresReadOnly);
         sqlKeywords=SqlVocabulary.base();for(SqlEditorPane pane:queryEditors){pane.setKeywords(sqlKeywords);pane.setDialect(session==null?com.nexodb.model.DatabaseType.GENERIC:session.profile().type());}if(splitPreview!=null){splitPreview.setKeywords(sqlKeywords);splitPreview.setDialect(session==null?DatabaseType.GENERIC:session.profile().type());syncSplitPreview();}
         completionGeneration++;completionCatalogGeneration++;
         if(columnWorker!=null)columnWorker.cancel(true);
@@ -531,12 +537,24 @@ public final class QueryPanel extends JPanel {
     }
 
     public String activeDatabase() {
+        if (session != null && toolbarType == DatabaseType.POSTGRESQL) {
+            try { return Objects.toString(session.connection().getCatalog(), session.profile().database()); }
+            catch (SQLException unavailable) { return session.profile().database(); }
+        }
         Object selected = database.getSelectedItem();
         return selected == null || SELECT_DATABASE.equals(selected.toString()) ? "" : selected.toString();
     }
 
     public void setDatabaseChangeConsumer(Consumer<String> consumer) {
         databaseChangeConsumer = consumer == null ? name -> {} : consumer;
+    }
+
+    void setPostgresDatabaseSwitch(java.util.function.BiConsumer<String,Runnable> switcher) {
+        postgresDatabaseSwitch = switcher;
+    }
+
+    boolean canSwitchPostgresDatabase() {
+        return canChangeQuery() && !hasPendingResultChanges();
     }
 
     public void setToolHandler(Consumer<String> handler){toolHandler=handler;}
@@ -1219,10 +1237,11 @@ public final class QueryPanel extends JPanel {
         UiLanguage.text(databaseLabel, UiLanguage.key(type == DatabaseType.SQLITE ? "Archivo: "
                 : usesSchemas() ? "Esquema: " : "Base: "));
         database.getAccessibleContext().setAccessibleName(databaseLabel.getText().trim());
-        databaseLabel.setLabelFor(fixedCatalog() ? namespaceValue : database);
-        ((CardLayout) namespaceViews.getLayout()).show(namespaceViews, fixedCatalog() ? "fixed" : "selector");
+        boolean file = type == DatabaseType.SQLITE;
+        databaseLabel.setLabelFor(file ? namespaceValue : database);
+        ((CardLayout) namespaceViews.getLayout()).show(namespaceViews, file ? "fixed" : "selector");
         if (type == DatabaseType.POSTGRESQL) {
-            UiLanguage.tooltip(namespaceValue, UiLanguage.key("Para elegir otra base de PostgreSQL, abre la conexión desde el explorador."));
+            UiLanguage.tooltip(database, UiLanguage.key("Cambiar base PostgreSQL"));
         } else if (type == DatabaseType.SQLITE) {
             UiLanguage.tooltip(namespaceValue, session.profile().database());
         } else {
@@ -1510,6 +1529,44 @@ public final class QueryPanel extends JPanel {
         List<Integer> statementOffsets=new ArrayList<>();int offsetCursor=0;for(String statement:statements){int at=sql.indexOf(statement,offsetCursor);statementOffsets.add(scriptOffset+(at<0?offsetCursor:at));offsetCursor=(at<0?offsetCursor:at)+statement.length();}
         DatabaseType declaredType = session.profile().type();
         DatabaseType editorDialect = declaredType == DatabaseType.GENERIC ? toolbarType : declaredType;
+        if (editorDialect == DatabaseType.POSTGRESQL) {
+            String selectedDatabase = null;
+            for (int i = 0; i < statements.size(); i++) {
+                try {
+                    String directive = com.nexodb.db.PostgresSupport.editorUseTarget(statements.get(i));
+                    if (directive == null) continue;
+                    if (i != 0) throw new IllegalArgumentException(tr("En PostgreSQL, pon USE como primera instrucción del bloque que vas a ejecutar."));
+                    selectedDatabase = directive;
+                } catch (IllegalArgumentException error) {
+                    appendMessage(tr("Error"), error.getMessage());
+                    outputTabs.setSelectedComponent(messagesScroll);
+                    executedEditor.setCaretPosition(Math.min(statementOffsets.get(i), executedDocument.length()));
+                    return;
+                }
+            }
+            if (selectedDatabase != null) {
+                if (!selectedDatabase.equals(activeDatabase())) {
+                    if (required != null || postgresDatabaseSwitch == null) {
+                        statusConsumer.accept(tr("Esta consulta requiere la conexión PostgreSQL donde fue preparada."));
+                        return;
+                    }
+                    String destination = selectedDatabase;
+                    postgresDatabaseSwitch.accept(destination, () -> {
+                        if (editor == executedEditor && executedDocument.equals(executedEditor.documentText())
+                                && start == executedEditor.getSelectionStart() && end == executedEditor.getSelectionEnd()
+                                && destination.equals(activeDatabase())) executeSql();
+                    });
+                    return;
+                }
+                if (statements.size() == 1) {
+                    appendMessage(tr("Base PostgreSQL activa"), selectedDatabase);
+                    outputTabs.setSelectedComponent(messagesScroll);
+                    return;
+                }
+                statements = List.copyOf(statements.subList(1, statements.size()));
+                statementOffsets = List.copyOf(statementOffsets.subList(1, statementOffsets.size()));
+            }
+        }
         DatabaseType effectiveType = statements.stream().anyMatch(statement -> statement.indexOf('@') >= 0)
                 ? session.effectiveType() : editorDialect;
         boolean hasUse = statements.stream().anyMatch(JdbcDatabaseContext::isUseStatement);
@@ -1678,7 +1735,8 @@ public final class QueryPanel extends JPanel {
                             QueryResult result = outcome.result();
                             totalRows += result.rows().size();
                             String name = resultTabName(outcome.sql(), outcome.index());
-                            if (hasUse && !outcome.namespace().catalog().isBlank()) name = outcome.namespace().catalog() + " · " + name;
+                            if ((hasUse || outcome.catalogType() == DatabaseType.POSTGRESQL) && !outcome.namespace().catalog().isBlank())
+                                name = outcome.namespace().catalog() + " · " + name;
                             addResultTab(name, result, executingSession, outcome.sql(), limit, outcome.namespace(), outcome.catalogType());
                             resultTabs++;
                             boolean virtual = limit == Integer.MAX_VALUE && QueryPaging.supported(outcome.sql());
@@ -1921,7 +1979,9 @@ public final class QueryPanel extends JPanel {
         readOnly.setEnabled(connected&&!running&&!session.profile().readOnly());
         export.setEnabled(currentResult != null && currentResult.hasRows());
         report.setEnabled(currentResult!=null&&currentResult.hasRows()&&!running);
-        database.setEnabled(connected && !running && !fixedCatalog() && database.getItemCount() > 1);
+        boolean postgres = toolbarType == DatabaseType.POSTGRESQL;
+        database.setEnabled(connected && !running && toolbarType != DatabaseType.SQLITE
+                && database.getItemCount() > 1 && (!postgres || postgresDatabaseSwitch != null));
         for(int i=0;i<outputTabs.getTabCount();i++)if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel)panel.setAvailable(session,running);
     }
     private int rowLimit(){return limitRows.isSelected()?((Number)maxRows.getValue()).intValue():Integer.MAX_VALUE;}
@@ -1975,8 +2035,11 @@ public final class QueryPanel extends JPanel {
                 var type = detected;
                 if (type == DatabaseType.SQLITE) return List.of("main");
                 if (type == DatabaseType.POSTGRESQL) {
-                    // PostgreSQL setCatalog is a no-op: another database needs a new connection.
-                    return List.of(target.connection().getCatalog());
+                    var names = new LinkedHashSet<String>();
+                    names.add(Objects.toString(connection.getCatalog(), target.profile().database()));
+                    try { names.addAll(com.nexodb.db.PostgresSupport.databases(connection)); }
+                    catch (SQLException unavailable) { /* Keep the current database when discovery is denied. */ }
+                    return names.stream().filter(name -> !name.isBlank()).toList();
                 }
                 List<String> names = new ArrayList<>();
                 if (type == DatabaseType.H2 || type == DatabaseType.ORACLE) {
@@ -2019,10 +2082,11 @@ public final class QueryPanel extends JPanel {
                 addSqlKeywords();
                 transactionsSupported = transactional;
                 try {
-                    database.addItem(SELECT_DATABASE);
+                    if (detected != DatabaseType.POSTGRESQL) database.addItem(SELECT_DATABASE);
                     for (String name : get()) database.addItem(name);
-                    for (int i = 1; i < database.getItemCount(); i++) completionWords.add(database.getItemAt(i));
-                    if (fixedCatalog() && database.getItemCount() > 1) database.setSelectedIndex(1);
+                    int first = detected == DatabaseType.POSTGRESQL ? 0 : 1;
+                    for (int i = first; i < database.getItemCount(); i++) completionWords.add(database.getItemAt(i));
+                    if (fixedCatalog() && database.getItemCount() > first) database.setSelectedIndex(first);
                     else if (requestedDatabase.isBlank()) {
                         if (initialSchema != null && !initialSchema.isBlank()) database.setSelectedItem(initialSchema);
                         else database.setSelectedIndex(0);
@@ -2045,6 +2109,16 @@ public final class QueryPanel extends JPanel {
     private void changeDatabase() {
         if (session == null || database.getSelectedItem() == null || (!database.isEnabled() && !fixedCatalog())) return;
         String selected = database.getSelectedItem().toString();
+        if (toolbarType == DatabaseType.POSTGRESQL) {
+            if (restoringPostgresSelection || SELECT_DATABASE.equals(selected)) return;
+            String current = activeDatabase();
+            if (!selected.equals(current)) {
+                restoringPostgresSelection = true;
+                try { database.setSelectedItem(current); } finally { restoringPostgresSelection = false; }
+                if (database.isEnabled() && postgresDatabaseSwitch != null) postgresDatabaseSwitch.accept(selected, () -> {});
+                return;
+            }
+        }
         if (SELECT_DATABASE.equals(selected)) {
             try { session.connection().setCatalog(null); } catch (SQLException ignored) {}
             state.setText(session.profile().name());
@@ -2054,10 +2128,6 @@ public final class QueryPanel extends JPanel {
             return;
         }
         try {
-            if (session.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL
-                    && !selected.equals(session.connection().getCatalog())) {
-                throw new SQLException(tr("Para abrir otra base PostgreSQL, conecta de nuevo dejando Base vacía y selecciónala en la lista."));
-            }
             if (session.profile().type() == com.nexodb.model.DatabaseType.SQLITE) {
                 // “main” is the file opened by this connection, not a JDBC
                 // catalog that can be switched with setCatalog().

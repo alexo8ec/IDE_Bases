@@ -1,5 +1,17 @@
 # AdisDB — estado de implementación
 
+## 0.19.193 · Paquetes de escritorio
+
+- El candidato reúne el cambio de base PostgreSQL y las herramientas de Oracle de la 0.19.192. El comparador usa pestañas para las fuentes, el mapeo y las diferencias. Al finalizar abre la pestaña de resultados y mantiene el informe a mano. macOS conserva el 80 % de zoom predeterminado.
+- El manifiesto estable conserva los nombres fijos y selecciona el paquete por sistema y arquitectura. El instalador de Windows y el ZIP para actualizar se generan junto con los DEB de Linux y los ZIP de macOS. [Pruebas de distribución](docs/TEST_MATRIX.md#019193--paquetes-y-actualizador)
+
+## 0.19.192 · PostgreSQL, Oracle y publicación de escritorio
+
+- En PostgreSQL, el Explorador, el selector **Base** y un `USE` al comienzo del bloque van por la misma ruta de apertura. AdisDB conserva el túnel del perfil, verifica el destino antes de reemplazar la sesión, conserva el borrador SQL y vuelve a leer los objetos y sugerencias. Si la apertura falla, conserva la sesión y evita ejecutar las sentencias siguientes. La ejecución de bloques independientes permite cambiar de base varias veces sin mezclar los resultados.
+- **Administración específica del motor → Herramientas Oracle** muestra la PDB y la cuenta activa, las operaciones de apertura y cierre desde la raíz con aprobación explícita y la exportación e importación de tablas mediante directorios del servidor. **Consulta → Plan de ejecución** genera el plan estimado de Oracle e identifica la PDB y el esquema.
+- Oracle Free aprobó el cambio de estado de una PDB y el plan estimado con una cuenta restringida. Los controles de Data Pump y de depuración se incluyen para pruebas. El ciclo nativo de exportación e importación y la pausa con lectura de una variable conservan sus verificaciones pendientes. [Matriz de pruebas](docs/TEST_MATRIX.md#oracle-free-23264)
+- El canal estable seguía en 0.19.186 tras el fallo de publicación de la 0.19.191. El comparador compacta las acciones secundarias y conserva espacio para la tabla de diferencias al 200 %. El flujo de publicación admite cambios de documentación posteriores a la revisión probada y sigue exigiendo recompilar si cambian el código, la distribución o el proceso de construcción. [Ejecución 0.19.191](https://github.com/alexo8ec/IDE_Bases/actions/runs/48044583148)
+
 ## 0.19.191 · Firmas SQL por dialecto
 
 - **Firma de función…** y **Ctrl+Mayús+Espacio** consultan el catálogo de la sesión. La ventana muestra firmas candidatas mientras se escribe y distingue coincidencias exactas y compatibles. La consulta del editor permanece como borrador.

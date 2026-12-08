@@ -24,7 +24,7 @@ public final class OracleDataPump {
 
     private OracleDataPump() {}
 
-    public static Environment inspect(JdbcSession origin) throws SQLException {
+    public static Environment inspect(JdbcSession origin) throws Exception {
         OracleContainer.requireOracle(origin);
         try (var auxiliary = origin.openAuxiliary(true)) {
             var catalog = inspectSession(auxiliary);
@@ -68,7 +68,7 @@ public final class OracleDataPump {
         return new Review(environment, directory, operation, sourceOwner, table, dump);
     }
 
-    public static Job start(JdbcSession origin, Review approval) throws SQLException {
+    public static Job start(JdbcSession origin, Review approval) throws Exception {
         OracleContainer.requireOracle(origin);
         review(approval.environment(), approval.directory(), approval.operation(), approval.sourceOwner(),
                 approval.table(), approval.dump());
@@ -97,6 +97,7 @@ public final class OracleDataPump {
                       SYS.DBMS_DATAPUMP.ADD_FILE(h, ?, directory_name, filetype => SYS.DBMS_DATAPUMP.KU$_FILE_TYPE_LOG_FILE);
                       SYS.DBMS_DATAPUMP.METADATA_FILTER(h, 'SCHEMA_EXPR', 'IN (' || SYS.DBMS_ASSERT.ENQUOTE_LITERAL(source_owner) || ')');
                       SYS.DBMS_DATAPUMP.METADATA_FILTER(h, 'NAME_EXPR', 'IN (' || SYS.DBMS_ASSERT.ENQUOTE_LITERAL(?) || ')');
+                      SYS.DBMS_DATAPUMP.METADATA_FILTER(h, 'EXCLUDE_PATH_EXPR', '= ''GRANT''');
                       IF operation = 'IMPORT' THEN
                         IF source_owner <> target_owner THEN
                           SYS.DBMS_DATAPUMP.METADATA_REMAP(h, 'REMAP_SCHEMA', source_owner, target_owner);
@@ -121,7 +122,8 @@ public final class OracleDataPump {
                 call.setString(6, approval.dump());
                 call.setString(7, log);
                 call.setString(8, approval.table());
-                call.setQueryTimeout(30);
+                // First use in a PDB can initialize Oracle's queue infrastructure.
+                call.setQueryTimeout(120);
                 try { call.execute(); }
                 catch (SQLException failure) {
                     throw new SQLException("Oracle Data Pump · " + job + " · " + log + "\n" + failure.getMessage(),
@@ -132,7 +134,7 @@ public final class OracleDataPump {
         }
     }
 
-    public static Status status(JdbcSession origin, Job job) throws SQLException {
+    public static Status status(JdbcSession origin, Job job) throws Exception {
         verifyEditor(origin, job.review());
         if (!job.name().matches("ADS_DP_[A-F0-9]{20}") || !job.logFile().equals(job.name() + ".log"))
             throw new IllegalArgumentException("Identidad de trabajo Data Pump inválida.");
@@ -150,7 +152,7 @@ public final class OracleDataPump {
                     && (line.contains("successfully completed") || line.contains("completed with")));
             boolean errors = log.lines().anyMatch(line -> line.matches(".*\\b(?:ORA|UDI)-[0-9]{5}.*")
                     || line.contains("completed with"));
-            boolean stopped = "NOT RUNNING".equals(state) || "STOPPED".equals(state);
+            boolean stopped = "STOPPED".equals(state) || ("NOT RUNNING".equals(state) && errors);
             return new Status(complete ? (errors ? "COMPLETED_WITH_ERRORS" : "COMPLETED")
                     : state.isBlank() ? "UNCONFIRMED" : state, log, complete || stopped, complete && !errors);
         }
@@ -192,7 +194,8 @@ public final class OracleDataPump {
                   file_handle := SYS.UTL_FILE.FOPEN(?, ?, 'r', 32767);
                   LOOP
                     BEGIN SYS.UTL_FILE.GET_LINE(file_handle, line_text); EXCEPTION WHEN NO_DATA_FOUND THEN EXIT; END;
-                    result_text := SUBSTR(result_text || CHR(10) || SUBSTR(line_text, 1, 900), -5000);
+                    result_text := result_text || CHR(10) || SUBSTR(line_text, 1, 900);
+                    IF LENGTH(result_text) > 5000 THEN result_text := SUBSTR(result_text, -5000); END IF;
                   END LOOP;
                   SYS.UTL_FILE.FCLOSE(file_handle);
                   ? := result_text;

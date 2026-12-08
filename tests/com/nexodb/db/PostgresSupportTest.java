@@ -44,6 +44,15 @@ public final class PostgresSupportTest {
         }
         equal("jdbc:postgresql://server:5433/postgres?sslmode=disable",
                 PostgresSupport.initialProfile(profile("", "jdbc:postgresql://server:5433?sslmode=disable")).jdbcUrl());
+        equal("ventas", PostgresSupport.editorUseTarget("-- comentario\nUSE VENTAS;"));
+        equal("Otra \"base\"", PostgresSupport.editorUseTarget("USE /* destino */ \"Otra \"\"base\"\"\";"));
+        equal(null, PostgresSupport.editorUseTarget("SELECT 'USE ventas'"));
+        try {
+            PostgresSupport.editorUseTarget("USE ventas extra");
+            throw new AssertionError("Expected malformed directive rejection");
+        } catch (IllegalArgumentException expected) {
+            equal(true, expected.getMessage().contains("USE"));
+        }
 
         for (String state : List.of("3D000", "42501")) {
             reset();

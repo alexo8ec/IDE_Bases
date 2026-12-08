@@ -2,6 +2,7 @@ package com.nexodb.ui;
 
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.QueryResult;
+import com.nexodb.db.SchemaItem;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.model.AuthenticationMode;
@@ -88,12 +89,92 @@ public final class QueryEngineToolbarWindowTest {
                 require(rows.next() && Files.isSameFile(Path.of(rows.getString(1)), fixture.resolve("data")),
                         "Refusing a server outside the disposable fixture");
             }
+            try (var statement = session.connection().createStatement()) {
+                statement.execute("CREATE DATABASE \"OtherDB\"");
+            }
             var frame = window();
             try {
-                verify(frame, session, "PostgreSQL", "Base:", "postgres", false, "disposable-not-selected", "SELECT 61", 61);
-            } finally { close(frame); }
+                edt(() -> {
+                    java.util.Map<String, JdbcSession> sessions = field(frame, "sessions", java.util.Map.class);
+                    sessions.put(profile.id(), session);
+                    return null;
+                });
+                verify(frame, session, "PostgreSQL", "Base:", "postgres", true, null, "SELECT 61", 61);
+                var panel = field(frame, "queryPanel", QueryPanel.class);
+                var selector = field(panel, "database", JComboBox.class);
+                withFixturePassword(password, () -> selector.setSelectedItem("OtherDB"));
+                await(() -> edt(() -> "OtherDB".equals(panel.activeDatabase()) && selector.isEnabled()));
+                withFixturePassword(password, () -> {
+                    require(panel.openNewQuery("USE postgres;\nSELECT CASE WHEN current_database()='postgres' THEN 71 ELSE -1 END;"),
+                            "Could not open the PostgreSQL directive");
+                    panel.executeCurrent();
+                });
+                await(() -> edt(() -> {
+                    var result = field(panel, "currentResult", QueryResult.class);
+                    var tabs = field(panel, "outputTabs", JTabbedPane.class);
+                    boolean labeled = java.util.stream.IntStream.range(0, tabs.getTabCount())
+                            .anyMatch(index -> tabs.getTitleAt(index).startsWith("postgres · "));
+                    return "postgres".equals(panel.activeDatabase()) && result != null && !result.rows().isEmpty()
+                            && Integer.valueOf(71).equals(result.rows().get(0).get(0)) && labeled;
+                }));
+                var tree = field(frame, "objectTree", JTree.class);
+                await(() -> edt(() -> databaseRow(tree, "OtherDB") >= 0));
+                withFixturePassword(password, () -> {
+                    int row = databaseRow(tree, "OtherDB");
+                    var bounds = tree.getRowBounds(row);
+                    tree.dispatchEvent(new java.awt.event.MouseEvent(tree, java.awt.event.MouseEvent.MOUSE_CLICKED,
+                            System.currentTimeMillis(), 0, bounds.x + 4, bounds.y + bounds.height/2, 1, false, 1));
+                });
+                await(() -> edt(() -> "OtherDB".equals(panel.activeDatabase()) && selector.isEnabled()));
+            } finally {
+                JdbcSession last = field(frame, "session", JdbcSession.class);
+                if (last != null && last != session) last.close();
+                close(frame);
+            }
         } finally { Arrays.fill(password, '\0'); }
-        System.out.println("QueryEngineToolbarWindowTest: OK (real PostgreSQL TLS, connected database, switch requires the explorer)");
+        System.out.println("QueryEngineToolbarWindowTest: OK (real PostgreSQL TLS, case-sensitive dropdown, USE followed by SELECT, and explorer click)");
+    }
+
+    private static int databaseRow(JTree tree, String expected) {
+        for (int i = 0; i < tree.getRowCount(); i++) {
+            var component = tree.getPathForRow(i).getLastPathComponent();
+            if (component instanceof javax.swing.tree.DefaultMutableTreeNode node
+                    && node.getUserObject() instanceof SchemaItem item
+                    && item.kind() == SchemaItem.Kind.SCHEMA && expected.equals(item.name())) return i;
+        }
+        return -1;
+    }
+
+    private static void withFixturePassword(char[] password, Runnable operation) throws Exception {
+        edt(() -> {
+            var timer = new Timer(120, event -> {
+                for (var window : java.awt.Window.getWindows()) {
+                    if (window instanceof JDialog dialog && dialog.isShowing() && "Cambiar base PostgreSQL".equals(dialog.getTitle())) {
+                        var pane = find(dialog, JOptionPane.class);
+                        var field = find(dialog, JPasswordField.class);
+                        if (pane != null && field != null) {
+                            ((Timer) event.getSource()).stop();
+                            field.setText(new String(password));
+                            pane.setValue(JOptionPane.OK_OPTION);
+                        }
+                    }
+                }
+            });
+            timer.start();
+            try { operation.run(); } finally { timer.stop(); }
+            return null;
+        });
+    }
+
+    private static <T extends java.awt.Component> T find(java.awt.Container container, Class<T> type) {
+        for (var item : container.getComponents()) {
+            if (type.isInstance(item)) return type.cast(item);
+            if (item instanceof java.awt.Container nested) {
+                T child = find(nested, type);
+                if (child != null) return child;
+            }
+        }
+        return null;
     }
 
     private static void sqlServer(String port, String token, String driver, Path fixture) throws Exception {

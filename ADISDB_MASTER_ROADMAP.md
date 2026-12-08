@@ -1,5 +1,7 @@
 # AdisDB — hoja maestra de ejecución
 
+**Candidato 0.19.192.** La siguiente evaluación de Oracle cubre la PDB, el plan estimado, Data Pump y la depuración PL/SQL con usuarios y objetos sintéticos. La publicación requiere que la matriz de escritorio vuelva a aprobar el comparador en ventana compacta. [Estado](IMPLEMENTATION_STATUS.md#019192--postgresql-oracle-y-publicación-de-escritorio)
+
 **Candidato 0.19.191.** Cinco motores tienen evidencia nativa de firmas. Los cinco recorridos de DataGrip suman 10/10 dentro del alcance publicado. Continúa la etapa de productividad con navegación de archivos a objetos de catálogo, renombrado por identidad de sobrecarga y verificación del conjunto ampliado de DDL por motor. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md#019191--comparación-por-recorridos) · [Criterios globales](docs/CRITERIOS_PENDIENTES.md#b-editor-conexiones-y-administración)
 
 **Candidato 0.19.190.** La prueba de escritorio en Mac debe abrir la barra de consultas al 80 % con una configuración nueva en Intel y Apple Silicon. Mantener las pruebas de instalación y recuperación con cuentas estándar. La firma del editor y la notarización se verifican en el último hito, cuando estén disponibles las credenciales de firma. [Criterios pendientes](docs/CRITERIOS_PENDIENTES.md)

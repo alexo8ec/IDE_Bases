@@ -117,6 +117,14 @@ public final class MappedComparisonWindowTest {
                 && !html.contains("secret-left") && !html.contains("secret-right") && !html.contains("private-predicate"),
                 "The saved HTML did not preserve coverage or redact data");
         edt(() -> {
+            var tabs = field(dialog, "reviewTabs", JTabbedPane.class);
+            require(tabs.getSelectedComponent() == SwingUtilities.getAncestorOfClass(JScrollPane.class, differences),
+                    "The comparison did not show its results tab");
+            tabs.setSelectedIndex(1);
+            require(field(dialog, "columns", JTable.class).isShowing(), "Column mapping became inaccessible");
+            tabs.setSelectedIndex(0);
+            require(field(field(dialog, "left", Object.class), "query", JTextArea.class).isShowing(),
+                    "The source form became inaccessible");
             var limit = field(dialog, "limit", JSpinner.class);
             ((JSpinner.DefaultEditor) limit.getEditor()).getTextField().setText("2");
             require(!save.isEnabled() && details.getRowCount() == 0, "A typed limit left a stale export enabled");

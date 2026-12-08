@@ -18,7 +18,7 @@ final class OracleExecutionPlan {
     private OracleExecutionPlan() {}
 
     static Capture capture(JdbcSession origin, String sql, String requestedSchema, QueryPlan.Control control)
-            throws SQLException {
+            throws Exception {
         QueryPlan.checkControl(control);
         var reviewed = OracleContainer.context(origin.connection());
         String schema = requestedSchema.isBlank() ? reviewed.schema() : requestedSchema;
