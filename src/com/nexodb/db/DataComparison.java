@@ -250,7 +250,11 @@ public final class DataComparison {
         return differences(recipe, left, right, control);
     }
 
-    public record Review(Result result, MysqlRowSynchronization.Plan synchronization) {}
+    public record Review(Result result, MysqlRowSynchronization.Plan synchronization, String synchronizationBlock) {
+        public Review(Result result, MysqlRowSynchronization.Plan synchronization) {
+            this(result, synchronization, "");
+        }
+    }
 
     public static Review review(Recipe recipe, JdbcSession source, JdbcSession target, SqlTransferControl control)
             throws IOException, SQLException {
@@ -259,14 +263,31 @@ public final class DataComparison {
 
     public static Review review(Recipe recipe, JdbcSession source, JdbcSession target, SqlTransferControl control,
                                 boolean includeDeletions) throws IOException, SQLException {
+        control.check();
+        boolean canSynchronize = MysqlRowSynchronization.supports(recipe, source, target);
+        var initial = canSynchronize ? reviewScopeOrNull(recipe, source, target) : null;
         var left = read(recipe.source(), source, recipe, true, control);
-        try (var pin = ManagedConnection.pin(target.connection())) {
-            var right = read(recipe.target(), target, recipe, false, control);
-            var result = differences(recipe, left, right, control);
-            var plan = result.partial() || !MysqlRowSynchronization.supports(recipe, source, target) ? null
-                    : MysqlRowSynchronization.plan(recipe, target, left.rows(), right.rows(),
-                            result.missing() + result.changed(), includeDeletions);
-            return new Review(result, plan);
+        var right = read(recipe.target(), target, recipe, false, control);
+        var result = differences(recipe, left, right, control);
+        if (!canSynchronize) return new Review(result, null);
+        if (result.partial())
+            return new Review(result, null, "Lectura incompleta. Ajusta el límite y vuelve a comparar para sincronizar.");
+        var observed = initial == null ? null : reviewScopeOrNull(recipe, source, target);
+        if (observed == null)
+            return new Review(result, null, "No se pudieron verificar las definiciones de ambas tablas para sincronizar.");
+        if (!initial.equals(observed))
+            return new Review(result, null, "Cambió una definición durante la lectura. Vuelve a comparar para sincronizar.");
+        var plan = MysqlRowSynchronization.plan(recipe, target, left.rows(), right.rows(),
+                result.missing() + result.changed(), includeDeletions, initial);
+        return new Review(result, plan);
+    }
+
+    private static MysqlRowSynchronization.ReviewScope reviewScopeOrNull(Recipe recipe, JdbcSession source, JdbcSession target) {
+        try {
+            return MysqlRowSynchronization.reviewScope(recipe, source, target);
+        } catch (SQLException unavailable) {
+            // Data may still be readable with a role that cannot supply the write review metadata.
+            return null;
         }
     }
 

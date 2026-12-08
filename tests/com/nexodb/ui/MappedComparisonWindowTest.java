@@ -32,6 +32,7 @@ public final class MappedComparisonWindowTest {
             var dialog = edt(() -> {
                 var window = new MappedComparisonDialog(null, left, List.of(left, right));
                 window.setModal(false);
+                window.setSize(480, 350);
                 window.setVisible(true);
                 return window;
             });
@@ -80,11 +81,6 @@ public final class MappedComparisonWindowTest {
         });
         await(() -> edt(save::isEnabled));
         edt(() -> {
-            require(status.getText().contains("Comparación parcial") && status.getText().contains("sin determinar")
-                    && details.getRowCount() == 1 && differences.isShowing()
-                    && differences.getVisibleRect().height >= differences.getRowHeight()
-                    && save.getVisibleRect().width == save.getWidth(),
-                    "The partial comparison or its report action was hard to read");
             if (preview != null) {
                 var root = dialog.getContentPane();
                 var image = new java.awt.image.BufferedImage(root.getWidth(), root.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
@@ -92,6 +88,15 @@ public final class MappedComparisonWindowTest {
                 try { root.printAll(graphics); } finally { graphics.dispose(); }
                 javax.imageio.ImageIO.write(image, "png", preview.toFile());
             }
+            require(status.getText().contains("Comparación parcial") && status.getText().contains("sin determinar")
+                    && details.getRowCount() == 1, "The comparison lost its partial coverage details");
+            require(differences.isShowing() && differences.getVisibleRect().height >= differences.getRowHeight(),
+                    "The comparison row was clipped: " + differences.getVisibleRect());
+            require(save.getVisibleRect().width == save.getWidth()
+                            && save.getVisibleRect().height == save.getHeight()
+                            && save.getWidth() >= save.getPreferredSize().width,
+                    "The report action was clipped: visible " + save.getVisibleRect() + " actual " + save.getSize()
+                            + " preferred " + save.getPreferredSize());
             return null;
         });
         SwingUtilities.invokeLater(() -> save.doClick(0));

@@ -1,5 +1,7 @@
 # AdisDB — hoja maestra de ejecución
 
+**Candidato local 0.19.187.** La sincronización selectiva de MySQL/MariaDB comprueba el rol y la definición revisados y exige claves foráneas activas en la sesión de escritura. MySQL y SQL Server Developer pasaron el cierre después del commit y antes de actualizar el diario. El siguiente ensayo debe repetir ese cierre sobre Oracle Free 23.26.4 con un usuario local de PDB limitado a lectura e inserción en las tablas sintéticas. Debe conservar las 250 filas confirmadas, reconciliar el diario al reabrir, recuperar las 352 restantes y verificar las 301 relaciones compuestas. La repetición debe insertar cero filas. [Condiciones por criterio](docs/CRITERIOS_PENDIENTES.md) · [Laboratorios documentados](docs/REAL_ENGINE_LABS.md)
+
 **Candidato local 0.19.181.** Las consultas SQL comparten una fila de pestañas con las herramientas. Consulta SQL usa la barra superior, conserva las opciones de lectura por pestaña y presenta la base, esquema o archivo según el motor. [Matriz de pruebas](docs/TEST_MATRIX.md#019180--barra-de-consulta-por-motor)
 **Fuente funcional detallada:** [ADISDB_PLATFORM_ROADMAP.md](ADISDB_PLATFORM_ROADMAP.md)  
 **Estado verificable:** [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)

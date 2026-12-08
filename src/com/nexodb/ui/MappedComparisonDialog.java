@@ -6,11 +6,15 @@ import com.nexodb.db.DataComparison;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.MysqlRowSynchronization;
 import com.nexodb.db.SqlTransferControl;
+import com.nexodb.reporting.ui.WrapLayout;
 import java.awt.BorderLayout;
 import java.awt.Dialog;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Window;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -174,6 +178,7 @@ final class MappedComparisonDialog extends CenteredDialog {
     };
     private final JTable columns = new JTable(mapping);
     private final JTabbedPane reviewTabs = new JTabbedPane();
+    private final JSplitPane workspace;
     private final DefaultTableModel details = new DefaultTableModel(
             new Object[]{tr("Estado"), tr("Clave"), tr("Columna origen"), tr("Columna destino"),
                     tr("Valor origen"), tr("Valor destino")}, 0) {
@@ -204,7 +209,9 @@ final class MappedComparisonDialog extends CenteredDialog {
         var inputs = new JPanel(new GridLayout(1, 2, 8, 0));
         inputs.add(left.form("Origen"));
         inputs.add(right.form("Destino"));
-        root.add(inputs, BorderLayout.NORTH);
+        var inputScroll = new JScrollPane(inputs);
+        inputScroll.setBorder(BorderFactory.createEmptyBorder());
+        inputScroll.setMinimumSize(new Dimension(0, 0));
 
         var maps = new JPanel(new BorderLayout(0, 5));
         maps.add(new JScrollPane(columns));
@@ -223,20 +230,38 @@ final class MappedComparisonDialog extends CenteredDialog {
         sample.setBorder(BorderFactory.createTitledBorder(tr("Muestra de hasta 200 diferencias")));
         reviewTabs.addTab(tr("Mapeo de columnas"), maps);
         reviewTabs.addTab(tr("Diferencias"), sample);
-        root.add(reviewTabs, BorderLayout.CENTER);
+        var sampleInsets = sample.getInsets();
+        int tabHeight = reviewTabs.getFontMetrics(reviewTabs.getFont()).getHeight();
+        int minimumReviewHeight = differences.getRowHeight()
+                + differences.getTableHeader().getPreferredSize().height
+                + sample.getHorizontalScrollBar().getPreferredSize().height
+                + sampleInsets.top + sampleInsets.bottom + tabHeight + 26;
+        reviewTabs.setMinimumSize(new Dimension(0, minimumReviewHeight));
+        workspace = new JSplitPane(JSplitPane.VERTICAL_SPLIT, inputScroll, reviewTabs);
+        workspace.setContinuousLayout(true);
+        workspace.setResizeWeight(0.35);
+        workspace.setBorder(BorderFactory.createEmptyBorder());
+        workspace.addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) {
+                keepReviewVisible();
+            }
+        });
+        root.add(workspace, BorderLayout.CENTER);
 
         var footer = new JPanel(new BorderLayout());
-        var messages = new JPanel(new GridLayout(0, 1));
-        messages.add(status);
-        var options = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        var messages = new JPanel(new BorderLayout(0, 2));
+        messages.add(status, BorderLayout.NORTH);
+        status.putClientProperty("html.disable", true);
+        status.addPropertyChangeListener("text", change -> status.setToolTipText(status.getText()));
+        var options = wrappingRow(root, FlowLayout.LEFT);
         options.add(new JLabel(tr("Filas por lado")));
         options.add(limit);
         options.add(includeValues);
         reviewDeletions.setToolTipText(tr("Las eliminaciones requieren mapear todas las columnas del destino y una confirmación adicional."));
-        messages.add(reviewDeletions);
-        messages.add(options);
+        messages.add(reviewDeletions, BorderLayout.CENTER);
+        messages.add(options, BorderLayout.SOUTH);
         footer.add(messages, BorderLayout.NORTH);
-        var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        var actions = wrappingRow(root, FlowLayout.RIGHT);
         actions.add(open);
         actions.add(save);
         actions.add(saveReport);
@@ -271,6 +296,25 @@ final class MappedComparisonDialog extends CenteredDialog {
         var insets = getToolkit().getScreenInsets(screen);
         setSize(Math.min(1050, bounds.width - insets.left - insets.right - 24),
                 Math.min(670, bounds.height - insets.top - insets.bottom - 24));
+        workspace.setDividerLocation(Math.min(inputs.getPreferredSize().height, getHeight() / 3));
+    }
+
+    private void keepReviewVisible() {
+        int maxInputHeight = Math.max(0,
+                workspace.getHeight() - workspace.getDividerSize() - reviewTabs.getMinimumSize().height);
+        if (workspace.getDividerLocation() > maxInputHeight) workspace.setDividerLocation(maxInputHeight);
+    }
+
+    private static JPanel wrappingRow(JPanel workspace, int alignment) {
+        var layout = new WrapLayout();
+        layout.setAlignment(alignment);
+        return new JPanel(layout) {
+            @Override public Dimension getPreferredSize() {
+                var insets = workspace.getInsets();
+                int width = workspace.getWidth() - insets.left - insets.right;
+                return width > 0 ? layout.preferredLayoutSize(this, width) : super.getPreferredSize();
+            }
+        };
     }
 
     private static void watchText(JTextComponent field, Runnable change) {
@@ -390,7 +434,9 @@ final class MappedComparisonDialog extends CenteredDialog {
                         saveReport.setEnabled(!savingReport);
                         synchronize.setEnabled(review.synchronization() != null);
                         reviewTabs.setSelectedIndex(1);
-                        status.setText(result.summary());
+                        keepReviewVisible();
+                        String block = review.synchronizationBlock();
+                        status.setText(block.isBlank() ? result.summary() : result.summary() + " · " + tr(block));
                     } catch (Exception failure) {
                         if (cancellation.cancelled()) status.setText(tr("Comparación cancelada."));
                         else if (isDisplayable()) error(failure);

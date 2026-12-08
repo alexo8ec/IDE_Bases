@@ -16,6 +16,10 @@ public final class SandboxProvidersTest {
             verifyLocalSqlServerRestore(args[1], args[2], Path.of(args[3]).toRealPath());
             return;
         }
+        if (args.length == 5 && "--sqlserver-crash-fixture".equals(args[0])) {
+            verifySqlServerFixtureAbruptExit(Integer.parseInt(args[1]), args[2], Path.of(args[3]).toRealPath(), Path.of(args[4]));
+            return;
+        }
         if (args.length == 2 && args[0].equals("--crash-writer")) {
             crashWriter(Path.of(args[1]));
             return;
@@ -149,18 +153,69 @@ public final class SandboxProvidersTest {
         data.setProperty("type", sandbox.type().name());
         data.setProperty("port", port);
         data.setProperty("database", database);
-        data.setProperty("marker", java.util.UUID.randomUUID().toString());
         data.setProperty("driver", crashDriver(sandbox.type()));
         data.setProperty("sqliteDriver", crashDriver(DatabaseType.SQLITE));
-        com.nexodb.util.AtomicProperties.write(directory.resolve("fixture.properties"), data);
+        verifyAbruptExit(connection, directory, data, password, sqlServer);
+    }
+
+    private static void verifySqlServerFixtureAbruptExit(int port, String marker, Path driver, Path directory)
+            throws Exception {
+        require(port > 1024 && port <= 65535 && port != 1433 && marker.matches("[0-9a-f]{32}"),
+                "Invalid SQL Server crash fixture");
+        String password = System.getenv("MSSQL_SA_PASSWORD");
+        require(password != null && !password.isBlank(), "Missing SQL Server fixture credential");
+        var type = DatabaseType.SQLSERVER;
+        String url = "jdbc:sqlserver://127.0.0.1:" + port + ";databaseName=master;encrypt=false;loginTimeout=8";
+        var profile = new ConnectionProfile("crash-fixture", "Crash fixture", type, "127.0.0.1", port, "master",
+                "sa", url, type.driverClass(), driver.toString(), false);
+        try (var owner = JdbcSession.open(profile, password.toCharArray())) {
+            var connection = owner.connection();
+            require(marker.equals(StoredObjectService.scalar(connection, "SELECT token FROM dbo.adisdb_checkpoint_marker"))
+                            && StoredObjectService.scalar(connection, "SELECT SERVERPROPERTY('Edition')").startsWith("Developer"),
+                    "The isolated SQL Server Developer fixture was not verified");
+            var data = new java.util.Properties();
+            data.setProperty("type", type.name());
+            data.setProperty("port", Integer.toString(port));
+            data.setProperty("database", "adisdb_crash_qa");
+            data.setProperty("driver", driver.toString());
+            data.setProperty("sqliteDriver", crashDriver(DatabaseType.SQLITE));
+            System.out.println("Verified SQL Server Developer fixture · " + connection.getMetaData().getDatabaseProductVersion());
+            verifyAbruptExit(connection, Files.createDirectory(directory), data, password, true);
+        }
+    }
+
+    static void verifyMysqlFixtureAbruptExit(JdbcSession session, Path fixture, Path directory, char[] password)
+            throws Exception {
+        var profile = session.profile();
+        require(profile.type() == DatabaseType.MYSQL && "127.0.0.1".equals(profile.host())
+                        && profile.port() > 1023 && profile.port() != 3306 && profile.port() != 3307
+                        && fixture.getFileName().toString().startsWith("adisdb-maria-editor-"),
+                "Process interruption requires a disposable MySQL instance");
+        require(Files.isSameFile(fixture.resolve("data"), Path.of(StoredObjectService.scalar(session.connection(),
+                        "SELECT @@datadir"))), "Refusing a MySQL process outside the fixture");
+        var data = new java.util.Properties();
+        data.setProperty("type", DatabaseType.MYSQL.name());
+        data.setProperty("port", Integer.toString(profile.port()));
+        data.setProperty("database", "adisdb_sync");
+        data.setProperty("user", profile.username());
+        data.setProperty("jdbcUrl", "jdbc:mysql://127.0.0.1:" + profile.port() + "/adisdb_sync?sslMode=REQUIRED");
+        data.setProperty("driver", profile.driverJar());
+        data.setProperty("sqliteDriver", crashDriver(DatabaseType.SQLITE));
+        verifyAbruptExit(session.connection(), directory, data, new String(password), false);
+    }
+
+    private static void verifyAbruptExit(java.sql.Connection connection, Path directory, java.util.Properties data,
+                                         String password, boolean createDatabase) throws Exception {
+        boolean sqlServer = DatabaseType.SQLSERVER.name().equals(data.getProperty("type"));
+        String database = data.getProperty("database");
+        data.setProperty("marker", java.util.UUID.randomUUID().toString());
         var source = crashSource(directory, data, true);
         Files.createFile(directory.resolve("source.sqlite"));
+        String writerPassword = password;
         try (var sql = connection.createStatement();
              JdbcSession seed = JdbcSession.open(crashSource(directory, data, false), new char[0]); var origin = seed.connection().createStatement()) {
-            if (sqlServer) {
-                sql.execute("CREATE DATABASE " + database);
-                connection.setCatalog(database);
-            }
+            if (createDatabase) sql.execute("CREATE DATABASE " + database);
+            connection.setCatalog(database);
             String prefix = sqlServer ? "dbo." : "";
             sql.execute("CREATE TABLE " + prefix + "ADISDB_CRASH_MARKER (TOKEN VARCHAR(36) NOT NULL)");
             try (var marker = connection.prepareStatement("INSERT INTO " + prefix + "ADISDB_CRASH_MARKER VALUES (?)")) {
@@ -176,11 +231,32 @@ public final class SandboxProvidersTest {
             String rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<301) ";
             origin.execute(rows + "INSERT INTO crash_parent SELECT i%3,i FROM n");
             origin.execute(rows + "INSERT INTO crash_child SELECT i%3,i,i FROM n");
+            if (sqlServer) {
+                writerPassword = "QA1!" + java.util.UUID.randomUUID();
+                sql.execute("CREATE LOGIN adisdb_crash_writer WITH PASSWORD = '" + writerPassword + "'");
+                sql.execute("CREATE USER adisdb_crash_writer FOR LOGIN adisdb_crash_writer WITH DEFAULT_SCHEMA = dbo");
+                sql.execute("GRANT SELECT ON dbo.ADISDB_CRASH_MARKER TO adisdb_crash_writer");
+                sql.execute("GRANT SELECT, INSERT ON dbo.crash_parent TO adisdb_crash_writer");
+                sql.execute("GRANT SELECT, INSERT ON dbo.crash_child TO adisdb_crash_writer");
+                data.setProperty("user", "adisdb_crash_writer");
+            }
+        }
+        com.nexodb.util.AtomicProperties.write(directory.resolve("fixture.properties"), data);
+        var target = crashTarget(data);
+        if (sqlServer) {
+            try (var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
+                require("0".equals(StoredObjectService.scalar(writer.connection(), "SELECT IS_SRVROLEMEMBER('sysadmin')"))
+                                && "0".equals(StoredObjectService.scalar(writer.connection(),
+                                        "SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE')")),
+                        "The SQL Server writer has administrative permissions");
+            }
         }
         String launcher = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var command = new ProcessBuilder(launcher, "-Dnexodb.disableDraftPersistence=true", "-cp", System.getProperty("java.class.path"),
                 SandboxProvidersTest.class.getName(), "--crash-writer", directory.toString()).inheritIO();
-        command.environment().put("ADISDB_LAB_CRASH_PASSWORD", password);
+        command.environment().remove("MSSQL_SA_PASSWORD");
+        command.environment().remove("SQLCMDPASSWORD");
+        command.environment().put("ADISDB_LAB_CRASH_PASSWORD", writerPassword);
         Process child = command.start();
         try {
             require(child.waitFor(60, java.util.concurrent.TimeUnit.SECONDS), "The interrupted writer did not exit");
@@ -195,8 +271,7 @@ public final class SandboxProvidersTest {
         var pending = com.nexodb.util.AtomicProperties.read(checkpoint);
         require("RUNNING".equals(pending.getProperty("result")) && "250".equals(pending.getProperty("0.pendingCommit")),
                 "The commit did not leave the expected pending checkpoint");
-        var target = crashTarget(data);
-        try (var reader = JdbcSession.open(source, new char[0]); var writer = JdbcSession.open(target, password.toCharArray())) {
+        try (var reader = JdbcSession.open(source, new char[0]); var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
             JdbcDatabaseContext.selectTaskTarget(writer, database);
             require("250".equals(StoredObjectService.scalar(writer.connection(), "SELECT COUNT(*) FROM crash_parent")),
                     "The committed batch was lost");
@@ -214,7 +289,17 @@ public final class SandboxProvidersTest {
         var recovered = com.nexodb.util.AtomicProperties.read(checkpoint);
         require("COMPLETE".equals(recovered.getProperty("result")) && "250".equals(recovered.getProperty("0.unacknowledged")),
                 "The reopened transfer did not reconcile the unacknowledged commit");
-        System.out.println("Native process recovery: " + sandbox.type() + " · 250 committed, 352 resumed, 301 relations");
+        try (var reader = JdbcSession.open(source, new char[0]); var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
+            JdbcDatabaseContext.selectTaskTarget(writer, database);
+            var replay = RelatedRowTransfer.runCheckpointed(reader, writer, database,
+                    RelatedTablePlan.read(reader, CRASH_SEED.item(), false), List.of(),
+                    directory.resolve("journal"), () -> false, ignored -> {});
+            require(!replay.incomplete()
+                            && replay.tables().stream().allMatch(table -> table.inserted() == 0 && table.matching() == 301),
+                    "Repeating reconciliation did not preserve every row exactly once");
+        }
+        System.out.println("Native process recovery: " + data.getProperty("type")
+                + " · 250 committed, 352 resumed, 301 relations, zero duplicate inserts on replay");
     }
 
     private static String crashDriver(DatabaseType type) throws Exception {
@@ -271,7 +356,8 @@ public final class SandboxProvidersTest {
                 + ";encrypt=false;trustServerCertificate=true"
                 : "jdbc:mysql://127.0.0.1:" + port + "/" + db + "?useSSL=false&allowPublicKeyRetrieval=true";
         return new ConnectionProfile("crash-target", "crash-target", type, "127.0.0.1", port, db,
-                sqlServer ? "sa" : "adisdb_lab", url, type.driverClass(), data.getProperty("driver"), false);
+                data.getProperty("user", sqlServer ? "sa" : "adisdb_lab"), data.getProperty("jdbcUrl", url),
+                type.driverClass(), data.getProperty("driver"), false);
     }
 
     private static void verifyCheckpointCopy(MigrationSandboxService.SandboxTarget destination, Path journal) throws Exception {

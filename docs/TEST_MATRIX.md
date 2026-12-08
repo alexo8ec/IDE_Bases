@@ -1,5 +1,35 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.187 · Alcance de la sincronización
+
+**Base** `467bd7f6e8f7e3f1239981705bd95ca6e1e3be01`. El manifiesto del commit y el manifiesto público de `main` devolvieron 0.19.186. La ejecución remota falló en la prueba gráfica del comparador y se omitieron la verificación nativa y la publicación del workflow. Los ensayos siguientes son locales y usan el JAR `AdisDB-0.19.187-candidato.jar`, SHA-256 `7386d5edb23ee954d8d5904665f96ee0aec9dba1105279861800f8ba8d9cbd3f`. [Ejecución remota 0.19.186](https://github.com/alexo8ec/IDE_Bases/actions/runs/47963067981) · [Huella del candidato](../build/qa-excellence-019187/evidence.json) · [Parche](../build/qa-excellence-019187/candidate-source.patch)
+
+| Escenario | Evidencia |
+|---|---|
+| Reproducción en la 0.19.186 | El JAR extraído del ZIP Windows rastreado, SHA-256 `8f3f4f0445fb62664ab03e41da7353d4e51419f7f75b5eba75e36c371f1b2cc5`, permitió una inserción después de añadir una columna con default al destino sin variar las filas revisadas. El ensayo desechable falló en la aserción que exigía bloquearla. [Registro](../build/qa-excellence-019187/mysql-baseline.log) |
+| MySQL Community 8.4.13 y MariaDB Community 10.4.32 | En Windows x64 con Connector/J 26.10.0 y MariaDB Connector/J 3.5.11, respectivamente, la revisión bloqueó cambios de definición en ambos extremos, un rol activo distinto y una escritura con claves foráneas desactivadas. Una nueva revisión insertó solo la fila válida y verificó su relación. También pasaron la selección, el rollback, la cancelación, el respaldo programado y la sincronización por lotes de 20.573 filas. El ensayo MySQL usó permisos en las bases de la prueba. MariaDB usó la cuenta administradora del servidor temporal. [MySQL](../build/qa-excellence-019187/mysql-verified.log) · [MariaDB](../build/qa-excellence-019187/mariadb-verified.log) |
+| Cierre después del commit real en MySQL | El proceso hijo confirmó 250 padres y terminó antes de registrar el avance. El diario quedó en `RUNNING` con `pendingCommit=250`. La reapertura reconoció los commits sin acuse, insertó las 352 filas restantes y comprobó 301 relaciones con clave compuesta. Un segundo recorrido encontró 301 coincidencias en cada tabla e insertó cero filas. [Registro](../build/qa-excellence-019187/mysql-verified.log) · [Prueba](../tests/com/nexodb/db/SandboxProvidersTest.java) |
+| Cierre después del commit real en SQL Server 2022 CU15 Developer | Servidor 16.0.4145.4 en contenedor de Ubuntu 22.04.5 dentro de Debian 12 x64, JDBC 13.2.1 y escritor con lectura e inserción por tabla. Se comprobó que la cuenta carecía de permiso para crear tablas y de acceso al rol `sysadmin`. Conservó 250 filas confirmadas, recuperó 352, verificó 301 relaciones compuestas y la repetición insertó cero filas. El ejecutor verificó SHA-256 del mismo JAR. [Registro](../build/qa-excellence-019187/sqlserver-crash-debian-console.log) · [Ejecutor](../build/qa-excellence-019187/sqlserver-crash-share/verify.sh) |
+| Reanudación en SQL Server LocalDB 17.0.4025.3 | Windows x64, controlador 13.2.1 y escritor restringido. Se verificaron 50.002 filas de origen con cambios concurrentes y 4.038 ms de espera JDBC inyectada. De las 2.019 búsquedas JDBC, 2.016 fueron agrupadas. [Registro](../build/qa-excellence-019187/localdb-checkpoint-final.log) |
+| Regresión de editor PostgreSQL 16.9 | El candidato pasó firmas nativas y el recorrido de ventana al 200 % en Windows. Se comprobó la resolución de tipos y el rechazo de un cambio de rol. [Registro](../build/qa-excellence-019187/postgres-routine-final.log) |
+| Comparador a escala alta | El JAR publicado reprodujo el recorte de la comparación parcial en una ventana de 480 × 350 unidades lógicas al 200 %. El JAR candidato mostró una fila íntegra de diferencias y el botón de informe completo. La prueba verificó que el HTML se guardó sin valores privados. [Base](../build/qa-excellence-019187/compact-baseline.log) · [Candidato](../build/qa-excellence-019187/compact-final.log) · [Prueba](../tests/com/nexodb/ui/MappedComparisonWindowTest.java) · [Vista local](../build/qa-excellence-019187/compact-comparison.png) |
+| Compilación y suite general de Windows | `./test.ps1` compiló con Microsoft OpenJDK 17.0.20.1 y terminó con código 0. SHA-256 del JAR generado y del candidato coinciden. [Registro](../build/qa-excellence-019187/windows-final.log) · [Huella](../build/qa-excellence-019187/evidence.json) |
+
+### Reproducir el ensayo de sincronización
+
+Desde la raíz del repositorio, usa Java 17 y Python. El ejecutor inicializa sus propios directorios de datos y arranca el servidor en un puerto local aleatorio. Sustituye las rutas de binarios por las de esas mismas versiones cuando estén en otra ubicación.
+
+```powershell
+.\build.ps1 -BuildRoot build/qa-excellence-019187/rebuild
+$app = 'build/qa-excellence-019187/rebuild'
+python tools/verify-mariadb-desktop.py --scenario sync --engine mysql --server-bin build/qa-query-engine-next/mysql-8.4.13-winx64/bin --jdbc-driver build/drivers/mysql-connector-j-26.10.0.jar --sqlite-driver build/sqlite-test.jar --jar "$app/nexodb-studio.jar" --libraries "$app/lib"
+python tools/verify-mariadb-desktop.py --scenario sync --engine mariadb --server-bin 'C:/xampp/mysql/bin' --jdbc-driver build/drivers/mariadb-java-client-3.5.11.jar --jar "$app/nexodb-studio.jar" --libraries "$app/lib"
+```
+
+Los otros escenarios nativos se reproducen con `tools/verify-localdb-diagram.ps1 -Scenario Checkpoint` y `tools/verify-postgres-diagram.py --scenario routine --scale 2`. Indica el JAR y sus bibliotecas, el controlador de cada motor y, para PostgreSQL, la carpeta de binarios del servidor. Ambos ejecutores crean su propio servidor temporal. [SQL Server LocalDB](../tools/verify-localdb-diagram.ps1) · [PostgreSQL](../tools/verify-postgres-diagram.py)
+
+Para repetir el cierre después del commit en un contenedor propio, ejecuta `SandboxProvidersTest --docker SQLSERVER` como en el laboratorio de CI. En un SQL Server Developer desechable ya iniciado en un puerto local no estándar, ejecuta `SandboxProvidersTest --sqlserver-crash-fixture <puerto> <marcador> <mssql-jdbc.jar> <directorio-nuevo>`. La opción usa el marcador hexadecimal de 32 caracteres de `master.dbo.adisdb_checkpoint_marker`, la credencial de preparación `MSSQL_SA_PASSWORD` y el controlador SQLite fijado por `-Dadisdb.test.sqlite.driver`. Crea y usa una cuenta separada para la escritura y exige que el proceso termine tras el primer commit. [Clase de prueba](../tests/com/nexodb/db/SandboxProvidersTest.java) · [Compilación y comando del laboratorio](../.github/workflows/labs.yml)
+
 ## 0.19.186 · Editor y comparación estructural
 
 | Escenario | Evidencia |

@@ -849,7 +849,9 @@ public final class ScheduledTasks implements AutoCloseable {
                     var plan = comparison.synchronization();
                     if (plan == null || plan.total() != plan.changes().size())
                         return new SynchronizationResult(0, 0, attempt, true,
-                                "El lote supera las 200 filas o cambió la tabla. Revisa la comparación.");
+                                comparison.synchronizationBlock().isBlank()
+                                        ? "El lote supera las 200 filas o cambió la tabla. Revisa la comparación."
+                                        : comparison.synchronizationBlock());
                     var rows = java.util.stream.IntStream.range(0, plan.changes().size()).boxed().toList();
                     var write = MysqlRowSynchronization.apply(plan, rows, reader, writer, control, () -> {
                         checkSynchronizationScope(recipe, reader, writer, null, approvedScope);

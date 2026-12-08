@@ -61,7 +61,7 @@ final class MysqlPagedSynchronization {
                 if (!Objects.equals(row.getValue(), destination.get(row.getKey()))) changed++;
             }
             if (changed == 0) continue;
-            var plan = MysqlRowSynchronization.plan(recipe, targetReader, sourceRows, destination, changed, false);
+            var plan = MysqlRowSynchronization.plan(recipe, targetReader, sourceRows, destination, changed, false, null);
             if (plan == null || plan.total() != plan.changes().size())
                 throw new SQLException("Cambió la tabla durante la sincronización por lotes.");
             var result = MysqlRowSynchronization.applyPage(plan, source, writer, control, approval);

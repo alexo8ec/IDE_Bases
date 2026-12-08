@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.187 — revisión de alcance para sincronizar filas
+
+- La sincronización selectiva vuelve a comprobar la cuenta, el rol activo y la definición de ambas tablas MySQL o MariaDB. Un cambio de definición impide reutilizar la revisión aunque los valores de las filas sigan iguales.
+- La ventana explica cuándo una comparación parcial o los metadatos faltantes dejan la sincronización fuera de alcance. Los lotes de escritura requieren que la sesión de destino compruebe las claves foráneas.
+- El comparador mantiene accesibles la cuadrícula de diferencias y la acción de guardar el informe en ventanas compactas y con escala alta.
+
 ## 0.19.186 — símbolos SQL y migración selectiva
 
 - En **Proyecto SQL**, F12 abre una definición, Mayús+F12 lista los usos y F2 presenta una vista previa de renombrado entre archivos. Se reconocen tablas, vistas, columnas calificadas y llamadas a rutinas. AdisDB vuelve a revisar el conjunto de archivos y detiene los cambios ante referencias ambiguas.

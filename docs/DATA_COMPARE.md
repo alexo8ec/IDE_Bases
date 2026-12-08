@@ -12,6 +12,8 @@ Database DevOps compara estructura entre base, repositorio y espacio local, con 
 
 Para eliminar filas presentes solo en el destino, mapea todas las columnas del destino, activa **Revisar filas que solo existen en el destino** y repite la comparación. Elige las eliminaciones y confirma por separado. La sesión debe tener activas las claves foráneas. Los disparadores y las reglas de cascada del servidor siguen vigentes.
 
+En MySQL y MariaDB, la revisión selectiva vincula la cuenta, el rol activo y la definición de cada tabla. Si cambia la definición del origen o del destino, vuelve a comparar aunque los valores sigan iguales. Para escribir, la sesión de destino debe mantener activas las comprobaciones de claves foráneas.
+
 ## Programar una sincronización
 
 1. En la comparación de tablas guarda la receta con el origen, el destino y el mapeo de la clave primaria.

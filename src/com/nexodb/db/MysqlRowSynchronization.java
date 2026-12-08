@@ -33,19 +33,24 @@ public final class MysqlRowSynchronization {
 
     private record Mutation(List<Object> key, List<Object> before, List<Object> after, List<Integer> columns) {}
     private record Identity(String account, String host, int port, long serverId) {}
+    private record TableContext(Identity identity, String role, String definition) {}
+    record ReviewScope(TableContext source, TableContext target) {}
 
     public static final class Plan {
         private final DataComparison.Recipe recipe;
         private final Identity identity;
+        private final ReviewScope reviewScope;
         private final List<Mutation> mutations;
         private final List<Change> changes;
         private final int total;
         private final AtomicBoolean used = new AtomicBoolean();
         private final String auditId = UUID.randomUUID().toString();
 
-        private Plan(DataComparison.Recipe recipe, Identity identity, List<Mutation> mutations, int total) {
+        private Plan(DataComparison.Recipe recipe, Identity identity, ReviewScope reviewScope,
+                     List<Mutation> mutations, int total) {
             this.recipe = recipe;
             this.identity = identity;
+            this.reviewScope = reviewScope;
             this.mutations = List.copyOf(mutations);
             this.total = total;
             changes = this.mutations.stream().map(item -> new Change(
@@ -77,7 +82,8 @@ public final class MysqlRowSynchronization {
     }
 
     static Plan plan(DataComparison.Recipe recipe, JdbcSession target, Map<List<Object>, List<Object>> source,
-                     Map<List<Object>, List<Object>> destination, int total, boolean includeDeletions) throws SQLException {
+                     Map<List<Object>, List<Object>> destination, int total, boolean includeDeletions,
+                     ReviewScope reviewScope) throws SQLException {
         if (total == 0 && !includeDeletions) return null;
         try (var pin = ManagedConnection.pin(target.connection())) {
             if (!validTable(target.connection(), recipe)) return null;
@@ -104,7 +110,9 @@ public final class MysqlRowSynchronization {
                         changes.add(new Mutation(entry.getKey(), entry.getValue(), null, fields));
                 }
             }
-            return changes.isEmpty() ? null : new Plan(recipe, identity(target.connection()), changes, total);
+            if (changes.isEmpty()) return null;
+            Identity expected = reviewScope == null ? identity(target.connection()) : reviewScope.target().identity();
+            return new Plan(recipe, expected, reviewScope, changes, total);
         }
     }
 
@@ -146,12 +154,13 @@ public final class MysqlRowSynchronization {
         if (!plan.used.compareAndSet(false, true)) throw stale();
         var audit = AuditLog.configured();
         audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), "APPROVED", plan.auditId);
-        try {
+        try (var pin = ManagedConnection.pin(source.connection())) {
+            verifySource(plan, source);
             var original = sourceCheck.read(mutations.stream().map(Mutation::key).toList());
             for (var mutation : mutations) {
                 if (!Objects.equals(mutation.after(), original.get(mutation.key()))) throw stale();
             }
-            var result = write(plan, mutations, target, control, approval);
+            var result = write(plan, mutations, source, target, control, approval);
             audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), "EXECUTED", plan.auditId);
             return result;
         } catch (CancellationException failure) {
@@ -165,8 +174,8 @@ public final class MysqlRowSynchronization {
         }
     }
 
-    private static Result write(Plan plan, List<Mutation> mutations, JdbcSession session, SqlTransferControl control,
-                                WriteApproval approval) throws SQLException, IOException {
+    private static Result write(Plan plan, List<Mutation> mutations, JdbcSession reader, JdbcSession session,
+                                SqlTransferControl control, WriteApproval approval) throws SQLException, IOException {
         var recipe = plan.recipe;
         var connection = session.connection();
         try (var pin = ManagedConnection.pin(connection)) {
@@ -188,8 +197,14 @@ public final class MysqlRowSynchronization {
                 }
                 // The locking reads retain a metadata lock through commit, including when a row is missing.
                 if (!validTable(connection, recipe)) throw stale();
-                if (mutations.stream().anyMatch(item -> item.after() == null) &&
-                        (!allTargetColumnsMapped(connection, recipe) || !foreignKeysEnabled(connection))) throw stale();
+                if (plan.reviewScope != null) {
+                    if (!plan.reviewScope.target().equals(tableContext(session, recipe.target()))) throw stale();
+                    verifySource(plan, reader);
+                }
+                if (!foreignKeysEnabled(connection))
+                    throw new SQLException("El destino tiene desactivada la comprobación de claves foráneas. Actívala y vuelve a comparar.");
+                if (mutations.stream().anyMatch(item -> item.after() == null)
+                        && !allTargetColumnsMapped(connection, recipe)) throw stale();
                 control.check();
                 approval.verify();
                 for (var item : mutations) {
@@ -239,6 +254,34 @@ public final class MysqlRowSynchronization {
             }
             // The caller owns the dedicated writer and closes it after this operation.
         }
+    }
+
+    private static void verifySource(Plan plan, JdbcSession source) throws SQLException {
+        if (plan.reviewScope != null && !plan.reviewScope.source().equals(tableContext(source, plan.recipe.source())))
+            throw stale();
+    }
+
+    static ReviewScope reviewScope(DataComparison.Recipe recipe, JdbcSession source, JdbcSession target) throws SQLException {
+        var left = source.connection();
+        var right = target.connection();
+        try (var sourcePin = ManagedConnection.pin(left); var targetPin = ManagedConnection.pin(right)) {
+            return new ReviewScope(tableContext(source, recipe.source()), tableContext(target, recipe.target()));
+        }
+    }
+
+    private static TableContext tableContext(JdbcSession session, DataComparison.Source table) throws SQLException {
+        var connection = session.connection();
+        String role = "";
+        if (session.profile().type() == DatabaseType.MARIADB || connection.getMetaData().getDatabaseMajorVersion() >= 8) {
+            try (var statement = connection.createStatement()) {
+                statement.setQueryTimeout(15);
+                try (var row = statement.executeQuery("SELECT CURRENT_ROLE()")) {
+                    if (!row.next()) throw stale();
+                    role = Objects.toString(row.getString(1), "");
+                }
+            }
+        }
+        return new TableContext(identity(connection), role, tableDefinition(connection, table));
     }
 
     private static boolean allTargetColumnsMapped(Connection connection, DataComparison.Recipe recipe) throws SQLException {
@@ -360,7 +403,7 @@ public final class MysqlRowSynchronization {
     }
 
     private static SQLException stale() {
-        return new SQLException("Cambió la fila, la cuenta o el destino previsto. Vuelve a comparar antes de sincronizar.");
+        return new SQLException("Cambió una fila, la cuenta, el rol o la definición de alguna tabla. Vuelve a comparar antes de sincronizar.");
     }
 
     private static SQLException unknown(Exception cause) {

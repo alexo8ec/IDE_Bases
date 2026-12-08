@@ -6,6 +6,8 @@
 
 **Seguimiento de DataGrip en 0.19.186.** Los cinco recorridos suman 9/10. La nota pendiente corresponde a la profundidad desigual del autocompletado y las firmas entre dialectos. El resultado de estos recorridos se mantiene separado del corte ponderado 0.19.181. [Evaluación por recorrido](docs/PROFESSIONAL_PARITY_MATRIX.md#019186--recorridos-frente-a-datagrip) · [Pruebas](docs/TEST_MATRIX.md#019186--editor-y-comparación-estructural)
 
+**Candidato 0.19.187.** La evaluación recalculada con los pesos vigentes se mantiene en **7,12/10**. El criterio de Production Guardian sigue en **1/2** después de verificar el rol y la definición en sincronizaciones MySQL/MariaDB, porque quedan rutas y motores por cubrir. Reanudación persistente sigue en **1/2** tras verificar en MySQL Community y SQL Server Developer la recuperación de un commit sin acuse. La cobertura restante de motores, permisos y condiciones de red impide asignar el segundo punto. [Pruebas del candidato](docs/TEST_MATRIX.md#019187--alcance-de-la-sincronización) · [Condiciones pendientes por criterio](docs/CRITERIOS_PENDIENTES.md)
+
 ## Método
 
 Cada dimensión se divide en cinco comprobaciones de hasta dos puntos. **2** significa que el escenario descrito pasó con evidencia reproducible. **1** indica una implementación parcial, o evidencia de integración con menor cobertura que el escenario. **0** significa que faltan implementación o evidencias suficientes. Cada criterio indica su puntuación y el alcance revisado. El total pondera la nota de cada dimensión por el peso solicitado.

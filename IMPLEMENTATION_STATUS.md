@@ -1,5 +1,13 @@
 # AdisDB — estado de implementación
 
+## 0.19.187 · Alcance de la sincronización selectiva
+
+- La comparación de MySQL y MariaDB registra la cuenta, el rol y la definición de ambas tablas. El destino se comprueba de nuevo bajo el bloqueo de las filas antes de escribir. La sesión de escritura debe mantener activas las claves foráneas. Los cambios de los perfiles y recetas programados conservan sus controles de aprobación existentes.
+- Si la lectura queda incompleta, falta acceso a las definiciones o estas cambian durante la comparación, el informe sigue disponible y el asistente explica por qué no puede preparar un lote de escritura.
+- El paquete 0.19.186 reprodujo una inserción con la definición de destino cambiada. El candidato la bloqueó en MySQL y MariaDB. Los ensayos con MySQL Community y SQL Server Developer terminaron el proceso tras confirmar 250 filas y antes de actualizar el diario. En ambos motores, la reapertura recuperó las 352 restantes, verificó las 301 relaciones compuestas y una segunda ejecución insertó cero filas. SQL Server usó un escritor con permisos por tabla y sin permisos administrativos.
+- La publicación remota de 0.19.186 se detuvo en el comparador con escala alta. El candidato separa las entradas y las diferencias con un divisor ajustable y distribuye las acciones en varias filas cuando falta ancho. La cuadrícula reserva el espacio de una fila y la acción de guardar el informe queda visible. [Fallo en CI](https://github.com/alexo8ec/IDE_Bases/actions/runs/47963067981) · [Regresión local](docs/TEST_MATRIX.md#019187--alcance-de-la-sincronización)
+- Revisión base `467bd7f6e8f7e3f1239981705bd95ca6e1e3be01`. El JAR 0.19.187 es un candidato local. El manifiesto público de la rama principal declara 0.19.186. Quedan por verificar las recreaciones con definición idéntica, los efectos en relaciones entrantes y disparadores y el mismo cierre después del commit en Oracle Free. [Matriz de pruebas](docs/TEST_MATRIX.md#019187--alcance-de-la-sincronización) · [Pruebas pendientes](docs/CRITERIOS_PENDIENTES.md)
+
 ## 0.19.186 · Editor semántico y comparación selectiva
 
 - **Proyecto SQL → Símbolos SQL** ofrece navegación desde el cursor, usos entre archivos y renombrado con vista previa. Resuelve tablas, vistas, columnas calificadas y algunas llamadas SQL estáticas. El renombrado comprueba los archivos de la revisión, conserva su codificación y se detiene si detecta sobrecargas, referencias ambiguas o cambios externos en el proyecto.

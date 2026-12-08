@@ -88,6 +88,7 @@ public final class NativeMysqlRowSynchronizationTest {
             } catch (CancellationException expected) {
                 require(value(database, 2).equals("edited concurrently:"), "Cancellation changed data");
             }
+            verifyReviewedScope(database, profile.id());
             verifySynchronizationJobs(database, directory, profile, password);
             verifyReviewedDeletion(database, recipe);
             verifySchemaIndexes(database);
@@ -100,12 +101,72 @@ public final class NativeMysqlRowSynchronizationTest {
             System.out.println("Routine definition comparison: OK");
             verifyProgrammableObjects(database);
             verifyPagedSynchronization(database, directory, profile, password);
+            if (mysql) SandboxProvidersTest.verifyMysqlFixtureAbruptExit(database, directory,
+                    Files.createDirectory(directory.resolve("commit-recovery")), password);
         } finally {
             Arrays.fill(password, '\0');
         }
         System.out.println(type + " synchronization: OK (selection, composite keys, drift, conflict rollback, cancellation)");
         System.out.println(type + " jobs: OK (three backups, retention, checksum, restore to a different schema, changed dump rejected)");
         System.out.println(type + " scheduled sync: OK (approval, lock retry, no-op, schema and recipe drift, interrupted process and recovery guard)");
+    }
+
+    private static void verifyReviewedScope(JdbcSession database, String profile) throws Exception {
+        execute(database, "CREATE TABLE adisdb_sync.scope_source (id INT PRIMARY KEY, value INT) ENGINE=InnoDB",
+                "CREATE TABLE adisdb_sync.scope_parent (id INT PRIMARY KEY) ENGINE=InnoDB",
+                "CREATE TABLE adisdb_sync.scope_target (id INT PRIMARY KEY, value INT,"
+                        + " FOREIGN KEY (id) REFERENCES adisdb_sync.scope_parent(id)) ENGINE=InnoDB",
+                "INSERT INTO adisdb_sync.scope_source VALUES (1,11),(2,22)",
+                "INSERT INTO adisdb_sync.scope_parent VALUES (1)");
+        var recipe = new DataComparison.Recipe(
+                new DataComparison.Source(profile, "adisdb_sync", "", "scope_source", ""),
+                new DataComparison.Source(profile, "adisdb_sync", "", "scope_target", ""),
+                List.of(new DataComparison.Column("id", "id", true),
+                        new DataComparison.Column("value", "value", false)), 20, false);
+
+        var targetReview = review(database, recipe);
+        execute(database, "ALTER TABLE adisdb_sync.scope_target ADD COLUMN added INT NOT NULL DEFAULT 7");
+        rejects(() -> apply(database, targetReview, List.of(0), new SqlTransferControl()));
+        require(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.scope_target").equals("0"),
+                "An approved insert used a changed destination definition");
+
+        var sourceReview = review(database, recipe);
+        execute(database, "ALTER TABLE adisdb_sync.scope_source ADD COLUMN source_note INT");
+        rejects(() -> apply(database, sourceReview, List.of(0), new SqlTransferControl()));
+        require(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.scope_target").equals("0"),
+                "An approved insert used a changed source definition");
+
+        if (database.profile().type() == DatabaseType.MARIADB) {
+            String account = scalar(database, "SELECT CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',1)),"
+                    + "'@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',-1)))");
+            execute(database, "CREATE ROLE adisdb_sync_review_role", "GRANT adisdb_sync_review_role TO " + account);
+        }
+        var roleReview = review(database, recipe);
+        try (var reader = database.openAuxiliary(true); var writer = database.openAuxiliary(false)) {
+            execute(writer, "SET ROLE adisdb_sync_review_role");
+            rejects(() -> MysqlRowSynchronization.apply(roleReview, List.of(0), reader, writer,
+                    new SqlTransferControl()));
+        }
+        require(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.scope_target").equals("0"),
+                "A new active role reused an earlier approval");
+
+        var integrityReview = review(database, recipe);
+        try (var reader = database.openAuxiliary(true); var writer = database.openAuxiliary(false)) {
+            execute(writer, "SET SESSION FOREIGN_KEY_CHECKS=0");
+            rejects(() -> MysqlRowSynchronization.apply(integrityReview, List.of(1), reader, writer,
+                    new SqlTransferControl()));
+        }
+        require(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.scope_target").equals("0"),
+                "Synchronization wrote an orphan with foreign-key checks disabled");
+
+        var fresh = review(database, recipe);
+        require(apply(database, fresh, List.of(0), new SqlTransferControl()).inserted() == 1
+                && scalar(database, "SELECT value FROM adisdb_sync.scope_target WHERE id=1").equals("11")
+                && scalar(database, "SELECT COUNT(*) FROM adisdb_sync.scope_target t"
+                        + " JOIN adisdb_sync.scope_parent p ON p.id=t.id").equals("1")
+                && scalar(database, "SELECT COUNT(*) FROM adisdb_sync.scope_target WHERE id=2").equals("0"),
+                "A new review did not insert exactly the selected valid row");
+        System.out.println("Reviewed table definitions, active role and foreign-key checks: OK");
     }
 
     private static void verifyPagedSynchronization(JdbcSession database, Path directory,
