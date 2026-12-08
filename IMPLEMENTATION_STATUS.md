@@ -1,10 +1,19 @@
 # AdisDB — estado de implementación
 
+## 0.19.185 · Sincronización por lotes y revisión de objetos
+
+- **Programar sincronización** admite altas y cambios por lotes en MySQL y MariaDB. En modo bidireccional prevalece el origen para claves compartidas y se copian las filas exclusivas de ambos lados. Las tareas guardadas en versiones anteriores conservan su modo.
+- La sincronización por lotes pagina por claves primarias numéricas de tablas InnoDB. Si un lote posterior falla, se conservan los lotes confirmados y se requiere revisión antes de una nueva ejecución.
+- **Comparar esquemas** añade la lectura de vistas, disparadores y eventos. Las rutinas compatibles con diferencias se pueden abrir en el editor de destino, que vuelve a validar la definición antes de aplicar el reemplazo. [Guía](docs/DATA_COMPARE.md)
+
+- La matriz de cinco recorridos frente a SQLyog Ultimate alcanza **10/10 en su alcance MySQL/MariaDB**. MySQL 8.4.13 y MariaDB 10.4.32 completaron los ensayos desechables. [Pruebas](docs/TEST_MATRIX.md#019185--paridad-mysql-y-mariadb) · [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md)
+
 ## 0.19.184 · Sincronización recurrente y comparación de esquemas
 
 - **Tareas programadas → Programar sincronización** usa un mapeo guardado y una aprobación ligada a la receta, las cuentas y las definiciones de ambas tablas. Una ejecución completa puede insertar y actualizar hasta 200 filas en MySQL o MariaDB. Los bloqueos transitorios admiten nuevos intentos y una escritura interrumpida requiere revisión.
 - La sincronización manual admite eliminar filas elegidas que solo existen en el destino. Exige un mapeo de todas las columnas, claves foráneas activas y una confirmación adicional.
 - **Comparar esquemas** muestra índices nativos y definiciones de rutinas MySQL y MariaDB. Si el servidor rechaza una lectura de índices, muestra **Sin revisar** para esa tabla y conserva el resultado de columnas. [Guía de uso](docs/DATA_COMPARE.md)
+- MySQL 8.4.13 y MariaDB 10.4.32 comprobaron el reintento ante un bloqueo, la pausa después de interrumpir el proceso y la conservación de las filas sin confirmar. El instalador y los cinco paquetes de escritorio se generaron con los nombres rastreados en Git. [Manifiesto](dist/update-manifest.json) · [Sumas](dist/SHA256SUMS.txt)
 - Quedan la reconciliación bidireccional, la sincronización de tablas de mayor volumen y la comparación completa de vistas, disparadores y eventos. Los cambios de rutinas ya existentes requieren revisión manual. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md) · [Pruebas de la entrega](docs/TEST_MATRIX.md#019184--sincronización-recurrente-y-comparación-de-esquemas)
 
 ## 0.19.183 · Candidato de escritorio

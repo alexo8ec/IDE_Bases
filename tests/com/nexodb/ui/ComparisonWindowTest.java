@@ -55,7 +55,7 @@ public final class ComparisonWindowTest {
                 equal("Sin revisar", model.getValueAt(1,2));
                 equal("No se pudieron leer los índices de esta tabla. (SQLSTATE 42000)", model.getValueAt(1,3));
                 dialog.addNotify();dialog.validate();
-                try {snapshot(dialog,"comparison-selected-only.png");}catch(Exception error){throw new RuntimeException(error);}
+                try {snapshot(dialog.getRootPane(),"comparison-selected-only.png");}catch(Exception error){throw new RuntimeException(error);}
             });
         }finally{SwingUtilities.invokeAndWait(dialog::dispose);}
         System.out.println("ComparisonWindowTest: OK (only checked table compared; index access denied preserves column results)");
@@ -75,7 +75,7 @@ public final class ComparisonWindowTest {
     private static <T>T field(Object object,String name,Class<T> type){try{Field f=object.getClass().getDeclaredField(name);f.setAccessible(true);return type.cast(f.get(object));}catch(Exception e){throw new RuntimeException(e);}}
     private static <T extends Component>T find(Component root,Class<T> type){if(type.isInstance(root))return type.cast(root);if(root instanceof Container container)for(Component child:container.getComponents()){T found=find(child,type);if(found!=null)return found;}return null;}
     private static void snapshot(Component component,String name)throws Exception {
-        BufferedImage image=new BufferedImage(component.getWidth(),component.getHeight(),BufferedImage.TYPE_INT_RGB);Graphics2D g=image.createGraphics();component.paint(g);g.dispose();
+        BufferedImage image=new BufferedImage(component.getWidth(),component.getHeight(),BufferedImage.TYPE_INT_RGB);Graphics2D g=image.createGraphics();component.printAll(g);g.dispose();
         Path directory=Path.of("build/previews");Files.createDirectories(directory);javax.imageio.ImageIO.write(image,"png",directory.resolve(name).toFile());
     }
     private static void await(BooleanSupplier condition)throws Exception {

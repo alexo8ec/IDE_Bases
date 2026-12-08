@@ -2,6 +2,8 @@
 
 **Corte local 0.19.181.** Las consultas usan la fila principal de pestañas y conservan sus resultados y opciones al alternar. La barra de Consulta SQL presenta el motor y el contexto activo. Las pruebas nativas comprobaron bases en MySQL, MariaDB, SQL Server LocalDB y PostgreSQL, esquemas en H2 y archivos SQLite. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
+**Seguimiento de SQLyog Ultimate en 0.19.185.** Los cinco recorridos del alcance MySQL/MariaDB suman 10/10. Las pruebas nativas cubrieron la sincronización en uno y dos sentidos, los lotes con más de 20.000 filas, la recuperación tras un fallo y las definiciones de vistas, disparadores, eventos y rutinas. La evaluación ponderada multimotor se mide por separado. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md) · [Pruebas](docs/TEST_MATRIX.md#019185--paridad-mysql-y-mariadb)
+
 ## Método
 
 Cada dimensión se divide en cinco comprobaciones de hasta dos puntos. **2** significa que el escenario descrito pasó con evidencia reproducible. **1** indica una implementación parcial, o evidencia de integración con menor cobertura que el escenario. **0** significa que faltan implementación o evidencias suficientes. Cada criterio indica su puntuación y el alcance revisado. El total pondera la nota de cada dimensión por el peso solicitado.

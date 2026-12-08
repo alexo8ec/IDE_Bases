@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.185 — sincronización por lotes y revisión de definiciones
+
+- Las tareas MySQL y MariaDB pueden sincronizar tablas por lotes en uno o ambos sentidos. En caso de conflicto gana el origen. La sincronización en ambos sentidos incorpora las filas exclusivas y conserva los datos existentes sin aplicar eliminaciones.
+- Comparar esquemas muestra las definiciones de vistas, disparadores y eventos, el orden de los disparadores y la zona horaria y el estado de los eventos.
+- Las rutinas compatibles con diferencias pueden pasar al editor con una revisión del destino. Si el destino cambia tras comparar, AdisDB impide el reemplazo.
+
 ## 0.19.184 — sincronización recurrente y comparación nativa de esquemas
 
 - **Tareas programadas → Programar sincronización** permite reutilizar una receta de tablas MySQL o MariaDB. AdisDB comprueba la definición, la cuenta y las conexiones aprobadas antes de escribir. Reintenta bloqueos transitorios y pausa una ejecución cuyo resultado requiere revisión.

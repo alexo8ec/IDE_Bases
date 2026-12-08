@@ -18,10 +18,16 @@ Para eliminar filas presentes solo en el destino, mapea todas las columnas del d
 2. Abre **Herramientas avanzadas → Tareas programadas → Programar sincronización** y carga el archivo. Revisa las cuentas, la dirección y el intervalo. Autoriza las altas y actualizaciones en cada ejecución.
 3. Usa **Ejecutar ahora** para ensayar la tarea y **Ver resultado** para abrir el resumen. También está disponible desde `--cli task run <id>`. Si activas el ejecutor externo, la tarea puede iniciarse con la aplicación cerrada.
 
-Cada ejecución conserva las filas que solo existen en el destino. Revisa hasta 20.000 filas por tabla y admite hasta 200 cambios por lote. Un bloqueo transitorio admite hasta tres intentos. Una ejecución interrumpida tras iniciar una escritura requiere revisión antes de poder ejecutarse otra vez. Si cambias la receta, la cuenta o la definición de una tabla, vuelve a revisar y aprobar la tarea.
+Al guardar la receta, **Modo de sincronización programada** ofrece el lote revisado, la sincronización por lotes de origen a destino y la opción en ambos sentidos. El modo anterior conserva su límite de lectura de 20.000 filas y 200 cambios. Los dos modos por lotes usan la clave primaria numérica exacta de ambas tablas InnoDB. Marca hasta ocho columnas de clave en el orden de sus índices. **Filas por lado** reduce el tamaño del lote si lo fijas por debajo de 128.
+
+En ambos sentidos, primero se copian los datos del origen al destino. Si coincide la clave, prevalecen los valores de origen. Después se añaden al origen las filas que solo existen en el destino. Las tareas conservan todas las filas. El resumen registra filas recorridas, altas y actualizaciones en el destino y altas en el origen.
+
+Cada lote confirmado permanece aplicado. Si falla un lote posterior, la tarea se pausa. Una vez revisado el destino, puedes aprobar de nuevo y repetir para copiar los cambios que falten. Cada recorrido se acota por la última clave visible al comenzar. Los cambios concurrentes en filas ya recorridas se comprueban en una ejecución posterior. La sincronización entre dos conexiones confirma sus lotes por separado.
 
 ## Comparar esquemas de MySQL y MariaDB
 
-**Comparar esquemas** muestra diferencias de índices de hasta 200 tablas comunes. Si una tabla queda con índices **Sin revisar**, la comparación de columnas sigue disponible. La comparación de una base completa también muestra hasta 100 procedimientos y 100 funciones por lado. Usa doble clic o Enter para leer el detalle. El borrador genera DDL para índices secundarios compatibles y ciertas rutinas nuevas con `SQL SECURITY INVOKER`. Los índices adicionales, las claves primarias y las rutinas existentes requieren una revisión a partir del DDL mostrado.
+**Comparar esquemas** muestra diferencias de índices en hasta 200 tablas comunes. Si el servidor rechaza el catálogo de índices, muestra **Sin revisar** y conserva las diferencias de columnas. La comparación de la base completa añade hasta 500 objetos de cada tipo, incluidas vistas, disparadores, eventos, procedimientos y funciones. El detalle incluye el orden de los disparadores y la zona horaria y el estado de los eventos. Abre el detalle con doble clic o Enter.
 
-[Matriz de pruebas](TEST_MATRIX.md#019184--sincronización-recurrente-y-comparación-de-esquemas)
+Si una rutina modificada es compatible, el detalle ofrece **Revisar reemplazo**. El editor precarga el SQL de origen dirigido al objeto de destino y exige una confirmación al aplicar. La definición del destino debe seguir coincidiendo con la que se leyó al comparar. Revisa los permisos específicos de la rutina antes de confirmar, ya que recrearla puede requerir que se vuelvan a conceder.
+
+[Matriz de pruebas](TEST_MATRIX.md#019185--paridad-mysql-y-mariadb)

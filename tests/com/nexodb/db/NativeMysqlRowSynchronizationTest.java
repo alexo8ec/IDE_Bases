@@ -97,12 +97,104 @@ public final class NativeMysqlRowSynchronizationTest {
             require(review(database, recipe) == null, "A nontransactional table exposed writes");
             verifyBackupJobs(database, directory, profile, password);
             verifyRoutineDefinitions(database);
+            System.out.println("Routine definition comparison: OK");
+            verifyProgrammableObjects(database);
+            verifyPagedSynchronization(database, directory, profile, password);
         } finally {
             Arrays.fill(password, '\0');
         }
         System.out.println(type + " synchronization: OK (selection, composite keys, drift, conflict rollback, cancellation)");
         System.out.println(type + " jobs: OK (three backups, retention, checksum, restore to a different schema, changed dump rejected)");
         System.out.println(type + " scheduled sync: OK (approval, lock retry, no-op, schema and recipe drift, interrupted process and recovery guard)");
+    }
+
+    private static void verifyPagedSynchronization(JdbcSession database, Path directory,
+                                                   ConnectionProfile profile, char[] password) throws Exception {
+        String digits = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4"
+                + " UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+        String numbers = "(SELECT a.d+10*b.d+100*c.d+1000*d.d+10000*e.d+1 AS n FROM " + digits
+                + " a CROSS JOIN " + digits + " b CROSS JOIN " + digits + " c CROSS JOIN " + digits
+                + " d CROSS JOIN " + digits + " e) AS seq";
+        execute(database, "CREATE TABLE adisdb_sync.bulk_left (tenant SMALLINT, id INT, label VARCHAR(40),"
+                        + " PRIMARY KEY(tenant,id)) ENGINE=InnoDB",
+                "CREATE TABLE adisdb_sync.bulk_right (company SMALLINT, code BIGINT, title VARCHAR(40),"
+                        + " PRIMARY KEY(company,code)) ENGINE=InnoDB",
+                "INSERT INTO adisdb_sync.bulk_left SELECT 1,n,CONCAT('row-',n) FROM " + numbers + " WHERE n<=20573",
+                "INSERT INTO adisdb_sync.bulk_right SELECT * FROM adisdb_sync.bulk_left WHERE id NOT BETWEEN 20002 AND 20261",
+                "UPDATE adisdb_sync.bulk_right SET title='conflict' WHERE code=20001",
+                "INSERT INTO adisdb_sync.bulk_right VALUES(0,1,'early reverse'),(2,1,'late reverse')");
+        var left = new DataComparison.Source(profile.id(), "adisdb_sync", "", "bulk_left", "");
+        var right = new DataComparison.Source(profile.id(), "adisdb_sync", "", "bulk_right", "");
+        var mapping = List.of(new DataComparison.Column("tenant","company",true),
+                new DataComparison.Column("id","code",true), new DataComparison.Column("label","title",false));
+        Path file = directory.resolve("paged.properties");
+        Path recipeFile = directory.resolve("paged.json");
+        try (var tasks = new ScheduledTasks(file, id -> profile, id -> password.clone(), ignored -> {}, false)) {
+            new DataComparison.Recipe(left, right, mapping, 128, false, DataComparison.SynchronizationMode.PAGED_ONE_WAY)
+                    .save(recipeFile);
+            var initial = pageTask("paged", profile, recipeFile, directory);
+            tasks.putSynchronization(initial, tasks.reviewSynchronization(initial, password, password));
+            var run = tasks.runWithResult(initial.id()).get(60, TimeUnit.SECONDS);
+            require(run.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED, tasks.state(initial.id()).status());
+            var report = readReport(run);
+            require(report.get("scanned").toString().equals("20573") && report.get("inserted").toString().equals("260")
+                    && report.get("updated").toString().equals("1") && report.get("reverseInserted").toString().equals("0"),
+                    "Paging missed rows beyond the previous limit: " + report);
+            require("row-20001".equals(scalar(database, "SELECT title FROM adisdb_sync.bulk_right WHERE company=1 AND code=20001")),
+                    "Source did not win the conflict");
+            require("0".equals(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.bulk_left WHERE tenant<>1")),
+                    "One-way sync wrote to the source");
+
+            new DataComparison.Recipe(left, right, mapping, 500, false, DataComparison.SynchronizationMode.PAGED_BOTH_WAYS)
+                    .save(recipeFile);
+            var both = pageTask("paged", profile, recipeFile, directory);
+            tasks.putSynchronization(both, tasks.reviewSynchronization(both, password, password));
+            execute(database, "UPDATE adisdb_sync.bulk_right SET title='conflict twice' WHERE company=1 AND code=20001");
+            var joined = tasks.runWithResult(both.id()).get(60, TimeUnit.SECONDS);
+            require(joined.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED, tasks.state(both.id()).status());
+            require(readReport(joined).get("reverseInserted").toString().equals("2")
+                    && "row-20001".equals(scalar(database, "SELECT label FROM adisdb_sync.bulk_left WHERE tenant=1 AND id=20001"))
+                    && "2".equals(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.bulk_left WHERE tenant<>1")),
+                    "Bidirectional rules did not preserve the authoritative origin and add both exclusive rows");
+            var repeated = tasks.runWithResult(both.id()).get(60, TimeUnit.SECONDS);
+            require(repeated.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && readReport(repeated).get("updated").toString().equals("0")
+                    && readReport(repeated).get("reverseInserted").toString().equals("0"), "Bidirectional rerun was not idempotent");
+        }
+
+        execute(database, "CREATE TABLE adisdb_sync.abort_left (id INT PRIMARY KEY, label VARCHAR(40)) ENGINE=InnoDB",
+                "CREATE TABLE adisdb_sync.abort_right (id INT PRIMARY KEY, label VARCHAR(40) UNIQUE) ENGINE=InnoDB",
+                "INSERT INTO adisdb_sync.abort_left SELECT n,CONCAT('value-',n) FROM " + numbers + " WHERE n<=270",
+                "INSERT INTO adisdb_sync.abort_right VALUES(1000,'value-269')");
+        new DataComparison.Recipe(new DataComparison.Source(profile.id(), "adisdb_sync", "", "abort_left", ""),
+                new DataComparison.Source(profile.id(), "adisdb_sync", "", "abort_right", ""),
+                List.of(new DataComparison.Column("id","id",true),new DataComparison.Column("label","label",false)), 128, false,
+                DataComparison.SynchronizationMode.PAGED_ONE_WAY).save(recipeFile);
+        var failure = pageTask("partial-paged", profile, recipeFile, directory);
+        try (var tasks = new ScheduledTasks(file, id -> profile, id -> password.clone(), ignored -> {}, false)) {
+            tasks.putSynchronization(failure, tasks.reviewSynchronization(failure, password, password));
+            require(tasks.runWithResult(failure.id()).get(60, TimeUnit.SECONDS).outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED
+                    && "256".equals(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.abort_right WHERE id<1000")),
+                    "A later page failure did not preserve only the committed pages");
+            require(tasks.runWithResult(failure.id()).get(10, TimeUnit.SECONDS).outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED,
+                    "Partial synchronization replayed without review");
+            execute(database, "UPDATE adisdb_sync.abort_right SET label='resolved' WHERE id=1000");
+            tasks.putSynchronization(failure, tasks.reviewSynchronization(failure, password, password));
+            var finished = tasks.runWithResult(failure.id()).get(60, TimeUnit.SECONDS);
+            require(finished.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED
+                    && readReport(finished).get("inserted").toString().equals("14")
+                    && "271".equals(scalar(database, "SELECT COUNT(*) FROM adisdb_sync.abort_right")),
+                    "Reviewed replay did not converge after the failed page");
+        }
+        System.out.println("Paged synchronization: OK (20,573 source rows, composite keys, source wins, reverse inserts, partial commit, reapproval)");
+    }
+
+    private static ScheduledTasks.Task pageTask(String id, ConnectionProfile profile, Path recipe, Path directory) throws Exception {
+        return new ScheduledTasks.Task(id, id, profile.id(), "adisdb_sync", ScheduledTasks.Kind.SYNCHRONIZATION,
+                recipe.toString(), SqlFiles.diskHash(recipe), directory.resolve("sync-jobs").toString(), 10, Instant.now(), true, 0);
+    }
+
+    private static String scalar(JdbcSession session, String sql) throws SQLException {
+        return StoredObjectService.scalar(session.connection(), sql);
     }
 
     private static void verifySynchronizationJobs(JdbcSession database, Path directory, ConnectionProfile profile,
@@ -129,10 +221,17 @@ public final class NativeMysqlRowSynchronizationTest {
                  var row = statement.executeQuery("SELECT code FROM adisdb_sync.target_records WHERE tenant=1 AND code=2 FOR UPDATE")) {
                 require(row.next(), "Missing row to lock");
             }
+            long before = lockWaitTime(database);
             var run = tasks.runWithResult(task.id());
-            Thread.sleep(11000);
-            locker.rollback();
-            var result = run.get(25, TimeUnit.SECONDS);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+            try {
+                while (!run.isDone() && System.nanoTime() < deadline && lockWaitTime(database) == before)
+                    Thread.sleep(100);
+                require(lockWaitTime(database) > before, "The server did not report the fixture lock timeout");
+            } finally {
+                locker.rollback();
+            }
+            var result = run.get(50, TimeUnit.SECONDS);
             require(result.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED, tasks.state(task.id()).status());
             var attempts = (Number) readReport(result).get("attempts");
             require(attempts.intValue() >= 2, "Lock timeout did not retry: " + attempts);
@@ -152,6 +251,14 @@ public final class NativeMysqlRowSynchronizationTest {
             var modified = tasks.runWithResult(task.id()).get(25, TimeUnit.SECONDS);
             require(modified.outcome() == ScheduledTasks.RunOutcome.FAILED && value(database, 2).equals("changed after review:"),
                     "An edited recipe was allowed to write");
+        }
+    }
+
+    private static long lockWaitTime(JdbcSession database) throws SQLException {
+        try (var statement = database.connection().createStatement();
+             var row = statement.executeQuery("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_time'")) {
+            if (!row.next()) throw new SQLException("The fixture did not expose InnoDB lock counters");
+            return row.getLong(2);
         }
     }
 
@@ -271,6 +378,58 @@ public final class NativeMysqlRowSynchronizationTest {
                 require(result.next() && result.getInt(1) == 33, "Draft created the routine with different semantics");
             }
         }
+    }
+
+    private static void verifyProgrammableObjects(JdbcSession database) throws Exception {
+        execute(database,
+                "CREATE TABLE adisdb_sync.object_table (id INT PRIMARY KEY)",
+                "CREATE TABLE adisdb_sync_restore.object_table (id INT PRIMARY KEY)",
+                "CREATE SQL SECURITY INVOKER VIEW adisdb_sync.matching_view AS SELECT 7 AS n",
+                "CREATE SQL SECURITY INVOKER VIEW adisdb_sync_restore.matching_view AS SELECT 7 AS n",
+                "CREATE SQL SECURITY INVOKER VIEW adisdb_sync.changed_view AS SELECT 11 AS n",
+                "CREATE SQL SECURITY INVOKER VIEW adisdb_sync_restore.changed_view AS SELECT 22 AS n",
+                "CREATE TRIGGER adisdb_sync.first BEFORE INSERT ON adisdb_sync.object_table FOR EACH ROW SET @probe=1",
+                "CREATE TRIGGER adisdb_sync.second BEFORE INSERT ON adisdb_sync.object_table FOR EACH ROW SET @probe=2",
+                "CREATE TRIGGER adisdb_sync_restore.second BEFORE INSERT ON adisdb_sync_restore.object_table FOR EACH ROW SET @probe=2",
+                "CREATE TRIGGER adisdb_sync_restore.first BEFORE INSERT ON adisdb_sync_restore.object_table FOR EACH ROW SET @probe=1",
+                "CREATE EVENT adisdb_sync.compare_event ON SCHEDULE EVERY 1 DAY DISABLE DO SET @probe=31",
+                "CREATE EVENT adisdb_sync_restore.compare_event ON SCHEDULE EVERY 1 DAY DISABLE DO SET @probe=32");
+        RoutineTransfer.Comparison comparison;
+        try (var source = database.openAuxiliary(true); var target = database.openAuxiliary(true)) {
+            comparison = RoutineTransfer.compareMysqlObjects(source, "adisdb_sync", target, "adisdb_sync_restore");
+        }
+        require(!comparison.partial(), "Object definitions were unreadable: " + comparison.differences());
+        require(comparison.differences().stream().noneMatch(diff -> diff.name().equals("matching_view")),
+                "An identical view was reported as modified");
+        var view = difference(comparison, "changed_view");
+        require(view.kind() == SchemaItem.Kind.VIEW && view.sourceSql().contains("11") && view.targetSql().contains("22"),
+                "View definitions were not compared");
+        var trigger = difference(comparison, "first");
+        require(trigger.kind() == SchemaItem.Kind.TRIGGER && trigger.sourceSql().contains("ACTION_ORDER=1")
+                && trigger.targetSql().contains("ACTION_ORDER=2"), "Trigger order was not compared");
+        var event = difference(comparison, "compare_event");
+        require(event.kind() == SchemaItem.Kind.EVENT && event.sourceSql().contains("31") && event.targetSql().contains("32")
+                && event.draft().isEmpty(), "Scheduled event definition or read-only review is missing");
+        var replacement = difference(comparison, "probe").replacement();
+        require(replacement != null && replacement.sql().contains("SELECT 11")
+                && replacement.item().catalog().equals("adisdb_sync_restore"), "Unsafe or missing reviewed replacement");
+        try (var writer = database.openAuxiliary(false)) {
+            JdbcDatabaseContext.selectTaskTarget(writer, "adisdb_sync_restore");
+            var stale = StoredObjectWriteReview.save(writer, replacement.item(), replacement.sql(), replacement.original());
+            execute(database, "ALTER PROCEDURE adisdb_sync_restore.probe COMMENT 'edited after comparison'");
+            rejects(() -> stale.execute(writer, stale.target()));
+            require("22".equals(scalar(writer, "CALL adisdb_sync_restore.probe()")), "A stale draft replaced the routine");
+            var current = StoredObjectService.read(writer, replacement.item());
+            var approved = StoredObjectWriteReview.save(writer, replacement.item(), replacement.sql(), current);
+            approved.execute(writer, approved.target());
+            require("11".equals(scalar(writer, "CALL adisdb_sync_restore.probe()")), "Reviewed routine body was not applied");
+            require("11".equals(scalar(writer, "CALL adisdb_sync.probe()")), "Replacing the destination affected the source");
+        }
+        System.out.println("Schema objects: OK (view definition, trigger execution order, disabled event, stale guard, reviewed routine replacement)");
+    }
+
+    private static RoutineTransfer.Difference difference(RoutineTransfer.Comparison comparison, String name) {
+        return comparison.differences().stream().filter(item -> name.equals(item.name())).findFirst().orElseThrow();
     }
 
     private static void verifyBackupJobs(JdbcSession database, Path directory, ConnectionProfile profile, char[] password)

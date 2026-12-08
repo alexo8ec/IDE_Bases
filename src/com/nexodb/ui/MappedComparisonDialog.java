@@ -188,6 +188,7 @@ final class MappedComparisonDialog extends CenteredDialog {
     private final JButton open = new JButton(tr("Abrir receta…")), save = new JButton(tr("Guardar receta…"));
     private final JButton saveReport = new JButton(tr("Guardar informe HTML…"));
     private final JButton synchronize = new JButton(tr("Sincronizar filas…"));
+    private DataComparison.SynchronizationMode synchronizationMode = DataComparison.SynchronizationMode.REVIEWED_BATCH;
     private SqlTransferControl control;
     private Reviewed reviewed;
     private long revision;
@@ -301,7 +302,8 @@ final class MappedComparisonDialog extends CenteredDialog {
             pairs.add(new DataComparison.Column(String.valueOf(mapping.getValueAt(i, 0)).trim(),
                     String.valueOf(mapping.getValueAt(i, 1)).trim(), Boolean.TRUE.equals(mapping.getValueAt(i, 2))));
         }
-        return new DataComparison.Recipe(left.source(), right.source(), pairs, (Integer) limit.getValue(), includeValues.isSelected());
+        return new DataComparison.Recipe(left.source(), right.source(), pairs, (Integer) limit.getValue(),
+                includeValues.isSelected(), synchronizationMode);
     }
 
     private void openRecipe() {
@@ -315,6 +317,7 @@ final class MappedComparisonDialog extends CenteredDialog {
             right.load(saved.target());
             limit.setValue(saved.limit());
             includeValues.setSelected(saved.includeValues());
+            synchronizationMode = saved.synchronization();
             mapping.setRowCount(0);
             details.setRowCount(0);
             for (var column : saved.columns()) mapping.addRow(new Object[]{column.source(), column.target(), column.key()});
@@ -327,11 +330,22 @@ final class MappedComparisonDialog extends CenteredDialog {
             var recipe = recipe();
             var picker = new JFileChooser();
             picker.setSelectedFile(new java.io.File("comparacion.json"));
+            var mode = new JComboBox<>(new String[]{tr("Lote revisado"), tr("Origen → destino por lotes"),
+                    tr("Ambos sentidos por lotes")});
+            mode.setSelectedIndex(synchronizationMode.ordinal());
+            mode.setToolTipText(tr("Por lotes se requieren claves primarias numéricas en ambas tablas MySQL o MariaDB."));
+            var settings = new JPanel(new BorderLayout(0, 6));
+            settings.add(new JLabel(tr("Modo de sincronización programada")), BorderLayout.NORTH);
+            settings.add(mode, BorderLayout.CENTER);
+            picker.setAccessory(settings);
             if (picker.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
             var file = picker.getSelectedFile().toPath().toAbsolutePath();
             if (Files.exists(file) && JOptionPane.showConfirmDialog(this, tr("¿Reemplazar la receta existente?"),
                     tr("Guardar receta"), JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
-            recipe.save(file);
+            var selectedMode = DataComparison.SynchronizationMode.values()[mode.getSelectedIndex()];
+            new DataComparison.Recipe(recipe.source(), recipe.target(), recipe.columns(), recipe.limit(),
+                    recipe.includeValues(), selectedMode).save(file);
+            synchronizationMode = selectedMode;
             status.setText(tr("Receta guardada. Puedes abrirla desde Tareas programadas."));
         } catch (Exception failure) { error(failure); }
     }

@@ -22,9 +22,9 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 
 [Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de paridad actualizada](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
-## Siguiente brecha frente a SQLyog Ultimate
+## Paridad MySQL y MariaDB frente a SQLyog Ultimate
 
-La 0.19.184 incorpora sincronización recurrente unidireccional de pares de tablas, eliminación manual revisada y comparación de índices y rutinas MySQL/MariaDB. Para cerrar los cinco flujos comparados quedan reconciliación bidireccional con reglas de conflicto, comparación por lotes en tablas grandes y revisión de las dependencias de vistas, disparadores, eventos y rutinas modificadas. Cada caso necesita ensayos nativos y recuperación ante una interrupción. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md)
+AdisDB 0.19.185 completó los cinco recorridos de la matriz con pruebas de sincronización recurrente en ambos sentidos, resolución de claves compartidas, tablas de más de 20.000 filas y comparación de objetos programables. La sincronización usa claves primarias numéricas de tablas InnoDB. Quedan por ampliar los tipos de clave, la cobertura de catálogos muy grandes y las reglas de resolución alternativas en otros flujos. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 ## Capacidades en desarrollo
 

@@ -23,42 +23,122 @@ public final class RoutineTransfer {
 
     private RoutineTransfer() {}
 
+    public record Replacement(SchemaItem item, StoredObjectService.Definition original, String sql) {}
+
     public record Difference(String name, SchemaItem.Kind kind, boolean inSource, boolean inTarget,
-                             String sourceSql, String targetSql, String detail, String draft) {}
+                             String sourceSql, String targetSql, String detail, String draft, Replacement replacement) {}
     public record Comparison(List<Difference> differences, boolean partial) {}
 
     public static Comparison compareMysql(JdbcSession source, String sourceDatabase,
                                           JdbcSession target, String targetDatabase) throws SQLException {
+        return compareMysql(source, sourceDatabase, target, targetDatabase,
+                List.of(SchemaItem.Kind.PROCEDURE, SchemaItem.Kind.FUNCTION));
+    }
+
+    public static Comparison compareMysqlObjects(JdbcSession source, String sourceDatabase,
+                                                  JdbcSession target, String targetDatabase) throws SQLException {
+        return compareMysql(source, sourceDatabase, target, targetDatabase,
+                List.of(SchemaItem.Kind.VIEW, SchemaItem.Kind.TRIGGER, SchemaItem.Kind.EVENT,
+                        SchemaItem.Kind.PROCEDURE, SchemaItem.Kind.FUNCTION));
+    }
+
+    private static Comparison compareMysql(JdbcSession source, String sourceDatabase,
+                                           JdbcSession target, String targetDatabase, List<SchemaItem.Kind> kinds)
+            throws SQLException {
+        if (source == target || !source.profile().readOnly() || !target.profile().readOnly()
+                || !mysql(source.profile().type()) || !mysql(target.profile().type()))
+            throw new SQLException("Usa dos sesiones MySQL o MariaDB dedicadas a la lectura de definiciones.");
         var output = new ArrayList<Difference>();
         boolean partial = false;
         var executionContext = currentContext(target);
-        for (boolean procedures : List.of(true, false)) {
-            var kind = procedures ? SchemaItem.Kind.PROCEDURE : SchemaItem.Kind.FUNCTION;
-            var left = routineNames(source, sourceDatabase, procedures);
-            var right = routineNames(target, targetDatabase, procedures);
-            var names = new LinkedHashSet<>(left.keySet());
-            names.addAll(right.keySet());
-            partial |= names.size() > 100;
-            for (String key : names.stream().limit(100).toList()) {
-                if (Thread.currentThread().isInterrupted()) throw new SQLException("Comparación cancelada.");
-                String origin = left.get(key), destination = right.get(key);
-                String name = Objects.toString(origin, destination);
+        try (var sourcePin = ManagedConnection.pin(source.connection()); var targetPin = ManagedConnection.pin(target.connection())) {
+            JdbcDatabaseContext.selectTaskTarget(source, sourceDatabase);
+            JdbcDatabaseContext.selectTaskTarget(target, targetDatabase);
+            for (var kind : kinds) {
+                LinkedHashMap<String, String> left, right;
+                java.util.Map<String, String> leftAttributes, rightAttributes;
                 try {
-                    var before = readRoutine(source, sourceDatabase, kind, origin);
-                    var after = readRoutine(target, targetDatabase, kind, destination);
-                    if (!Objects.equals(before, after)) {
-                        String draft = before != null && after == null
-                                ? missingRoutineDraft(source, sourceDatabase, target, targetDatabase, kind,
-                                        origin, before, executionContext) : "";
-                        output.add(new Difference(name, kind, origin != null, destination != null,
-                                routineText(before), routineText(after), "", draft));
-                    }
+                    left = objectNames(source, sourceDatabase, kind);
+                    right = objectNames(target, targetDatabase, kind);
+                    leftAttributes = attributes(source, sourceDatabase, kind);
+                    rightAttributes = attributes(target, targetDatabase, kind);
                 } catch (SQLException error) {
-                    output.add(new Difference(name, kind, origin != null, destination != null, "", "", error.getMessage(), ""));
+                    partial = true;
+                    output.add(new Difference("", kind, false, false, "", "", error.getMessage(), "", null));
+                    continue;
+                }
+                var names = new LinkedHashSet<>(left.keySet());
+                names.addAll(right.keySet());
+                partial |= names.size() > 500;
+                for (String key : names.stream().limit(500).toList()) {
+                    if (Thread.currentThread().isInterrupted()) throw new SQLException("Comparación cancelada.");
+                    String origin = left.get(key), destination = right.get(key);
+                    String name = Objects.toString(origin, destination);
+                    try {
+                        var before = readRoutine(source, sourceDatabase, kind, origin);
+                        var after = readRoutine(target, targetDatabase, kind, destination);
+                        String originAttributes = leftAttributes.get(origin == null ? "" : origin);
+                        String targetAttributes = rightAttributes.get(destination == null ? "" : destination);
+                        if (Objects.equals(comparable(before, kind, sourceDatabase), comparable(after, kind, targetDatabase))
+                                && Objects.equals(originAttributes, targetAttributes)) continue;
+                        String draft = "";
+                        Replacement replacement = null;
+                        if (before != null && (kind == SchemaItem.Kind.PROCEDURE || kind == SchemaItem.Kind.FUNCTION)) {
+                            String proposed = routineForReview(sourceDatabase, targetDatabase, kind,
+                                    after == null ? origin : destination, before, executionContext);
+                            if (!proposed.isBlank() && after == null) {
+                                draft = draft(source.profile().type(), target.profile().type(), kind,
+                                        before.sql(), sourceDatabase, targetDatabase, origin);
+                            } else if (!proposed.isBlank() && sameContext(before, after)) {
+                                replacement = new Replacement(new SchemaItem(kind, targetDatabase, "", destination, ""),
+                                        after, proposed);
+                            }
+                        }
+                        output.add(new Difference(name, kind, origin != null, destination != null,
+                                objectText(before, originAttributes), objectText(after, targetAttributes), "", draft, replacement));
+                    } catch (SQLException | IllegalArgumentException error) {
+                        partial = true;
+                        output.add(new Difference(name, kind, origin != null, destination != null,
+                                "", "", error.getMessage(), "", null));
+                    }
                 }
             }
         }
         return new Comparison(List.copyOf(output), partial);
+    }
+
+    private static StoredObjectService.Definition comparable(StoredObjectService.Definition definition,
+                                                             SchemaItem.Kind kind, String namespace) {
+        if (definition == null) return null;
+        String sql = StoredObjectService.withName(definition.sql(), kind, StoredObjectService.quote("adisdb_compare"));
+        int end = StoredObjectService.header(sql, kind).end();
+        String tail = SqlScriptTools.mysqlRoutineDependencies(sql.substring(end), namespace, "adisdb_compare").sql();
+        return new StoredObjectService.Definition(sql.substring(0, end) + tail, definition.sqlMode(),
+                definition.charset(), definition.collation());
+    }
+
+    private static java.util.Map<String, String> attributes(JdbcSession session, String database, SchemaItem.Kind kind)
+            throws SQLException {
+        String sql = switch (kind) {
+            case TRIGGER -> "SELECT TRIGGER_NAME, CONCAT('ACTION_ORDER=', ACTION_ORDER) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=?";
+            case EVENT -> "SELECT EVENT_NAME, CONCAT('TIME_ZONE=', TIME_ZONE, ' / STATUS=', STATUS) FROM information_schema.EVENTS WHERE EVENT_SCHEMA=?";
+            default -> "";
+        };
+        if (sql.isEmpty()) return java.util.Map.of();
+        var values = new LinkedHashMap<String, String>();
+        try (var statement = session.connection().prepareStatement(sql)) {
+            statement.setQueryTimeout(15);
+            statement.setString(1, database);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) values.put(rows.getString(1), rows.getString(2));
+            }
+        }
+        return values;
+    }
+
+    private static boolean sameContext(StoredObjectService.Definition a, StoredObjectService.Definition b) {
+        return b != null && modes(a.sqlMode()).equals(modes(b.sqlMode()))
+                && a.charset().equals(b.charset()) && a.collation().equals(b.collation());
     }
 
     private record ExecutionContext(Set<String> modes, String charset, String collation) {}
@@ -78,22 +158,18 @@ public final class RoutineTransfer {
         return new LinkedHashSet<>(List.of(value.split(",")));
     }
 
-    private static String missingRoutineDraft(JdbcSession source, String sourceDatabase, JdbcSession target,
-                                              String targetDatabase, SchemaItem.Kind kind, String name,
-                                              StoredObjectService.Definition definition, ExecutionContext context) {
+    private static String routineForReview(String sourceDatabase, String targetDatabase, SchemaItem.Kind kind,
+                                           String name, StoredObjectService.Definition definition, ExecutionContext context) {
         if (!context.modes().equals(modes(definition.sqlMode())) || !context.charset().equals(definition.charset())
                 || !context.collation().equals(definition.collation())) return "";
-        try {
-            String ddl = definition.sql();
-            int end = StoredObjectService.header(ddl, kind).end();
-            String body = ddl.substring(end);
-            if (!securityInvoker(body)) return "";
-            var dependencies = SqlScriptTools.mysqlRoutineDependencies(body, sourceDatabase, targetDatabase);
-            if (!dependencies.external().isEmpty() || dependencies.unresolvedDynamic() > 0) return "";
-            return draft(source.profile().type(), target.profile().type(), kind, ddl, sourceDatabase, targetDatabase, name);
-        } catch (IllegalArgumentException unsupported) {
-            return "";
-        }
+        String ddl = definition.sql();
+        int end = StoredObjectService.header(ddl, kind).end();
+        String body = ddl.substring(end);
+        if (!securityInvoker(body)) return "";
+        var dependencies = SqlScriptTools.mysqlRoutineDependencies(body, sourceDatabase, targetDatabase);
+        if (!dependencies.external().isEmpty() || dependencies.unresolvedDynamic() > 0) return "";
+        return StoredObjectService.withName(SqlScriptTools.withoutDefiner(ddl.substring(0, end)),
+                kind, StoredObjectService.quote(targetDatabase) + "." + StoredObjectService.quote(name)) + dependencies.sql();
     }
 
     private static boolean securityInvoker(String definition) {
@@ -112,11 +188,21 @@ public final class RoutineTransfer {
         return false;
     }
 
-    private static LinkedHashMap<String, String> routineNames(JdbcSession session, String database, boolean procedures)
+    private static LinkedHashMap<String, String> objectNames(JdbcSession session, String database, SchemaItem.Kind kind)
             throws SQLException {
+        var objects = switch (kind) {
+            case VIEW -> SchemaObjectLister.list(session, database, "", true);
+            case TRIGGER -> SchemaObjectLister.listMysqlTriggers(session, database, "");
+            case EVENT -> SchemaObjectLister.listMysqlEvents(session, database, "");
+            case PROCEDURE, FUNCTION -> SchemaObjectLister.listMysqlRoutines(session, database, "",
+                    kind == SchemaItem.Kind.PROCEDURE);
+            default -> throw new IllegalArgumentException("Tipo de objeto no admitido.");
+        };
         var names = new LinkedHashMap<String, String>();
-        for (var routine : SchemaObjectLister.listMysqlRoutines(session, database, "", procedures)) {
-            names.put(routine.name().toLowerCase(Locale.ROOT), routine.name());
+        for (var object : objects) {
+            String name = object.name();
+            names.put(kind == SchemaItem.Kind.PROCEDURE || kind == SchemaItem.Kind.FUNCTION
+                    || kind == SchemaItem.Kind.EVENT ? name.toLowerCase(Locale.ROOT) : name, name);
         }
         return names;
     }
@@ -126,9 +212,10 @@ public final class RoutineTransfer {
         return name == null ? null : StoredObjectService.read(session, new SchemaItem(kind, database, "", name, ""));
     }
 
-    private static String routineText(StoredObjectService.Definition definition) {
+    private static String objectText(StoredObjectService.Definition definition, String attributes) {
         return definition == null ? "" : "-- SQL_MODE: " + definition.sqlMode() + "\n"
-                + "-- " + definition.charset() + " / " + definition.collation() + "\n" + definition.sql();
+                + "-- " + definition.charset() + " / " + definition.collation() + "\n"
+                + (attributes == null ? "" : "-- " + attributes + "\n") + definition.sql();
     }
 
     public static boolean supported(DatabaseType source, DatabaseType target, SchemaItem.Kind kind) {

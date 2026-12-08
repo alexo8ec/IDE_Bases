@@ -260,14 +260,18 @@ public final class ScheduledTasksPanel extends JPanel {
             form.add(targetPassword);
             form.add(new JLabel(tr("Guardar valores en el informe")));
             form.add(new JLabel(tr(!synchronize && recipe.includeValues() ? "Sí, según la receta" : "Solo resumen")));
-            var approval = new JCheckBox(tr("Autorizo insertar y actualizar con los valores del origen en cada ejecución."));
+            boolean bidirectional = recipe.synchronization() == com.nexodb.db.DataComparison.SynchronizationMode.PAGED_BOTH_WAYS;
+            var approval = new JCheckBox(tr(bidirectional
+                    ? "Autorizo escribir en ambas tablas. Los valores de origen prevalecen si coincide la clave."
+                    : "Autorizo insertar y actualizar con los valores del origen en cada ejecución."));
             var content = new JPanel(new BorderLayout(0, 8));
             content.add(form);
             if (synchronize) {
                 var scope = new JPanel(new GridLayout(0, 1, 0, 4));
                 scope.add(new JLabel(source.name() + " · " + recipe.source().database() + "." + recipe.source().table()));
-                scope.add(new JLabel("→ " + target.name() + " · " + recipe.target().database() + "." + recipe.target().table()));
-                scope.add(new JLabel(tr("Las filas adicionales del destino se conservan.")));
+                scope.add(new JLabel((bidirectional ? "↔ " : "→ ") + target.name() + " · " + recipe.target().database() + "." + recipe.target().table()));
+                scope.add(new JLabel(tr(bidirectional ? "Las filas exclusivas se copian al otro lado. No se eliminan filas."
+                        : "Las filas adicionales del destino se conservan.")));
                 scope.add(approval);
                 content.add(scope, BorderLayout.SOUTH);
             }

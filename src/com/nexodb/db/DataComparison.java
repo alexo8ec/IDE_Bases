@@ -72,10 +72,17 @@ public final class DataComparison {
         }
     }
 
-    public record Recipe(Source source, Source target, List<Column> columns, int limit, boolean includeValues) {
+    public enum SynchronizationMode { REVIEWED_BATCH, PAGED_ONE_WAY, PAGED_BOTH_WAYS }
+
+    public record Recipe(Source source, Source target, List<Column> columns, int limit, boolean includeValues,
+                         SynchronizationMode synchronization) {
+        public Recipe(Source source, Source target, List<Column> columns, int limit, boolean includeValues) {
+            this(source, target, columns, limit, includeValues, SynchronizationMode.REVIEWED_BATCH);
+        }
         public Recipe {
             Objects.requireNonNull(source);
             Objects.requireNonNull(target);
+            Objects.requireNonNull(synchronization);
             columns = List.copyOf(columns);
             if (limit < 1 || limit > MAX_ROWS) throw new IllegalArgumentException("El límite debe estar entre 1 y " + MAX_ROWS + ".");
             if (columns.size() > MAX_FIELDS || columns.stream().noneMatch(Column::key)
@@ -93,7 +100,13 @@ public final class DataComparison {
             fields.put("limit", limit);
             fields.put("includeValues", includeValues);
             fields.put("columns", columns.stream().map(Column::encode).toList());
+            if (synchronization != SynchronizationMode.REVIEWED_BATCH) fields.put("synchronization", synchronization.name());
             return Json.stringify(fields) + "\n";
+        }
+
+        Recipe reversed() {
+            return new Recipe(target, source, columns.stream().map(c -> new Column(c.target(), c.source(), c.key())).toList(),
+                    limit, includeValues, synchronization);
         }
 
         public void save(Path file) throws IOException { SqlFiles.write(file, text()); }
@@ -208,7 +221,10 @@ public final class DataComparison {
                 columns.add(new Column(string(column, "source"), string(column, "target"), Boolean.TRUE.equals(column.get("key"))));
             }
             int limit = new BigDecimal(data.get("limit").toString()).intValueExact();
-            return new Recipe(source(data.get("source")), source(data.get("target")), columns, limit, Boolean.TRUE.equals(data.get("includeValues")));
+            var mode = data.containsKey("synchronization")
+                    ? SynchronizationMode.valueOf(string(data, "synchronization")) : SynchronizationMode.REVIEWED_BATCH;
+            return new Recipe(source(data.get("source")), source(data.get("target")), columns, limit,
+                    Boolean.TRUE.equals(data.get("includeValues")), mode);
         } catch (RuntimeException error) {
             throw new IOException("La receta de comparación no es válida.", error);
         }
@@ -422,4 +438,28 @@ public final class DataComparison {
         return text;
     }
 
-    private static long retainedSize(Ob
+    static long retainedSize(Object value) {
+        if (value instanceof String text) return 32L + text.length();
+        if (value instanceof Binary binary) return 64L + binary.encoded().length();
+        if (value instanceof BigDecimal number) return 64L + number.precision();
+        return 64L;
+    }
+
+    private static void add(List<Difference> sample, String state, List<Object> key, String source, String target,
+                            String left, String right) {
+        if (sample.size() < MAX_SAMPLE) sample.add(new Difference(state, key.stream().map(DataComparison::display).toList(),
+                source, target, left, right));
+    }
+
+    static String display(Object value) {
+        if (value == Null.VALUE) return "(NULL)";
+        String text = value.toString();
+        return text.length() > 240 ? text.substring(0, 240) + "…" : text;
+    }
+
+    static Object jdbcValue(Object value) {
+        if (value == Null.VALUE) return null;
+        if (value instanceof Binary binary) return Base64.getDecoder().decode(binary.encoded());
+        return value;
+    }
+}

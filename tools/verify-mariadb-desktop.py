@@ -81,12 +81,19 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb"):
             env = dict(os.environ, ADISDB_MARIA_EDITOR_PASSWORD=password, APPDATA=str(folder), LOCALAPPDATA=str(folder))
             headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
             package = "db" if scenario == "sync" else "ui"
-            attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless,
-                                      "-Dflatlaf.uiScale=2",
-                                      "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
-                                      f"com.nexodb.{package}." + SCENARIOS[scenario],
-                                      str(port), folder, driver, engine], capture_output=True, timeout=75, cwd=folder,
-                                     env=env, creationflags=WINDOWLESS)
+            try:
+                attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless,
+                                          "-Dflatlaf.uiScale=2",
+                                          "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
+                                          f"com.nexodb.{package}." + SCENARIOS[scenario],
+                                          str(port), folder, driver, engine], capture_output=True, timeout=160 if scenario == "sync" else 75, cwd=folder,
+                                         env=env, creationflags=WINDOWLESS)
+            except subprocess.TimeoutExpired as error:
+                if error.stdout:
+                    print(error.stdout.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), end="")
+                if error.stderr:
+                    print(error.stderr.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), file=sys.stderr)
+                raise TimeoutError("The isolated database scenario did not finish in time") from None
             print(attempt.stdout.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), end="")
             if attempt.returncode:
                 raise RuntimeError(attempt.stderr.decode("utf-8", errors="replace").replace(password, "[REDACTED]"))

@@ -5250,7 +5250,23 @@ public final class MainFrame extends JFrame {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Conecta primero una base de datos."), tr("Comparar esquemas"), JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        new SchemaCompareDialog(this, session, new ArrayList<>(sessions.values()), this::insertTemplate, schemaChoices).showDialog();
+        new SchemaCompareDialog(this, session, new ArrayList<>(sessions.values()), this::insertTemplate, schemaChoices,
+                this::openComparedRoutine).showDialog();
+    }
+
+    private void openComparedRoutine(JdbcSession target, com.nexodb.db.RoutineTransfer.Replacement comparison) {
+        var item = comparison.item();
+        String editorName = "stored-object-editor:" + StoredObjectFormatStore.key(target.profile(), item);
+        for (int index = 0; index < workspaceTabs.getTabCount(); index++) {
+            if (editorName.equals(workspaceTabs.getComponentAt(index).getName())) {
+                workspaceTabs.setSelectedIndex(index);
+                setStatus(tr("La rutina ya está abierta. Cierra su editor para revisar el reemplazo."));
+                return;
+            }
+        }
+        var panel = new StoredObjectEditorPanel(target, item, comparison.original(), this::storedObjectDefinitionChanged);
+        panel.setReplacementDraft(comparison.sql());
+        addToolTab(tr("Revisar reemplazo") + " · " + item.name(), panel);
     }
 
     private void compareMappedData() {

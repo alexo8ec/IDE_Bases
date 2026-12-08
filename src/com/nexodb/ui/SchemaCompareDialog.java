@@ -38,6 +38,7 @@ public final class SchemaCompareDialog extends CenteredDialog {
     private final JComboBox<SessionOption> sourceConnection = new JComboBox<>();
     private final JComboBox<SessionOption> targetConnection = new JComboBox<>();
     private final BiConsumer<JdbcSession, String> scriptConsumer;
+    private final BiConsumer<JdbcSession, RoutineTransfer.Replacement> replacementConsumer;
     private final JComboBox<String> source = new JComboBox<>();
     private final JComboBox<String> target = new JComboBox<>();
     private final DefaultTableModel model = new DefaultTableModel(
@@ -65,9 +66,16 @@ public final class SchemaCompareDialog extends CenteredDialog {
         this(owner, activeSession, sessions, scriptConsumer, new ComparisonChoices());
     }
     public SchemaCompareDialog(Window owner, JdbcSession activeSession, List<JdbcSession> sessions, BiConsumer<JdbcSession, String> scriptConsumer, ComparisonChoices choices) {
+        this(owner, activeSession, sessions, scriptConsumer, choices, null);
+    }
+
+    SchemaCompareDialog(Window owner, JdbcSession activeSession, List<JdbcSession> sessions,
+                        BiConsumer<JdbcSession, String> scriptConsumer, ComparisonChoices choices,
+                        BiConsumer<JdbcSession, RoutineTransfer.Replacement> replacementConsumer) {
         super(owner, tr("Comparar esquemas"), ModalityType.APPLICATION_MODAL);
         UiLanguage.title(this, UiLanguage.key("Comparar esquemas"));
         this.scriptConsumer = scriptConsumer;
+        this.replacementConsumer = replacementConsumer;
         this.choices = choices;
         selectedObjects.addAll(choices.tables()); selectionConfigured = choices.tablesConfigured();
         databaseSelector = new ComparisonDatabaseSelector(choices, this::selectionChanged,
@@ -194,7 +202,20 @@ public final class SchemaCompareDialog extends CenteredDialog {
         var scroll = new JScrollPane(details);
         var area = getGraphicsConfiguration().getBounds();
         scroll.setPreferredSize(new Dimension(Math.min(740, area.width - 85), Math.min(440, area.height - 125)));
-        JOptionPane.showMessageDialog(this, scroll, String.valueOf(results.getValueAt(row, 1)), JOptionPane.INFORMATION_MESSAGE);
+        String title = String.valueOf(results.getValueAt(row, 1));
+        var replacement = lastComparison == null ? null : lastComparison.differences()
+                .get(results.convertRowIndexToModel(row)).replacement();
+        if (replacement == null || replacementConsumer == null || comparisonTarget == null
+                || comparisonTarget.profile().readOnly()) {
+            JOptionPane.showMessageDialog(this, scroll, title, JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        Object[] actions = {tr("Revisar reemplazo…"), tr("Cerrar")};
+        if (JOptionPane.showOptionDialog(this, scroll, title, JOptionPane.DEFAULT_OPTION,
+                JOptionPane.INFORMATION_MESSAGE, null, actions, actions[1]) == 0) {
+            replacementConsumer.accept(comparisonTarget, replacement);
+            dispose();
+        }
     }
 
     @Override public void dispose() { disposed = true; if (databaseSelector != null) databaseSelector.close(); super.dispose(); }
@@ -309,6 +330,8 @@ public final class SchemaCompareDialog extends CenteredDialog {
         for (String key : objectKeys) {
             DbObject sourceObject = left.objects().get(key);
             DbObject targetObject = right.objects().get(key);
+            if (nativeIndexes && selected == null && "VIEW".equals((sourceObject == null ? targetObject : sourceObject).type()))
+                continue;
             if (sourceObject == null) {
                 differences.add(new Difference(targetObject.type(), targetObject.name(), tr("Solo en destino"), tr("No se elimina automáticamente")));
                 script.append("-- Solo en destino; no se genera DROP: ").append(targetObject.type()).append(' ').append(targetObject.name()).append("\n");
@@ -333,27 +356,33 @@ public final class SchemaCompareDialog extends CenteredDialog {
             differences.add(new Difference(tr("Índices"), tr("Cobertura parcial"), tr("Sin revisar"),
                     tr("Selecciona hasta 200 tablas para comprobar todos sus índices.")));
         }
-        if (nativeIndexes && selected == null) compareRoutines(sourceSession, sourceName, targetSession, targetName, differences, script);
+        if (nativeIndexes && selected == null) compareProgrammableObjects(sourceSession, sourceName, targetSession, targetName, differences, script);
         return new Comparison(differences, script.toString());
     }
 
-    private void compareRoutines(JdbcSession source, String sourceDatabase, JdbcSession target, String targetDatabase,
+    private void compareProgrammableObjects(JdbcSession source, String sourceDatabase, JdbcSession target, String targetDatabase,
                                  List<Difference> differences, StringBuilder script) {
         try (var left = source.openAuxiliary(true); var right = target.openAuxiliary(true)) {
-            var comparison = RoutineTransfer.compareMysql(left, sourceDatabase, right, targetDatabase);
+            var comparison = RoutineTransfer.compareMysqlObjects(left, sourceDatabase, right, targetDatabase);
             for (var change : comparison.differences()) {
                 String state = tr(!change.detail().isBlank() ? "Sin revisar"
                         : !change.inSource() ? "Solo visible en destino" : !change.inTarget() ? "Solo visible en origen" : "Diferente");
                 String detail = change.detail().isBlank() ? tr("Definición de origen") + "\n" + change.sourceSql() + "\n\n"
                         + tr("Definición de destino") + "\n" + change.targetSql() : change.detail();
-                differences.add(new Difference(tr(change.kind().name().equals("PROCEDURE") ? "Procedimiento" : "Función"),
-                        change.name(), state, detail));
+                String type = switch (change.kind()) {
+                    case VIEW -> "Vista";
+                    case TRIGGER -> "Disparador";
+                    case EVENT -> "Evento";
+                    case PROCEDURE -> "Procedimiento";
+                    default -> "Función";
+                };
+                differences.add(new Difference(tr(type), change.name(), state, detail, change.replacement()));
                 if (!change.draft().isBlank()) script.append('\n').append(change.draft());
             }
-            if (comparison.partial()) differences.add(new Difference(tr("Rutinas"), tr("Cobertura parcial"), tr("Sin revisar"),
-                    tr("Se revisaron hasta 100 procedimientos y 100 funciones.")));
+            if (comparison.partial()) differences.add(new Difference(tr("Objetos programables"), tr("Cobertura parcial"), tr("Sin revisar"),
+                    tr("Se revisan hasta 500 objetos por tipo. Consulta las definiciones sin revisar.")));
         } catch (Exception failure) {
-            differences.add(new Difference(tr("Rutinas"), "", tr("Sin revisar"), failure.getMessage()));
+            differences.add(new Difference(tr("Objetos programables"), "", tr("Sin revisar"), failure.getMessage()));
         }
     }
 
@@ -482,7 +511,9 @@ public final class SchemaCompareDialog extends CenteredDialog {
         selectSession(combo, active);
     }
 
-    private record Difference(String type, String name, String status, String detail) {}
+    private record Difference(String type, String name, String status, String detail, RoutineTransfer.Replacement replacement) {
+        Difference(String type, String name, String status, String detail) { this(type, name, status, detail, null); }
+    }
     private record Comparison(List<Difference> differences, String script) {}
     private record SessionOption(JdbcSession session) {
         @Override public String toString() {

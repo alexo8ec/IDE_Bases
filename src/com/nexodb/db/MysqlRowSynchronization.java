@@ -115,6 +115,25 @@ public final class MysqlRowSynchronization {
 
     static Result apply(Plan plan, List<Integer> selectedRows, JdbcSession source, JdbcSession target,
                         SqlTransferControl control, WriteApproval approval) throws SQLException, IOException {
+        return apply(plan, selectedRows, source, target, control, approval,
+                keys -> DataComparison.synchronizationSource(plan.recipe, source, control));
+    }
+
+    static Result applyPage(Plan plan, JdbcSession source, JdbcSession target, SqlTransferControl control,
+                            WriteApproval approval) throws SQLException, IOException {
+        var selected = java.util.stream.IntStream.range(0, plan.mutations.size()).boxed().toList();
+        return apply(plan, selected, source, target, control, approval,
+                keys -> MysqlPagedSynchronization.find(source, plan.recipe, keys, control));
+    }
+
+    @FunctionalInterface
+    private interface SourceCheck {
+        Map<List<Object>, List<Object>> read(List<List<Object>> keys) throws SQLException, IOException;
+    }
+
+    private static Result apply(Plan plan, List<Integer> selectedRows, JdbcSession source, JdbcSession target,
+                                SqlTransferControl control, WriteApproval approval, SourceCheck sourceCheck)
+            throws SQLException, IOException {
         var recipe = plan.recipe;
         var selected = List.copyOf(selectedRows);
         if (!supports(recipe, source, target) || target.profile().readOnly() || target.getReadOnly()
@@ -128,7 +147,7 @@ public final class MysqlRowSynchronization {
         var audit = AuditLog.configured();
         audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), "APPROVED", plan.auditId);
         try {
-            var original = DataComparison.synchronizationSource(recipe, source, control);
+            var original = sourceCheck.read(mutations.stream().map(Mutation::key).toList());
             for (var mutation : mutations) {
                 if (!Objects.equals(mutation.after(), original.get(mutation.key()))) throw stale();
             }

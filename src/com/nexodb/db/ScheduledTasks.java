@@ -306,8 +306,9 @@ public final class ScheduledTasks implements AutoCloseable {
         var source = requireProfile(recipe.source().profile());
         var target = requireProfile(recipe.target().profile());
         try (var reader = open(DataComparison.readOnly(source), sourcePassword.clone());
-             var writer = open(target, targetPassword.clone())) {
-            var scope = MysqlRowSynchronization.scope(recipe, reader, writer);
+             var writer = open(target, targetPassword.clone());
+             var reverseWriter = bothWays(recipe) ? open(source, sourcePassword.clone()) : null) {
+            var scope = synchronizationScope(recipe, reader, writer, reverseWriter);
             return new SynchronizationReview(task, signature(source),
                     new MigrationApproval(target.id(), signature(target), scope));
         }
@@ -809,9 +810,15 @@ public final class ScheduledTasks implements AutoCloseable {
         }
     }
 
-    private record SynchronizationResult(int inserted, int updated, int attempts, boolean incomplete, String status) {
+    private record SynchronizationResult(long inserted, long updated, long reverseInserted, long scanned,
+                                         int attempts, boolean incomplete, String status) {
+        SynchronizationResult(long inserted, long updated, int attempts, boolean incomplete, String status) {
+            this(inserted, updated, 0, 0, attempts, incomplete, status);
+        }
+
         Map<String, Object> report() {
-            return Map.of("inserted", inserted, "updated", updated, "attempts", attempts, "incomplete", incomplete);
+            return Map.of("inserted", inserted, "updated", updated, "reverseInserted", reverseInserted, "scanned", scanned,
+                    "attempts", attempts, "incomplete", incomplete);
         }
     }
 
@@ -821,6 +828,8 @@ public final class ScheduledTasks implements AutoCloseable {
         var destination = reviewedDestination(task, recipe.target().profile());
         String approvedScope;
         synchronized (this) { approvedScope = migrations.get(task.id()).scope(); }
+        if (recipe.synchronization() != DataComparison.SynchronizationMode.REVIEWED_BATCH)
+            return executePagedSynchronization(task, recipe, reader, destination, approvedScope, control);
         try (var sourcePin = ManagedConnection.pin(reader.connection())) {
             for (int attempt = 1; ; attempt++) {
                 control.check();
@@ -829,11 +838,8 @@ public final class ScheduledTasks implements AutoCloseable {
                 try (var writer = open(destination, secret);
                      var targetPin = ManagedConnection.pin(writer.connection());
                      var targetReader = writer.openAuxiliary(true)) {
-                    checkSynchronizationScope(recipe, reader, writer, approvedScope);
-                    try (var statement = writer.connection().createStatement()) {
-                        statement.setQueryTimeout(5);
-                        statement.execute("SET SESSION innodb_lock_wait_timeout = 5");
-                    }
+                    checkSynchronizationScope(recipe, reader, writer, null, approvedScope);
+                    synchronizationLockTimeout(writer);
                     var comparison = DataComparison.review(recipe, reader, targetReader, control);
                     if (comparison.result().partial())
                         return new SynchronizationResult(0, 0, attempt, true,
@@ -846,7 +852,7 @@ public final class ScheduledTasks implements AutoCloseable {
                                 "El lote supera las 200 filas o cambió la tabla. Revisa la comparación.");
                     var rows = java.util.stream.IntStream.range(0, plan.changes().size()).boxed().toList();
                     var write = MysqlRowSynchronization.apply(plan, rows, reader, writer, control, () -> {
-                        checkSynchronizationScope(recipe, reader, writer, approvedScope);
+                        checkSynchronizationScope(recipe, reader, writer, null, approvedScope);
                         comparisonRecipe(task);
                         beginWrite(task, null);
                     });
@@ -863,9 +869,66 @@ public final class ScheduledTasks implements AutoCloseable {
         }
     }
 
-    private static void checkSynchronizationScope(DataComparison.Recipe recipe, JdbcSession source,
-                                                  JdbcSession target, String expected) throws SQLException, IOException {
-        if (!expected.equals(MysqlRowSynchronization.scope(recipe, source, target)))
+    private SynchronizationResult executePagedSynchronization(Task task, DataComparison.Recipe recipe,
+            JdbcSession reader, ConnectionProfile destination, String scope, SqlTransferControl control) throws Exception {
+        var source = requireProfile(task.profile());
+        try (var sourcePin = ManagedConnection.pin(reader.connection())) {
+            for (int attempt = 1; ; attempt++) {
+                control.check();
+                var committed = new java.util.concurrent.atomic.AtomicBoolean();
+                try (var writer = open(destination, password(ScheduledTaskSecrets.destinationKey(task.id()), destination.id()));
+                     var targetPin = ManagedConnection.pin(writer.connection());
+                     var targetReader = writer.openAuxiliary(true);
+                     var reverseWriter = bothWays(recipe) ? open(source, password(task)) : null;
+                     var reversePin = reverseWriter == null ? null : ManagedConnection.pin(reverseWriter.connection())) {
+                    checkSynchronizationScope(recipe, reader, writer, reverseWriter, scope);
+                    synchronizationLockTimeout(writer);
+                    if (reverseWriter != null) synchronizationLockTimeout(reverseWriter);
+                    MysqlRowSynchronization.WriteApproval approval = () -> {
+                        checkSynchronizationScope(recipe, reader, writer, reverseWriter, scope);
+                        comparisonRecipe(task);
+                        beginWrite(task, null);
+                    };
+                    var forward = MysqlPagedSynchronization.run(recipe, reader, targetReader, writer,
+                            false, control, approval, () -> committed.set(true));
+                    var reverse = reverseWriter == null ? new MysqlPagedSynchronization.Count(0, 0, 0)
+                            : MysqlPagedSynchronization.run(recipe.reversed(), targetReader, reader, reverseWriter,
+                                    true, control, approval, () -> committed.set(true));
+                    checkSynchronizationScope(recipe, reader, writer, reverseWriter, scope);
+                    return new SynchronizationResult(forward.inserted(), forward.updated(), reverse.inserted(),
+                            forward.scanned() + reverse.scanned(), attempt, false,
+                            "Sincronización por lotes verificada. Insertadas en destino " + forward.inserted()
+                                    + ", actualizadas " + forward.updated() + ", añadidas al origen " + reverse.inserted() + ".");
+                } catch (SQLException failure) {
+                    if (committed.get() || attempt >= 3 || !retryableSynchronizationLock(failure)) throw failure;
+                    control.check();
+                    Thread.sleep(200L * attempt);
+                }
+            }
+        }
+    }
+
+    private static boolean bothWays(DataComparison.Recipe recipe) {
+        return recipe.synchronization() == DataComparison.SynchronizationMode.PAGED_BOTH_WAYS;
+    }
+
+    private static void synchronizationLockTimeout(JdbcSession writer) throws SQLException {
+        try (var statement = writer.connection().createStatement()) {
+            statement.setQueryTimeout(5);
+            statement.execute("SET SESSION innodb_lock_wait_timeout = 5");
+        }
+    }
+
+    private static String synchronizationScope(DataComparison.Recipe recipe, JdbcSession source, JdbcSession target,
+                                               JdbcSession reverseWriter) throws SQLException {
+        return recipe.synchronization() == DataComparison.SynchronizationMode.REVIEWED_BATCH
+                ? MysqlRowSynchronization.scope(recipe, source, target)
+                : MysqlPagedSynchronization.scope(recipe, source, target, reverseWriter);
+    }
+
+    private static void checkSynchronizationScope(DataComparison.Recipe recipe, JdbcSession source, JdbcSession target,
+                                                  JdbcSession reverseWriter, String expected) throws SQLException, IOException {
+        if (!expected.equals(synchronizationScope(recipe, source, target, reverseWriter)))
             throw new IOException("Cambió la cuenta o la definición de una tabla. Vuelve a revisar la tarea.");
     }
 

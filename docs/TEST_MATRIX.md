@@ -1,5 +1,28 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.185 · Paridad MySQL y MariaDB
+
+| Escenario | Evidencia |
+|---|---|
+| MySQL 8.4.13 y MariaDB 10.4.32 | Ambos motores recorrieron 20.573 filas origen con clave compuesta, insertaron 260 filas y resolvieron el conflicto a favor del origen. El segundo recorrido en modo bidireccional añadió dos filas exclusivas a la primera tabla y la repetición dejó los datos sin cambios. [MySQL](../build/qa-release-019185/mysql-final.log) · [MariaDB](../build/qa-release-019185/mariadb-final.log) |
+| Interrupción y lotes confirmados | Tras un conflicto en un lote posterior quedaron 256 altas confirmadas. La tarea exigió revisión y una nueva ejecución completó las 14 restantes. Se verificaron también el reintento tras un bloqueo de InnoDB, la pausa después de terminar el proceso y el rechazo de cambios en la receta o en las tablas. [Prueba nativa](../tests/com/nexodb/db/NativeMysqlRowSynchronizationTest.java) |
+| Comparación de esquemas | En ambos motores se detectaron la definición distinta de una vista, el cambio de orden de dos disparadores y la definición de un evento deshabilitado. El guardado de una rutina con definición desactualizada se rechazó. Después, el reemplazo aprobado aplicó el cuerpo de origen a la rutina de destino. [MySQL](../build/qa-release-019185/mysql-final.log) · [MariaDB](../build/qa-release-019185/mariadb-final.log) |
+| Respaldo y restauración | Cada motor comprobó tres respaldos, retención de dos, sumas SHA-256, restauración programada en otra base de prueba y rechazo de un respaldo editado. [Prueba nativa](../tests/com/nexodb/db/NativeMysqlRowSynchronizationTest.java) |
+| Actualización de Debian x64 y ARM64 | Debian 12 desempaquetó la 0.19.185 sobre la 0.19.184 con una cuenta sin privilegios y ejecutó la CLI con el runtime incluido, en máquinas virtuales separadas. [x64](../build/qa-release-019185/debian-x64/debian-console.log) · [ARM64](../build/qa-release-019185/debian-arm64/debian-console.log) |
+| Suite de Windows | `test.ps1` terminó con código 0. Coinciden las 1.375 entradas de archivo del JAR de la suite y del JAR empaquetado. [Suite](../build/qa-release-019185/windows-suite.log) · [Cotejo](../build/qa-release-019185/build-content-check.log) |
+| Paquetes y actualización de Windows | Se comprobó la selección de la descarga y su hash para las cinco plataformas. El paquete de Windows arrancó con el runtime incluido y la transición desde la 0.19.184 pasó en una instalación desechable. Los paquetes de macOS Intel y Apple Silicon pasaron la revisión de arquitectura e integridad. Queda pendiente la comprobación visual en Retina. [Prueba del actualizador](../build/qa-release-019185/update-check.log) · [Paquetes](../build/qa-release-019185/package-check.log) |
+
+## 0.19.184 · Sincronización recurrente y comparación de esquemas
+
+| Escenario | Evidencia |
+|---|---|
+| MySQL 8.4.13 y MariaDB 10.4.32 | Ambas instancias temporales verificaron aprobación persistente, reintento tras un bloqueo de InnoDB, repetición sin cambios, rechazo ante deriva de tablas o del archivo y pausa después de terminar el proceso durante una escritura. Al reabrir la tarea, la fila seguía intacta y la tarea exigía revisión. [MySQL](../build/qa-release-019184-final/mysql-final.log) · [MariaDB](../build/qa-release-019184-final/mariadb-final.log) |
+| Integridad de filas y esquemas | Los mismos laboratorios validaron la cancelación y la reversión del lote, la detección de una fila editada antes de eliminarla, la eliminación de una sola fila seleccionada, la sustitución de un índice, la conservación de un índice adicional y la ejecución de un borrador para una rutina invocadora nueva. [Prueba](../tests/com/nexodb/db/NativeMysqlRowSynchronizationTest.java) |
+| Permiso de lectura de índices | La ventana de comparación conservó el estado de columnas de la tabla seleccionada y mostró **Sin revisar** para los índices tras una denegación del controlador. [Prueba](../tests/com/nexodb/ui/ComparisonWindowTest.java) · [Captura](../build/qa-release-019184-final/comparison-window.png) |
+| Actualización de Windows y Debian | Se verificó la sustitución de la versión 0.19.183 en una instalación de prueba de Windows. El ZIP inició 0.19.184 con su runtime. Debian 12 x64 y ARM64 desempaquetaron 0.19.184 sobre 0.19.183 con una cuenta sin privilegios y ejecutaron la CLI con el runtime incluido. [Windows](../build/qa-release-019184-final/update-check.log) · [Debian x64](../build/qa-release-019184-final/debian-x64/debian-console.log) · [Debian ARM64](../build/qa-release-019184-final/debian-arm64-retry/debian-console.log) |
+| Suite de Windows | `test.ps1` terminó con código 0. Las 1.367 entradas de archivo del JAR de la suite coincidieron con las del JAR empaquetado. [Suite](../build/qa-release-019184-final/windows-suite.log) · [Cotejo](../build/qa-release-019184-final/build-content-check.log) |
+| Selección e integridad del actualizador | Se comprobaron las cinco selecciones de plataforma, sus tamaños y SHA-256, el instalador de Windows, los permisos, la arquitectura y el JAR de los paquetes macOS y Debian. La prueba visual en hardware Retina queda pendiente. [Paquetes](../build/qa-release-019184-final/package-check.log) · [Manifiesto](../dist/update-manifest.json) |
+
 ## 0.19.183 · Zoom y sincronización selectiva
 
 | Escenario | Evidencia |
