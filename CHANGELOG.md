@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.186 — símbolos SQL y migración selectiva
+
+- En **Proyecto SQL**, F12 abre una definición, Mayús+F12 lista los usos y F2 presenta una vista previa de renombrado entre archivos. Se reconocen tablas, vistas, columnas calificadas y llamadas a rutinas. AdisDB vuelve a revisar el conjunto de archivos y detiene los cambios ante referencias ambiguas.
+- El editor de PostgreSQL amplía la resolución de sobrecargas con funciones anidadas, expresiones numéricas, argumentos variádicos y conversiones implícitas del catálogo.
+- **Comparar esquemas** muestra las definiciones en paralelo y permite excluir cambios del borrador. Entre esquemas PostgreSQL, genera cambios revisables de tipo, nulabilidad y valor predeterminado para columnas de tipos integrados.
+
 ## 0.19.185 — sincronización por lotes y revisión de definiciones
 
 - Las tareas MySQL y MariaDB pueden sincronizar tablas por lotes en uno o ambos sentidos. En caso de conflicto gana el origen. La sincronización en ambos sentidos incorpora las filas exclusivas y conserva los datos existentes sin aplicar eliminaciones.

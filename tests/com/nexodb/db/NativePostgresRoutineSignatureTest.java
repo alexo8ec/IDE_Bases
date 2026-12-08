@@ -54,6 +54,9 @@ public final class NativePostgresRoutineSignatureTest {
                 sql.execute("CREATE FUNCTION primary_app.mix(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
                 sql.execute("CREATE FUNCTION primary_app.mix(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
                 sql.execute("CREATE FUNCTION primary_app.mix(text) RETURNS text LANGUAGE sql AS $$ SELECT 'text' $$");
+                sql.execute("CREATE FUNCTION primary_app.widen_only(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
+                sql.execute("CREATE FUNCTION primary_app.widen_ambiguous(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
+                sql.execute("CREATE FUNCTION primary_app.widen_ambiguous(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
                 sql.execute("SET search_path TO primary_app, secondary_app");
             }
             require(session, "SELECT pick('A'::primary_app.\"CaseCode\")", "primary_app", "text", false);
@@ -78,7 +81,18 @@ public final class NativePostgresRoutineSignatureTest {
             require(session, "SELECT zero()", "primary_app", "integer", false);
             require(session, "SELECT secondary_app.pick('A'::primary_app.\"CaseCode\")", "secondary_app", "integer", false);
             require(session, "SELECT pick('unknown')", null, null, true);
-            require(session, "SELECT variadic_test(1, 2)", null, null, true);
+            require(session, "SELECT variadic_test(1, 2)", "primary_app", "integer", false);
+            require(session, "SELECT variadic_test(VARIADIC NULL::int[])", "primary_app", "integer", false);
+            require(session, "SELECT mix((1 + 2) * 3)", "primary_app", "integer", false);
+            require(session, "SELECT mix(1 + 2147483648)", "primary_app", "bigint", false);
+            require(session, "SELECT mix(zero() + 3)", "primary_app", "integer", false);
+            var coercion = SqlRoutineSignatures.resolve(session, "SELECT widen_only(7)", 11);
+            if (coercion.exact() != null || coercion.compatible() == null
+                    || !coercion.compatible().parameters().get(0).type().equals("bigint"))
+                throw new AssertionError("A numeric conversion was not distinguished from an exact match");
+            var ambiguous = SqlRoutineSignatures.resolve(session, "SELECT widen_ambiguous(7)", 11);
+            if (ambiguous.exact() != null || ambiguous.compatible() != null || ambiguous.signatures().size() != 2)
+                throw new AssertionError("Multiple compatible conversions were resolved without enough information");
             require(session, "SELECT overlapping(1)", null, null, true);
             require(session, "SELECT secondary_app.overlapping(1)", "secondary_app", "integer", false);
             var variadic = SqlRoutineSignatures.resolve(session, "SELECT variadic_test(1, 2)", 20);

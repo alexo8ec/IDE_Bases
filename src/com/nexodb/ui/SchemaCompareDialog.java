@@ -6,6 +6,7 @@ import com.nexodb.db.JdbcSession;
 import com.nexodb.db.MetadataCatalog;
 import com.nexodb.db.MigrationArtifactService;
 import com.nexodb.db.MysqlIndexComparison;
+import com.nexodb.db.PostgresColumnMigration;
 import com.nexodb.db.RoutineTransfer;
 import com.nexodb.db.SchemaMetadataReader;
 import com.nexodb.db.SchemaMetadataReader.SchemaDef;
@@ -42,8 +43,11 @@ public final class SchemaCompareDialog extends CenteredDialog {
     private final JComboBox<String> source = new JComboBox<>();
     private final JComboBox<String> target = new JComboBox<>();
     private final DefaultTableModel model = new DefaultTableModel(
-            new Object[]{tr("Objeto"), tr("Nombre"), tr("Estado"), tr("Detalle")}, 0) {
-        @Override public boolean isCellEditable(int row, int column) { return false; }
+            new Object[]{tr("Objeto"), tr("Nombre"), tr("Estado"), tr("Detalle"), tr("Incluir")}, 0) {
+        @Override public Class<?> getColumnClass(int column) { return column == 4 ? Boolean.class : String.class; }
+        @Override public boolean isCellEditable(int row, int column) {
+            return column == 4 && lastComparison != null && lastComparison.differences().get(row).hasSql();
+        }
     };
     private final JTable results = UiLanguage.headers(new JTable(model));
     private final JButton compare = UiLanguage.text(new JButton(tr("Comparar"), IconFactory.of(IconFactory.Kind.COMPARE, 16)), UiLanguage.key("Comparar"));
@@ -179,6 +183,14 @@ public final class SchemaCompareDialog extends CenteredDialog {
         results.getColumnModel().getColumn(1).setPreferredWidth(260);
         results.getColumnModel().getColumn(2).setPreferredWidth(140);
         results.getColumnModel().getColumn(3).setPreferredWidth(430);
+        results.getColumnModel().getColumn(4).setMaxWidth(78);
+        var checkbox = results.getDefaultRenderer(Boolean.class);
+        var empty = new DefaultTableCellRenderer();
+        results.getColumnModel().getColumn(4).setCellRenderer((table, value, selected, focus, row, column) ->
+                (value == null ? empty : checkbox).getTableCellRendererComponent(table, value, selected, focus, row, column));
+        model.addTableModelListener(event -> {
+            if (event.getColumn() == 4) updateScriptActions();
+        });
         results.getColumnModel().getColumn(2).setCellRenderer(new StatusRenderer());
         results.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override public void mouseClicked(java.awt.event.MouseEvent event) {
@@ -196,6 +208,8 @@ public final class SchemaCompareDialog extends CenteredDialog {
     }
 
     private void showDifference(int row) {
+        if (lastComparison == null) return;
+        var change = lastComparison.differences().get(results.convertRowIndexToModel(row));
         var details = new JTextArea(String.valueOf(results.getValueAt(row, 3)), 20, 76);
         details.setEditable(false);
         details.setCaretPosition(0);
@@ -203,19 +217,41 @@ public final class SchemaCompareDialog extends CenteredDialog {
         var area = getGraphicsConfiguration().getBounds();
         scroll.setPreferredSize(new Dimension(Math.min(740, area.width - 85), Math.min(440, area.height - 125)));
         String title = String.valueOf(results.getValueAt(row, 1));
-        var replacement = lastComparison == null ? null : lastComparison.differences()
-                .get(results.convertRowIndexToModel(row)).replacement();
+        JComponent preview = change.definitions() == null ? scroll : sideBySide(change, scroll.getPreferredSize());
+        var replacement = change.replacement();
         if (replacement == null || replacementConsumer == null || comparisonTarget == null
                 || comparisonTarget.profile().readOnly()) {
-            JOptionPane.showMessageDialog(this, scroll, title, JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, preview, title, JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         Object[] actions = {tr("Revisar reemplazo…"), tr("Cerrar")};
-        if (JOptionPane.showOptionDialog(this, scroll, title, JOptionPane.DEFAULT_OPTION,
+        if (JOptionPane.showOptionDialog(this, preview, title, JOptionPane.DEFAULT_OPTION,
                 JOptionPane.INFORMATION_MESSAGE, null, actions, actions[1]) == 0) {
             replacementConsumer.accept(comparisonTarget, replacement);
             dispose();
         }
+    }
+
+    private JComponent sideBySide(Difference change, Dimension size) {
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        JPanel sides = new JPanel(new GridLayout(1, 2, 8, 0));
+        sides.add(sqlPreview(tr("Definición de origen"), change.definitions().source()));
+        sides.add(sqlPreview(tr("Definición de destino"), change.definitions().target()));
+        panel.add(sides, BorderLayout.CENTER);
+        panel.add(sqlPreview(tr("Script propuesto"), change.sql().isBlank() ? tr("Requiere revisión del DDL") : change.sql()),
+                BorderLayout.SOUTH);
+        panel.setPreferredSize(size);
+        return panel;
+    }
+
+    private static JComponent sqlPreview(String title, String content) {
+        var area = new JTextArea(content, 6, 28);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, area.getFont().getSize()));
+        area.setEditable(false);
+        area.setCaretPosition(0);
+        var pane = new JScrollPane(area);
+        pane.setBorder(BorderFactory.createTitledBorder(title));
+        return pane;
     }
 
     @Override public void dispose() { disposed = true; if (databaseSelector != null) databaseSelector.close(); super.dispose(); }
@@ -227,7 +263,7 @@ public final class SchemaCompareDialog extends CenteredDialog {
         compare.setEnabled(ready); chooseObjects.setEnabled(ready);
     }
     private void selectionChanged() {
-        selectionRevision++; lastComparison = null; comparisonTarget = null; generate.setEnabled(false);saveMigration.setEnabled(false);
+        selectionRevision++; lastComparison = null; comparisonTarget = null; model.setRowCount(0); updateScriptActions();
         updateActions();
         UiLanguage.text(status, UiLanguage.key("Selecciona las instancias y bases que deseas comparar."));
     }
@@ -271,14 +307,16 @@ public final class SchemaCompareDialog extends CenteredDialog {
         String sourceName = (String) source.getSelectedItem();
         String targetName = (String) target.getSelectedItem();
         if (sourceSession == null || targetSession == null || sourceName == null || targetName == null) return;
-        if (sourceSession == targetSession && sourceName.equalsIgnoreCase(targetName)) {
+        boolean sameName = sourceSession.profile().type() == DatabaseType.POSTGRESQL
+                ? sourceName.equals(targetName) : sourceName.equalsIgnoreCase(targetName);
+        if (sourceSession == targetSession && sameName) {
             JOptionPane.showMessageDialog(DialogPosition.owner(this), tr("Selecciona un origen y un destino diferentes."), tr("Comparar esquemas"), JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         long request = selectionRevision;
         comparing = true; updateActions();
-        generate.setEnabled(false);
-        saveMigration.setEnabled(false);
+        lastComparison = null;
+        updateScriptActions();
         UiLanguage.text(status, UiLanguage.key("Comparando "), sourceName, UiLanguage.key(" con "), targetName, "…");
         progress.setVisible(true);
         model.setRowCount(0);
@@ -293,10 +331,10 @@ public final class SchemaCompareDialog extends CenteredDialog {
                 try {
                     lastComparison = get(); comparisonTarget = targetSession;
                     for (Difference difference : lastComparison.differences()) {
-                        model.addRow(new Object[]{displayType(difference.type()), difference.name(), difference.status(), difference.detail()});
+                        model.addRow(new Object[]{displayType(difference.type()), difference.name(), difference.status(),
+                                difference.detail(), difference.hasSql() ? Boolean.TRUE : null});
                     }
-                    generate.setEnabled(!lastComparison.script().isBlank());
-                    saveMigration.setEnabled(!lastComparison.script().isBlank());
+                    updateScriptActions();
                     long changes = lastComparison.differences().stream().filter(d -> !d.status().equals(tr("Igual"))).count();
                     UiLanguage.text(status, (lastComparison.differences().size()), UiLanguage.key(" objetos revisados · "), changes, UiLanguage.key(" diferencias"));
                 } catch (Exception error) {
@@ -317,15 +355,27 @@ public final class SchemaCompareDialog extends CenteredDialog {
         if (selectionConfigured && left.objects().isEmpty() && right.objects().isEmpty())
             throw new IllegalStateException(tr("Las tablas seleccionadas no están disponibles en estas bases. Revisa la selección."));
         List<Difference> differences = new ArrayList<>();
-        StringBuilder script = new StringBuilder("-- AdisDB · Sincronización de esquema\n")
-                .append("-- Origen: ").append(sourceName).append("\n")
-                .append("-- Destino: ").append(targetName).append("\n")
-                .append("-- Revisa cuidadosamente antes de ejecutar.\n\n");
+        String header = new StringBuilder("-- AdisDB · Sincronización de esquema\n")
+                .append("-- Origen: ").append(sourceName.replaceAll("\\R", " ")).append("\n")
+                .append("-- Destino: ").append(targetName.replaceAll("\\R", " ")).append("\n")
+                .append("-- Revisa cuidadosamente antes de ejecutar.\n\n").toString();
 
         Set<String> objectKeys = new LinkedHashSet<>();
         objectKeys.addAll(left.objects().keySet());
         objectKeys.addAll(right.objects().keySet());
         boolean nativeIndexes = MysqlIndexComparison.supports(sourceSession.profile().type(), targetSession.profile().type());
+        var sourceType = sourceSession.profile().type();
+        var targetType = targetSession.profile().type();
+        PostgresColumns postgres = null;
+        if (sourceType == DatabaseType.POSTGRESQL && targetType == DatabaseType.POSTGRESQL) {
+            try {
+                postgres = new PostgresColumns(PostgresColumnMigration.ordinaryColumns(sourceSession, sourceName),
+                        PostgresColumnMigration.ordinaryColumns(targetSession, targetName));
+            } catch (SQLException failure) {
+                differences.add(new Difference(tr("Columnas"), "", tr("Sin revisar"),
+                        tr("No se pudo verificar el tipo nativo de las columnas.") + " " + failure.getMessage()));
+            }
+        }
         int tableCount = 0;
         for (String key : objectKeys) {
             DbObject sourceObject = left.objects().get(key);
@@ -334,34 +384,35 @@ public final class SchemaCompareDialog extends CenteredDialog {
                 continue;
             if (sourceObject == null) {
                 differences.add(new Difference(targetObject.type(), targetObject.name(), tr("Solo en destino"), tr("No se elimina automáticamente")));
-                script.append("-- Solo en destino; no se genera DROP: ").append(targetObject.type()).append(' ').append(targetObject.name()).append("\n");
                 continue;
             }
             if (targetObject == null) {
-                differences.add(new Difference(sourceObject.type(), sourceObject.name(), tr("Solo en origen"), tr("Debe crearse en el destino")));
+                StringBuilder script = new StringBuilder();
                 appendCreateObject(script, sourceSession, sourceName, targetSession, targetName, sourceObject);
+                differences.add(new Difference(sourceObject.type(), sourceObject.name(), tr("Solo en origen"), tr("Debe crearse en el destino"),
+                        null, script.toString(), null));
                 continue;
             }
             if (!sourceObject.type().equals("TABLE")) {
                 differences.add(new Difference(sourceObject.type(), sourceObject.name(), tr("Existe en ambos"), tr("La definición debe revisarse desde SQL / DDL")));
                 continue;
             }
-            compareColumns(sourceObject, targetObject, targetSession, targetName, differences, script);
+            compareColumns(sourceObject, targetObject, targetSession, targetName, postgres, differences);
             if (nativeIndexes && ++tableCount <= 200) {
                 compareIndexes(sourceSession, sourceName, sourceObject.name(), targetSession, targetName,
-                        targetObject.name(), differences, script);
+                        targetObject.name(), differences);
             }
         }
         if (tableCount > 200) {
             differences.add(new Difference(tr("Índices"), tr("Cobertura parcial"), tr("Sin revisar"),
                     tr("Selecciona hasta 200 tablas para comprobar todos sus índices.")));
         }
-        if (nativeIndexes && selected == null) compareProgrammableObjects(sourceSession, sourceName, targetSession, targetName, differences, script);
-        return new Comparison(differences, script.toString());
+        if (nativeIndexes && selected == null) compareProgrammableObjects(sourceSession, sourceName, targetSession, targetName, differences);
+        return new Comparison(differences, header, targetSession.profile().type() == DatabaseType.POSTGRESQL);
     }
 
     private void compareProgrammableObjects(JdbcSession source, String sourceDatabase, JdbcSession target, String targetDatabase,
-                                 List<Difference> differences, StringBuilder script) {
+                                 List<Difference> differences) {
         try (var left = source.openAuxiliary(true); var right = target.openAuxiliary(true)) {
             var comparison = RoutineTransfer.compareMysqlObjects(left, sourceDatabase, right, targetDatabase);
             for (var change : comparison.differences()) {
@@ -376,8 +427,8 @@ public final class SchemaCompareDialog extends CenteredDialog {
                     case PROCEDURE -> "Procedimiento";
                     default -> "Función";
                 };
-                differences.add(new Difference(tr(type), change.name(), state, detail, change.replacement()));
-                if (!change.draft().isBlank()) script.append('\n').append(change.draft());
+                var definitions = change.detail().isBlank() ? new DefinitionPair(change.sourceSql(), change.targetSql()) : null;
+                differences.add(new Difference(tr(type), change.name(), state, detail, change.replacement(), change.draft(), definitions));
             }
             if (comparison.partial()) differences.add(new Difference(tr("Objetos programables"), tr("Cobertura parcial"), tr("Sin revisar"),
                     tr("Se revisan hasta 500 objetos por tipo. Consulta las definiciones sin revisar.")));
@@ -388,14 +439,13 @@ public final class SchemaCompareDialog extends CenteredDialog {
 
     private void compareIndexes(JdbcSession source, String sourceDatabase, String sourceTable,
                                 JdbcSession target, String targetDatabase, String targetTable,
-                                List<Difference> differences, StringBuilder script) {
+                                List<Difference> differences) {
         try {
             for (var change : MysqlIndexComparison.compare(source, sourceDatabase, sourceTable, target, targetDatabase, targetTable)) {
                 String status = tr(change.source() == null ? "Solo en destino" : change.target() == null ? "Solo en origen" : "Diferente");
                 String detail = change.sql().isBlank() ? tr("Requiere revisión del DDL")
                         : change.sql();
-                differences.add(new Difference(tr("Índice"), targetTable + "." + change.name(), status, detail));
-                if (!change.sql().isBlank()) script.append(change.sql()).append('\n');
+                differences.add(new Difference(tr("Índice"), targetTable + "." + change.name(), status, detail, null, change.sql(), null));
             }
         } catch (SQLException failure) {
             String message = tr("No se pudieron leer los índices de esta tabla.");
@@ -406,38 +456,50 @@ public final class SchemaCompareDialog extends CenteredDialog {
     }
 
     private void compareColumns(DbObject sourceTable, DbObject targetTable, JdbcSession targetSession, String targetDatabase,
-                                List<Difference> differences, StringBuilder script) {
+                                PostgresColumns postgres, List<Difference> differences) {
         Set<String> names = new LinkedHashSet<>();
         names.addAll(sourceTable.columns().keySet());
         names.addAll(targetTable.columns().keySet());
         boolean tableEqual = true;
+        DatabaseType targetType = targetSession.profile().type();
+        boolean targetPg = targetType == DatabaseType.POSTGRESQL;
+        boolean mysql = targetType == DatabaseType.MYSQL || targetType == DatabaseType.MARIADB;
         for (String key : names) {
             ColumnDef left = sourceTable.columns().get(key);
             ColumnDef right = targetTable.columns().get(key);
             String displayName = sourceTable.name() + "." + (left != null ? left.name() : right.name());
+            var definitions = new DefinitionPair(left == null ? "" : left.sqlDefinition(),
+                    right == null ? "" : right.sqlDefinition());
             if (left == null) {
                 tableEqual = false;
-                differences.add(new Difference(tr("Columna"), displayName, tr("Solo en destino"), tr("No se elimina automáticamente")));
-                script.append("-- Solo en destino; no se genera DROP COLUMN: ").append(displayName).append("\n");
+                differences.add(new Difference(tr("Columna"), displayName, tr("Solo en destino"), tr("No se elimina automáticamente"),
+                        null, "", definitions));
             } else if (right == null) {
                 tableEqual = false;
-                differences.add(new Difference(tr("Columna"), displayName, tr("Solo en origen"), left.sqlDefinition()));
-                script.append("ALTER TABLE ").append(qualified(targetSession, targetDatabase, sourceTable.name()))
-                        .append(" ADD COLUMN ").append(quote(targetSession, left.name())).append(' ').append(left.sqlDefinition()).append(";\n");
-            } else if (!left.normalized().equals(right.normalized())) {
+                String sql = targetPg ? postgresDraft(postgres, targetDatabase, sourceTable, targetTable, left, null)
+                        : "ALTER TABLE " + qualified(targetSession, targetDatabase, targetTable.name()) + " ADD COLUMN "
+                        + quote(targetSession, left.name()) + " " + left.sqlDefinition() + ";";
+                differences.add(new Difference(tr("Columna"), displayName, tr("Solo en origen"), left.sqlDefinition(),
+                        null, sql, definitions));
+            } else if (targetPg ? !left.equals(right) : !left.normalized().equals(right.normalized())) {
                 tableEqual = false;
+                String sql = targetPg ? postgresDraft(postgres, targetDatabase, sourceTable, targetTable, left, right)
+                        : mysql ? "ALTER TABLE " + qualified(targetSession, targetDatabase, targetTable.name()) + " MODIFY COLUMN "
+                        + quote(targetSession, left.name()) + " " + left.sqlDefinition() + ";" : "";
                 differences.add(new Difference(tr("Columna"), displayName, tr("Diferente"),
-                        tr("Origen: ") + left.sqlDefinition() + tr(" · Destino: ") + right.sqlDefinition()));
-                if (targetSession.profile().type() == DatabaseType.MYSQL || targetSession.profile().type() == DatabaseType.MARIADB) {
-                    script.append("ALTER TABLE ").append(qualified(targetSession, targetDatabase, sourceTable.name()))
-                            .append(" MODIFY COLUMN ").append(quote(targetSession, left.name())).append(' ').append(left.sqlDefinition()).append(";\n");
-                } else {
-                    script.append("-- Modificar ").append(displayName).append(tr(" a ")).append(left.sqlDefinition()).append("\n");
-                }
+                        tr("Origen: ") + left.sqlDefinition() + tr(" · Destino: ") + right.sqlDefinition(), null, sql, definitions));
             }
         }
         differences.add(new Difference(tr("Tabla"), sourceTable.name(), tableEqual ? tr("Igual") : tr("Diferente"),
                 tableEqual ? tr("Estructura de columnas equivalente") : tr("Revisa las diferencias de columnas")));
+    }
+
+    private static String postgresDraft(PostgresColumns types, String schema, DbObject source, DbObject target,
+                                        ColumnDef left, ColumnDef right) {
+        if (types == null || !source.name().equals(target.name())
+                || !types.source().contains(new PostgresColumnMigration.ColumnKey(source.name(), left.name()))
+                || right != null && !types.target().contains(new PostgresColumnMigration.ColumnKey(target.name(), right.name()))) return "";
+        return String.join("\n", PostgresColumnMigration.draft(schema, target.name(), left, right));
     }
 
     private void appendCreateObject(StringBuilder script, JdbcSession sourceSession, String sourceDatabase,
@@ -461,13 +523,16 @@ public final class SchemaCompareDialog extends CenteredDialog {
     }
 
     private void generateScript() {
-        if (lastComparison == null || lastComparison.script().isBlank()) return;
-        scriptConsumer.accept(comparisonTarget, lastComparison.script());
+        String script = selectedScript(true);
+        if (script.isBlank()) return;
+        scriptConsumer.accept(comparisonTarget, script);
         dispose();
     }
 
     private void saveMigration(){
-        if(lastComparison==null||lastComparison.script().isBlank())return;
+        // MigrationService manages the transaction and writes schema history within it.
+        String script = selectedScript(false);
+        if(script.isBlank())return;
         JFileChooser chooser=new JFileChooser();chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         String configured=com.nexodb.util.AppSettings.get("migrations.folder","");if(!configured.isBlank())chooser.setCurrentDirectory(Path.of(configured).toFile());
         if(chooser.showSaveDialog(DialogPosition.owner(this))!=JFileChooser.APPROVE_OPTION)return;
@@ -475,10 +540,32 @@ public final class SchemaCompareDialog extends CenteredDialog {
         String safe=description.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","_").replaceAll("^_+|_+$","");if(safe.isBlank()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Escribe una descripción válida."));return;}
         try{
             Path folder=chooser.getSelectedFile().toPath().toAbsolutePath();String version=java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-            MigrationArtifactService.Artifact artifact=MigrationArtifactService.write(folder,version,description,lastComparison.script(),rollbackScript(lastComparison.script()),comparisonTarget==null?null:comparisonTarget.profile().type(),"visual-schema-comparison");
+            MigrationArtifactService.Artifact artifact=MigrationArtifactService.write(folder,version,description,script,rollbackScript(script),comparisonTarget==null?null:comparisonTarget.profile().type(),"visual-schema-comparison");
             com.nexodb.util.AppSettings.put("migrations.folder",folder.toString());
             JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Paquete de migración creado para revisión:")+"\n"+artifact.up()+"\n"+artifact.down()+"\n"+artifact.verify()+"\n"+artifact.metadata());
         }catch(Exception error){JOptionPane.showMessageDialog(DialogPosition.owner(this),error.getMessage(),tr("Guardar migración"),JOptionPane.ERROR_MESSAGE);}
+    }
+
+    private void updateScriptActions() {
+        boolean checked = !selectedScript(false).isBlank();
+        generate.setEnabled(checked);
+        saveMigration.setEnabled(checked);
+    }
+
+    private String selectedScript(boolean forEditor) {
+        if (lastComparison == null) return "";
+        var script = new StringBuilder();
+        for (int row = 0; row < model.getRowCount(); row++) {
+            if (Boolean.TRUE.equals(model.getValueAt(row, 4))) {
+                script.append(lastComparison.differences().get(row).sql().stripTrailing()).append("\n\n");
+            }
+        }
+        if (script.isEmpty()) return "";
+        if (forEditor && lastComparison.transaction()) {
+            script.insert(0, "-- PostgreSQL: ejecuta este borrador en una sesión dedicada, sin transacciones pendientes.\nBEGIN;\n\n")
+                    .append("COMMIT;\n");
+        }
+        return script.insert(0, lastComparison.header()).toString();
     }
     private static String rollbackScript(String script){StringBuilder out=new StringBuilder("-- AdisDB · Rollback generado automáticamente\n-- Revisa cada sentencia antes de ejecutarla; los cambios destructivos quedan comentados.\n\n");String[] lines=script.split("\\R");for(int i=lines.length-1;i>=0;i--){String line=lines[i].trim();if(line.isBlank()||line.startsWith("--"))continue;java.util.regex.Matcher create=java.util.regex.Pattern.compile("(?i)^CREATE TABLE\\s+(.+?)\\s*\\(.*").matcher(line);if(create.find()){out.append("-- DROP TABLE ").append(create.group(1)).append("; -- revisar dependencias\n");continue;}java.util.regex.Matcher add=java.util.regex.Pattern.compile("(?i)^ALTER TABLE\\s+(.+?)\\s+ADD COLUMN\\s+([^\\s]+).*").matcher(line);if(add.find()){out.append("-- ALTER TABLE ").append(add.group(1)).append(" DROP COLUMN ").append(add.group(2)).append("; -- revisar datos y dependencias\n");continue;}out.append("-- Sin rollback automático: ").append(line).append('\n');}return out.toString();}
 
@@ -511,10 +598,14 @@ public final class SchemaCompareDialog extends CenteredDialog {
         selectSession(combo, active);
     }
 
-    private record Difference(String type, String name, String status, String detail, RoutineTransfer.Replacement replacement) {
-        Difference(String type, String name, String status, String detail) { this(type, name, status, detail, null); }
+    private record Difference(String type, String name, String status, String detail, RoutineTransfer.Replacement replacement,
+                              String sql, DefinitionPair definitions) {
+        Difference(String type, String name, String status, String detail) { this(type, name, status, detail, null, "", null); }
+        boolean hasSql() { return sql.lines().anyMatch(line -> !line.isBlank() && !line.stripLeading().startsWith("--")); }
     }
-    private record Comparison(List<Difference> differences, String script) {}
+    private record DefinitionPair(String source, String target) {}
+    private record PostgresColumns(Set<PostgresColumnMigration.ColumnKey> source, Set<PostgresColumnMigration.ColumnKey> target) {}
+    private record Comparison(List<Difference> differences, String header, boolean transaction) {}
     private record SessionOption(JdbcSession session) {
         @Override public String toString() {
             String host = session.profile().host();

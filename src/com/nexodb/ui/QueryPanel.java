@@ -680,6 +680,7 @@ public final class QueryPanel extends JPanel {
         String[] headings = {tr("Firma"), tr("Tipo de retorno"), tr("Resolución")};
         var signatures = answer.signatures();
         var exact = answer.exact();
+        var compatible = answer.compatible();
         var table = new JTable(new javax.swing.table.AbstractTableModel() {
             @Override public int getRowCount() { return signatures.size(); }
             @Override public int getColumnCount() { return headings.length; }
@@ -689,7 +690,8 @@ public final class QueryPanel extends JPanel {
                 return switch (column) {
                     case 0 -> signature.declaration();
                     case 1 -> signature.result();
-                    default -> signature.equals(exact) ? tr("Coincidencia exacta") : tr("Candidata");
+                    default -> signature.equals(exact) ? tr("Coincidencia exacta")
+                            : signature.equals(compatible) ? tr("Conversión implícita") : tr("Candidata");
                 };
             }
         });
@@ -702,7 +704,9 @@ public final class QueryPanel extends JPanel {
             Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(display);
             width = Math.min(width, Math.max(120, display.getBounds().width - insets.left - insets.right - UIScale.scale(84)));
         }
-        int outcomeWidth = table.getFontMetrics(table.getFont()).stringWidth(tr("Coincidencia exacta")) + UIScale.scale(16);
+        var metrics = table.getFontMetrics(table.getFont());
+        int outcomeWidth = Math.max(metrics.stringWidth(tr("Coincidencia exacta")),
+                metrics.stringWidth(tr("Conversión implícita"))) + UIScale.scale(16);
         int returnWidth = UIScale.scale(104);
         table.getColumnModel().getColumn(0).setPreferredWidth(Math.max(UIScale.scale(126),
                 width - outcomeWidth - returnWidth - UIScale.scale(16)));
@@ -728,13 +732,14 @@ public final class QueryPanel extends JPanel {
             details.setText(text.toString());
             details.setCaretPosition(0);
         });
-        int selection = exact == null ? 0 : signatures.indexOf(exact);
+        int selection = exact != null ? signatures.indexOf(exact)
+                : compatible != null ? signatures.indexOf(compatible) : 0;
         table.setRowSelectionInterval(selection, selection);
         table.scrollRectToVisible(table.getCellRect(selection, 0, true));
 
         String inferred = answer.arguments().isEmpty() ? tr("Sin argumentos") : String.join(", ", answer.arguments());
         String heading = tr("Tipos inferidos") + " · " + inferred;
-        if (exact == null) heading += " · " + tr("Sin coincidencia inequívoca");
+        if (exact == null && compatible == null) heading += " · " + tr("Sin coincidencia inequívoca");
         var label = new JLabel(heading);
         label.setPreferredSize(new Dimension(width, label.getPreferredSize().height));
         label.setToolTipText(heading);

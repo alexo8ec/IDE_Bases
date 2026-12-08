@@ -1,5 +1,18 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.186 · Editor y comparación estructural
+
+| Escenario | Evidencia |
+|---|---|
+| Índice y renombrado de un proyecto local | La prueba distingue esquemas, columnas y llamadas homónimas, comprueba el ámbito de un alias anidado y bloquea el renombrado de una sobrecarga o tras aparecer un nuevo archivo SQL. [Prueba](../tests/com/nexodb/db/ComparisonAndSymbolsTest.java) |
+| Navegación en el editor de proyecto | F12 desde un uso calificado abre y selecciona su declaración en otro archivo. [Prueba gráfica](../tests/com/nexodb/ui/SqlProjectPanelTest.java) |
+| Tipos y firmas PostgreSQL 16.9 | El servidor temporal verificó funciones anidadas, operaciones numéricas, argumentos variádicos expandidos y explícitos, precedencia y ambigüedad de conversiones. El editor muestra el detalle de firmas largas. [Prueba nativa](../tests/com/nexodb/db/NativePostgresRoutineSignatureTest.java) · [Prueba gráfica](../tests/com/nexodb/ui/NativeRoutineSignatureWindowTest.java) |
+| Comparación y migración PostgreSQL 16.9 | La ventana preparó un borrador con cambios de tipo, nulabilidad, texto sensible a mayúsculas y una columna nueva. El gestor aplicó las entradas marcadas a una tabla con datos y conservó la columna desmarcada, la columna exclusiva del destino y los datos. Un dominio quedó para revisión manual. Un ensayo con un fallo al final verificó la reversión de los cambios anteriores. [Prueba nativa](../tests/com/nexodb/ui/NativePostgresSchemaComparisonTest.java) |
+| Regresión del comparador MySQL | La ventana conserva los resultados de columnas de la tabla seleccionada si el controlador deniega la lectura de índices. [Prueba gráfica](../tests/com/nexodb/ui/ComparisonWindowTest.java) |
+| Actualizador de Windows y Debian | Windows verificó la transición desde la 0.19.185 en una instalación desechable y arrancó el paquete nuevo con el runtime incluido. Debian 12 x64 y ARM64 desempaquetaron ambas versiones en máquinas virtuales y ejecutaron la CLI con una cuenta sin privilegios. [Windows](../build/qa-release-019186-checked/update-check.log) · [Debian x64](../build/qa-release-019186-checked/debian-x64/debian-console.log) · [Debian ARM64](../build/qa-release-019186-checked/debian-arm64/debian-console.log) |
+| Paquetes de escritorio | El actualizador verificó la selección y SHA-256 de las cinco plataformas. La comprobación de arquitectura y contenido incluyó macOS Intel y Apple Silicon. Queda pendiente arrancar este candidato en macOS. [Verificación de paquetes](../build/qa-release-019186-checked/package-check.log) · [Reporte de publicación](../dist/publication-report.json) |
+| Suite de Windows | `test.ps1` terminó con código 0. Las 1.390 entradas del JAR de la suite coinciden byte a byte con las del JAR empaquetado. [Suite](../build/qa-release-019186-checked/windows-suite.log) · [Cotejo](../build/qa-release-019186-checked/build-content-check.log) |
+
 ## 0.19.185 · Paridad MySQL y MariaDB
 
 | Escenario | Evidencia |

@@ -1,35 +1,35 @@
 {
-  "version": "0.19.185",
+  "version": "0.19.186",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "8df3e049552bbf9c51a689b2c91a0b803218fcbd86fa6ddff0f8b0c51d388711",
-  "notes": "AdisDB 0.19.185: Las tareas MySQL y MariaDB pueden sincronizar tablas por lotes en uno o ambos sentidos. En caso de conflicto gana el origen. La sincronización en ambos sentidos incorpora las filas exclusivas y conserva los datos existentes sin aplicar eliminaciones. Comparar esquemas muestra las definiciones de vistas, disparadores y eventos, el orden de los disparadores y la zona horaria y el estado de los eventos. Las rutinas compatibles con diferencias pueden pasar al editor con una revisión del destino. Si el destino cambia tras comparar, AdisDB impide el reemplazo.",
+  "sha256": "7b1995f0c591571e57a116029118c53b67e940756872f92c7c654efbf87f6eb2",
+  "notes": "AdisDB 0.19.186: En Proyecto SQL, F12 abre una definición, Mayús+F12 lista los usos y F2 presenta una vista previa de renombrado entre archivos. Se reconocen tablas, vistas, columnas calificadas y llamadas a rutinas. AdisDB vuelve a revisar el conjunto de archivos y detiene los cambios ante referencias ambiguas. El editor de PostgreSQL amplía la resolución de sobrecargas con funciones anidadas, expresiones numéricas, argumentos variádicos y conversiones implícitas del catálogo. Comparar esquemas muestra las definiciones en paralelo y permite excluir cambios del borrador. Entre esquemas PostgreSQL, genera cambios revisables de tipo, nulabilidad y valor predeterminado para columnas de tipos integrados.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "8df3e049552bbf9c51a689b2c91a0b803218fcbd86fa6ddff0f8b0c51d388711",
-      "sizeBytes": 40682360
+      "sha256": "7b1995f0c591571e57a116029118c53b67e940756872f92c7c654efbf87f6eb2",
+      "sizeBytes": 40712957
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "515664dea8c8ec60bcc7307b17fd412237c210bbbb9fe27e66e32f07ab34dcf2",
-      "sizeBytes": 62136728
+      "sha256": "bb466c6605c350547aa98984a39403380f0307f7b5c5663dc886ff8b42d8f2dd",
+      "sizeBytes": 62166660
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "fd594d3f3850fe6b80d1413f4620090fb4000a5c443527eb52ecca65658aa68b",
-      "sizeBytes": 61518474
+      "sha256": "5c62d5a9765eac8850b328246ca57598210ddec6b2cd997e9a76229a23bbcc88",
+      "sizeBytes": 61549314
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "f012bf2bd2f94c8cc9a22d38a97cc1257aed0faadc754c811dee1fc487a31905",
-      "sizeBytes": 53658833
+      "sha256": "2f8ae05d97160dc774036af4ac3a59e1284b29b2f659e3a3343420d240ebb58c",
+      "sizeBytes": 53689313
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "522d9b8a59c2529c67c5367188c3babaee60617a96e22b503c9779b4c386c440",
-      "sizeBytes": 58817143
+      "sha256": "b479bc029e78bfd7d5a01e991cb380c40ee12fe4e784e6291a17d4611b063c5b",
+      "sizeBytes": 58847624
     }
   },
-  "sizeBytes": 40682360
+  "sizeBytes": 40712957
 }

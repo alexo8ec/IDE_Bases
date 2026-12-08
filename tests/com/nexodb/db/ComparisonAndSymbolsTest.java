@@ -18,6 +18,7 @@ public final class ComparisonAndSymbolsTest {
         Path directory = Files.createTempDirectory("adisdb-compare-symbols-");
         try {
             verifyIndex(Files.createDirectory(directory.resolve("project")));
+            verifySemanticProject(Files.createDirectory(directory.resolve("semantic")));
             verifyComparison(directory);
             System.out.println("ComparisonAndSymbolsTest: OK (table/query mapping, columns, scheduling, redaction, guarded rename)");
         } finally {
@@ -202,6 +203,76 @@ public final class ComparisonAndSymbolsTest {
         equal(true, project.read(declarations).text().contains("sales.\"CamelCase\""));
         equal(true, project.read(references).text().contains("sales.\"CamelCase\""));
 
+    }
+
+    private static void verifySemanticProject(Path directory) throws Exception {
+        var project = SqlProjectService.create(directory, "Semantic symbols");
+        var schema = Path.of("tables.sql");
+        var routines = Path.of("programs.sql");
+        var query = Path.of("queries.sql");
+        var newFile = Path.of("external.sql");
+        var type = DatabaseType.POSTGRESQL;
+        project.write(schema, "CREATE TABLE sales.clients (id int, amount numeric(10,2));\n"
+                + "CREATE TABLE archive.clients (id int, amount numeric(10,2));\n");
+        project.write(routines, "CREATE FUNCTION sales.calc(value int) RETURNS int LANGUAGE sql AS $$ SELECT value $$;\n"
+                + "CREATE FUNCTION archive.calc(value int) RETURNS int LANGUAGE sql AS $$ SELECT value $$;\n"
+                + "CREATE PROCEDURE sales.refresh() LANGUAGE sql AS $$ SELECT 1 $$;\n");
+        String sql = "SELECT c.amount, a.amount, sales.calc(c.id), archive.calc(a.id) "
+                + "FROM sales.clients c JOIN archive.clients a ON c.id=a.id "
+                + "WHERE EXISTS (SELECT a.amount FROM sales.clients a WHERE a.id=c.id);\nCALL sales.refresh();";
+        project.write(query, sql);
+        var index = SqlProjectSymbols.index(project, type);
+        var amount = index.at(query, sql.indexOf("c.amount") + 3);
+        equal(SqlProjectSymbols.Kind.COLUMN, amount.kind());
+        equal("sales.clients.amount", amount.name());
+        equal(3, index.uses(amount).size());
+        equal(schema, index.uses(amount).get(0).file());
+
+        var rename = index.prepareRename(amount, "gross", type);
+        project.write(newFile, "-- A new file arrived while the preview was open");
+        expectRenameRejected(() -> SqlProjectSymbols.apply(project, rename));
+        equal(sql, project.read(query).text());
+        Files.delete(directory.resolve(newFile));
+
+        var before = SqlProjectSymbols.index(project, type);
+        var current = before.at(query, sql.indexOf("c.amount") + 3);
+        SqlProjectSymbols.apply(project, before.prepareRename(current, "gross", type));
+        String after = project.read(query).text();
+        equal(true, after.contains("SELECT c.\"gross\", a.amount"));
+        equal(true, after.contains("EXISTS (SELECT a.\"gross\" FROM sales.clients a"));
+        equal(true, project.read(schema).text().contains("archive.clients (id int, amount"));
+        var indexed = SqlProjectSymbols.index(project, type);
+        var call = indexed.at(query, after.indexOf("sales.calc") + 7);
+        equal(SqlProjectSymbols.Kind.FUNCTION, call.kind());
+        equal(2, indexed.uses(call).size());
+        var procedure = indexed.at(query, after.indexOf("sales.refresh") + 8);
+        equal(SqlProjectSymbols.Kind.PROCEDURE, procedure.kind());
+        equal(2, indexed.uses(procedure).size());
+        SqlProjectSymbols.apply(project, indexed.prepareRename(call, "calculate", type));
+        var renamed = project.read(query).text();
+        equal(true, renamed.contains("sales.\"calculate\"(c.id)"));
+        equal(true, renamed.contains("archive.calc(a.id)"));
+
+        project.write(newFile, "SELECT gross FROM sales.clients;");
+        var blocked = SqlProjectSymbols.index(project, type);
+        var qualified = blocked.at(query, renamed.indexOf("c.\"gross\"") + 3);
+        expectRenameRejected(() -> blocked.prepareRename(qualified, "net", type));
+        project.write(newFile, "CREATE VIEW sales.snapshot AS SELECT * FROM sales.clients;");
+        var wildcard = SqlProjectSymbols.index(project, type);
+        expectRenameRejected(() -> wildcard.prepareRename(wildcard.at(query, qualified.start()), "net", type));
+        project.write(newFile, "CREATE FUNCTION sales.calculate(value text) RETURNS text LANGUAGE sql AS $$ SELECT value $$;");
+        var overloaded = SqlProjectSymbols.index(project, type);
+        var renamedCall = overloaded.at(query, renamed.indexOf("sales.\"calculate\"") + 8);
+        expectRenameRejected(() -> overloaded.prepareRename(renamedCall, "replacement", type));
+    }
+
+    @FunctionalInterface private interface FileChange { void run() throws Exception; }
+
+    private static void expectRenameRejected(FileChange operation) throws Exception {
+        try {
+            operation.run();
+            throw new AssertionError("Unsafe project rename was accepted");
+        } catch (java.io.IOException expected) {}
     }
 
     private static ConnectionProfile profile(Path directory, String name) {

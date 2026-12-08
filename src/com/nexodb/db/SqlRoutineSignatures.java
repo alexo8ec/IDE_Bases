@@ -36,7 +36,12 @@ public final class SqlRoutineSignatures {
             return declaration() + (result.isBlank() ? "" : " → " + result);
         }
     }
-    public record Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact) {}
+    public record Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact,
+                             Signature compatible) {
+        public Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact) {
+            this(function, arguments, signatures, exact, null);
+        }
+    }
     record Call(String catalog, String schema, String function, List<List<Token>> arguments) {}
     private record Identity(String schema, String name, String specific) {}
     private record Type(String name, int jdbc) {
@@ -122,7 +127,7 @@ public final class SqlRoutineSignatures {
         return true;
     }
 
-    private static Call call(List<Token> tokens, int caret, DatabaseType dialect) {
+    static Call call(List<Token> tokens, int caret, DatabaseType dialect) {
         Call found = null;
         for (int i = 0; i + 1 < tokens.size(); i++) {
             var name = tokens.get(i);

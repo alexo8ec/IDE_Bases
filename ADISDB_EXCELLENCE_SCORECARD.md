@@ -4,6 +4,8 @@
 
 **Seguimiento de SQLyog Ultimate en 0.19.185.** Los cinco recorridos del alcance MySQL/MariaDB suman 10/10. Las pruebas nativas cubrieron la sincronización en uno y dos sentidos, los lotes con más de 20.000 filas, la recuperación tras un fallo y las definiciones de vistas, disparadores, eventos y rutinas. La evaluación ponderada multimotor se mide por separado. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md) · [Pruebas](docs/TEST_MATRIX.md#019185--paridad-mysql-y-mariadb)
 
+**Seguimiento de DataGrip en 0.19.186.** Los cinco recorridos suman 9/10. La nota pendiente corresponde a la profundidad desigual del autocompletado y las firmas entre dialectos. El resultado de estos recorridos se mantiene separado del corte ponderado 0.19.181. [Evaluación por recorrido](docs/PROFESSIONAL_PARITY_MATRIX.md#019186--recorridos-frente-a-datagrip) · [Pruebas](docs/TEST_MATRIX.md#019186--editor-y-comparación-estructural)
+
 ## Método
 
 Cada dimensión se divide en cinco comprobaciones de hasta dos puntos. **2** significa que el escenario descrito pasó con evidencia reproducible. **1** indica una implementación parcial, o evidencia de integración con menor cobertura que el escenario. **0** significa que faltan implementación o evidencias suficientes. Cada criterio indica su puntuación y el alcance revisado. El total pondera la nota de cada dimensión por el peso solicitado.

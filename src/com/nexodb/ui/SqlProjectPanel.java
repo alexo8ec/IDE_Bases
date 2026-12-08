@@ -51,7 +51,10 @@ public final class SqlProjectPanel extends JPanel {
         tree.setRootVisible(true);tree.setShowsRootHandles(true);tree.setCellRenderer(new Renderer());tree.addTreeSelectionListener(e->selectionChanged());tree.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2)openSelected();}});
         editor.getDocument().addDocumentListener(new DocumentListener(){private void changed(){if(!loading){dirty=true;updateActions();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){}});
         int shortcut=GraphicsEnvironment.isHeadless()?KeyEvent.CTRL_DOWN_MASK:Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();editor.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_S,shortcut),"save-project-sql");editor.getActionMap().put("save-project-sql",new AbstractAction(){public void actionPerformed(ActionEvent e){save();}});
-        diff.setEditable(false);diff.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));unifiedChanges.setEditable(false);unifiedChanges.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));JButton code=button("Código",()->details.setSelectedIndex(0));fileHistory.addActionListener(e->loadFileHistory());JToolBar fileBar=new JToolBar();fileBar.setFloatable(false);filePath.setFont(filePath.getFont().deriveFont(Font.BOLD));fileBar.add(filePath);fileBar.add(Box.createHorizontalGlue());fileBar.add(code);fileBar.add(button("Símbolos SQL…", this::findSymbols));fileBar.add(fileHistory);JPanel sqlView=new JPanel(new BorderLayout());sqlView.add(fileBar,BorderLayout.NORTH);sqlView.add(new JScrollPane(editor));details.addTab("SQL",sqlView);details.addTab(tr("Cambios Git"),new JScrollPane(diff));details.addTab(tr("Cambios base + archivos"),new JScrollPane(unifiedChanges));details.addTab(tr("Historial Git"),history);details.addTab(tr("Consola Git"),gitConsole());JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(tree),details);split.setDividerLocation(285);split.setResizeWeight(.18);add(split);
+        diff.setEditable(false);diff.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));unifiedChanges.setEditable(false);unifiedChanges.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));JButton code=button("Código",()->details.setSelectedIndex(0));fileHistory.addActionListener(e->loadFileHistory());JToolBar fileBar=new JToolBar();fileBar.setFloatable(false);filePath.setFont(filePath.getFont().deriveFont(Font.BOLD));fileBar.add(filePath);fileBar.add(Box.createHorizontalGlue());fileBar.add(code);fileBar.add(symbolsButton());fileBar.add(fileHistory);JPanel sqlView=new JPanel(new BorderLayout());sqlView.add(fileBar,BorderLayout.NORTH);sqlView.add(new JScrollPane(editor));details.addTab("SQL",sqlView);details.addTab(tr("Cambios Git"),new JScrollPane(diff));details.addTab(tr("Cambios base + archivos"),new JScrollPane(unifiedChanges));details.addTab(tr("Historial Git"),history);details.addTab(tr("Consola Git"),gitConsole());JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(tree),details);split.setDividerLocation(285);split.setResizeWeight(.18);add(split);
+        bindSymbolAction(KeyStroke.getKeyStroke(KeyEvent.VK_F12, 0), SymbolAction.DEFINITION);
+        bindSymbolAction(KeyStroke.getKeyStroke(KeyEvent.VK_F12, KeyEvent.SHIFT_DOWN_MASK), SymbolAction.USES);
+        bindSymbolAction(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), SymbolAction.RENAME);
         remote.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));remote.setToolTipText(tr("Ver cuenta y conexión de GitHub"));remote.addMouseListener(new MouseAdapter(){@Override public void mouseClicked(MouseEvent e){showGithubConnection();}});
         JToolBar git=new JToolBar();git.setFloatable(false);git.add(new JLabel("Git: "));git.add(branch);git.add(new JLabel("   GitHub: "));git.add(remote);git.addSeparator();git.add(button("Inicializar Git",this::initGit));git.add(stage);git.add(unstage);git.add(button("Preparar todo",this::stageAll));git.add(button("Commit…",this::commit));git.add(button("Identidad Git…",this::identity));git.add(button("Ver historial",this::loadHistory));git.add(button("Historial del archivo",this::loadFileHistory));git.add(button("Consola Git",()->details.setSelectedIndex(4)));JToolBar online=new JToolBar();online.setFloatable(false);online.add(button("Conectar GitHub…",this::connectGithub));online.add(button("Repositorio…",this::configureRemote));online.add(button("Ramas…",this::manageBranches));online.add(button("Traer",this::pull));online.add(button("Enviar",this::push));online.add(button("Sincronizar",this::sync));online.add(button("Revisar fusión…",this::reviewMerge));online.add(button("Resolver conflictos…",this::resolveConflicts));JPanel bars=new JPanel(new GridLayout(0,1));bars.add(git);bars.add(online);JPanel footer=new JPanel(new BorderLayout(6,4));footer.add(bars,BorderLayout.NORTH);footer.add(status);add(footer,BorderLayout.SOUTH);
         refresh.addActionListener(e->refresh());save.addActionListener(e->save());openQuery.addActionListener(e->openInQuery());stage.addActionListener(e->gitForSelected(true));unstage.addActionListener(e->gitForSelected(false));refresh();
@@ -70,8 +73,46 @@ public final class SqlProjectPanel extends JPanel {
     private void selectionChanged(){ProjectNode node=selected();if(node!=null&&!node.directory())load(node.relative());}
     private void openSelected(){ProjectNode node=selected();if(node!=null&&!node.directory())load(node.relative());}
     private boolean leaveCurrent(){if(!dirty)return true;int answer=JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("Guardar los cambios de ")+current+"?",tr("Proyecto SQL"),JOptionPane.YES_NO_CANCEL_OPTION,JOptionPane.WARNING_MESSAGE);if(answer==JOptionPane.CANCEL_OPTION||answer==JOptionPane.CLOSED_OPTION)return false;return answer!=JOptionPane.YES_OPTION||save();}
-    private void load(Path relative){ load(relative, -1); }
-    private void load(Path relative, int offset){if(Objects.equals(relative,current)){if(offset>=0){editor.setCaretPosition(Math.min(offset, editor.getDocument().getLength()));editor.requestFocusInWindow();}return;}if(!leaveCurrent())return;setBusy(true,tr("Abriendo ")+relative+"…");new SwingWorker<String,Void>(){protected String doInBackground()throws Exception{return project.readProjectFile(relative);}protected void done(){try{String text=get();current=relative;filePath.setText(current.toString());filePath.setToolTipText(project.root().resolve(current).toString());diskHash=SqlFiles.diskHash(project.root().resolve(current));loading=true;editor.restoreText(text);editor.setCaretPosition(Math.max(0, Math.min(offset, editor.getDocument().getLength())));loading=false;dirty=false;details.setSelectedIndex(0);status.setText(tr("Archivo abierto: ")+current);}catch(Exception error){showError(rootCause(error));}finally{loading=false;setBusy(false,null);updateActions();}}}.execute();}
+    private void load(Path relative) {
+        if (Objects.equals(relative, current) || !leaveCurrent()) return;
+        setBusy(true, tr("Abriendo ") + relative + "…");
+        new SwingWorker<SqlFiles.Loaded, Void>() {
+            @Override protected SqlFiles.Loaded doInBackground() throws IOException {
+                if (relative.toString().toLowerCase(Locale.ROOT).endsWith(".sql")) return project.read(relative);
+                Path file = project.root().resolve(relative);
+                return new SqlFiles.Loaded(file, project.readProjectFile(relative), SqlFiles.diskHash(file));
+            }
+
+            @Override protected void done() {
+                try {
+                    showFile(relative, get());
+                    status.setText(tr("Archivo abierto: ") + current);
+                } catch (Exception error) {
+                    showError(rootCause(error));
+                } finally {
+                    setBusy(false, null);
+                    updateActions();
+                }
+            }
+        }.execute();
+    }
+
+    private void showFile(Path relative, SqlFiles.Loaded file) {
+        current = relative;
+        diskHash = file.diskHash();
+        filePath.setText(current.toString());
+        filePath.setToolTipText(file.path().toString());
+        loading = true;
+        try {
+            editor.setDialect(projectDialect());
+            editor.restoreText(file.text());
+            editor.setCaretPosition(0);
+        } finally {
+            loading = false;
+        }
+        dirty = false;
+        details.setSelectedIndex(0);
+    }
     private boolean save(){if(current==null||busy)return false;try{Path target=project.root().resolve(current);if(!diskHash.isBlank()&&Files.exists(target)&&!SqlFiles.diskHash(target).equals(diskHash)){int answer=JOptionPane.showConfirmDialog(DialogPosition.owner(this),tr("El archivo cambió fuera de AdisDB. ¿Sobrescribirlo con el contenido del editor?"),tr("Conflicto de archivo"),JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE);if(answer!=JOptionPane.YES_OPTION)return false;}diskHash=project.writeProjectFile(current,editor.getText());dirty=false;status.setText(tr("Guardado: ")+current);updateActions();refresh();return true;}catch(Exception error){showError(error);return false;}}
     private void openInQuery(){if(current==null||dirty&&!save())return;queryOpener.accept(project.root().resolve(current));}
     private void refresh(){setBusy(true,tr("Leyendo proyecto y estado Git…"));new SwingWorker<List<SqlProjectService.Entry>,Void>(){private String url,account;protected List<SqlProjectService.Entry> doInBackground()throws Exception{List<SqlProjectService.Entry> entries=project.entries();url=project.remoteUrl();account=project.isGitRepository()?project.githubAccounts():"";return entries;}protected void done(){try{List<SqlProjectService.Entry> entries=get();rebuild(entries);branch.setText(project.isGitRepository()?Objects.toString(project.branch(),tr("sin rama")):tr("no inicializado"));remote.setText(url.isBlank()?(githubAuthenticated(account)?tr("cuenta conectada"):tr("sin repositorio")):shortRemote(url));remote.setToolTipText(url.isBlank()?account:url);if(current!=null&&project.isGitRepository())loadDiff(current);updateUnifiedChanges(entries);status.setText(entries.size()+tr(" elementos · ")+project.root());}catch(Exception error){showError(rootCause(error));}finally{setBusy(false,null);}}}.execute();}
@@ -80,6 +121,89 @@ public final class SqlProjectPanel extends JPanel {
     private DefaultMutableTreeNode ensureDirectory(Path path,Map<Path,DefaultMutableTreeNode> nodes){DefaultMutableTreeNode existing=nodes.get(path);if(existing!=null)return existing;Path parent=path.getParent()==null?Path.of(""):path.getParent();DefaultMutableTreeNode node=new DefaultMutableTreeNode(new ProjectNode(path,true,""));ensureDirectory(parent,nodes).add(node);nodes.put(path,node);return node;}
     private void selectCurrent(){if(current==null)return;Enumeration<?> all=rootNode.depthFirstEnumeration();while(all.hasMoreElements()){DefaultMutableTreeNode node=(DefaultMutableTreeNode)all.nextElement();if(node.getUserObject() instanceof ProjectNode value&&current.equals(value.relative())){tree.setSelectionPath(new TreePath(node.getPath()));return;}}}
     private Path folderForNew(){ProjectNode node=selected();if(node==null||node.relative()==null)return Path.of("");return node.directory()?node.relative():Objects.requireNonNullElse(node.relative().getParent(),Path.of(""));}
+    private enum SymbolAction { DEFINITION, USES, RENAME }
+
+    private JButton symbolsButton() {
+        var button = button("Símbolos SQL…");
+        var menu = new JPopupMenu();
+        for (var selection : SymbolAction.values()) {
+            var item = new JMenuItem(tr(switch (selection) {
+                case DEFINITION -> "Ir a definición";
+                case USES -> "Buscar usos";
+                case RENAME -> "Renombrar símbolo…";
+            }));
+            item.addActionListener(e -> symbolAtCaret(selection));
+            menu.add(item);
+        }
+        menu.addSeparator();
+        var search = new JMenuItem(tr("Buscar por nombre…"));
+        search.addActionListener(e -> findSymbols());
+        menu.add(search);
+        button.addActionListener(e -> menu.show(button, 0, button.getHeight()));
+        return button;
+    }
+
+    private void bindSymbolAction(KeyStroke key, SymbolAction action) {
+        editor.getInputMap().put(key, action.name());
+        editor.getActionMap().put(action.name(), new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { symbolAtCaret(action); }
+        });
+    }
+
+    private DatabaseType projectDialect() {
+        var active = catalogSession.get();
+        return active == null ? DatabaseType.POSTGRESQL : active.profile().type();
+    }
+
+    private void symbolAtCaret(SymbolAction action) {
+        if (current == null || busy) return;
+        if (dirty) {
+            status.setText(tr("Guarda el archivo actual antes de buscar símbolos."));
+            return;
+        }
+        var path = current;
+        String hash = diskHash;
+        int caret = editor.getCaretPosition();
+        DatabaseType dialect = projectDialect();
+        setBusy(true, tr("Indexando símbolos SQL…"));
+        new SwingWorker<SqlProjectSymbols.Index, Void>() {
+            @Override protected SqlProjectSymbols.Index doInBackground() throws Exception {
+                return SqlProjectSymbols.index(project, dialect);
+            }
+
+            @Override protected void done() {
+                setBusy(false, null);
+                try {
+                    var index = get();
+                    if (!Objects.equals(path, current) || !hash.equals(diskHash)) return;
+                    var saved = index.documents().get(path);
+                    if (saved == null || !hash.equals(saved.diskHash()))
+                        throw new IOException(tr("El archivo cambió. Vuelve a abrirlo para buscar el símbolo."));
+                    var selected = index.at(path, caret);
+                    if (selected == null) {
+                        status.setText(tr("No se pudo resolver el símbolo en el cursor."));
+                        return;
+                    }
+                    var uses = index.uses(selected);
+                    switch (action) {
+                        case DEFINITION -> {
+                            var definitions = uses.stream().filter(SqlProjectSymbols.Hit::declaration).toList();
+                            if (definitions.size() == 1) openSymbol(index, definitions.get(0));
+                            else if (definitions.isEmpty()) status.setText(tr("La definición no está en el proyecto SQL."));
+                            else chooseSymbol(definitions.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
+                                    index, dialect, null, null);
+                        }
+                        case USES -> chooseSymbol(uses.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
+                                index, dialect, null, null);
+                        case RENAME -> askRename(index, selected, dialect);
+                    }
+                } catch (Exception failure) {
+                    showError(rootCause(failure));
+                }
+            }
+        }.execute();
+    }
+
     private record SymbolMatch(SqlProjectSymbols.Hit hit, SchemaItem item) {
         @Override public String toString() {
             return hit != null ? hit.toString() : item.qualifiedName() + " · " + tr("Catálogo");
@@ -155,19 +279,48 @@ public final class SqlProjectPanel extends JPanel {
         if (selected == null || choice < 0 || choice > 1) return;
         if (choice == 0) {
             if (selected.hit() == null) catalogOpener.accept(active, selected.item());
-            else {
-                var hit = selected.hit();
-                if (!project.read(hit.file()).diskHash().equals(index.documents().get(hit.file()).diskHash()))
-                    throw new IOException(tr("El archivo cambió. Vuelve a buscar el símbolo."));
-                load(hit.file(), hit.start());
-            }
+            else openSymbol(index, selected.hit());
         } else if (selected.hit() != null) {
-            String name = JOptionPane.showInputDialog(this, tr("Nuevo nombre del objeto SQL"));
-            if (name != null && !name.isBlank()) previewRename(index.rename(selected.hit(), name.trim(), dialect));
+            askRename(index, selected.hit(), dialect);
         }
     }
 
-    private void previewRename(List<SqlProjectSymbols.Edit> edits) {
+    private void openSymbol(SqlProjectSymbols.Index index, SqlProjectSymbols.Hit hit) throws IOException {
+        var decoded = project.read(hit.file());
+        if (!decoded.diskHash().equals(index.documents().get(hit.file()).diskHash())
+                || (Objects.equals(current, hit.file()) && (!decoded.diskHash().equals(diskHash) || dirty)))
+            throw new IOException(tr("El archivo cambió. Vuelve a buscar el símbolo."));
+        if (!Objects.equals(current, hit.file())) {
+            if (!leaveCurrent()) return;
+            showFile(hit.file(), decoded);
+            selectCurrent();
+            updateActions();
+        }
+        details.setSelectedIndex(0);
+        editor.select(hit.start(), hit.end());
+        editor.requestFocusInWindow();
+    }
+
+    private void askRename(SqlProjectSymbols.Index index, SqlProjectSymbols.Hit hit, DatabaseType dialect) {
+        if (busy || dirty) return;
+        String name = JOptionPane.showInputDialog(this, tr("Nuevo nombre del objeto SQL"));
+        if (name == null || name.isBlank()) return;
+        setBusy(true, tr("Preparando la vista previa del renombrado…"));
+        new SwingWorker<SqlProjectSymbols.RenamePlan, Void>() {
+            @Override protected SqlProjectSymbols.RenamePlan doInBackground() throws Exception {
+                return index.prepareRename(hit, name.trim(), dialect);
+            }
+
+            @Override protected void done() {
+                setBusy(false, null);
+                try { previewRename(get()); }
+                catch (Exception failure) { showError(rootCause(failure)); }
+            }
+        }.execute();
+    }
+
+    private void previewRename(SqlProjectSymbols.RenamePlan plan) {
+        var edits = plan.edits();
         if (edits.isEmpty()) return;
         var selected = new JComboBox<>(edits.stream().map(SqlProjectSymbols.Edit::file).toArray(Path[]::new));
         var before = new JTextArea(18, 37);
@@ -199,7 +352,7 @@ public final class SqlProjectPanel extends JPanel {
         Path displayed = current;
         setBusy(true, tr("Guardando el renombrado…"));
         new SwingWorker<Void, Void>() {
-            @Override protected Void doInBackground() throws Exception { SqlProjectSymbols.apply(project, edits); return null; }
+            @Override protected Void doInBackground() throws Exception { SqlProjectSymbols.apply(project, plan); return null; }
             @Override protected void done() {
                 setBusy(false, null);
                 try {

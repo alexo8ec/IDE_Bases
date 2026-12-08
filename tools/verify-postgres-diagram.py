@@ -20,6 +20,7 @@ SCENARIOS = {
     "guard": "db.NativePostgresDiagramForeignKeysTest",
     "benchmark": "db.NativePostgresReferenceCatalogBench",
     "routine": "db.NativePostgresRoutineSignatureTest",
+    "schema-compare": "ui.NativePostgresSchemaComparisonTest",
     "devops": "ui.NativePostgresDevOpsConcurrencyTest",
     "backup": "db.NativePostgresBackupRehearsalTest",
     "locks": "db.NativePostgresLockMonitorTest",

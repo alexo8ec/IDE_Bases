@@ -31,3 +31,11 @@ Cada lote confirmado permanece aplicado. Si falla un lote posterior, la tarea se
 Si una rutina modificada es compatible, el detalle ofrece **Revisar reemplazo**. El editor precarga el SQL de origen dirigido al objeto de destino y exige una confirmación al aplicar. La definición del destino debe seguir coincidiendo con la que se leyó al comparar. Revisa los permisos específicos de la rutina antes de confirmar, ya que recrearla puede requerir que se vuelvan a conceder.
 
 [Matriz de pruebas](TEST_MATRIX.md#019185--paridad-mysql-y-mariadb)
+
+## Revisar y seleccionar cambios de esquema
+
+1. En **Comparación → Comparar esquemas**, elige la conexión y el esquema de origen y los del destino. Puedes limitar la comparación con **Seleccionar tablas…**.
+2. Abre una diferencia con doble clic o Enter. Cuando hay dos definiciones disponibles, aparecen en paralelo junto al SQL propuesto.
+3. Marca en **Incluir** las diferencias que quieres llevar al borrador. **Generar script** abre el editor asociado al destino y **Guardar como migración** guarda tu selección en un artefacto de migración.
+
+Entre dos esquemas PostgreSQL, puedes preparar cambios de tipo integrado, valor predeterminado simple y nulabilidad para columnas ordinarias. Ejecuta el borrador del editor en una sesión dedicada sin transacciones pendientes. Si lo guardas como migración, el gestor controla la transacción y registra el resultado en el historial. Los dominios y las expresiones predeterminadas no reconocidas quedan para revisión manual. [Pruebas](TEST_MATRIX.md#019186--editor-y-comparación-estructural)

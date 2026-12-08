@@ -1,5 +1,12 @@
 # AdisDB — estado de implementación
 
+## 0.19.186 · Editor semántico y comparación selectiva
+
+- **Proyecto SQL → Símbolos SQL** ofrece navegación desde el cursor, usos entre archivos y renombrado con vista previa. Resuelve tablas, vistas, columnas calificadas y algunas llamadas SQL estáticas. El renombrado comprueba los archivos de la revisión, conserva su codificación y se detiene si detecta sobrecargas, referencias ambiguas o cambios externos en el proyecto.
+- PostgreSQL consulta los tipos y conversiones de su catálogo. El desplegable distingue una coincidencia exacta de una candidata por conversión implícita. La inferencia reconoce funciones anidadas con retorno resuelto, operaciones numéricas y argumentos variádicos en los casos cubiertos.
+- **Comparar esquemas** deja revisar definiciones en paralelo con doble clic y marcar los cambios que entran al borrador. PostgreSQL añade SQL para columnas ordinarias, tipos integrados y valores predeterminados simples. Las relaciones, tipos de usuario y cambios de rutinas PostgreSQL requieren revisión de su DDL.
+- Quedan ampliar la inferencia a otros dialectos, navegar desde el código al catálogo cuando la definición no esté en el proyecto y extender la comparación de DDL a más objetos y motores. [Matriz DataGrip](docs/PROFESSIONAL_PARITY_MATRIX.md#019186--recorridos-frente-a-datagrip) · [Pruebas](docs/TEST_MATRIX.md#019186--editor-y-comparación-estructural)
+
 ## 0.19.185 · Sincronización por lotes y revisión de objetos
 
 - **Programar sincronización** admite altas y cambios por lotes en MySQL y MariaDB. En modo bidireccional prevalece el origen para claves compartidas y se copian las filas exclusivas de ambos lados. Las tareas guardadas en versiones anteriores conservan su modo.
