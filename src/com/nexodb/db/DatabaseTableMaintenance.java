@@ -458,13 +458,15 @@ public final class DatabaseTableMaintenance {
                         : plan.action() == TableMaintenance.DROP ? "Eliminada" : "Vaciada") + " · " + target);
             }
         } catch (SQLException error) {
-            boolean lost = !plan.transactional() && ((error.getSQLState() != null && error.getSQLState().startsWith("08"))
-                    || error instanceof SQLTimeoutException
-                    || "HYT00".equals(error.getSQLState()) || "HYT01".equals(error.getSQLState()));
+            String state = Objects.toString(error.getSQLState(), "");
+            boolean timedOut = error instanceof SQLTimeoutException || "HYT00".equals(state) || "HYT01".equals(state);
+            boolean lost = !plan.transactional() && (state.startsWith("08") || timedOut);
             if (lost) ManagedConnection.requireReconnect(connection);
             if (lost) {
                 throw new MaintenanceRecoveryException("INDETERMINATE",
-                        tr("No se confirmó la última sentencia. Verifica las tablas antes de reintentar.")
+                        tr(timedOut
+                                ? "Se agotó el tiempo de la sentencia. No se confirmó su resultado. Verifica las tablas antes de reintentar."
+                                : "No se confirmó la última sentencia. Verifica las tablas antes de reintentar.")
                                 + " " + complete + "/" + plan.commands().size(), error);
             }
             if (!plan.transactional() && complete > 0) {

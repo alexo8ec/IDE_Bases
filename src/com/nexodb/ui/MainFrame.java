@@ -4601,7 +4601,13 @@ public final class MainFrame extends JFrame {
                         SwingUtilities.invokeLater(() -> {
                             if (!isDone()) setStatus(tr(review ? "Deteniendo la revisión…" : "Deteniendo el mantenimiento tras la sentencia actual…"));
                         });
-                    }, null);
+                    }, null, review ? BackgroundOperations.timeoutSeconds() : 0);
+
+            private void stoppedReview() {
+                setStatus(tr(operation.snapshot().timedOut()
+                        ? "Se agotó el tiempo de revisión. No se modificaron tablas."
+                        : "Revisión detenida. No se modificaron tablas."));
+            }
 
             private void report(int percent, String detail) {
                 operation.progress(percent, detail);
@@ -4628,7 +4634,7 @@ public final class MainFrame extends JFrame {
                 try {
                     T result = get();
                     if (review && !operation.snapshot().active()) {
-                        setStatus(tr("Revisión detenida. No se modificaron tablas."));
+                        stoppedReview();
                         return;
                     }
                     operation.complete(tr(review ? "Revisión terminada" : "Operación terminada"));
@@ -4638,11 +4644,14 @@ public final class MainFrame extends JFrame {
                     if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
                     Throwable cause = failure instanceof java.util.concurrent.ExecutionException && failure.getCause() != null
                             ? failure.getCause() : failure;
-                    boolean stopped = !operation.snapshot().active();
+                    var state = operation.snapshot().state();
                     operation.fail(cause);
                     if (!review) messages.accept(Objects.toString(cause.getMessage(), tr("Operación detenida.")));
-                    if (stopped && review) {
-                        setStatus(tr("Revisión detenida. No se modificaron tablas."));
+                    if (review && (state == BackgroundOperations.State.CANCELLED || state == BackgroundOperations.State.TIMED_OUT)) {
+                        stoppedReview();
+                    } else if (!review && state == BackgroundOperations.State.CANCELLED
+                            && cause instanceof SQLException sql && "57014".equals(sql.getSQLState())) {
+                        setStatus(tr("Operación cancelada. Revisa Mensajes para ver los cambios confirmados."));
                     } else if (cause instanceof java.util.concurrent.CancellationException
                             || (cause.getClass() == SQLException.class && "57014".equals(((SQLException) cause).getSQLState()))) {
                         setStatus(tr("Operación cancelada."));

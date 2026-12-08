@@ -4,6 +4,7 @@ import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.ui.QueryPanel;
 import com.nexodb.ui.SqlEditorPane;
+import com.nexodb.util.BackgroundOperations;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -70,6 +71,7 @@ public final class NativeMysqlMaintenanceTest {
             require(prepare(editor).plan().tables().isEmpty(), "The final reviewed table was not removed");
             editor.execute("SELECT id FROM " + OUTSIDE + ".untouched", 1);
             verifyDropDatabaseMessages(editor);
+            verifyLongTableBatch(editor);
             System.out.println(engine + " " + editor.connection().getMetaData().getDatabaseProductVersion()
                     + ": DROP DATABASE editor messages, confirmed table messages, lock wait, cancellation and external scope OK");
         }
@@ -138,6 +140,59 @@ public final class NativeMysqlMaintenanceTest {
 
     private static String messages(QueryPanel query) throws Exception {
         return onEdt(() -> ((JTextArea) field("messages").get(query)).getText());
+    }
+
+    private static void verifyLongTableBatch(JdbcSession editor) throws Exception {
+        editor.execute("CREATE DATABASE " + TARGET, 0);
+        try (var seed = editor.connection().createStatement()) {
+            for (int index = 0; index < 515; index++) {
+                seed.executeUpdate("CREATE TABLE " + TARGET + ".fixture_" + index + "(id int PRIMARY KEY)");
+            }
+        }
+        var review = prepare(editor);
+        require(review.plan().tables().size() == 515, "The reviewed batch is incomplete");
+        BackgroundOperations.configure(3, 2, 5, false);
+        var paused = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var confirmed = new java.util.concurrent.atomic.AtomicInteger();
+        var control = new DatabaseTableMaintenance.Control((percent, detail) -> {}, message -> {
+            if (message.startsWith("Eliminada") && confirmed.incrementAndGet() == 352) {
+                paused.countDown();
+                await(resume);
+            }
+        });
+        var operation = BackgroundOperations.create(BackgroundOperations.Kind.MIGRATION, "Mantenimiento de prueba",
+                editor.profile().name(), control::cancel, null, 0);
+        var workers = Executors.newSingleThreadExecutor();
+        try {
+            var pending = workers.submit(() -> {
+                operation.awaitTurn();
+                DatabaseTableMaintenance.execute(editor, review, review.target(), control);
+                operation.complete("515 tablas");
+                return null;
+            });
+            require(paused.await(24, TimeUnit.SECONDS), "The batch did not reach the original interruption point");
+            var expired = new CountDownLatch(1);
+            var ordinary = BackgroundOperations.create(BackgroundOperations.Kind.QUERY, "Operación con plazo",
+                    editor.profile().name(), expired::countDown, null);
+            ordinary.awaitTurn();
+            require(expired.await(8, TimeUnit.SECONDS), "The ordinary deadline did not expire");
+            require(ordinary.snapshot().timedOut(), "The ordinary operation did not report its timeout");
+            require(operation.snapshot().state() == BackgroundOperations.State.RUNNING,
+                    "The maintenance batch expired while waiting between tables");
+            invokeEditor(editor);
+            resume.countDown();
+            pending.get(24, TimeUnit.SECONDS);
+            require(confirmed.get() == 515 && operation.snapshot().state() == BackgroundOperations.State.COMPLETED,
+                    "Expected all 515 tables to be confirmed");
+            require(prepare(editor).plan().tables().isEmpty(), "Some tables remain after the completed batch");
+            editor.execute("SELECT id FROM " + OUTSIDE + ".untouched", 1);
+            System.out.println("Maintenance batch: 515/515 confirmed after the ordinary deadline, including the last 163 tables");
+        } finally {
+            resume.countDown();
+            operation.close();
+            workers.shutdownNow();
+        }
     }
 
     private static java.lang.reflect.Field field(String name) throws ReflectiveOperationException {

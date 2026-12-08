@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.201 — mantenimiento de tablas sin corte del lote
+
+- El borrado y vaciado por lotes continúan aunque el tiempo acumulado supere el límite general de operaciones. Cada sentencia conserva su límite de espera y **Mensajes** sigue mostrando el avance.
+- Una cancelación manual se aplica al terminar la sentencia en curso. El IDE distingue una revisión agotada, una cancelación solicitada y una sentencia cuyo resultado quedó sin confirmar.
+
 ## 0.19.200 — progreso del borrado en Mensajes
 
 - **Mensajes** indica qué tabla se está eliminando o vaciando y registra la confirmación del servidor. En motores con borrado transaccional, identifica cuándo se confirma la transacción.

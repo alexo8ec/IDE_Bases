@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.201 · Mantenimiento de tablas
+
+- El borrado y vaciado por lotes avanzan hasta completar las tablas aprobadas, salvo que el usuario cancele o falle una sentencia. El temporizador general sigue aplicándose a la revisión. La ejecución conserva el límite JDBC por sentencia y registra los cambios confirmados en **Mensajes**.
+- Si el servidor pierde la conexión o vence el límite de una sentencia con un resultado incierto, el IDE detiene el lote y pide verificar el catálogo antes de repetir. Una nueva revisión se genera a partir de las tablas que siguen presentes. [Novedades](CHANGELOG.md#019201--mantenimiento-de-tablas-sin-corte-del-lote)
+- Los seis paquetes de escritorio se actualizaron en las rutas rastreadas de `dist`. El manifiesto estable incluye la versión 0.19.201, sus novedades y los SHA-256 de cada paquete. [Manifiesto](dist/update-manifest.json) · [Pruebas](docs/TEST_MATRIX.md#019201--lotes-de-mantenimiento-largos)
+
 ## 0.19.200 · Progreso del borrado
 
 - **Mensajes** registra el nombre de cada tabla al enviar y completar el borrado o vaciado por lotes. Si el motor agrupa las tablas en una sentencia o requiere confirmar la transacción, muestra el grupo y el estado de la confirmación.

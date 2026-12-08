@@ -92,8 +92,9 @@ public final class BackgroundOperations {
     private BackgroundOperations(){}
 
     public static Operation create(Kind kind,String label,String connection,Runnable cancel,Runnable retry){return create(kind,label,connection,cancel,retry,timeoutSeconds);}
+    /** A timeout of zero leaves the operation under its own execution and cancellation limits. */
     public static Operation create(Kind kind,String label,String connection,Runnable cancel,Runnable retry,int timeout){
-        Entry entry=new Entry(IDS.incrementAndGet(),Objects.requireNonNull(kind),label,connection,cancel,retry,Math.max(1,timeout));
+        Entry entry=new Entry(IDS.incrementAndGet(),Objects.requireNonNull(kind),label,connection,cancel,retry,timeout);
         List<Entry> obsolete=List.of();synchronized(LOCK){if(entry.priority==Priority.INTERACTIVE)obsolete=ENTRIES.values().stream().filter(candidate->candidate.kind==Kind.PREFETCH&&candidate.active()&&candidate.connection.equals(entry.connection)).toList();ENTRIES.put(entry.id,entry);trim();changed();}
         obsolete.forEach(candidate->cancel(candidate,false));return new Operation(entry);
     }
