@@ -76,6 +76,24 @@ public final class NativePostgresLockMonitorTest {
                         "The restricted monitor exposed another role's lock waits");
             }
             try (var sql = monitor.connection().createStatement()) {
+                sql.execute("GRANT pg_monitor TO fixture_observer");
+            }
+            try (var delegated = connect(port, fixture, driver, "fixture_observer", token)) {
+                var visible = PostgresLockMonitor.inspect(delegated, new SqlTransferControl());
+                require(visible.allSessionsVisible() && visible.edges().stream()
+                                .anyMatch(edge -> edge.waitingPid() == waitingPid && edge.blockingPid() == blockerPid),
+                        "pg_monitor did not see the actual lock edge");
+                try (var sql = delegated.connection().createStatement()) {
+                    sql.executeQuery("SELECT label FROM lock_fixture").close();
+                    throw new AssertionError("The monitor gained access to table data");
+                } catch (SQLException denied) {
+                    require("42501".equals(denied.getSQLState()), denied.toString());
+                }
+            }
+            try (var sql = monitor.connection().createStatement()) {
+                sql.execute("REVOKE pg_monitor FROM fixture_observer");
+            }
+            try (var sql = monitor.connection().createStatement()) {
                 sql.execute("SET ROLE fixture_observer");
                 try {
                     PostgresLockMonitor.inspect(monitor, new SqlTransferControl());

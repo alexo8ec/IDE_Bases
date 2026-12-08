@@ -2,11 +2,15 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.AuditLog;
+import com.nexodb.util.BackgroundOperations;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.SQLTimeoutException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -16,6 +20,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.function.BiConsumer;
 
 import static com.nexodb.util.I18n.tr;
 
@@ -28,6 +34,23 @@ public final class DatabaseTableMaintenance {
             "outln", "mdsys", "ctsys", "ctxsys", "dbsnmp", "ordsys", "audsys", "wmsys", "sysaux");
 
     private DatabaseTableMaintenance() {}
+
+    public static final class Control {
+        private final SqlTransferControl reads = new SqlTransferControl();
+        private final BiConsumer<Integer, String> progress;
+        private final int timeoutSeconds = BackgroundOperations.timeoutSeconds();
+        private volatile boolean cancelled;
+
+        public Control(BiConsumer<Integer, String> progress) { this.progress = Objects.requireNonNull(progress); }
+        public void cancel() {
+            cancelled = true;
+            java.util.concurrent.CompletableFuture.runAsync(reads::cancel);
+        }
+        private void check() throws SQLException {
+            if (cancelled) throw new SQLException(tr("Operación cancelada."), "57014");
+        }
+        private void report(int percent, String message) { progress.accept(percent, message); }
+    }
 
     public record Plan(SchemaItem scope, TableMaintenance action, List<TableMaintenance.Command> commands,
                        List<String> tables, boolean transactional) {
@@ -42,15 +65,17 @@ public final class DatabaseTableMaintenance {
         private final DatabaseType dialect;
         private final JdbcWriteContext context;
         private final Plan plan;
+        private final MysqlContext identity;
         private final String target;
         private final String auditId = UUID.randomUUID().toString();
         private boolean used;
 
-        private Review(JdbcSession session, DatabaseType dialect, JdbcWriteContext context, Plan plan) {
+        private Review(JdbcSession session, DatabaseType dialect, JdbcWriteContext context, Plan plan, MysqlContext identity) {
             this.session = session;
             this.dialect = dialect;
             this.context = context;
             this.plan = plan;
+            this.identity = identity;
             var scope = plan.scope();
             target = scope.kind() == SchemaItem.Kind.TABLE
                     ? qualifiedTable(scope, dialect)
@@ -84,26 +109,58 @@ public final class DatabaseTableMaintenance {
     }
 
     public static Review prepare(JdbcSession session, SchemaItem scope, TableMaintenance action) throws SQLException {
+        return prepare(session, scope, action, new Control((percent, detail) -> {}));
+    }
+
+    public static Review prepare(JdbcSession session, SchemaItem scope, TableMaintenance action, Control control)
+            throws SQLException {
         var connection = session.connection();
+        control.check();
+        DatabaseType dialect = session.effectiveType();
+        if (mysql(dialect) && session.supportsReadOnlySibling()) {
+            JdbcWriteContext context;
+            synchronized (connection) {
+                assertWritable(session);
+                context = JdbcWriteContext.read(session, dialect);
+            }
+            MysqlContext identity = mysqlIdentity(connection, control);
+            control.report(-1, tr("Leyendo las tablas en una conexión auxiliar…"));
+            try (var reader = ManagedConnection.openSibling(connection, true); var pin = ManagedConnection.pin(reader)) {
+                if (!identity.equals(mysqlIdentity(reader, control))) throw changedContext();
+                var reviewed = reviewPlan(reader, dialect, scope, action, control);
+                var review = new Review(session, dialect, context, reviewed, identity);
+                assertSameContext(session, review);
+                control.check();
+                return review;
+            } catch (SQLException failure) {
+                control.check();
+                throw failure;
+            }
+        }
         synchronized (connection) {
             assertWritable(session);
-            DatabaseType dialect = session.effectiveType();
             var context = JdbcWriteContext.read(session, dialect);
-            var reviewed = reviewPlan(connection, dialect, scope, action);
-            var review = new Review(session, dialect, context, reviewed);
+            var reviewed = reviewPlan(connection, dialect, scope, action, control);
+            var review = new Review(session, dialect, context, reviewed, null);
             assertSameContext(session, review);
             return review;
         }
     }
 
-    private static Plan reviewPlan(Connection connection, DatabaseType type, SchemaItem scope, TableMaintenance action)
+    private static Plan reviewPlan(Connection connection, DatabaseType type, SchemaItem scope, TableMaintenance action, Control control)
             throws SQLException {
-        if (scope.kind() != SchemaItem.Kind.TABLE) return plan(connection, type, scope, action);
+        control.check();
+        if (scope.kind() != SchemaItem.Kind.TABLE) return plan(connection, type, scope, action, control);
         var command = action.prepare(connection, type, scope);
         return new Plan(scope, action, List.of(command), List.of(scope.qualifiedName()), false);
     }
 
     static Plan plan(Connection connection, DatabaseType type, SchemaItem scope, TableMaintenance action) throws SQLException {
+        return plan(connection, type, scope, action, new Control((percent, detail) -> {}));
+    }
+
+    private static Plan plan(Connection connection, DatabaseType type, SchemaItem scope, TableMaintenance action, Control control)
+            throws SQLException {
         if (!supported(type, scope) || action == TableMaintenance.TRUNCATE) {
             throw new SQLException(tr("Selecciona una base o un esquema de usuario."));
         }
@@ -119,8 +176,27 @@ public final class DatabaseTableMaintenance {
         }
         String schemaPattern = schema == null ? null : metadataPattern(schema, jdbc.getSearchStringEscape());
         Map<TableName, SchemaItem> tables = new LinkedHashMap<>();
-        try (var rows = jdbc.getTables(catalog, schemaPattern, "%", new String[]{"TABLE", "BASE TABLE", "PARTITIONED TABLE"})) {
+        boolean batch = mysql(type) && catalog != null && schema == null;
+        if (batch) {
+            try (var statement = connection.prepareStatement("""
+                    SELECT TABLE_NAME FROM information_schema.TABLES
+                    WHERE TABLE_SCHEMA = ? AND BINARY TABLE_SCHEMA = BINARY ? AND TABLE_TYPE = 'BASE TABLE'
+                    ORDER BY TABLE_NAME, BINARY TABLE_NAME
+                    """)) {
+                statement.setString(1, catalog);
+                statement.setString(2, catalog);
+                tracked(statement, control, rows -> {
+                    while (rows.next()) {
+                        control.check();
+                        String name = rows.getString(1);
+                        tables.put(new TableName(catalog, null, name), new SchemaItem(SchemaItem.Kind.TABLE, catalog, null, name, ""));
+                    }
+                    return null;
+                });
+            }
+        } else try (var rows = jdbc.getTables(catalog, schemaPattern, "%", new String[]{"TABLE", "BASE TABLE", "PARTITIONED TABLE"})) {
             while (rows.next()) {
+                control.check();
                 String actualCatalog = rows.getString("TABLE_CAT");
                 String actualSchema = rows.getString("TABLE_SCHEM");
                 String name = rows.getString("TABLE_NAME");
@@ -136,16 +212,37 @@ public final class DatabaseTableMaintenance {
 
         boolean groupedDrop = type == DatabaseType.POSTGRESQL && action == TableMaintenance.DROP;
         Map<TableName, Set<TableName>> children = new LinkedHashMap<>();
-        for (TableName parent : tables.keySet()) {
+        control.report(-1, tr("Revisando las claves foráneas…"));
+        if (batch && !tables.isEmpty()) {
+            for (var table : tables.keySet()) children.put(table, new LinkedHashSet<>());
+            try (var statement = connection.prepareStatement("""
+                    SELECT REFERENCED_TABLE_NAME, TABLE_SCHEMA, TABLE_NAME
+                    FROM information_schema.KEY_COLUMN_USAGE
+                    WHERE REFERENCED_TABLE_SCHEMA = ? AND BINARY REFERENCED_TABLE_SCHEMA = BINARY ?
+                    """)) {
+                statement.setString(1, catalog);
+                statement.setString(2, catalog);
+                tracked(statement, control, rows -> {
+                    while (rows.next()) {
+                        control.check();
+                        var parent = new TableName(catalog, null, rows.getString(1));
+                        var child = new TableName(rows.getString(2), null, rows.getString(3));
+                        if (!parent.equals(child) && tables.containsKey(parent)) {
+                            requireInScope(tables, parent, child);
+                            children.get(parent).add(child);
+                        }
+                    }
+                    return null;
+                });
+            }
+        } else for (TableName parent : tables.keySet()) {
+            control.check();
             var references = new LinkedHashSet<TableName>();
             try (var rows = jdbc.getExportedKeys(parent.catalog, parent.schema, parent.name)) {
                 while (rows.next()) {
                     var child = referencingTable(rows, type, catalog);
                     if (child.equals(parent)) continue;
-                    if (!tables.containsKey(child)) {
-                        throw new SQLException(tr("Una tabla fuera del alcance tiene una clave foránea hacia la selección.")
-                                + " " + child.name + " → " + parent.name);
-                    }
+                    requireInScope(tables, parent, child);
                     references.add(child);
                 }
             }
@@ -156,6 +253,7 @@ public final class DatabaseTableMaintenance {
         List<TableMaintenance.Command> commands = new ArrayList<>();
         List<String> names = new ArrayList<>();
         for (TableName key : order) {
+            control.check();
             var table = tables.get(key);
             commands.add(action.prepare(connection, type, table));
             names.add(table.qualifiedName());
@@ -172,49 +270,83 @@ public final class DatabaseTableMaintenance {
     }
 
     public static void execute(JdbcSession session, Review review, String confirmation) throws SQLException {
+        execute(session, review, confirmation, new Control((percent, detail) -> {}));
+    }
+
+    public static void execute(JdbcSession session, Review review, String confirmation, Control control) throws SQLException {
         if (review.session != session) {
             review.audit("BLOCKED");
             throw changedContext();
         }
-        var connection = session.connection();
-        synchronized (connection) {
-            try (var pin = ManagedConnection.pin(connection)) {
-                Plan actual;
-                try {
-                    if (review.used) throw new SQLException(tr("Esta revisión ya se usó. Vuelve a preparar la operación."));
-                    if (!review.target().equals(confirmation)) {
-                        throw new SQLException(tr(review.plan.scope().kind() == SchemaItem.Kind.TABLE
-                                ? "El nombre escrito debe coincidir con la tabla de la revisión."
-                                : "El nombre escrito debe coincidir con la base o esquema de la revisión."));
-                    }
-                    assertWritable(session);
-                    assertSameContext(session, review);
-                    actual = reviewPlan(connection, review.dialect, review.plan.scope(), review.plan.action());
-                    assertSameContext(session, review);
-                    if (!actual.equals(review.plan)) {
-                        throw new SQLException(tr("Cambió la lista de tablas. Vuelve a revisar la operación."));
-                    }
-                } catch (SQLException rejected) {
-                    review.audit("BLOCKED");
-                    throw rejected;
+        synchronized (review) {
+            if (review.identity != null) {
+                try (var writer = openReviewedWriter(session, review, control)) {
+                    executeOn(session, writer, review, confirmation, control);
                 }
-                review.used = true;
-                review.audit("APPROVED");
-                try {
-                    executeCommands(connection, actual, review.context.generation());
-                    review.audit("APPLIED");
-                } catch (PartialMaintenanceException partial) {
-                    review.audit("PARTIAL");
-                    throw partial;
-                } catch (SQLException failure) {
-                    review.audit(failure instanceof MaintenanceRecoveryException recovery ? recovery.outcome : "FAILED");
-                    throw failure;
-                } finally {
-                    if (actual.action() == TableMaintenance.DROP) {
-                        String database = actual.scope().kind() == SchemaItem.Kind.TABLE
-                                ? actual.commands().get(0).database() : actual.scope().catalog();
-                        MetadataCatalog.invalidate(session, database);
-                    }
+            } else synchronized (session.connection()) {
+                executeOn(session, session.connection(), review, confirmation, control);
+            }
+        }
+    }
+
+    private static Connection openReviewedWriter(JdbcSession session, Review review, Control control) throws SQLException {
+        try {
+            control.check();
+            assertWritable(session);
+            assertSameContext(session, review);
+            return ManagedConnection.openSibling(session.connection(), false);
+        } catch (SQLException rejected) {
+            review.audit("BLOCKED");
+            throw rejected;
+        }
+    }
+
+    private static void executeOn(JdbcSession session, Connection connection, Review review, String confirmation,
+                                  Control control) throws SQLException {
+        try (var pin = ManagedConnection.pin(connection)) {
+            long generation = ManagedConnection.generation(connection);
+            Plan actual;
+            try {
+                if (review.used) throw new SQLException(tr("Esta revisión ya se usó. Vuelve a preparar la operación."));
+                if (!review.target().equals(confirmation)) {
+                    throw new SQLException(tr(review.plan.scope().kind() == SchemaItem.Kind.TABLE
+                            ? "El nombre escrito debe coincidir con la tabla de la revisión."
+                            : "El nombre escrito debe coincidir con la base o esquema de la revisión."));
+                }
+                assertWritable(session);
+                assertSameContext(session, review);
+                if (review.identity != null && !review.identity.equals(mysqlIdentity(connection, control))) {
+                    throw changedContext();
+                }
+                actual = reviewPlan(connection, review.dialect, review.plan.scope(), review.plan.action(), control);
+                assertWritable(session);
+                if (review.identity != null && !review.identity.equals(mysqlIdentity(session.connection(), control))) {
+                    throw changedContext();
+                }
+                assertSameContext(session, review);
+                if (!actual.equals(review.plan)) {
+                    throw new SQLException(tr("Cambió la lista de tablas. Vuelve a revisar la operación."));
+                }
+            } catch (SQLException rejected) {
+                review.audit("BLOCKED");
+                throw rejected;
+            }
+            review.used = true;
+            review.audit("APPROVED");
+            try {
+                executeCommands(connection, actual, generation, control);
+                review.audit("APPLIED");
+            } catch (PartialMaintenanceException partial) {
+                review.audit("PARTIAL");
+                throw partial;
+            } catch (SQLException failure) {
+                review.audit(failure instanceof MaintenanceRecoveryException recovery ? recovery.outcome : "FAILED");
+                throw failure;
+            } finally {
+                if (actual.action() == TableMaintenance.DROP) {
+                    String database = actual.scope().kind() == SchemaItem.Kind.TABLE
+                            ? actual.commands().get(0).database() : actual.scope().catalog();
+                    MetadataCatalog.invalidate(session, database);
                 }
             }
         }
@@ -233,9 +365,15 @@ public final class DatabaseTableMaintenance {
     }
 
     static void executeCommands(Connection connection, Plan plan, long expectedGeneration) throws SQLException {
+        executeCommands(connection, plan, expectedGeneration, new Control((percent, detail) -> {}));
+    }
+
+    private static void executeCommands(Connection connection, Plan plan, long expectedGeneration, Control control)
+            throws SQLException {
+        control.check();
         if (plan.commands().isEmpty()) return;
         if (!plan.transactional()) {
-            executeStatements(connection, plan, expectedGeneration);
+            executeStatements(connection, plan, expectedGeneration, control);
             return;
         }
         try {
@@ -249,7 +387,8 @@ public final class DatabaseTableMaintenance {
         boolean finished = false;
         boolean committing = false;
         try {
-            executeStatements(connection, plan, expectedGeneration);
+            executeStatements(connection, plan, expectedGeneration, control);
+            control.check();
             committing = true;
             connection.commit();
             finished = true;
@@ -290,24 +429,33 @@ public final class DatabaseTableMaintenance {
         }
     }
 
-    private static void executeStatements(Connection connection, Plan plan, long expectedGeneration) throws SQLException {
+    private static void executeStatements(Connection connection, Plan plan, long expectedGeneration, Control control)
+            throws SQLException {
         int complete = 0;
         try (var statement = connection.createStatement()) {
             requireGeneration(connection, expectedGeneration);
+            setTimeout(statement, control.timeoutSeconds);
             for (var command : plan.commands()) {
+                control.check();
+                control.report(100 * complete / plan.commands().size(),
+                        tr("Sentencias completadas: ") + complete + "/" + plan.commands().size());
+                control.check();
                 statement.executeUpdate(command.sql());
                 complete++;
             }
         } catch (SQLException error) {
-            boolean lost = !plan.transactional() && error.getSQLState() != null && error.getSQLState().startsWith("08");
+            boolean lost = !plan.transactional() && ((error.getSQLState() != null && error.getSQLState().startsWith("08"))
+                    || error instanceof SQLTimeoutException
+                    || "HYT00".equals(error.getSQLState()) || "HYT01".equals(error.getSQLState()));
             if (lost) ManagedConnection.requireReconnect(connection);
+            if (lost) {
+                throw new MaintenanceRecoveryException("INDETERMINATE",
+                        tr("No se confirmó la última sentencia. Verifica las tablas antes de reintentar.")
+                                + " " + complete + "/" + plan.commands().size(), error);
+            }
             if (!plan.transactional() && complete > 0) {
                 throw new PartialMaintenanceException(tr("La operación se detuvo tras aplicar parte de los cambios.")
                         + " " + complete + "/" + plan.commands().size() + " · " + error.getMessage(), error);
-            }
-            if (lost) {
-                throw new MaintenanceRecoveryException("INDETERMINATE",
-                        tr("La conexión se interrumpió. Verifica el estado de las tablas antes de reintentar."), error);
             }
             throw error;
         }
@@ -346,6 +494,62 @@ public final class DatabaseTableMaintenance {
         String actualCatalog = rows.getString("FKTABLE_CAT");
         if (type == DatabaseType.POSTGRESQL && actualCatalog == null) actualCatalog = catalog;
         return new TableName(actualCatalog, rows.getString("FKTABLE_SCHEM"), rows.getString("FKTABLE_NAME"));
+    }
+
+    private static boolean mysql(DatabaseType type) {
+        return type == DatabaseType.MYSQL || type == DatabaseType.MARIADB;
+    }
+
+    private record MysqlContext(String user, String role, boolean foreignKeys, boolean safeUpdates, String sqlMode) {}
+
+    private static MysqlContext mysqlIdentity(Connection connection, Control control) throws SQLException {
+        try {
+            return mysqlIdentity(connection, control, "CURRENT_ROLE()");
+        } catch (SQLException unsupportedRole) {
+            if (unsupportedRole.getErrorCode() != 1305) throw unsupportedRole;
+            return mysqlIdentity(connection, control, "NULL");
+        }
+    }
+
+    private static MysqlContext mysqlIdentity(Connection connection, Control control, String roleExpression) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT CURRENT_USER(), " + roleExpression
+                + ", @@SESSION.foreign_key_checks, @@SESSION.sql_safe_updates, @@SESSION.sql_mode")) {
+            return tracked(statement, control, rows -> {
+                if (!rows.next()) throw changedContext();
+                return new MysqlContext(rows.getString(1), rows.getString(2), rows.getBoolean(3), rows.getBoolean(4), rows.getString(5));
+            });
+        }
+    }
+
+    private static void requireInScope(Map<TableName, SchemaItem> tables, TableName parent, TableName child) throws SQLException {
+        if (!tables.containsKey(child)) {
+            throw new SQLException(tr("Una tabla fuera del alcance tiene una clave foránea hacia la selección.")
+                    + " " + child.name + " → " + parent.name);
+        }
+    }
+
+    @FunctionalInterface
+    private interface Read<T> { T read(ResultSet rows) throws SQLException; }
+
+    private static <T> T tracked(java.sql.PreparedStatement statement, Control control, Read<T> consume) throws SQLException {
+        control.check();
+        setTimeout(statement, control.timeoutSeconds);
+        try {
+            control.reads.active(statement);
+            try (var rows = statement.executeQuery()) { return consume.read(rows); }
+        } catch (CancellationException cancelled) {
+            throw new SQLException(tr("Operación cancelada."), "57014", cancelled);
+        } catch (SQLException failure) {
+            control.check();
+            throw failure;
+        } finally {
+            control.reads.active(null);
+        }
+    }
+
+    private static void setTimeout(Statement statement, int seconds) throws SQLException {
+        try { statement.setQueryTimeout(seconds); }
+        catch (SQLFeatureNotSupportedException | AbstractMethodError ignored) { }
     }
 
     private static boolean userCatalog(String name) {

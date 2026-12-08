@@ -2,9 +2,16 @@ package com.nexodb.db;
 
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.Json;
+import com.nexodb.util.SqlFiles;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 public final class NativeSqlServerAdministrationTest {
     private static final String DATABASE = "adisdb_administration";
@@ -39,8 +46,42 @@ public final class NativeSqlServerAdministrationTest {
              var reader = open(port, DATABASE, "qa_limited_reader", restricted, args[2]);
              var sql = owner.connection().createStatement()) {
             verifyStore(reader, sql);
+            verifySynchronization(owner, worker, admin, operator, sql);
             verifyAgent(worker, reader, sql);
         }
+    }
+
+    private static void verifySynchronization(JdbcSession owner, JdbcSession writer, String admin, String operator,
+                                               Statement sql) throws Exception {
+        sql.execute("CREATE SCHEMA destination");
+        sql.execute("CREATE TABLE dbo.source_data(id int PRIMARY KEY, message nvarchar(50))");
+        sql.execute("INSERT INTO dbo.source_data VALUES (1,N'nuevo ñ'),(2,N'insertar')");
+        sql.execute("CREATE TABLE destination.data(id int PRIMARY KEY, message nvarchar(50) CHECK (message <> N'inválido'))");
+        sql.execute("INSERT INTO destination.data VALUES (1,N'antes'),(3,N'quedar')");
+        sql.execute("GRANT SELECT, INSERT, UPDATE ON destination.data TO qa_agent_operator");
+        var recipe = new DataComparison.Recipe(new DataComparison.Source(owner.profile().id(), DATABASE, "dbo", "source_data", ""),
+                new DataComparison.Source(writer.profile().id(), DATABASE, "destination", "data", ""), List.of(
+                        new DataComparison.Column("id", "id", true), new DataComparison.Column("message", "message", false)), 12, false);
+        Path folder = Files.createTempDirectory("adisdb-sqlserver-sync-");
+        Path file = folder.resolve("mapping.json");
+        recipe.save(file);
+        var profiles = Map.of(owner.profile().id(), owner.profile(), writer.profile().id(), writer.profile());
+        var task = new ScheduledTasks.Task("qa-server-sync", "SQL Server reviewed task", owner.profile().id(), DATABASE,
+                ScheduledTasks.Kind.SYNCHRONIZATION, file.toString(), SqlFiles.diskHash(file),
+                folder.resolve("reports").toString(), 0, Instant.now().minusSeconds(1), true);
+        try (var scheduler = new ScheduledTasks(folder.resolve("tasks.properties"), profiles::get,
+                key -> (key.endsWith(":destination") ? operator : admin).toCharArray(), ignored -> {}, false)) {
+            scheduler.putSynchronization(task, scheduler.reviewSynchronization(task, admin.toCharArray(), operator.toCharArray()));
+            require(scheduler.runDue() == 1 && scheduler.awaitIdle(Duration.ofSeconds(24)), "SQL Server task did not finish");
+            var result = scheduler.state(task.id());
+            require("nuevo ñ".equals(scalar(sql, "SELECT message FROM destination.data WHERE id=1"))
+                    && "insertar".equals(scalar(sql, "SELECT message FROM destination.data WHERE id=2"))
+                    && "quedar".equals(scalar(sql, "SELECT message FROM destination.data WHERE id=3")), result.status());
+            var report = Json.object(Files.readString(Path.of(result.output())));
+            require(((Number) report.get("inserted")).intValue() == 1 && ((Number) report.get("updated")).intValue() == 1,
+                    "Wrong reviewed write counts");
+        }
+        System.out.println("SQL Server reviewed synchronization: OK (scheduled INSERT, UPDATE and no deletion)");
     }
 
     private static void verifyStore(JdbcSession reader, Statement sql) throws Exception {
@@ -51,13 +92,15 @@ public final class NativeSqlServerAdministrationTest {
                 INSERT INTO dbo.plan_sample SELECT n, n, REPLICATE('QA',25) FROM seq
                 """);
         String select = "SELECT payload AS adisdb_server_qs_marker FROM dbo.plan_sample WHERE seek_column=42";
-        for (int i = 0; i < 3; i++) sql.executeQuery(select).close();
-        sql.execute("CREATE INDEX adisdb_server_lookup ON dbo.plan_sample(seek_column) INCLUDE(payload)");
-        for (int i = 0; i < 3; i++) sql.executeQuery(select).close();
+        for (int i = 0; i < 3; i++) require(scalar(sql, select).startsWith("QA"), "Missing seeded data");
         sql.execute("EXEC sys.sp_query_store_flush_db");
-        long id = Long.parseLong(scalar(sql, "SELECT TOP (1) q.query_id FROM sys.query_store_query q"
-                + " JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id"
-                + " WHERE t.query_sql_text LIKE 'SELECT payload AS adisdb_server_qs_marker%' ORDER BY q.query_id DESC"));
+        sql.execute("CREATE INDEX adisdb_server_lookup ON dbo.plan_sample(seek_column) INCLUDE(payload)");
+        for (int i = 0; i < 3; i++) require(scalar(sql, select).startsWith("QA"), "Missing indexed data");
+        sql.execute("EXEC sys.sp_query_store_flush_db");
+        long id = Long.parseLong(scalar(sql, "SELECT COALESCE((SELECT TOP(1) CONVERT(varchar(20),q.query_id)"
+                + " FROM sys.query_store_query q JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id"
+                + " WHERE CHARINDEX(CONCAT('adisdb_server_', 'qs_marker'),t.query_sql_text)>0 ORDER BY q.query_id DESC),"
+                + " (SELECT CONCAT(actual_state_desc, '/', readonly_reason) FROM sys.database_query_store_options))"));
         var snapshot = SqlServerQueryStore.inspect(reader, 24, 100);
         require(DATABASE.equals(snapshot.scope().database()) && "qa_limited_reader".equals(snapshot.scope().user()),
                 "Query Store substituted an identity");

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.199 — mantenimiento de tablas y administración por motor
+
+- En MySQL y MariaDB, al borrar o vaciar las tablas de una base, el IDE revisa las claves foráneas en una sola lectura y usa una conexión auxiliar para mantener el editor disponible.
+- Operaciones en segundo plano muestra el avance del mantenimiento. Si se pide cancelar durante un borrado, AdisDB espera la sentencia en curso antes de detener el lote e informa los cambios confirmados.
+- SQL Server incorpora control de trabajos existentes de Agent y sincronización revisada de altas y actualizaciones. PostgreSQL incorpora gestión de membresías, políticas de lectura por fila, publicaciones y `VACUUM ANALYZE`.
+- Copiar tabla muestra el SQL de creación convertido antes de aplicar el cambio. MySQL y MariaDB incorporan un informe de rendimiento por base con Performance Schema.
+
 ## 0.19.198 — actualización de escritorio
 
 - Compara dos resultados cargados y aplica altas o actualizaciones revisadas entre MySQL y PostgreSQL.

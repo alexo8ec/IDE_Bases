@@ -20,7 +20,7 @@ java -jar app/nexodb-studio.jar --cli compare receta.json --preview-sync --rows 
 java -jar app/nexodb-studio.jar --cli compare receta.json --approve "<valor-de-approval>" --rows 1,3 --audit ejecucion.jsonl
 ```
 
-La vista previa enumera las filas propuestas y devuelve `approval`. Repite la vista previa con la selección que quieras autorizar y usa sus mismos números al aplicar. Si omites `--rows`, la aprobación comprende todas las altas y actualizaciones propuestas. La comparación debe ser completa y caber en un lote de hasta 200 cambios entre tablas MySQL, MariaDB o PostgreSQL. Las filas exclusivas del destino se conservan. Para cargas grandes entre tablas InnoDB están disponibles las recetas paginadas de **Tareas programadas**.
+La vista previa enumera las filas propuestas y devuelve `approval`. Repite la vista previa con la selección que quieras autorizar y usa sus mismos números al aplicar. Si omites `--rows`, la aprobación comprende todas las altas y actualizaciones propuestas. La comparación debe ser completa y caber en un lote de hasta 200 cambios entre tablas MySQL, MariaDB, PostgreSQL o SQL Server. Las filas exclusivas del destino se conservan. Para cargas grandes entre tablas InnoDB están disponibles las recetas paginadas de **Tareas programadas**.
 
 Cada aprobación se comprueba contra la versión de AdisDB, la receta, las conexiones, las cuentas y roles, las definiciones de ambas tablas y los valores revisados. La CLI vuelve a comparar antes de abrir el escritor. El sincronizador comprueba las filas con bloqueo y verifica lo escrito antes de confirmar. El HTML describe la comparación previa. La bitácora JSONL usa un archivo nuevo por invocación y registra inicio, aprobación antes de escribir y resultado. Excluye las credenciales, el SQL, la clave de aprobación y los valores de las filas. La consola puede mostrar muestras de valores si la receta las habilita.
 
@@ -37,7 +37,7 @@ Cada aprobación se comprueba contra la versión de AdisDB, la receta, las conex
 
 ## Sincronizar filas elegidas
 
-1. Compara dos tablas MySQL, MariaDB o PostgreSQL. Mapea todas las columnas de la clave primaria del destino. Para un destino MySQL o MariaDB se requiere InnoDB. Para uno PostgreSQL indica el esquema y usa una tabla simple sin herencia, particiones, reglas o políticas por fila.
+1. Compara dos tablas de los motores compatibles. Mapea todas las columnas de la clave primaria del destino. MySQL y MariaDB requieren InnoDB. PostgreSQL requiere un esquema explícito y una tabla simple sin herencia, particiones, reglas o políticas por fila. SQL Server requiere un esquema explícito y una tabla con clave primaria habilitada, sin historial temporal ni seguridad por fila.
 2. Tras una comparación completa, abre **Sincronizar filas**. Revisa la cuenta y el destino, y marca las inserciones y actualizaciones que quieres aplicar. Puedes inspeccionar hasta 200 cambios en cada revisión.
 3. Confirma. AdisDB verifica los valores del origen y bloquea las filas correspondientes del destino mientras comprueba que conservan los valores revisados. Tras escribir, verifica los valores mapeados antes de confirmar la transacción. Vuelve a comparar para revisar los cambios restantes.
 
@@ -53,7 +53,7 @@ La revisión selectiva vincula la cuenta activa y la definición de cada tabla. 
 
 Al guardar la receta, **Modo de sincronización programada** ofrece el lote revisado, la sincronización por lotes de origen a destino y la opción en ambos sentidos. El modo anterior conserva su límite de lectura de 20.000 filas y 200 cambios. Los dos modos por lotes usan la clave primaria numérica exacta de ambas tablas InnoDB. Marca hasta ocho columnas de clave en el orden de sus índices. **Filas por lado** reduce el tamaño del lote si lo fijas por debajo de 128.
 
-Para PostgreSQL elige **Lote revisado**. Si el servidor rechaza la espera por un bloqueo, el programador puede repetir la revisión hasta tres intentos. Un resultado de transacción incierto requiere revisión.
+Para PostgreSQL y SQL Server elige **Lote revisado**. Si el servidor rechaza la espera por un bloqueo, el programador puede repetir la revisión hasta tres intentos. En SQL Server las filas aprobadas se comprueban bajo bloqueo en la misma transacción. Un resultado de transacción incierto requiere revisión.
 
 En ambos sentidos, primero se copian los datos del origen al destino. Si coincide la clave, prevalecen los valores de origen. Después se añaden al origen las filas que solo existen en el destino. Las tareas conservan todas las filas. El resumen registra filas recorridas, altas y actualizaciones en el destino y altas en el origen.
 

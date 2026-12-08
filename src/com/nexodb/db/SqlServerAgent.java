@@ -95,7 +95,7 @@ public final class SqlServerAgent {
 
     private static List<Job> jobs(Connection connection, UUID job) throws SQLException {
         var result = new ArrayList<Job>();
-        String sql = "EXEC msdb.dbo.sp_help_job @job_aspect = 'JOB'" + (job == null ? "" : ", @job_id = ?");
+        String sql = "EXEC msdb.dbo.sp_help_job" + (job == null ? "" : " @job_id = ?, @job_aspect = 'JOB'");
         try (var statement = connection.prepareStatement(sql)) {
             if (job != null) statement.setString(1, job.toString());
             statement.setMaxRows(1000);

@@ -609,14 +609,17 @@ public final class TableCopyDialog extends CenteredDialog {
                 !duplicate && dataMode.getSelectedItem() == DataMode.MISSING_ONLY,
                 (TransferCompatibilityPolicy.Mode) compatibility.getSelectedItem());
         setRunning(true, tr("Revisando origen y destino…"));
-        new SwingWorker<Review, Void>() {
-            @Override protected Review doInBackground() throws Exception {
-                return review(source, sourceTable, target, request, duplicate);
+        record ReviewedTableCopy(Review review, StructurePreview structure) {}
+        new SwingWorker<ReviewedTableCopy, Void>() {
+            @Override protected ReviewedTableCopy doInBackground() throws Exception {
+                var reviewed = review(source, sourceTable, target, request, duplicate);
+                return new ReviewedTableCopy(reviewed, reviewed.previewStructure());
             }
 
             @Override protected void done() {
                 try {
-                    var reviewed = get();
+                    var proposal = get();
+                    var reviewed = proposal.review();
                     String summary = source.profile().name() + " · " + sourceTable.qualifiedName() + " → "
                             + target.profile().name() + " · " + reviewed.target()
                             + "\n" + tr("Estructura") + " · " + tr(request.structure() ? "Sí" : "No")
@@ -627,6 +630,12 @@ public final class TableCopyDialog extends CenteredDialog {
                                 ? "Solo filas faltantes" : "Insertar todas las filas");
                     if (reviewed.replacesTable())
                         summary += "\n" + tr("Se reemplazará la tabla existente y su contenido.");
+                    if (proposal.structure() != null) {
+                        summary += "\n\n" + tr("Estructura convertida") + "\n" + proposal.structure().sql();
+                        summary += "\n" + tr("Los índices y las relaciones se procesan por separado durante la copia.");
+                        if (!proposal.structure().warnings().isEmpty())
+                            summary += "\n" + String.join("\n", proposal.structure().warnings());
+                    }
                     String confirmation;
                     if (reviewed.replacesTable())
                         confirmation = Confirmations.requestTarget(TableCopyDialog.this, "Copiar tabla", summary, reviewed.target());

@@ -87,6 +87,7 @@ final class PostgresAdministrationDialog extends CenteredDialog {
                 row(fields, "Miembro", member);
             }
             case CREATE_POLICY -> {
+                if (!inventory.roles().contains("PUBLIC")) role.addItem("PUBLIC");
                 row(fields, "Tabla", table);
                 row(fields, "Nombre de política", name);
                 row(fields, "Rol", role);

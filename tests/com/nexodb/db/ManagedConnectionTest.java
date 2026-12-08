@@ -5,6 +5,8 @@ import java.lang.reflect.Proxy;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -43,8 +45,42 @@ public final class ManagedConnectionTest {
         managed.setCatalog("analytics");managed.setSchema("reporting");managed.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
         try(Connection background=ManagedConnection.openReadOnlySibling(managed)){equal(1,opened.get());equal(true,background.isReadOnly());equal("analytics",background.getCatalog());equal("reporting",background.getSchema());equal(Connection.TRANSACTION_SERIALIZABLE,background.getTransactionIsolation());try(Statement ignored=background.createStatement()){}}
         equal(false,managed.isClosed());managed.close();
+        verifySlowSiblingRejectsChangedContext();
         verifyExplicitReconnect();
         System.out.println("ManagedConnectionTest: OK (idle heartbeat, recovery, independent read-only siblings, transaction exclusion, state restoration, no SQL replay and cleanup)");
+    }
+
+    private static void verifySlowSiblingRejectsChangedContext() throws Exception {
+        var opening = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var sibling = new Wire();
+        try (var primary = ManagedConnection.wrap(new Wire().connection(), () -> {
+            opening.countDown();
+            if (!release.await(6, TimeUnit.SECONDS)) throw new SQLException("Timed out waiting for fixture");
+            return sibling.connection();
+        }, () -> {})) {
+            var pending = new FutureTask<>(() -> ManagedConnection.openReadOnlySibling(primary));
+            var worker = new Thread(pending, "jdbc-slow-sibling-test");
+            worker.setDaemon(true);
+            worker.start();
+            try {
+                equal(true, opening.await(3, TimeUnit.SECONDS));
+                var catalogChange = new FutureTask<>(() -> {
+                    primary.setCatalog("other_database");
+                    return primary.getCatalog();
+                });
+                javax.swing.SwingUtilities.invokeLater(catalogChange);
+                equal("other_database", catalogChange.get(2, TimeUnit.SECONDS));
+            } finally {
+                release.countDown();
+            }
+            try (var unexpected = pending.get(3, TimeUnit.SECONDS)) {
+                throw new AssertionError("A sibling opened against an outdated parent context");
+            } catch (ExecutionException rejected) {
+                equal("08003", ((SQLException) rejected.getCause()).getSQLState());
+            }
+            equal(true, sibling.closed);
+        }
     }
     private static void verifyExplicitReconnect() throws Exception {
         AtomicInteger reopened = new AtomicInteger();

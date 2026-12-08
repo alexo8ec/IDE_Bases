@@ -20,6 +20,8 @@ SCENARIOS = {
     "backup-tasks": "NativeMysqlBackupTasksTest",
     "cross-sync": "NativeCrossEngineComparisonTest",
     "routine": "NativeMysqlRoutineSignatureTest",
+    "performance": "NativeMysqlWorkbenchFlowsTest",
+    "maintenance": "NativeMysqlMaintenanceTest",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
@@ -44,17 +46,18 @@ def backup_accounts(engine, secrets_by_role):
     return "".join(statements)
 
 
-def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets):
+def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance):
     init = folder / "init.sql"
     backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
         account = "'adisdb_fixture'@'127.0.0.1'"
+        metrics = f"GRANT SELECT ON performance_schema.events_statements_summary_by_digest TO {account};\n" if performance else ""
         init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
                         "CREATE ROLE adisdb_sync_review_role;\n"
                         f"GRANT adisdb_sync_review_role TO {account};\n"
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
-                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql, encoding="ascii")
+                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics, encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
@@ -94,7 +97,10 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
-        initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine, backup_secrets)
+        initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine,
+                                                       backup_secrets, scenario == "performance")
+        if scenario == "performance":
+            start.append("--performance-schema=ON")
         bootstrap = subprocess.run(initialize, capture_output=True, timeout=90, creationflags=WINDOWLESS)
         if bootstrap.returncode:
             raise RuntimeError(redact(bootstrap.stderr.decode(errors="replace")))
@@ -135,7 +141,7 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
             package = "ui" if scenario in {"editor", "diagram"} else "db"
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
-            if scenario == "backup-tasks" and h2_driver:
+            if scenario in {"backup-tasks", "performance"} and h2_driver:
                 options.append(f"-Dadisdb.test.h2.driver={h2_driver}")
             try:
                 attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
@@ -191,6 +197,8 @@ if __name__ == "__main__":
         parser.error("Windows database binaries and the Java compiler are required")
     if args.engine == "mysql" and args.scenario in {"editor", "diagram"}:
         parser.error("The desktop editor and diagram fixtures require MariaDB")
+    if args.scenario == "performance" and not args.h2_driver:
+        parser.error("The performance and structure scenario requires --h2-driver for the cross-engine copy")
     package = "ui" if args.scenario in {"editor", "diagram"} else "db"
     source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),

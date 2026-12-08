@@ -4536,20 +4536,11 @@ public final class MainFrame extends JFrame {
         tableMaintenanceInProgress.add(target);
         boolean dropping = action == TableMaintenance.DROP;
         String title = dropping ? "Eliminar todas las tablas…" : "Vaciar datos de todas las tablas…";
-        setBusy(true);
-        setStatus(tr("Revisando las tablas y sus claves foráneas…"));
-        new SwingWorker<DatabaseTableMaintenance.Review, Void>() {
-            @Override protected DatabaseTableMaintenance.Review doInBackground() throws SQLException {
-                return DatabaseTableMaintenance.prepare(target, database, action);
-            }
-            @Override protected void done() {
-                setBusy(false);
-                try {
-                    var review = get();
+        runTableMaintenance(target, title, true,
+                control -> DatabaseTableMaintenance.prepare(target, database, action, control), review -> {
                     var plan = review.plan();
-                    if (plan.tables().isEmpty()) {
-                        tableMaintenanceInProgress.remove(target);
-                        setStatus(tr("La selección no contiene tablas de usuario."));
+                    if (plan.tables().isEmpty() || !target.isOpen()) {
+                        setStatus(tr(target.isOpen() ? "La selección no contiene tablas de usuario." : "La conexión está cerrada."));
                         return;
                     }
                     String message = target.profile().name() + " · " + review.target() + "\n"
@@ -4561,33 +4552,20 @@ public final class MainFrame extends JFrame {
                     if (confirmation != null) {
                         executeDatabaseTableChange(target, review, title, confirmation);
                     } else {
-                        tableMaintenanceInProgress.remove(target);
                         setStatus(tr("Operación cancelada."));
                     }
-                } catch (Exception error) {
-                    tableMaintenanceInProgress.remove(target);
-                    showError(tr(title), rootCause(error));
-                }
-            }
-        }.execute();
+                }, () -> {});
     }
 
     private void executeDatabaseTableChange(JdbcSession target, DatabaseTableMaintenance.Review review,
                                             String title, String confirmation) {
         var plan = review.plan();
         boolean dropping = plan.action() == TableMaintenance.DROP;
-        setBusy(true);
-        setStatus(tr(dropping ? "Eliminando tablas…" : "Vaciando tablas…"));
-        new SwingWorker<Void, Void>() {
-            @Override protected Void doInBackground() throws SQLException {
-                DatabaseTableMaintenance.execute(target, review, confirmation);
-                return null;
-            }
-            @Override protected void done() {
-                tableMaintenanceInProgress.remove(target);
-                setBusy(false);
-                try {
-                    get();
+        tableMaintenanceInProgress.add(target);
+        runTableMaintenance(target, title, false, control -> {
+                    DatabaseTableMaintenance.execute(target, review, confirmation, control);
+                    return null;
+                }, ignored -> {
                     if (!dropping) {
                         for (Component tab : workspaceTabs.getComponents()) {
                             if (tab instanceof TableWorkbenchPanel panel && panel.session() == target
@@ -4595,16 +4573,77 @@ public final class MainFrame extends JFrame {
                         }
                     }
                     setStatus(tr(dropping ? "Tablas eliminadas" : "Tablas vaciadas") + " · " + plan.tables().size());
-                } catch (java.util.concurrent.ExecutionException failure) {
-                    showError(tr(title), failure.getCause());
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    showError(tr(title), interrupted);
-                } finally {
+                }, () -> {
                     if (dropping) storedObjectsChanged(target);
+                });
+    }
+
+    @FunctionalInterface
+    private interface TableMaintenanceWork<T> {
+        T run(DatabaseTableMaintenance.Control control) throws SQLException;
+    }
+
+    private <T> void runTableMaintenance(JdbcSession target, String title, boolean review,
+                                        TableMaintenanceWork<T> work, java.util.function.Consumer<T> success, Runnable cleanup) {
+        setBusy(true);
+        setStatus(tr(review ? "Revisando tablas y dependencias…" : "Comprobando la revisión antes de aplicar los cambios…"));
+        final class Worker extends SwingWorker<T, String> {
+            private final DatabaseTableMaintenance.Control control = new DatabaseTableMaintenance.Control(this::report);
+            private final BackgroundOperations.Operation operation = BackgroundOperations.create(BackgroundOperations.Kind.MIGRATION,
+                    tr(title), target.profile().name(), () -> {
+                        control.cancel();
+                        SwingUtilities.invokeLater(() -> {
+                            if (!isDone()) setStatus(tr(review ? "Deteniendo la revisión…" : "Deteniendo el mantenimiento tras la sentencia actual…"));
+                        });
+                    }, null);
+
+            private void report(int percent, String detail) {
+                operation.progress(percent, detail);
+                publish(detail);
+            }
+
+            @Override protected T doInBackground() throws Exception {
+                operation.awaitTurn();
+                return work.run(control);
+            }
+
+            @Override protected void process(List<String> notices) {
+                if (!notices.isEmpty() && operation.snapshot().active()) setStatus(notices.get(notices.size() - 1));
+            }
+
+            @Override protected void done() {
+                setBusy(false);
+                if (review) tableMaintenanceInProgress.remove(target);
+                try {
+                    T result = get();
+                    if (review && !operation.snapshot().active()) {
+                        setStatus(tr("Revisión detenida. No se modificaron tablas."));
+                        return;
+                    }
+                    operation.complete(tr(review ? "Revisión terminada" : "Operación terminada"));
+                    success.accept(result);
+                } catch (Exception failure) {
+                    if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+                    Throwable cause = failure instanceof java.util.concurrent.ExecutionException && failure.getCause() != null
+                            ? failure.getCause() : failure;
+                    boolean stopped = !operation.snapshot().active();
+                    operation.fail(cause);
+                    if (stopped && review) {
+                        setStatus(tr("Revisión detenida. No se modificaron tablas."));
+                    } else if (cause instanceof java.util.concurrent.CancellationException
+                            || (cause.getClass() == SQLException.class && "57014".equals(((SQLException) cause).getSQLState()))) {
+                        setStatus(tr("Operación cancelada."));
+                    } else {
+                        setStatus(tr("El mantenimiento de tablas se detuvo."));
+                        showError(tr(title), cause);
+                    }
+                } finally {
+                    if (!review) tableMaintenanceInProgress.remove(target);
+                    cleanup.run();
                 }
             }
-        }.execute();
+        }
+        new Worker().execute();
     }
 
     private void prepareDatabaseCleanup(JdbcSession target, SchemaItem database, boolean dropObjects) {

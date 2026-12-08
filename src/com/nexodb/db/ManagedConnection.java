@@ -166,15 +166,31 @@ public final class ManagedConnection implements InvocationHandler {
         }catch(Exception error){broken=true;RECOVERY_LISTENER.failed(proxy);throw new SQLException("No se pudo recuperar la conexión. Comprueba la red o el servidor y vuelve a intentarlo. No se ejecutó ninguna sentencia.","08001",error);}
         finally{if(replacement!=null)try{replacement.close();}catch(SQLException ignored){}}
     }
-    private Connection openSibling(boolean readonlySibling)throws SQLException{synchronized(proxy){
-        ready();Connection first=null;
+    private Connection openSibling(boolean readonlySibling)throws SQLException{
+        String savedCatalog, savedSchema;
+        Integer savedIsolation;
+        long savedGeneration;
+        synchronized (proxy) {
+            ready();
+            savedCatalog = catalog;
+            savedSchema = schema;
+            savedIsolation = isolation;
+            savedGeneration = generation;
+        }
+        Connection first=null;
         try{
             first=opener.open();first.setAutoCommit(true);first.setReadOnly(readonlySibling);
-            if(catalog!=null)first.setCatalog(catalog);if(schema!=null)writeSchema(first,schema);
-            if(isolation!=null&&isolation!=Connection.TRANSACTION_NONE&&first.getTransactionIsolation()!=isolation)first.setTransactionIsolation(isolation);
+            if(savedCatalog!=null)first.setCatalog(savedCatalog);if(savedSchema!=null)writeSchema(first,savedSchema);
+            if(savedIsolation!=null&&savedIsolation!=Connection.TRANSACTION_NONE&&first.getTransactionIsolation()!=savedIsolation)first.setTransactionIsolation(savedIsolation);
+            synchronized (proxy) {
+                checkReconnectRequired();
+                if (closed || generation != savedGeneration || !Objects.equals(catalog, savedCatalog)
+                        || !Objects.equals(schema, savedSchema) || !Objects.equals(isolation, savedIsolation))
+                    throw new SQLException("Cambió la sesión mientras se abría la conexión auxiliar.", "08003");
+            }
             return wrap(first,opener,()->{});
         }catch(Exception error){if(first!=null)try{first.close();}catch(SQLException ignored){}throw error instanceof SQLException sql?sql:new SQLException("No se pudo abrir una conexión auxiliar.","08001",error);}
-    }}
+    }
     @Override public Object invoke(Object ignored,Method method,Object[] args)throws Throwable{
         String name=method.getName();
         // Cached state keeps toolbar refresh and cancel responsive while a batch owns the session.

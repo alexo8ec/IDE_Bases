@@ -1,9 +1,26 @@
 # AdisDB — estado de implementación
 
+## 0.19.199 · Entrega de escritorio
+
+- El instalador y ZIP x64 de Windows, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon están preparados en los archivos rastreados de `dist`. Los manifiestos conservan sus nombres fijos, versión y SHA-256 por plataforma.
+- Esta compilación incluye mantenimiento de tablas en segundo plano, el control de trabajos existentes de Agent, administración de PostgreSQL y la vista previa de copia de tablas. El manifiesto local está listo para publicar. [Novedades](CHANGELOG.md#019199--mantenimiento-de-tablas-y-administración-por-motor) · [Manifiesto](dist/update-manifest.json) · [Pruebas](docs/TEST_MATRIX.md#019199--paquetes-de-escritorio)
+
+## Candidato · Mantenimiento de tablas
+
+- En MySQL y MariaDB, la revisión y la ejecución del mantenimiento usan conexiones auxiliares. Una lectura por base obtiene las relaciones entrantes y conserva la verificación de dependencias externas, el orden de borrado y la confirmación escrita.
+- El mantenimiento de una base figura en **Operaciones en segundo plano**. El IDE muestra el avance. Si se cancela un borrado después de que el servidor ejecutó varias sentencias, se conservan los cambios confirmados y se informa el avance alcanzado. [Pruebas](docs/TEST_MATRIX.md#candidato--mantenimiento-de-tablas)
+
 ## 0.19.198 · Entrega de escritorio
 
 - Los archivos rastreados de `dist` reúnen el instalador y ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon. El candidato empaqueta los cambios probados hasta 0.19.197 y conserva los nombres fijos del actualizador.
 - El instalador y runtime Windows pasaron la comprobación local. Los paquetes Linux y macOS pasaron integridad, arquitectura, permisos y contenido. Se verificó el SHA-256 de cada archivo contra el manifiesto estable de la 0.19.198. [Evidencia de build](build/release-019198/packaging.log) · [Manifiesto](dist/update-manifest.json)
+- El JAR distribuido aprobó la prueba nativa de Oracle Free con Data Pump y depuración PL/SQL. [Matriz de pruebas](docs/TEST_MATRIX.md#019198--candidato-del-actualizador)
+
+## Candidato de administración y transferencia
+
+- **Base de datos → Administración específica del motor** abre Agent en SQL Server y administración de roles, políticas por fila, publicaciones y mantenimiento en PostgreSQL. Las escrituras siguen una revisión explícita y se aplica el permiso del motor.
+- **Comparación de datos** admite la escritura revisada de altas y actualizaciones en SQL Server con esquema, clave primaria y restricciones activas. Se verificó una tarea programada con permisos limitados.
+- **Copiar tabla** muestra la definición convertida antes de aprobar la creación de la tabla en el destino. **Rendimiento de consultas** lee estadísticas normalizadas por base en MySQL y MariaDB. La edición de escritorio 0.19.199 empaqueta los cambios de este candidato. [Paridad](docs/PROFESSIONAL_PARITY_MATRIX.md#019198-y-candidato-de-administración) · [Pruebas](docs/TEST_MATRIX.md#candidato-de-administración-y-transferencia)
 
 ## 0.19.197 · Resultados cargados y transferencias recurrentes
 

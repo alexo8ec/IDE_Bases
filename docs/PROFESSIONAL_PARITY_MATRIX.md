@@ -1,5 +1,19 @@
 # Matriz de paridad profesional
 
+## 0.19.198 y candidato de administración
+
+Cada puntuación cubre cinco recorridos definidos para AdisDB. Las pruebas se ejecutaron en AdisDB con datos desechables. La documentación de los fabricantes sirve como referencia funcional. Sigue pendiente repetir los ensayos en sus aplicaciones.
+
+| Referente | Puntos | Evidencia de AdisDB |
+|---|---:|---|
+| DBeaver Ultimate | **10/10** | Pares explícitos y mapeos, comparación de resultados cargados, escritura selectiva en ambos sentidos entre MySQL y PostgreSQL y tarea reutilizable en SQL Server Developer con una cuenta de escritura limitada. La prueba de SQL Server usa dos esquemas de la misma base. [Comparación de datos](https://dbeaver.com/docs/dbeaver/Data-compare/) |
+| SQL Server Management Studio | **10/10** | Consulta, DDL revisado, restauración lógica, dos planes de Query Store con un lector sin acceso a la tabla y control de trabajos existentes de Agent con `SQLAgentOperatorRole`. La gestión probada incluye historial, habilitación, deshabilitación, inicio y detención. [SQL Server Agent](https://learn.microsoft.com/en-us/ssms/agent/sql-server-agent) |
+| Oracle SQL Developer | **10/10** | Conexión y catálogo de PDB, depuración PL/SQL paso a paso con lectura de variable, respaldo lógico, control de PDB y planes, y Data Pump con exportación, remapeo, importación y comprobación de integridad. Se verificó en Oracle Free 23.26.4 con el JAR empaquetado de 0.19.198. [Oracle SQL Developer](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html) |
+| MySQL Workbench | **10/10** | Consulta y exploración, diseño estructural con reordenamiento aplicado, migración revisada de una tabla H2 → MySQL, diagnóstico por consulta con Performance Schema y respaldo/restauración SQL. La conversión comprobó un valor decimal con su escala, el valor predeterminado y texto Unicode. [Asistente de migración](https://dev.mysql.com/doc/workbench/en/wb-migration.html) · [Métricas de consultas](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-statement-summary-tables.html) |
+| pgAdmin 4 | **10/10** | Consulta, catálogo, DDL y restauración con evidencia previa. PostgreSQL 16.9 validó el monitor con `pg_monitor` sin acceso a datos, concesión y revocación de roles, RLS de lectura, publicación de tabla y `VACUUM ANALYZE`. [Políticas de seguridad por fila](https://www.pgadmin.org/docs/pgadmin4/latest/rls_policy_dialog.html) |
+
+[Matriz de pruebas de esta entrega](TEST_MATRIX.md#candidato-de-administración-y-transferencia) · [Madurez global y criterios pendientes](../ADISDB_EXCELLENCE_SCORECARD.md)
+
 ## 0.19.197 · Navicat Premium y DBeaver Ultimate
 
 | Referente | AdisDB | Evidencia de esta entrega | Brecha principal |

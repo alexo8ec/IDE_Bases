@@ -1,39 +1,39 @@
 {
   "product": "AdisDB",
-  "desktopVersion": "0.19.198",
-  "generatedAtUtc": "2026-12-08T18:22:01.5872142+00:00",
+  "desktopVersion": "0.19.199",
+  "generatedAtUtc": "2026-12-08T19:41:02.0463977+00:00",
   "reproducibleBuild": true,
   "signaturesRequired": false,
   "artifacts": [
     {
       "file": "AdisDB-win64.zip",
-      "bytes": 40818864,
-      "sha256": "a4a75e4beadf82e579fd6174ee50ca8cfb9011c0fb39175ccd67f7af60149a46"
+      "bytes": 40883859,
+      "sha256": "e23eedeb69622a6b68fac09710785b93640e5689c0b37dc04c163c9e550cf277"
     },
     {
       "file": "AdisDB-linux-x64.deb",
-      "bytes": 62274576,
-      "sha256": "a940f2aa9c68ae4457dc84cb207cfcba0681e013a830bd79b858a44e70439cce"
+      "bytes": 62338834,
+      "sha256": "16892229610fb8cfade146b40ee076777aef5f4ea72f193a459ad6764eacf3fc"
     },
     {
       "file": "AdisDB-linux-arm64.deb",
-      "bytes": 61654536,
-      "sha256": "a946610524d218537b2ba265e2c15c0ef183e22a848cbb44916a063f939e737d"
+      "bytes": 61719726,
+      "sha256": "383e892356a1b4a39241a75cbf62e8e9718f19e0d9ca0f4a8dbdaa4b34855a2f"
     },
     {
       "file": "AdisDB-macos-x64.zip",
-      "bytes": 53795710,
-      "sha256": "d7242fab6f85de180bb52e2655c17b0eb71bec25aed33772f051d1edf6e15966"
+      "bytes": 53860404,
+      "sha256": "5d20018aed91b01f5b2ce57b7c9908016c4ef1cf3179c5536eb6b9cc8cc94332"
     },
     {
       "file": "AdisDB-macos-arm64.zip",
-      "bytes": 58954020,
-      "sha256": "7a8198bfbd8ce3051edf32f68de7878dab8ca0006d21d4e6d58358413b2491f0"
+      "bytes": 59018713,
+      "sha256": "75dd5d506e6a2ac34389dfb3af4a20241f57145fb0a402e5f1207f11628d14c4"
     },
     {
       "file": "AdisDB-setup.exe",
-      "bytes": 41889280,
-      "sha256": "d46db446761a02eb74dac60a43ba20abaf15944f11f5bf9707d858996710f540"
+      "bytes": 41950720,
+      "sha256": "c9052fa872287ecb37656b27ba99091b693f2cbe1652a6171585e8770bd9b260"
     }
   ]
 }

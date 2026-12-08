@@ -1,5 +1,7 @@
 # AdisDB — hoja maestra de ejecución
 
+**Entrega 0.19.198.** Paquetes de escritorio y manifiestos preparados para Windows, Linux y macOS. Oracle Free completó Data Pump y depuración de PL/SQL sobre ese JAR. El candidato de desarrollo añade control de Agent, administración PostgreSQL, sincronización revisada en SQL Server y el informe de consultas de MySQL/MariaDB. [Estado](IMPLEMENTATION_STATUS.md#candidato-de-administración-y-transferencia) · [Evidencia](docs/TEST_MATRIX.md#candidato-de-administración-y-transferencia)
+
 **Candidato 0.19.197.** Se verifica la reanudación de una transferencia programada entre MySQL y PostgreSQL y se amplía la comparación a resultados cargados y escritura selectiva PostgreSQL. La siguiente brecha en este recorrido es repetir la ejecución programada con más motores de destino. [Estado](IMPLEMENTATION_STATUS.md#019197--resultados-cargados-y-transferencias-recurrentes)
 
 **Candidato 0.19.196.** La transferencia amplía los mapeos de UUID, JSON, texto sin límite y enteros sin signo. El programador usa el importador portátil por motor. Para completar el alcance frente a Navicat, quedan perfiles recurrentes de transferencia con reintentos verificados y más rutas de conversión por dialecto. [Estado de implementación](IMPLEMENTATION_STATUS.md#019196--conversión-entre-motores-y-restauración-programada)

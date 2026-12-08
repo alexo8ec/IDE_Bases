@@ -33,6 +33,9 @@ public final class TableCopyService {
 
     record Definition(String table, List<ColumnDef> columns, List<String> keys, List<String> details) {}
     private static final Definition ABSENT = new Definition("", List.of(), List.of(), List.of());
+    public record StructurePreview(String sql, List<String> warnings) {
+        public StructurePreview { warnings = List.copyOf(warnings); }
+    }
 
     /** The copy dialog reviews the exact options, physical sessions and visible destination definition. */
     public static final class Review {
@@ -46,6 +49,7 @@ public final class TableCopyService {
         private final String confirmation;
         private final String auditId = UUID.randomUUID().toString();
         private boolean consumed;
+        private StructurePreview reviewedStructure;
 
         private Review(JdbcSession source, SchemaItem table, JdbcSession target, Request request,
                        boolean isolated) throws Exception {
@@ -78,6 +82,28 @@ public final class TableCopyService {
         public String target() { return confirmation; }
         public boolean replacesTable() { return destination != ABSENT && request.replace(); }
 
+        public synchronized StructurePreview previewStructure() throws SQLException {
+            if (!request.structure() || (destination != ABSENT && !replacesTable())) return null;
+            try (var sourcePin = ManagedConnection.pin(source.connection());
+                 var targetPin = ManagedConnection.pin(target.connection())) {
+                verifyContexts();
+                reviewedStructure = currentStructure();
+                return reviewedStructure;
+            }
+        }
+
+        private StructurePreview currentStructure() throws SQLException {
+            var temporal = MysqlCopyTemporal.read(source, table, target, sourceColumns);
+            var plan = createSql(source, table, target, request.namespace(),
+                    replacesTable() ? destination.table() : request.name(), sourceColumns, Set.of(),
+                    request.compatibility(), List.of(), temporal);
+            var warnings = new ArrayList<>(plan.warnings());
+            if (temporal.values().stream().anyMatch(MysqlCopyTemporal::legacyDate)) {
+                warnings.add(tr("La estructura contiene fechas cero de MySQL. La copia usará una sesión aislada."));
+            }
+            return new StructurePreview(plan.sql(), warnings);
+        }
+
         public synchronized CopyReport execute(String writtenTarget) throws Exception {
             if (consumed || !confirmation.equals(writtenTarget)) {
                 audit("BLOCKED");
@@ -91,6 +117,8 @@ public final class TableCopyService {
                     checkDefinition(target, request.namespace(), request.name(), destination);
                     if (!sourceColumns.equals(columns(source, table)))
                         throw new SQLException(tr("La estructura del origen cambió. Vuelve a revisar la copia."));
+                    if (reviewedStructure != null && !reviewedStructure.equals(currentStructure()))
+                        throw new SQLException(tr("Cambió el SQL convertido. Vuelve a revisar la copia."));
                     verifyContexts();
                 } catch (SQLException failure) {
                     audit("BLOCKED");

@@ -323,7 +323,7 @@ final class MappedComparisonDialog extends CenteredDialog {
         });
         saveReport.setEnabled(false);
         synchronize.setEnabled(false);
-        synchronize.setToolTipText(tr("Compara tablas completas de MySQL, MariaDB o PostgreSQL y marca la clave primaria del destino."));
+        synchronize.setToolTipText(tr("Compara tablas completas de MySQL, MariaDB, PostgreSQL o SQL Server y marca la clave primaria del destino."));
         if (mapping.getRowCount() == 0) mapping.addRow(new Object[]{"", "", true});
         if (!loaded) {
             left.watch(this::invalidateResult);

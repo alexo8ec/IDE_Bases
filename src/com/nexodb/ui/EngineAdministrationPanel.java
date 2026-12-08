@@ -54,6 +54,13 @@ final class EngineAdministrationPanel extends JPanel {
             tools.addActionListener(event -> new OracleToolsDialog(this, origin).setVisible(true));
             actions.add(tools);
         }
+        if (origin.profile().type() == com.nexodb.model.DatabaseType.MYSQL
+                || origin.profile().type() == com.nexodb.model.DatabaseType.MARIADB) {
+            var performance = UiLanguage.button("Rendimiento de consultas…");
+            performance.setIcon(IconFactory.of(IconFactory.Kind.HISTORY, 16));
+            performance.addActionListener(event -> new MysqlStatementPerformanceDialog(this, origin).setVisible(true));
+            actions.add(performance);
+        }
         actions.add(refresh);header.add(actions,BorderLayout.EAST);
         add(header,BorderLayout.NORTH);
         table.setName("engine-administration-capabilities"); table.setAutoCreateRowSorter(true); table.setFillsViewportHeight(true); table.setRowHeight(25); table.getColumnModel().getColumn(0).setPreferredWidth(220); table.getColumnModel().getColumn(1).setPreferredWidth(130); table.getColumnModel().getColumn(2).setPreferredWidth(620);
