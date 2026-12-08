@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.200 · Progreso del borrado
+
+- **Mensajes** registra el nombre de cada tabla al enviar y completar el borrado o vaciado por lotes. Si el motor agrupa las tablas en una sentencia o requiere confirmar la transacción, muestra el grupo y el estado de la confirmación.
+- Para `DROP DATABASE` en MySQL y MariaDB, el IDE muestra hasta 100 tablas y vistas visibles antes de enviar la sentencia. Mientras espera al servidor, actualiza el tiempo transcurrido. Al recibir la respuesta, informa el resultado del comando. [Novedades](CHANGELOG.md#019200--progreso-del-borrado-en-mensajes) · [Pruebas](docs/TEST_MATRIX.md#019200--progreso-del-borrado)
+- El instalador y el ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon reemplazan los paquetes de escritorio en los archivos rastreados de `dist`. El canal estable queda preparado para publicar con las novedades y los SHA-256 de esta versión. [Manifiesto del actualizador](dist/update-manifest.json)
+
 ## 0.19.199 · Entrega de escritorio
 
 - El instalador y ZIP x64 de Windows, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon están preparados en los archivos rastreados de `dist`. Los manifiestos conservan sus nombres fijos, versión y SHA-256 por plataforma.

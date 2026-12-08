@@ -2,14 +2,21 @@ package com.nexodb.db;
 
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
+import com.nexodb.ui.QueryPanel;
+import com.nexodb.ui.SqlEditorPane;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
+import javax.swing.JCheckBox;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 
 public final class NativeMysqlMaintenanceTest {
@@ -52,6 +59,7 @@ public final class NativeMysqlMaintenanceTest {
             }
             editor.execute("DROP TABLE " + OUTSIDE + ".guarded", 0);
             editor.execute("CREATE TABLE " + OUTSIDE + ".untouched(id int PRIMARY KEY)", 0);
+            verifyDropPreview(editor, engine);
             verifyResponsiveReview(editor);
             var snapshot = prepare(editor);
             require(snapshot.plan().tables().equals(List.of(TARGET + ".child", TARGET + ".parent")), "Wrong dependency order");
@@ -61,13 +69,87 @@ public final class NativeMysqlMaintenanceTest {
             DatabaseTableMaintenance.execute(editor, remaining, remaining.target());
             require(prepare(editor).plan().tables().isEmpty(), "The final reviewed table was not removed");
             editor.execute("SELECT id FROM " + OUTSIDE + ".untouched", 1);
+            verifyDropDatabaseMessages(editor);
             System.out.println(engine + " " + editor.connection().getMetaData().getDatabaseProductVersion()
-                    + ": independent review and lock wait, cancellation, dependency order and external scope OK");
+                    + ": DROP DATABASE editor messages, confirmed table messages, lock wait, cancellation and external scope OK");
         }
     }
 
     private static DatabaseTableMaintenance.Review prepare(JdbcSession editor) throws SQLException {
         return DatabaseTableMaintenance.prepare(editor, SCHEMA, TableMaintenance.DROP);
+    }
+
+    private static void verifyDropPreview(JdbcSession editor, DatabaseType engine) throws Exception {
+        var parsed = SqlExecutionPolicy.droppedDatabase("-- Database maintenance\nDROP DATABASE IF EXISTS `" + TARGET + "`;", engine);
+        require(parsed.orElseThrow().equals(TARGET), "The DROP DATABASE target was not parsed");
+        require(SqlExecutionPolicy.droppedDatabase("DROP SCHEMA `a``b`;", engine).orElseThrow().equals("a`b"),
+                "The MySQL schema alias did not preserve the name");
+        require(SqlExecutionPolicy.droppedDatabase("DROP DATABASE " + TARGET + "; SELECT 1", engine).isEmpty(),
+                "The preview accepted more than one statement");
+        require(SqlExecutionPolicy.droppedDatabase("`DROP` `DATABASE` " + TARGET, engine).isEmpty(),
+                "Quoted names were interpreted as keywords");
+        var visible = SqlBackupService.dropPreview(editor, parsed.orElseThrow());
+        require(visible.stream().map(SqlBackupService.ObjectInfo::name).toList().equals(List.of("child", "parent", "sample_view")),
+                "The inventory did not match the selected database: " + visible);
+        require(visible.get(2).kind() == SqlBackupService.Kind.VIEW, "A view was reported as a table");
+    }
+
+    private static void verifyDropDatabaseMessages(JdbcSession editor) throws Exception {
+        editor.connection().setCatalog(OUTSIDE);
+        editor.execute("CREATE TABLE " + TARGET + ".held_table(id int PRIMARY KEY)", 0);
+        var completed = new CountDownLatch(1);
+        var panel = onEdt(() -> {
+            var query = new QueryPanel(ignored -> {}, busy -> { if (!busy) completed.countDown(); });
+            field("session").set(query, editor);
+            field("confirm").set(query, (BiPredicate<String, String>) (title, preview) -> preview.contains("DROP DATABASE"));
+            ((JCheckBox) field("readOnly").get(query)).setSelected(false);
+            ((SqlEditorPane) field("editor").get(query)).restoreText("-- fixture\nDROP DATABASE `" + TARGET + "`;");
+            return query;
+        });
+        try (var locker = editor.openAuxiliary(false)) {
+            locker.connection().setCatalog(TARGET);
+            locker.connection().setAutoCommit(false);
+            locker.execute("SELECT id FROM held_table", 1);
+            SwingUtilities.invokeAndWait(panel::executeCurrent);
+            String waiting = "";
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(22);
+            while (System.nanoTime() < deadline) {
+                waiting = messages(panel);
+                if (waiting.contains("Esperando la respuesta del servidor") || completed.getCount() == 0) break;
+                Thread.sleep(150);
+            }
+            require(waiting.contains("Tabla · held_table") && waiting.contains("Vista · sample_view")
+                    && waiting.contains("Esperando la respuesta del servidor")
+                    && !waiting.contains("El servidor completó"), waiting);
+            locker.connection().rollback();
+            require(completed.await(12, TimeUnit.SECONDS), "DROP DATABASE did not finish after releasing the lock");
+            require(messages(panel).contains("El servidor completó DROP DATABASE · " + TARGET), messages(panel));
+            onEdt(() -> {
+                var tabs = (JTabbedPane) field("outputTabs").get(panel);
+                require(tabs.getSelectedComponent() == field("messagesScroll").get(panel), "Messages was not selected");
+                return null;
+            });
+            require(SqlBackupService.dropPreview(editor, TARGET).isEmpty(), "DROP DATABASE left visible objects");
+            editor.execute("SELECT id FROM " + OUTSIDE + ".untouched", 1);
+        } finally {
+            SwingUtilities.invokeAndWait(panel::disposePanel);
+        }
+    }
+
+    private static String messages(QueryPanel query) throws Exception {
+        return onEdt(() -> ((JTextArea) field("messages").get(query)).getText());
+    }
+
+    private static java.lang.reflect.Field field(String name) throws ReflectiveOperationException {
+        var field = QueryPanel.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static <T> T onEdt(java.util.concurrent.Callable<T> action) throws Exception {
+        var task = new FutureTask<>(action);
+        SwingUtilities.invokeLater(task);
+        return task.get(3, TimeUnit.SECONDS);
     }
 
     private static void verifyResponsiveReview(JdbcSession editor) throws Exception {
@@ -102,13 +184,14 @@ public final class NativeMysqlMaintenanceTest {
         var executing = new CountDownLatch(1);
         var stopAfterOne = new CountDownLatch(1);
         var allowNext = new CountDownLatch(1);
+        var notices = new CopyOnWriteArrayList<String>();
         var control = new DatabaseTableMaintenance.Control((percent, message) -> {
             if (percent == 0) executing.countDown();
             if (percent == 50) {
                 stopAfterOne.countDown();
                 await(allowNext);
             }
-        });
+        }, notices::add);
         var workers = Executors.newSingleThreadExecutor();
         try (var locker = editor.openAuxiliary(false)) {
             locker.connection().setAutoCommit(false);
@@ -120,6 +203,7 @@ public final class NativeMysqlMaintenanceTest {
             require(executing.await(10, TimeUnit.SECONDS), "DROP did not reach statement execution");
             invokeEditor(editor);
             require(stopAfterOne.getCount() == 1, "DROP did not respect the held metadata lock");
+            require(notices.stream().noneMatch(message -> message.startsWith("Eliminada")), "A blocked table was reported as deleted");
             locker.connection().rollback();
             require(stopAfterOne.await(10, TimeUnit.SECONDS), "DROP did not resume when the lock was released");
             control.cancel();
@@ -130,6 +214,8 @@ public final class NativeMysqlMaintenanceTest {
             } catch (java.util.concurrent.ExecutionException stopped) {
                 require(stopped.getCause().getMessage().contains("1/2"), stopped.toString());
             }
+            require(notices.equals(List.of("Eliminando · " + TARGET + ".child", "Eliminada · " + TARGET + ".child")),
+                    "Messages did not distinguish dispatch from completed work: " + notices);
         } finally {
             allowNext.countDown();
             workers.shutdownNow();

@@ -49,6 +49,23 @@ public final class SqlBackupService {
     }
 
     public static String quote(String name){if(name==null||name.isBlank()||name.indexOf('\0')>=0)throw new IllegalArgumentException("Nombre de base u objeto vacío o no válido.");return "`"+name.replace("`","``")+"`";}
+    public static List<ObjectInfo> dropPreview(JdbcSession origin, String database) throws Exception {
+        try (var reader = origin.openAuxiliary(true);
+             var statement = reader.connection().prepareStatement("""
+                     SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES
+                     WHERE TABLE_SCHEMA=? AND BINARY TABLE_SCHEMA=BINARY ? ORDER BY TABLE_NAME LIMIT 101
+                     """)) {
+            statement.setString(1, database);
+            statement.setString(2, database);
+            statement.setQueryTimeout(4);
+            try (var rows = statement.executeQuery()) {
+                var objects = new ArrayList<ObjectInfo>();
+                while (rows.next()) objects.add(new ObjectInfo("VIEW".equals(rows.getString(2)) ? Kind.VIEW : Kind.TABLE,
+                        rows.getString(1), "", ""));
+                return List.copyOf(objects);
+            }
+        }
+    }
     public static List<ObjectInfo> objects(Connection connection,String database)throws SQLException {
         List<ObjectInfo> result=new ArrayList<>();
         try(PreparedStatement s=connection.prepareStatement("SELECT TABLE_NAME,TABLE_TYPE,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME")){

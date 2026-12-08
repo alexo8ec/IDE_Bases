@@ -1,35 +1,35 @@
 {
-  "version": "0.19.199",
+  "version": "0.19.200",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "e23eedeb69622a6b68fac09710785b93640e5689c0b37dc04c163c9e550cf277",
-  "notes": "AdisDB 0.19.199: En MySQL y MariaDB, al borrar o vaciar las tablas de una base, el IDE revisa las claves foráneas en una sola lectura y usa una conexión auxiliar para mantener el editor disponible. Operaciones en segundo plano muestra el avance del mantenimiento. Si se pide cancelar durante un borrado, AdisDB espera la sentencia en curso antes de detener el lote e informa los cambios confirmados. SQL Server incorpora control de trabajos existentes de Agent y sincronización revisada de altas y actualizaciones. PostgreSQL incorpora gestión de membresías, políticas de lectura por fila, publicaciones y VACUUM ANALYZE. Copiar tabla muestra el SQL de creación convertido antes de aplicar el cambio. MySQL y MariaDB incorporan un inf…",
+  "sha256": "f21c1f03817253324ecaeeac2552c6aafe6df1fa3ff02267173188e467be89cd",
+  "notes": "AdisDB 0.19.200: Mensajes indica qué tabla se está eliminando o vaciando y registra la confirmación del servidor. En motores con borrado transaccional, identifica cuándo se confirma la transacción. Al ejecutar DROP DATABASE en MySQL o MariaDB, el IDE muestra una lista previa de tablas y vistas visibles, avisa mientras espera al servidor y registra su respuesta.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "e23eedeb69622a6b68fac09710785b93640e5689c0b37dc04c163c9e550cf277",
-      "sizeBytes": 40883859
+      "sha256": "f21c1f03817253324ecaeeac2552c6aafe6df1fa3ff02267173188e467be89cd",
+      "sizeBytes": 40889611
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "16892229610fb8cfade146b40ee076777aef5f4ea72f193a459ad6764eacf3fc",
-      "sizeBytes": 62338834
+      "sha256": "e2f45d21c0a37c00af691b1c71f43beca40a1d3912b87c4dfd8aa20a69e360f9",
+      "sizeBytes": 62345238
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "383e892356a1b4a39241a75cbf62e8e9718f19e0d9ca0f4a8dbdaa4b34855a2f",
-      "sizeBytes": 61719726
+      "sha256": "5de32ed0c5a750392312e84ae8cadc40dbd5be072849ed94f2d859f606f731fe",
+      "sizeBytes": 61725884
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "5d20018aed91b01f5b2ce57b7c9908016c4ef1cf3179c5536eb6b9cc8cc94332",
-      "sizeBytes": 53860404
+      "sha256": "7ce16f3a0c3043a545cca66ac15083d6cb600ce073a41d46919b447ffdbd0a9f",
+      "sizeBytes": 53866788
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "75dd5d506e6a2ac34389dfb3af4a20241f57145fb0a402e5f1207f11628d14c4",
-      "sizeBytes": 59018713
+      "sha256": "0dc92aad85daeafdfde58c79736feb55e2a658c53b2a9e6f82fc6307f8506eb6",
+      "sizeBytes": 59025099
     }
   },
-  "sizeBytes": 40883859
+  "sizeBytes": 40889611
 }

@@ -1,5 +1,13 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.200 · Progreso del borrado
+
+- El JAR de distribución pasó en MySQL 8.4.13, MariaDB 12.3.3 y MariaDB 10.4.32 con catálogos desechables. El editor mostró la lista previa y el tiempo de espera con un bloqueo de metadatos activo. Tras liberarlo, mantuvo **Mensajes** seleccionado y registró la confirmación del servidor. El ensayo por lotes comprobó que la cancelación después de la primera tabla conserva solo ese borrado confirmado y deja intacta la base externa. [Escenario](../tests/com/nexodb/db/NativeMysqlMaintenanceTest.java) · [MySQL](../build/release-019200/maintenance-mysql84.log) · [MariaDB 12.3](../build/release-019200/maintenance-mariadb123.log) · [MariaDB 10.4](../build/release-019200/maintenance-mariadb104.log)
+- El ZIP x64 de Windows arrancó con su runtime y el actualizador reemplazó la 0.19.199 por la 0.19.200 en una instalación temporal. [Arranque](../build/release-019200/windows-launch.log) · [Actualización](../build/release-019200/windows-transition.log)
+- Debian 12 instaló los dos DEB sobre la 0.19.181. En ambas arquitecturas arrancó la CLI como usuario estándar y pasó la prueba gráfica del comparador al 200 % en Xvfb. [Debian x64](../build/release-019200/debian-x64/debian-console.log) · [Debian ARM64](../build/release-019200/debian-arm64/debian-console.log)
+- Los seis artefactos de escritorio se verificaron en `dist`. El actualizador comprobó la selección de los cinco paquetes por plataforma y sus SHA-256. Los paquetes de macOS pasaron las comprobaciones de arquitectura, contenido y permisos. El arranque en macOS y la firma pública quedan pendientes. [Paquetes](../build/release-019200/platforms-final.log) · [Canal estable](../build/release-019200/updater-manifest.log) · [Informe](../dist/publication-report.json)
+- La suite de escritorio de Windows terminó con código 0 e incluyó el mantenimiento en H2 y SQLite, las consultas por lotes y las pruebas de ventanas. [Suite de Windows](../build/release-019200/windows-tests.log)
+
 ## 0.19.199 · Paquetes de escritorio
 
 - El instalador de Windows informa 0.19.199. El ZIP arrancó con su propio runtime. La prueba de actualización reemplazó la 0.19.198 en una instalación temporal y verificó la nueva versión. [Arranque](../build/release-019199/windows-launch.log) · [Actualización](../build/release-019199/windows-transition.log)

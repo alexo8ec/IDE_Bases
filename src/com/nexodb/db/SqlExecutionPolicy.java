@@ -15,6 +15,28 @@ public final class SqlExecutionPolicy {
     private static final Pattern ASSIGNMENT = Pattern.compile(TRIVIA+USER_VARIABLE+TRIVIA+"(?::=|=)"+TRIVIA+VALUE+TRIVIA, Pattern.CASE_INSENSITIVE);
     private static final Pattern TRAILING_TRIVIA = Pattern.compile(TRIVIA);
     private SqlExecutionPolicy(){}
+
+    public static Optional<String> droppedDatabase(String sql, DatabaseType type) {
+        var tokens = SqlScriptTools.tokens(sql, 7);
+        if (tokens.size() < 3 || !keyword(sql, tokens.get(0), "DROP")
+                || !(keyword(sql, tokens.get(1), "DATABASE") || (SqlBackupService.supported(type)
+                        && keyword(sql, tokens.get(1), "SCHEMA")))) {
+            return Optional.empty();
+        }
+        int index = tokens.size() >= 5 && keyword(sql, tokens.get(2), "IF")
+                && keyword(sql, tokens.get(3), "EXISTS") ? 4 : 2;
+        var name = tokens.get(index);
+        int remaining = tokens.size() - index - 1;
+        if (!name.name() || name.text().isBlank() || remaining > 1 || (remaining == 1 && !tokens.get(index + 1).is(";"))) {
+            return Optional.empty();
+        }
+        return Optional.of(name.text());
+    }
+
+    private static boolean keyword(String sql, SqlScriptTools.Token token, String word) {
+        return token.is(word) && Character.isLetter(sql.charAt(token.start()));
+    }
+
     public static boolean readOnly(String sql){
         var tokens=SqlScriptTools.tokens(sql);if(tokens.isEmpty())return true;String first=tokens.get(0).text().toUpperCase(Locale.ROOT);
         if(Set.of("SHOW","DESCRIBE","DESC","USE").contains(first))return true;

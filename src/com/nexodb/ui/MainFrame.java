@@ -4554,13 +4554,16 @@ public final class MainFrame extends JFrame {
                     } else {
                         setStatus(tr("Operación cancelada."));
                     }
-                }, () -> {});
+                }, () -> {}, ignored -> {});
     }
 
     private void executeDatabaseTableChange(JdbcSession target, DatabaseTableMaintenance.Review review,
                                             String title, String confirmation) {
         var plan = review.plan();
         boolean dropping = plan.action() == TableMaintenance.DROP;
+        setWorkspaceVisible(true);
+        queryPanel.showActiveQuery();
+        var messages = queryPanel.maintenanceMessages(tr(title), target.profile().name() + " · " + review.target());
         tableMaintenanceInProgress.add(target);
         runTableMaintenance(target, title, false, control -> {
                     DatabaseTableMaintenance.execute(target, review, confirmation, control);
@@ -4575,7 +4578,7 @@ public final class MainFrame extends JFrame {
                     setStatus(tr(dropping ? "Tablas eliminadas" : "Tablas vaciadas") + " · " + plan.tables().size());
                 }, () -> {
                     if (dropping) storedObjectsChanged(target);
-                });
+                }, messages);
     }
 
     @FunctionalInterface
@@ -4584,11 +4587,14 @@ public final class MainFrame extends JFrame {
     }
 
     private <T> void runTableMaintenance(JdbcSession target, String title, boolean review,
-                                        TableMaintenanceWork<T> work, java.util.function.Consumer<T> success, Runnable cleanup) {
+                                        TableMaintenanceWork<T> work, java.util.function.Consumer<T> success, Runnable cleanup,
+                                        java.util.function.Consumer<String> messages) {
         setBusy(true);
         setStatus(tr(review ? "Revisando tablas y dependencias…" : "Comprobando la revisión antes de aplicar los cambios…"));
-        final class Worker extends SwingWorker<T, String> {
-            private final DatabaseTableMaintenance.Control control = new DatabaseTableMaintenance.Control(this::report);
+        record Notice(boolean progress, String text) {}
+        final class Worker extends SwingWorker<T, Notice> {
+            private final DatabaseTableMaintenance.Control control = new DatabaseTableMaintenance.Control(this::report,
+                    message -> publish(new Notice(false, message)));
             private final BackgroundOperations.Operation operation = BackgroundOperations.create(BackgroundOperations.Kind.MIGRATION,
                     tr(title), target.profile().name(), () -> {
                         control.cancel();
@@ -4599,7 +4605,7 @@ public final class MainFrame extends JFrame {
 
             private void report(int percent, String detail) {
                 operation.progress(percent, detail);
-                publish(detail);
+                publish(new Notice(true, detail));
             }
 
             @Override protected T doInBackground() throws Exception {
@@ -4607,8 +4613,13 @@ public final class MainFrame extends JFrame {
                 return work.run(control);
             }
 
-            @Override protected void process(List<String> notices) {
-                if (!notices.isEmpty() && operation.snapshot().active()) setStatus(notices.get(notices.size() - 1));
+            @Override protected void process(List<Notice> notices) {
+                String lastProgress = null;
+                for (Notice notice : notices) {
+                    if (notice.progress()) lastProgress = notice.text();
+                    else messages.accept(notice.text());
+                }
+                if (lastProgress != null && operation.snapshot().active()) setStatus(lastProgress);
             }
 
             @Override protected void done() {
@@ -4621,6 +4632,7 @@ public final class MainFrame extends JFrame {
                         return;
                     }
                     operation.complete(tr(review ? "Revisión terminada" : "Operación terminada"));
+                    if (!review) messages.accept(tr("Operación terminada."));
                     success.accept(result);
                 } catch (Exception failure) {
                     if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -4628,6 +4640,7 @@ public final class MainFrame extends JFrame {
                             ? failure.getCause() : failure;
                     boolean stopped = !operation.snapshot().active();
                     operation.fail(cause);
+                    if (!review) messages.accept(Objects.toString(cause.getMessage(), tr("Operación detenida.")));
                     if (stopped && review) {
                         setStatus(tr("Revisión detenida. No se modificaron tablas."));
                     } else if (cause instanceof java.util.concurrent.CancellationException

@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 import static com.nexodb.util.I18n.tr;
 
@@ -38,10 +39,15 @@ public final class DatabaseTableMaintenance {
     public static final class Control {
         private final SqlTransferControl reads = new SqlTransferControl();
         private final BiConsumer<Integer, String> progress;
+        private final Consumer<String> messages;
         private final int timeoutSeconds = BackgroundOperations.timeoutSeconds();
         private volatile boolean cancelled;
 
-        public Control(BiConsumer<Integer, String> progress) { this.progress = Objects.requireNonNull(progress); }
+        public Control(BiConsumer<Integer, String> progress) { this(progress, ignored -> {}); }
+        public Control(BiConsumer<Integer, String> progress, Consumer<String> messages) {
+            this.progress = Objects.requireNonNull(progress);
+            this.messages = Objects.requireNonNull(messages);
+        }
         public void cancel() {
             cancelled = true;
             java.util.concurrent.CompletableFuture.runAsync(reads::cancel);
@@ -392,10 +398,12 @@ public final class DatabaseTableMaintenance {
             committing = true;
             connection.commit();
             finished = true;
+            control.messages.accept(tr("Transacción confirmada") + " · " + plan.tables().size() + " " + tr("tablas"));
         } catch (SQLException error) {
             failure = error;
             try {
                 connection.rollback();
+                if (!committing) control.messages.accept(tr("Transacción revertida."));
             } catch (SQLException rollbackError) {
                 error.addSuppressed(rollbackError);
                 if (!committing) {
@@ -440,8 +448,14 @@ public final class DatabaseTableMaintenance {
                 control.report(100 * complete / plan.commands().size(),
                         tr("Sentencias completadas: ") + complete + "/" + plan.commands().size());
                 control.check();
+                String target = plan.commands().size() == plan.tables().size()
+                        ? plan.tables().get(complete) : String.join(", ", plan.tables());
+                target = target.replace('\r', ' ').replace('\n', ' ');
+                control.messages.accept(tr(plan.action() == TableMaintenance.DROP ? "Eliminando" : "Vaciando") + " · " + target);
                 statement.executeUpdate(command.sql());
                 complete++;
+                control.messages.accept(tr(plan.transactional() ? "Sentencia ejecutada, pendiente de confirmar"
+                        : plan.action() == TableMaintenance.DROP ? "Eliminada" : "Vaciada") + " · " + target);
             }
         } catch (SQLException error) {
             boolean lost = !plan.transactional() && ((error.getSQLState() != null && error.getSQLState().startsWith("08"))

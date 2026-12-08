@@ -12,7 +12,7 @@ final class SqlScriptTools {
         return tokens(sql, Integer.MAX_VALUE);
     }
 
-    private static List<Token> tokens(String sql, int limit) {
+    static List<Token> tokens(String sql, int limit) {
         List<Token> result=new ArrayList<>();boolean executable=false;
         for(int i=0;i<sql.length() && result.size()<limit;){
             char c=sql.charAt(i);int start=i;

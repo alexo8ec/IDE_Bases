@@ -11,6 +11,7 @@ import com.nexodb.db.SqlColumnCompletion;
 import com.nexodb.db.SqlJoinCompletion;
 import com.nexodb.db.SqlTableAliases;
 import com.nexodb.db.SqlExecutionPolicy;
+import com.nexodb.db.SqlBackupService;
 import com.nexodb.db.SqlImportService;
 import com.nexodb.db.SqlWriteReview;
 import com.nexodb.db.SqlSemanticInspection;
@@ -181,7 +182,7 @@ public final class QueryPanel extends JPanel {
     private String requestedDatabase="";
     private JdbcSession session;
     private QueryResult currentResult;
-    private SwingWorker<List<StatementOutcome>, Void> worker;
+    private SwingWorker<List<StatementOutcome>, String> worker;
     private SwingWorker<SqlWriteReview, Void> writeReviewWorker;
     private BackgroundOperations.Operation queryOperation;
     private JdbcSession.QueryCancellation queryCancellation;
@@ -1631,9 +1632,23 @@ public final class QueryPanel extends JPanel {
         boolean readsOnly = run.readsOnly();
         int limit = run.limit();
         String executionDatabase = run.database();
-        documents.get(executedEditor).output.clearResults();
+        var output = documents.get(executedEditor).output;
+        output.clearResults();
+        var drops = statements.stream().map(sql -> SqlExecutionPolicy.droppedDatabase(sql, effectiveType).orElse("")).toList();
+        boolean includesDrop = drops.stream().anyMatch(name -> !name.isBlank());
+        if (includesDrop) output.tabs.setSelectedComponent(output.messagesScroll);
         appendMessage(tr("Ejecutando ") + statements.size() + (statements.size() == 1 ? tr(" sentencia") : tr(" sentencias")), preview(run.sql()));
         var cancellation = new JdbcSession.QueryCancellation();
+        record DropWait(String name, long started) {}
+        var waiting = new java.util.concurrent.atomic.AtomicReference<DropWait>();
+        var heartbeat = new Timer(5_000, event -> {
+            var active = waiting.get();
+            if (!disposed && active != null) {
+                long seconds = (System.nanoTime() - active.started()) / 1_000_000_000;
+                appendMessage(output.messages, tr("Esperando la respuesta del servidor para DROP DATABASE"),
+                        displayObject(active.name()) + " · " + seconds + " s");
+            }
+        });
         queryCancellation = cancellation;
         BackgroundOperations.Operation operation = BackgroundOperations.create(BackgroundOperations.Kind.QUERY,
                 tr("Consulta SQL"), executingSession.profile().name(), () -> {
@@ -1649,11 +1664,36 @@ public final class QueryPanel extends JPanel {
             @Override protected List<StatementOutcome> doInBackground() throws Exception {
                 try {
                     operation.awaitTurn();
+                    if (includesDrop && SqlBackupService.supported(effectiveType)) previewDrops();
                     if (review == null) return executeStatements().value();
                     return review.execute(executingSession, this::executeStatements);
                 } finally {
                     cancellation.awaitCleanup();
                 }
+            }
+
+            private void previewDrops() {
+                for (String name : new LinkedHashSet<>(drops)) {
+                    if (name.isBlank() || cancellation.requested()) continue;
+                    publish(tr("Leyendo tablas y vistas de ") + displayObject(name));
+                    try {
+                        var visible = SqlBackupService.dropPreview(executingSession, name);
+                        var detail = new ArrayList<String>();
+                        detail.add(tr("Objetos visibles antes de enviar el borrado") + " · " + displayObject(name));
+                        for (var item : visible.stream().limit(100).toList()) {
+                            detail.add(tr(item.kind() == SqlBackupService.Kind.VIEW ? "Vista" : "Tabla") + " · " + displayObject(item.name()));
+                        }
+                        if (visible.size() > 100) detail.add(tr("Se muestran los primeros 100 objetos."));
+                        if (visible.isEmpty()) detail.add(tr("El catálogo no devolvió tablas ni vistas visibles."));
+                        publish(String.join("\n", detail));
+                    } catch (Exception unavailable) {
+                        if (!cancellation.requested()) publish(tr("No se pudo leer la lista previa de tablas y vistas.") + " · " + displayObject(name));
+                    }
+                }
+            }
+
+            @Override protected void process(List<String> notices) {
+                if (!disposed) appendMessage(output.messages, tr("Eliminación de base"), String.join("\n", notices));
             }
 
             private SqlWriteReview.Result<List<StatementOutcome>> executeStatements() throws SQLException {
@@ -1673,10 +1713,16 @@ public final class QueryPanel extends JPanel {
                         int index = i + 1;
                         operation.progress((int)((long)i*100/statements.size()),tr("Sentencia ")+index+tr(" de ")+statements.size());
                         String statement = statements.get(i);
+                        String drop = drops.get(i);
                         boolean use = JdbcDatabaseContext.isUseStatement(statement);
                         var namespace = JdbcDatabaseContext.Namespace.capture(connection);
                         long started = System.nanoTime();
                         try {
+                            if (!drop.isBlank()) {
+                                waiting.set(new DropWait(drop, started));
+                                publish(tr("Eliminando base ") + displayObject(drop) + " · "
+                                        + tr("El servidor ejecuta el borrado como una sola sentencia."));
+                            }
                             int statementLimit = limit == Integer.MAX_VALUE && QueryPaging.supported(statement) ? 1000 : limit;
                             List<QueryResult> results;
                             if (use && JdbcDatabaseContext.applyUse(connection, catalogType, statement)) {
@@ -1684,12 +1730,17 @@ public final class QueryPanel extends JPanel {
                             } else {
                                 results = executingSession.executeAllEditable(statement, statementLimit, review, i, cancellation);
                             }
+                            if (!drop.isBlank()) publish(tr("El servidor completó DROP DATABASE") + " · " + displayObject(drop));
                             completed++;
                             if (use) namespace = JdbcDatabaseContext.Namespace.capture(connection);
                             for (QueryResult result : results) outcomes.add(new StatementOutcome(index, statement, result, null, namespace, catalogType));
                             long rows = results.stream().mapToLong(result -> result.hasRows() ? result.rows().size() : Math.max(0, result.updateCount())).sum();
                             recordHistory(executingSession, historyDatabase(namespace, executionDatabase), statement, (System.nanoTime()-started)/1_000_000, rows, "");
                         } catch (Exception error) {
+                            if (!drop.isBlank() && cancellation.requested()) {
+                                publish(tr("Resultado de DROP DATABASE sin confirmar. Actualiza el catálogo antes de repetir.")
+                                        + " · " + displayObject(drop));
+                            }
                             if (cancellation.requested()) break;
                             failed = true;
                             if (error instanceof JdbcSession.ExecutionException partial) {
@@ -1699,6 +1750,8 @@ public final class QueryPanel extends JPanel {
                             outcomes.add(new StatementOutcome(index, statement, null, cause, namespace, catalogType));
                             recordHistory(executingSession, historyDatabase(namespace, executionDatabase), statement, (System.nanoTime()-started)/1_000_000, 0, cause.getMessage());
                             if (use || !readsOnly || SqlExecutionPolicy.sessionVariableAssignment(statement, effectiveType)) break;
+                        } finally {
+                            if (!drop.isBlank()) waiting.set(null);
                         }
                     }
                 } finally {
@@ -1754,7 +1807,8 @@ public final class QueryPanel extends JPanel {
                             }
                         }
                     }
-                    if (outputTabs.getTabCount() > 1) outputTabs.setSelectedIndex(0);
+                    if (includesDrop && resultTabs == 0 && errors == 0) output.tabs.setSelectedComponent(output.messagesScroll);
+                    else if (outputTabs.getTabCount() > 1) outputTabs.setSelectedIndex(0);
                     else outputTabs.setSelectedComponent(messagesScroll);
                     if(firstError!=null)firstError.run();
                     statusConsumer.accept(outcomes.stream().map(StatementOutcome::index).distinct().count() + tr(" sentencias · ") + totalRows + tr(" filas · ") + errors + tr(" errores"));
@@ -1765,10 +1819,11 @@ public final class QueryPanel extends JPanel {
                     appendMessage("Error", cause.getMessage());
                     outputTabs.setSelectedComponent(messagesScroll);
                     statusConsumer.accept(tr("Error al ejecutar la consulta"));
-                }finally{queryOperation=null;queryCancellation=null;if(!disposed)setRunning(false);}
+                }finally{heartbeat.stop();queryOperation=null;queryCancellation=null;if(!disposed)setRunning(false);}
             }
         };
         if (!queryRunning) setRunning(true);
+        if (includesDrop) heartbeat.start();
         worker.execute();
     }
     private static String historyDatabase(JdbcDatabaseContext.Namespace namespace, String selected) {
@@ -2528,6 +2583,23 @@ public final class QueryPanel extends JPanel {
                                     JdbcDatabaseContext.Namespace namespace, DatabaseType catalogType) {}
 
     private void appendMessage(String title, String text) {
+        appendMessage(messages, title, text);
+    }
+
+    Consumer<String> maintenanceMessages(String title, String scope) {
+        var output = documents.get(editor).output;
+        output.tabs.setSelectedComponent(output.messagesScroll);
+        appendMessage(output.messages, title, displayObject(scope));
+        return detail -> {
+            if (!disposed) appendMessage(output.messages, title, detail);
+        };
+    }
+
+    private static String displayObject(String name) {
+        return name.replace('\r', ' ').replace('\n', ' ');
+    }
+
+    private static void appendMessage(JTextArea messages, String title, String text) {
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
         messages.append("[" + time + "] " + title + "\n" + (text == null ? "" : text) + "\n\n");
         messages.setCaretPosition(messages.getDocument().getLength());

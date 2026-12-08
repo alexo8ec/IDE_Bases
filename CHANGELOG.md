@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.200 — progreso del borrado en Mensajes
+
+- **Mensajes** indica qué tabla se está eliminando o vaciando y registra la confirmación del servidor. En motores con borrado transaccional, identifica cuándo se confirma la transacción.
+- Al ejecutar `DROP DATABASE` en MySQL o MariaDB, el IDE muestra una lista previa de tablas y vistas visibles, avisa mientras espera al servidor y registra su respuesta.
+
 ## 0.19.199 — mantenimiento de tablas y administración por motor
 
 - En MySQL y MariaDB, al borrar o vaciar las tablas de una base, el IDE revisa las claves foráneas en una sola lectura y usa una conexión auxiliar para mantener el editor disponible.
