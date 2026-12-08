@@ -14,6 +14,10 @@ Se usaron instancias locales aisladas y objetos sintéticos. Las pruebas dirigid
 
 La cobertura por dialecto corresponde a las expresiones verificadas. La inferencia para nombres dinámicos y tipos complejos, y la refactorización por identidad de sobrecarga, conservan sus criterios pendientes. [Criterios globales](CRITERIOS_PENDIENTES.md#b-editor-conexiones-y-administración)
 
+La suite de Windows se completó en dos tramos con el JAR final después de un vencimiento inicial en la prueba visual de historial Git. Pasaron la navegación entre archivos con F12, el renombrado revisado, la validación de deriva y el autocompletado por ámbito. [Primer tramo](../build/qa-datagrip-019191/windows-suite-final-prefix.log) · [Segundo tramo](../build/qa-datagrip-019191/windows-suite-resumed.log)
+
+Los cinco paquetes de escritorio y el instalador de Windows quedaron en el candidato local con nombres fijos. Se verificaron el manifiesto del canal beta, los tamaños, los SHA-256 y el contenido de los paquetes. El ZIP Windows x64 arrancó con el runtime incluido. Para los DEB y los ZIP de macOS se comprobaron la arquitectura nativa, los permisos y el JAR. El arranque gráfico de esta versión en macOS sigue pendiente. [Candidato local](../build/qa-datagrip-019191/dist/channels/beta/) · [Verificación de paquetes](../build/qa-datagrip-019191/packages-final.log)
+
 ## 0.19.190 · Zoom del 80 % en macOS
 
 El candidato usa el JAR con SHA-256 `d47f47668eca04e020a945780a26385b0d136f823745615ac45e406bd44806e1`. Las 1.412 entradas coinciden con la compilación de la suite de Windows. [Cotejo](../build/qa-scale-019190/jar-comparison.json)
@@ -719,4 +723,6 @@ El resto de la matriz conserva casos de los cortes anteriores. **Corte históric
 | BETA | Quality gate P0, pruebas de integración, paquete reproducible y manifiesto aislado por canal | CONTRATO EN WORKFLOW |
 | STABLE | Ninguna prueba crítica fallida o saltada, artefactos y hashes verificados en `dist` | PARCIAL |
 
-La selección de canal está implementada en `.github/workflows/publish.yml` mediante `workflow_dispatch.channel` y se valida en el manifiesto (`channel`). `STABLE` conserva las rutas históricas; `BETA` y `NIGHTLY` se publican bajo `dist/channels/beta` y `dist/channels/nightly`. Esto no equivale todavía a una matriz de pruebas reales por canal ni a una publicación remota: el workflow debe ejecutarse y sus artefactos deben revisarse antes de promocion
+La selección de canal está implementada en `.github/workflows/publish.yml` mediante `workflow_dispatch.channel` y se valida en el manifiesto (`channel`). `STABLE` conserva las rutas históricas; `BETA` y `NIGHTLY` se publican bajo `dist/channels/beta` y `dist/channels/nightly`. Esto no equivale todavía a una matriz de pruebas reales por canal ni a una publicación remota: el workflow debe ejecutarse y sus artefactos deben revisarse antes de promocionar una entrega.
+
+Una ejecución bloqueada se conserva como `BLOCKED`; no se convierte en aprobada por omisión.
