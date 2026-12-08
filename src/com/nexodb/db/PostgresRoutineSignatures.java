@@ -68,10 +68,12 @@ final class PostgresRoutineSignatures {
         var expressions = new Expressions(session, sql, blocks);
         var inferred = expressions.arguments(call, 0);
         var candidates = postgresSignatures(session, call);
-        var exact = candidates.stream().filter(candidate -> matching(candidate, inferred, java.util.Objects::equals)).toList();
+        var exact = call.complete() ? candidates.stream().filter(candidate -> matching(candidate, inferred, java.util.Objects::equals)).toList()
+                : List.<NativeSignature>of();
         Signature chosen = exact.size() == 1 ? exact.get(0).display() : null;
         Signature compatible = null;
-        if (exact.isEmpty() && !inferred.isEmpty() && inferred.stream().allMatch(argument -> NUMERIC_TYPES.contains(argument.oid()))) {
+        if (call.complete() && exact.isEmpty() && !inferred.isEmpty()
+                && inferred.stream().allMatch(argument -> NUMERIC_TYPES.contains(argument.oid()))) {
             var casts = implicitNumericCasts(session);
             var matches = candidates.stream().filter(candidate -> matching(candidate, inferred,
                     (from, to) -> from.equals(to) || casts.contains(new TypePair(from, to)))).toList();

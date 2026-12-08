@@ -10,6 +10,12 @@
 
 La repetición en Oracle Free y la promoción por TLS en staging PostgreSQL agregan evidencia a reanudación y DevOps. Ambos criterios conservan **1/2** hasta completar el conjunto de motores y escenarios. La corrección del manifiesto sintético en CI permite volver a verificar las ventanas en macOS. La firma pública conserva **0/2**. [Ensayos adicionales](docs/TEST_MATRIX.md#ensayos-adicionales-sobre-el-mismo-jar)
 
+**Candidato 0.19.189.** Cambia el zoom predeterminado de macOS y agrega una prueba gráfica para la barra de consultas con esa escala. La nota sigue en **7,12/10**. El criterio de recorridos de escritorio permanece en **1/2** hasta verificar las ventanas del candidato en macOS con ambos tipos de procesador y completar los escenarios con cuentas estándar. [Matriz de pruebas](docs/TEST_MATRIX.md#019189--escala-y-paquetes-de-escritorio)
+
+**Candidato 0.19.190.** La escala predeterminada de macOS baja al 80 %. La nota permanece en **7,12/10** hasta completar los recorridos de la rúbrica. La firma pública queda en **0/2** como último hito. [Estado comparativo](docs/PROFESSIONAL_PARITY_MATRIX.md#019190--estado-comparativo)
+
+**Candidato 0.19.191.** Las pruebas nativas de firmas completan los cinco recorridos definidos frente a DataGrip con **10/10**. La nota global sigue en **7,12/10**. El criterio de tipos, firmas y refactorización queda en **1/2** mientras se verifica navegación y renombrado entre archivos y catálogos en más dialectos. [Comparación y desglose](docs/PROFESSIONAL_PARITY_MATRIX.md#019191--comparación-por-recorridos) · [Pruebas](docs/TEST_MATRIX.md#019191--firmas-por-dialecto)
+
 ## Método
 
 Cada dimensión se divide en cinco comprobaciones de hasta dos puntos. **2** significa que el escenario descrito pasó con evidencia reproducible. **1** indica una implementación parcial, o evidencia de integración con menor cobertura que el escenario. **0** significa que faltan implementación o evidencias suficientes. Cada criterio indica su puntuación y el alcance revisado. El total pondera la nota de cada dimensión por el peso solicitado.

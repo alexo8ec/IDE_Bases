@@ -67,7 +67,8 @@ final class PreferencesDialog {
                 new Option("light", "Claro"), new Option("dark", "Oscuro")}, ThemeManager.preference()), 3);
         addRow(page, "Tema del editor SQL", combo("editor.theme", new Option[]{new Option("workspace", "Tema de la aplicación"),
                 new Option("light", "Claro"), new Option("dark", "Oscuro")}, ThemeManager.editorPreference()), 4);
-        addRow(page, "Zoom de la aplicación", combo("ui.zoom", new Option[]{new Option("80", "80%"),
+        addRow(page, "Zoom de la aplicación", combo("ui.zoom", new Option[]{
+                new Option(ThemeManager.DEFAULT_ZOOM, "Predeterminado"), new Option("80", "80%"), new Option("85", "85%"),
                 new Option("90", "90%"), new Option("100", "100%"), new Option("110", "110%"),
                 new Option("125", "125%"), new Option("150", "150%")}, ThemeManager.interfaceZoomPreference()), 5);
         return page;

@@ -5,6 +5,7 @@ import com.nexodb.db.QueryResult;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.I18n;
+import com.nexodb.util.AppSettings;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.datatransfer.Clipboard;
@@ -31,7 +32,15 @@ public final class QueryCommandBarWindowTest {
         System.setProperty("nexodb.settingsFile", settings.resolve("settings.properties").toString());
         System.setProperty("nexodb.disableDraftPersistence", "true");
         I18n.initialize("es");
-        ThemeManager.select("dark");
+        if (Boolean.getBoolean("adisdb.test.applyDefaultZoom")) {
+            AppSettings.put("theme", "dark");
+            SwingUtilities.invokeAndWait(ThemeManager::initialize);
+            float expected = ThemeManager.isMac() ? .80f : 1f;
+            require(Math.abs(com.formdev.flatlaf.util.UIScale.getZoomFactor() - expected) < .01f,
+                    "The query workspace did not use the platform default zoom");
+        } else {
+            ThemeManager.select("dark");
+        }
         var profile = new ConnectionProfile("toolbar-fixture", "H2 de prueba", DatabaseType.H2, "", 0, "mem:toolbar",
                 "sa", "jdbc:h2:mem:toolbar", "org.h2.Driver",
                 Path.of(System.getProperty("nexodb.test.h2Jar", "build/h2-test.jar")).toAbsolutePath().toString(), false);

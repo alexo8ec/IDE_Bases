@@ -115,7 +115,7 @@ def regressions(build):
                                 "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
                                 "-Dnexodb.test.h2Jar=" + str(build / "h2-test.jar"), "-cp", classpath,
                                 "com.nexodb.ui." + test], cwd=ROOT, check=True, timeout=45)
-        for zoom in ([], ["80"], ["125"], ["invalid"]):
+        for zoom in ([], ["80"], ["85"], ["90"], ["125"], ["default"], ["invalid"]):
             subprocess.run([java, "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
                             "-Dnexodb.disableDraftPersistence=true", "-cp", classpath,
                             "com.nexodb.ui.AppearanceZoomTest", *zoom], cwd=ROOT, check=True, timeout=45)
@@ -151,12 +151,15 @@ def graphical_regressions(build):
         sources.extend(tests / "ui" / f"{test}.java" for test in dict.fromkeys(name for name, _ in scenarios))
         subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                         "-d", scratch, *map(str, sources)], cwd=ROOT, check=True)
+        if platform.system() == "Darwin":
+            scenarios += (("QueryCommandBarWindowTest", "default"),)
         for test, scale in scenarios:
             profile = scratch / f"{test}-{scale}"
             profile.mkdir()
             env = dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(profile), XDG_CONFIG_HOME=str(profile))
+            scale_option = ("-Dadisdb.test.applyDefaultZoom=true" if scale == "default" else f"-Dflatlaf.uiScale={scale}")
             subprocess.run([java, "-Djava.awt.headless=false", "-Dfile.encoding=UTF-8",
-                            "-Dnexodb.disableDraftPersistence=true", f"-Dflatlaf.uiScale={scale}",
+                            "-Dnexodb.disableDraftPersistence=true", scale_option,
                             f"-Duser.home={profile}", f"-Dnexodb.settingsFile={profile / 'settings.properties'}",
                             f"-Dnexodb.test.h2Jar={build / 'h2-test.jar'}",
                             f"-Dadisdb.sqlite.driver={build / 'sqlite-test.jar'}",

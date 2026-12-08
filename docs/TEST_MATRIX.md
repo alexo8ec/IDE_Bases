@@ -1,5 +1,45 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.191 · Firmas por dialecto
+
+Se usaron instancias locales aisladas y objetos sintéticos. Las pruebas dirigidas cargaron el JAR candidato con SHA-256 `3d039c490a6694b1404f58cb5e6d4c0680a3ec2d12ef0bfddbc1f3018aa0add2`. El recorrido Oracle arrancó en una máquina virtual Debian x64 con una imagen Oracle Free fijada por digest. [Cotejo de compilaciones](../build/qa-datagrip-019191/jar-comparison.json)
+
+| Motor y entorno | Recorrido verificado |
+|---|---|
+| PostgreSQL 16.9 en Windows | Se verificaron OID, dominios y arreglos, argumentos por nombre y opcionales, funciones anidadas, casos inciertos y rechazo de un rol auxiliar distinto. La ventana mostró candidatas y texto completo copiable al 200 %. La comparación aplicó el DDL selectivo en una transacción y comprobó los datos existentes. [Firmas](../build/qa-datagrip-019191/postgres-routine-final.log) · [DDL](../build/qa-datagrip-019191/postgres-schema-compare-final.log) |
+| MySQL Community 8.4.13 en Windows | Distinguió funciones homónimas de dos bases, tipos decimales en llamadas anidadas, columnas, conversiones explícitas, ampliación de enteros y candidatas en una llamada incompleta o con modificadores de tipo inválidos. El catálogo del editor se conservó al usar una conexión auxiliar. [MySQL](../build/qa-datagrip-019191/mysql-routine-final.log) |
+| MariaDB 10.4.32 en Windows | Repitió el escenario de MySQL con el controlador de MariaDB. El laboratorio desactiva E/S nativa para evitar un fallo del binario de prueba durante el arranque. [MariaDB](../build/qa-datagrip-019191/mariadb-routine-final.log) |
+| SQL Server LocalDB 17.0.4025.3 en Windows | Confirmó nombres de tres partes, alias de tipo, retornos de tabla, argumentos Unicode y anidados, ampliación de enteros, usuario efectivo y base del editor. La ventana al 200 % abrió la firma con su menú y mostró la candidata de una llamada incompleta con el nuevo atajo. [LocalDB](../build/qa-datagrip-019191/sqlserver-routine-final.log) |
+| Oracle Free 23.26.4 en Debian x64 | Conectó a `FREEPDB1` con un usuario con permiso de ejecución sobre el paquete de prueba. Comprobó dos sobrecargas, argumento opcional, nombre explícito, llamadas anidadas, ausencia de una función privada y rechazo de una sesión auxiliar de otro usuario. [Oracle](../build/qa-datagrip-019191/oracle-routine-final.log) |
+
+La cobertura por dialecto corresponde a las expresiones verificadas. La inferencia para nombres dinámicos y tipos complejos, y la refactorización por identidad de sobrecarga, conservan sus criterios pendientes. [Criterios globales](CRITERIOS_PENDIENTES.md#b-editor-conexiones-y-administración)
+
+## 0.19.190 · Zoom del 80 % en macOS
+
+El candidato usa el JAR con SHA-256 `d47f47668eca04e020a945780a26385b0d136f823745615ac45e406bd44806e1`. Las 1.412 entradas coinciden con la compilación de la suite de Windows. [Cotejo](../build/qa-scale-019190/jar-comparison.json)
+
+- La prueba de apariencia comprueba que el ajuste predeterminado o inválido en macOS selecciona el 80 % y que los valores explícitos de 85 %, 90 % y 125 % se conservan. También comprueba el regreso a **Predeterminado**. Windows y Linux esperan el 100 % predeterminado. [Prueba de apariencia](../tests/com/nexodb/ui/AppearanceZoomTest.java)
+- El ZIP de Windows arrancó con su runtime, la suite terminó con código 0 y la actualización de la beta 0.19.189 a 0.19.190 pasó en una instalación temporal. [Arranque](../build/qa-scale-019190/windows-native.log) · [Suite](../build/qa-scale-019190/windows-suite.log) · [Actualización](../build/qa-scale-019190/windows-update.log)
+- En Debian 12 x64 y ARM64, una cuenta estándar desempaquetó el candidato, abrió el runtime incluido y obtuvo la versión 0.19.190. Ambos casos verificaron el zoom de Linux al 100 % y la política de escalas definida en la prueba. [x64](../build/qa-scale-019190/debian-x64/debian-console.log) · [ARM64](../build/qa-scale-019190/debian-arm64/debian-console.log)
+- Los cinco paquetes pasaron la verificación de SHA-256, versión y contenido. Las dos variantes macOS conservaron el indicador de alta resolución y pasaron la inspección de permisos y CPU. [Paquetes](../build/qa-scale-019190/packages-final.log)
+- El recorrido gráfico de la barra de consultas espera el 80 % en los runners macOS de Intel y Apple Silicon. La ejecución visual de esta revisión queda pendiente en ambos. [Prueba de la barra](../tests/com/nexodb/ui/QueryCommandBarWindowTest.java) · [Ejecutor de escritorio](../tools/verify-desktop.py)
+
+[Manifiesto beta local](../dist/channels/beta/update-manifest.json) · [Evidencia y huellas](../build/qa-scale-019190/evidence.json)
+
+## 0.19.189 · Escala y paquetes de escritorio
+
+El candidato de escritorio parte de `cd790be`. Los cinco paquetes contienen el JAR con SHA-256 `0e2138b37ee857e17892666720c030dd37f4cac7f20f59cf3e91502252af2892`. La compilación de la suite de Windows coincidió en las 1.412 entradas del JAR. [Cotejo](../build/qa-scale-019189/jar-comparison.json)
+
+| Escenario | Verificación |
+|---|---|
+| Selección de escala | Las pruebas verifican la política de macOS del 85 % y la de Windows/Linux del 100 %, el zoom explícito, la recuperación de una preferencia inválida y la opción de restaurar el valor predeterminado. Se comprobaron la fuente del editor, los iconos propios y la estabilidad al cambiar de tema. [Prueba](../tests/com/nexodb/ui/AppearanceZoomTest.java) |
+| Barra de consultas | En Windows, la prueba contra el candidato pasó con la escala predeterminada. Verificó que los menús y las acciones de overflow siguen accesibles al reducir a 980 × 680, que las pestañas conservan su estado y que soltar un archivo abre otra consulta. Los runners macOS incluyen el mismo recorrido con el 85 % predeterminado. [Prueba](../tests/com/nexodb/ui/QueryCommandBarWindowTest.java) · [Ejecutor](../tools/verify-desktop.py) |
+| Windows x64 | `test.ps1` terminó con código 0. Se verificó la versión del instalador y arrancó el ZIP con su runtime incluido. La actualización del ZIP beta 0.19.188 a 0.19.189 pasó con una instalación temporal. [Suite](../build/qa-scale-019189/windows-suite.log) · [Arranque](../build/qa-scale-019189/windows-native.log) · [Actualización](../build/qa-scale-019189/windows-update.log) |
+| Debian 12 x64 y ARM64 | En máquinas virtuales desechables, una cuenta estándar desempaquetó la beta 0.19.188 y la reemplazó por la 0.19.189. Los runtimes de ambos paquetes devolvieron su versión y verificaron los zooms predeterminado, 85 %, 90 %, 125 % e inválido. El lanzador en la ruta normal de instalación inició la 0.19.189 como usuario estándar. [x64](../build/qa-scale-019189/debian-x64-repeat/debian-console.log) · [ARM64](../build/qa-scale-019189/debian-arm64-repeat/debian-console.log) |
+| macOS Intel y Apple Silicon | Se verificaron el SHA-256, CRC, versión del bundle, ejecutables, permisos y arquitectura Mach-O, y que ambos bundles marcan `NSHighResolutionCapable`. Quedan la prueba en pantalla Retina y la notarización. [Verificación de paquetes](../build/qa-scale-019189/packages-final.log) |
+
+El candidato usa los mismos nombres de paquete y manifiesto en el canal beta. El canal estable conserva sus archivos. [Manifiesto beta](../dist/channels/beta/update-manifest.json) · [Evidencia y huellas](../build/qa-scale-019189/evidence.json)
+
 ## 0.19.187 · Alcance de la sincronización
 
 ### Ensayos adicionales sobre el mismo JAR
@@ -679,6 +719,4 @@ El resto de la matriz conserva casos de los cortes anteriores. **Corte históric
 | BETA | Quality gate P0, pruebas de integración, paquete reproducible y manifiesto aislado por canal | CONTRATO EN WORKFLOW |
 | STABLE | Ninguna prueba crítica fallida o saltada, artefactos y hashes verificados en `dist` | PARCIAL |
 
-La selección de canal está implementada en `.github/workflows/publish.yml` mediante `workflow_dispatch.channel` y se valida en el manifiesto (`channel`). `STABLE` conserva las rutas históricas; `BETA` y `NIGHTLY` se publican bajo `dist/channels/beta` y `dist/channels/nightly`. Esto no equivale todavía a una matriz de pruebas reales por canal ni a una publicación remota: el workflow debe ejecutarse y sus artefactos deben revisarse antes de promocionar una entrega.
-
-Una ejecución bloqueada se conserva como `BLOCKED`; no se convierte en aprobada por omisión.
+La selección de canal está implementada en `.github/workflows/publish.yml` mediante `workflow_dispatch.channel` y se valida en el manifiesto (`channel`). `STABLE` conserva las rutas históricas; `BETA` y `NIGHTLY` se publican bajo `dist/channels/beta` y `dist/channels/nightly`. Esto no equivale todavía a una matriz de pruebas reales por canal ni a una publicación remota: el workflow debe ejecutarse y sus artefactos deben revisarse antes de promocion

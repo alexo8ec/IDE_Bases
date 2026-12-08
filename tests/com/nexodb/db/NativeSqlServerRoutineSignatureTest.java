@@ -24,6 +24,10 @@ public final class NativeSqlServerRoutineSignatureTest {
             }
             try (var statement = connection.createStatement()) {
                 statement.execute("CREATE FUNCTION dbo.routine_catalog_qa(@code int) RETURNS int AS BEGIN RETURN @code END");
+                statement.execute("CREATE FUNCTION dbo.qa_decimal(@p decimal(10,2)) RETURNS decimal(12,2) AS BEGIN RETURN @p END");
+                statement.execute("CREATE FUNCTION dbo.qa_total(@p decimal(12,2)) RETURNS decimal(12,2) AS BEGIN RETURN @p END");
+                statement.execute("CREATE FUNCTION dbo.qa_big(@p bigint) RETURNS bigint AS BEGIN RETURN @p END");
+                statement.execute("CREATE FUNCTION dbo.qa_unicode(@p nvarchar(10)) RETURNS nvarchar(10) AS BEGIN RETURN @p END");
                 connection.setCatalog("adisdb_diagram");
                 statement.execute("CREATE FUNCTION dbo.routine_catalog_qa(@code int) RETURNS bigint AS BEGIN RETURN @code END");
                 statement.execute("CREATE TYPE sales.[Branch Code] FROM nvarchar(12) NULL");
@@ -35,6 +39,14 @@ public final class NativeSqlServerRoutineSignatureTest {
             requireReturn(session, "SELECT dbo.routine_catalog_qa(1)", "int");
             requireReturn(session, "SELECT [adisdb_diagram].[dbo].[routine_catalog_qa](1)", "bigint");
             requireReturn(session, "SELECT [master].[dbo].[routine_catalog_qa](1)", "int");
+            requireReturn(session, "SELECT dbo.qa_total(dbo.qa_decimal(CAST(15 AS decimal(10,2))))", "decimal(12, 2)");
+            requireReturn(session, "SELECT dbo.qa_unicode(N'Á')", "nvarchar(10)");
+            var compatible = SqlRoutineSignatures.resolve(session, "SELECT dbo.qa_big(1)", 13);
+            if (compatible.compatible() == null || compatible.exact() != null)
+                throw new AssertionError("Expected integer widening: " + compatible);
+            var incomplete = SqlRoutineSignatures.resolve(session, "SELECT dbo.qa_big(", 18);
+            if (incomplete.signatures().size() != 1 || incomplete.exact() != null)
+                throw new AssertionError("Expected candidates while typing: " + incomplete);
             var alias = SqlRoutineSignatures.resolve(session, "SELECT [adisdb_diagram].sales.typed_argument('A')", 33);
             if (alias.exact() != null || alias.signatures().size() != 1
                     || !"[sales].[Branch Code]".equals(alias.signatures().get(0).parameters().get(0).type())

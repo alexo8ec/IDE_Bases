@@ -1,35 +1,35 @@
 {
-  "version": "0.19.188",
+  "version": "0.19.190",
   "channel": "BETA",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-win64.zip",
-  "sha256": "7928e622d6c2eb95f4d360706588b478cc05f469785a1c51795e5977c8d0b032",
-  "sizeBytes": 40719410,
-  "notes": "AdisDB 0.19.188: actualización disponible. Consulta el historial de cambios para ver las novedades verificadas.",
+  "sha256": "62dea5f4ec99fa1e9889393b0870aec7958d24b77b36ead57f906a5df6b1b3e0",
+  "sizeBytes": 40720108,
+  "notes": "AdisDB 0.19.190: AdisDB abre al 80 % de zoom de aplicación por defecto en macOS. Las escalas elegidas manualmente se conservan y Predeterminado vuelve al 80 %.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-win64.zip",
-      "sha256": "7928e622d6c2eb95f4d360706588b478cc05f469785a1c51795e5977c8d0b032",
-      "sizeBytes": 40719410
+      "sha256": "62dea5f4ec99fa1e9889393b0870aec7958d24b77b36ead57f906a5df6b1b3e0",
+      "sizeBytes": 40720108
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-linux-x64.deb",
-      "sha256": "351864a5830bea885e08809e2c6969b674709d93ee4869dfb1f26cc30dff64ad",
-      "sizeBytes": 62175180
+      "sha256": "7d1b5e0052e51eb5f88afae4db1fd1341240031edef2cea9327e422b30ae0f18",
+      "sizeBytes": 62175794
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-linux-arm64.deb",
-      "sha256": "9bda333a7c06659bd3fd1b4bd10f1b9df841879a8350894b86d9851aab1f71f3",
-      "sizeBytes": 61554796
+      "sha256": "5f3999fbf06cc8432868f23c1c7809edc60117d70e725fde9c3f0be39d3fac6c",
+      "sizeBytes": 61555136
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-macos-x64.zip",
-      "sha256": "96b6a29539a6924a21e0bd1d94cc74aeae93d4baa93dcb658ecb1f7ed977a019",
-      "sizeBytes": 53696351
+      "sha256": "c78c710a71b3ad01e680d001e2d1e0c955039c592d17ea71e22eabd2563dfeb2",
+      "sizeBytes": 53697050
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-macos-arm64.zip",
-      "sha256": "943165f522c8cad56ae2a567e8dd098362f7b5026c88e8105dc2b4922fceb3bb",
-      "sizeBytes": 58854662
+      "sha256": "1f986b42d97617ae2c1c17de8e263ac2fe23a8359eaa4c00094e73fbc7754294",
+      "sizeBytes": 58855359
     }
   }
 }

@@ -16,6 +16,7 @@ SCENARIOS = {
     "editor": "NativeMariaDbEditorCancellationTest",
     "diagram": "NativeMariaDbCatalogRelationshipTest",
     "sync": "NativeMysqlRowSynchronizationTest",
+    "routine": "NativeMysqlRoutineSignatureTest",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
@@ -38,7 +39,8 @@ def server_commands(bin_dir, folder, data, port, password, engine):
                 "adisdb_fixture", "ssl-mode=REQUIRED\n")
     return ([bin_dir / "mysql_install_db.exe", f"--datadir={data}", f"--port={port}", f"--password={password}"],
             [bin_dir / "mysqld.exe", f"--defaults-file={data / 'my.ini'}", f"--basedir={bin_dir.parent}",
-             f"--datadir={data}", "--bind-address=127.0.0.1", f"--port={port}", f"--log-error={folder / 'server.log'}"],
+             f"--datadir={data}", "--innodb-use-native-aio=0", "--bind-address=127.0.0.1", f"--port={port}",
+             f"--log-error={folder / 'server.log'}"],
             "root", "")
 
 
@@ -87,7 +89,7 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                 raise TimeoutError("The disposable MariaDB process did not start")
             env = dict(os.environ, ADISDB_MARIA_EDITOR_PASSWORD=password, APPDATA=str(folder), LOCALAPPDATA=str(folder))
             headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
-            package = "db" if scenario == "sync" else "ui"
+            package = "db" if scenario in {"sync", "routine"} else "ui"
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
             try:
                 attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
@@ -140,9 +142,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if os.name != "nt" or not shutil.which("javac"):
         parser.error("Windows database binaries and the Java compiler are required")
-    if args.engine == "mysql" and args.scenario != "sync":
-        parser.error("MySQL is supported for the synchronization scenario")
-    package = "db" if args.scenario == "sync" else "ui"
+    if args.engine == "mysql" and args.scenario not in {"sync", "routine"}:
+        parser.error("MySQL is supported for the synchronization and routine scenarios")
+    package = "db" if args.scenario in {"sync", "routine"} else "ui"
     source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,

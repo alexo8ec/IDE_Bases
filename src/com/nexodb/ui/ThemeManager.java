@@ -14,8 +14,9 @@ import java.util.Locale;
 import java.util.concurrent.*;
 
 public final class ThemeManager {
+    static final String DEFAULT_ZOOM = "default";
     private static final java.util.Set<String> INTERFACE_ZOOM_LEVELS =
-            java.util.Set.of("80", "90", "100", "110", "125", "150");
+            java.util.Set.of("80", "85", "90", "100", "110", "125", "150");
     private static final boolean MAC = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
     private static volatile String preference = AppSettings.get("theme", "system");
     private static String editorPreference = AppSettings.get("editor.theme", "workspace");
@@ -28,7 +29,7 @@ public final class ThemeManager {
     public static void initialize() {
         // FlatLaf zoom changes logical dimensions. Java's display transform continues to handle Retina pixels.
         if (!MAC) FlatLaf.setPreferredFontFamily("Segoe UI");
-        UIScale.setZoomFactor(Integer.parseInt(interfaceZoomPreference()) / 100f);
+        UIScale.setZoomFactor(interfaceZoomPercent(MAC, interfaceZoomPreference()) / 100f);
         systemDark = detectSystemDark();
         apply();
         watcher.scheduleWithFixedDelay(() -> {
@@ -43,13 +44,17 @@ public final class ThemeManager {
     public static String preference() { return preference; }
     static boolean isMac() { return MAC; }
     static String interfaceZoomPreference() {
-        String platformDefault = MAC ? "90" : "100";
-        String saved = AppSettings.get("ui.zoom", platformDefault);
-        return INTERFACE_ZOOM_LEVELS.contains(saved) ? saved : platformDefault;
+        String saved = AppSettings.get("ui.zoom", DEFAULT_ZOOM);
+        return INTERFACE_ZOOM_LEVELS.contains(saved) ? saved : DEFAULT_ZOOM;
+    }
+
+    static int interfaceZoomPercent(boolean mac, String preference) {
+        return INTERFACE_ZOOM_LEVELS.contains(preference) ? Integer.parseInt(preference) : (mac ? 80 : 100);
     }
 
     static void saveInterfaceZoom(String value) {
-        if (!INTERFACE_ZOOM_LEVELS.contains(value)) throw new IllegalArgumentException(value);
+        if (!DEFAULT_ZOOM.equals(value) && !INTERFACE_ZOOM_LEVELS.contains(value))
+            throw new IllegalArgumentException(value);
         AppSettings.put("ui.zoom", value);
     }
     /** Stores a preference for the next launch without changing the current UI. */

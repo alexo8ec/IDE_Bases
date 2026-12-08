@@ -42,11 +42,12 @@ public final class SqlRoutineSignatures {
             this(function, arguments, signatures, exact, null);
         }
     }
-    record Call(String catalog, String schema, String function, List<List<Token>> arguments) {}
+    record Call(String catalog, String schema, String function, List<List<Token>> arguments, boolean complete) {}
     private record Identity(String schema, String name, String specific) {}
     private record Type(String name, int jdbc) {
         static final Type UNKNOWN = new Type("?", Types.OTHER);
     }
+    private record Argument(String name, Type type) {}
     private static final class SignatureDraft {
         final List<Parameter> input = new ArrayList<>();
         String result = "";
@@ -56,6 +57,13 @@ public final class SqlRoutineSignatures {
         if (origin != reader && origin.profile().type() == DatabaseType.SQLSERVER) {
             return SqlServerRoutineSignatures.readInEditorContext(origin, reader, sql, caret);
         }
+        if (origin != reader && NativeScalarSignatures.supports(origin.profile().type())) {
+            var identity = NativeScalarSignatures.readerIdentity(origin);
+            if (!identity.equals(NativeScalarSignatures.readerIdentity(reader))) throw readerMismatch();
+            var answer = resolve(reader, sql, caret);
+            if (!identity.equals(NativeScalarSignatures.readerIdentity(origin))) throw readerMismatch();
+            return answer;
+        }
         if (origin.profile().type() != DatabaseType.POSTGRESQL || origin == reader) return resolve(reader, sql, caret);
         var context = PostgresRoutineSignatures.readContext(origin);
         PostgresRoutineSignatures.useContext(reader, context);
@@ -64,6 +72,10 @@ public final class SqlRoutineSignatures {
             throw new SQLException(tr("Cambió la base, el rol o la ruta de esquemas durante la lectura de firmas."));
         }
         return result;
+    }
+
+    private static SQLException readerMismatch() {
+        return new SQLException(tr("La lectura auxiliar no comparte el usuario o los roles de la consulta."));
     }
 
     public static Resolution resolve(JdbcSession session, String sql, int caret) throws SQLException {
@@ -76,18 +88,78 @@ public final class SqlRoutineSignatures {
             return PostgresRoutineSignatures.resolve(session, slice.text(), slice.caret(), call, tokens);
         }
         var visible = SqlCompletionScope.visibleBlocks(tokens, slice.caret(), engine);
-        var catalog = new SqlColumnCompletion(session);
-        String database = text(session.connection().getCatalog());
-        List<Type> inferred = new ArrayList<>();
-        for (var arg : call.arguments()) {
-            Type known = type(arg, engine);
-            inferred.add(known == Type.UNKNOWN ? catalogType(arg, visible, catalog, database, engine) : known);
+        return new Expressions(session, engine, visible).resolve(call, 0);
+    }
+
+    private static final class Expressions {
+        private final JdbcSession session;
+        private final DatabaseType engine;
+        private final List<SqlCompletionScope.Block> visible;
+        private final SqlColumnCompletion catalog;
+        private final String database;
+        private final java.util.Map<Call, List<Signature>> cache = new java.util.HashMap<>();
+        private int budget = 48;
+
+        Expressions(JdbcSession session, DatabaseType engine, List<SqlCompletionScope.Block> visible) throws SQLException {
+            this.session = session;
+            this.engine = engine;
+            this.visible = visible;
+            this.catalog = new SqlColumnCompletion(session);
+            this.database = engine == DatabaseType.ORACLE ? JdbcDatabaseContext.oracleSchema(session.connection())
+                    : text(session.connection().getCatalog());
         }
-        var candidates = engine == DatabaseType.SQLSERVER ? SqlServerRoutineSignatures.read(session, call) : signatures(session, call);
-        var matches = candidates.stream().filter(candidate ->
-                candidate.parameters().size() == inferred.size() && exactArguments(candidate, inferred)).toList();
-        return new Resolution(call.function(), inferred.stream().map(Type::name).toList(), candidates,
-                matches.size() == 1 ? matches.get(0) : null);
+
+        Resolution resolve(Call call, int depth) throws SQLException {
+            List<Argument> inferred = new ArrayList<>();
+            for (var argument : call.arguments()) {
+                boolean named = engine == DatabaseType.ORACLE && argument.size() > 3 && argument.get(0).name()
+                        && argument.get(1).keyword("=") && argument.get(2).keyword(">");
+                String name = named ? spelling(argument.get(0), engine) : "";
+                inferred.add(new Argument(name, infer(named ? argument.subList(3, argument.size()) : argument, depth)));
+            }
+            var key = new Call(call.catalog(), call.schema(), call.function(), List.of(), true);
+            var candidates = cache.get(key);
+            if (candidates == null) {
+                candidates = switch (engine) {
+                    case SQLSERVER -> SqlServerRoutineSignatures.read(session, call);
+                    case MYSQL, MARIADB, ORACLE -> NativeScalarSignatures.read(session, call, database);
+                    default -> signatures(session, call);
+                };
+                cache.put(key, candidates);
+            }
+            var matches = call.complete() ? candidates.stream().filter(candidate -> matches(candidate, inferred, false)).toList()
+                    : List.<Signature>of();
+            Signature exact = matches.size() == 1 ? matches.get(0) : null;
+            Signature compatible = null;
+            if (call.complete() && matches.isEmpty()
+                    && (engine == DatabaseType.SQLSERVER || engine == DatabaseType.MYSQL || engine == DatabaseType.MARIADB)) {
+                var widened = candidates.stream().filter(candidate -> matches(candidate, inferred, true)).toList();
+                if (widened.size() == 1) compatible = widened.get(0);
+            }
+            return new Resolution(call.function(), inferred.stream().map(argument -> argument.type().name()).toList(),
+                    candidates, exact, compatible);
+        }
+
+        private Type infer(List<Token> tokens, int depth) throws SQLException {
+            if (tokens.isEmpty() || depth > 8 || budget-- <= 0 || Thread.currentThread().isInterrupted()) return Type.UNKNOWN;
+            int size = tokens.size();
+            if (tokens.get(0).keyword("(") && SqlCompletionScope.closing(tokens, 0, size) == size - 1)
+                return infer(tokens.subList(1, size - 1), depth + 1);
+            Type literal = type(tokens, engine);
+            if (literal != Type.UNKNOWN) return literal;
+            int open = 0;
+            while (open < size && !tokens.get(open).keyword("(")) open++;
+            if (open > 0 && open < size && SqlCompletionScope.closing(tokens, open, size) == size - 1
+                    && !identifierParts(tokens.subList(0, open)).isEmpty()) {
+                var nested = call(tokens, tokens.get(open - 1).start(), engine);
+                if (nested != null) {
+                    var result = resolve(nested, depth + 1);
+                    var signature = result.exact() != null ? result.exact() : result.compatible();
+                    if (signature != null) return cast(signature.result().replaceFirst("\\([^()]*\\)$", ""), engine);
+                }
+            }
+            return catalogType(tokens, visible, catalog, database, engine);
+        }
     }
 
     private static List<Signature> signatures(JdbcSession session, Call call) throws SQLException {
@@ -119,12 +191,37 @@ public final class SqlRoutineSignatures {
         return List.copyOf(result);
     }
 
-    private static boolean exactArguments(Signature candidate, List<Type> inferred) {
-        for (int i = 0; i < inferred.size(); i++) {
-            Type actual = inferred.get(i);
-            if (actual.jdbc() == Types.OTHER || actual.jdbc() != candidate.parameters().get(i).jdbcType()) return false;
+    private static boolean matches(Signature candidate, List<Argument> inferred, boolean allowWidening) {
+        var parameters = candidate.parameters();
+        boolean[] used = new boolean[parameters.size()];
+        boolean named = false;
+        int positional = 0;
+        for (var argument : inferred) {
+            int index;
+            if (argument.name().isEmpty()) {
+                if (named) return false;
+                index = positional++;
+            } else {
+                named = true;
+                index = 0;
+                while (index < parameters.size() && !argument.name().equals(parameters.get(index).name())) index++;
+            }
+            if (index >= parameters.size() || used[index]) return false;
+            used[index] = true;
+            int from = argument.type().jdbc(), to = parameters.get(index).jdbcType();
+            if (from == Types.OTHER || (from != to && !(allowWidening && integerWidening(from, to)))) return false;
         }
+        for (int i = 0; i < used.length; i++) if (!used[i] && !parameters.get(i).optional()) return false;
         return true;
+    }
+
+    private static boolean integerWidening(int from, int to) {
+        return switch (from) {
+            case Types.TINYINT -> to == Types.SMALLINT || to == Types.INTEGER || to == Types.BIGINT;
+            case Types.SMALLINT -> to == Types.INTEGER || to == Types.BIGINT;
+            case Types.INTEGER -> to == Types.BIGINT;
+            default -> false;
+        };
     }
 
     static Call call(List<Token> tokens, int caret, DatabaseType dialect) {
@@ -135,7 +232,8 @@ public final class SqlRoutineSignatures {
             if (!name.name() || !tokens.get(i + 1).keyword("(") || name.keyword("CAST") || name.keyword("IN")
                     || name.keyword("VALUES") || name.keyword("OVER")) continue;
             int close = SqlCompletionScope.closing(tokens, i + 1, tokens.size());
-            if (close >= tokens.size() || caret > tokens.get(close).end()) continue;
+            boolean complete = close < tokens.size();
+            if (complete && caret > tokens.get(close).end()) continue;
             var args = new ArrayList<List<Token>>();
             int start = i + 2, depth = 0;
             for (int j = start; j < close; j++) {
@@ -148,15 +246,17 @@ public final class SqlRoutineSignatures {
                 }
             }
             if (start < close) args.add(tokens.subList(start, close));
+            else if (!args.isEmpty()) complete = false;
+            if (args.stream().anyMatch(List::isEmpty)) complete = false;
             String schema = i >= 2 && tokens.get(i - 1).keyword(".") && tokens.get(i - 2).name()
                     ? spelling(tokens.get(i - 2), dialect) : "";
             String catalog = "";
-            if (dialect == DatabaseType.SQLSERVER && i >= 3 && tokens.get(i - 3).keyword(".")) {
+            if ((dialect == DatabaseType.SQLSERVER || dialect == DatabaseType.ORACLE) && i >= 3 && tokens.get(i - 3).keyword(".")) {
                 if (schema.isEmpty() || i < 4 || !tokens.get(i - 4).name()
                         || i >= 5 && tokens.get(i - 5).keyword(".")) continue;
                 catalog = spelling(tokens.get(i - 4), dialect);
             }
-            found = new Call(catalog, schema, spelling(name, dialect), args);
+            found = new Call(catalog, schema, spelling(name, dialect), args, complete);
         }
         return found;
     }
@@ -164,22 +264,84 @@ public final class SqlRoutineSignatures {
     private static Type type(List<Token> argument, DatabaseType dialect) {
         if (argument.size() == 1) {
             var token = argument.get(0);
-            if (token.keyword("TRUE") || token.keyword("FALSE")) return new Type("BOOLEAN", Types.BOOLEAN);
-            if (!token.identifier() && token.value().matches("[+-]?[0-9]+")) {
-                try { Integer.parseInt(token.value()); return new Type("INTEGER", Types.INTEGER); }
-                catch (NumberFormatException ignored) { return Type.UNKNOWN; }
-            }
-            if (!token.identifier() && token.value().equals("<string>") && dialect != DatabaseType.POSTGRESQL)
-                return new Type("VARCHAR", Types.VARCHAR);
+            if (dialect != DatabaseType.SQLSERVER && (token.keyword("TRUE") || token.keyword("FALSE")))
+                return new Type("BOOLEAN", Types.BOOLEAN);
+            if (token.value().equals("<string>") && !token.identifier())
+                return cast(dialect == DatabaseType.ORACLE ? "CHAR" : "VARCHAR", dialect);
         }
         int size = argument.size();
-        if (size >= 5 && argument.get(0).keyword("CAST") && argument.get(size - 3).keyword("AS")
-                && argument.get(size - 1).keyword(")"))
-            return cast(argument.get(size - 2).value(), dialect);
-        if (dialect == DatabaseType.POSTGRESQL && size >= 4 && argument.get(size - 3).keyword(":")
-                && argument.get(size - 2).keyword(":")) return cast(argument.get(size - 1).value(), dialect);
-        if (size == 2 && argument.get(1).value().equals("<string>")) return cast(argument.get(0).value(), dialect);
+        if (size >= 5 && argument.get(0).keyword("CAST") && argument.get(1).keyword("(")
+                && SqlCompletionScope.closing(argument, 1, size) == size - 1) {
+            int depth = 0;
+            for (int i = 2; i < size - 1; i++) {
+                var token = argument.get(i);
+                if (token.keyword("(")) depth++;
+                else if (token.keyword(")")) depth--;
+                else if (depth == 0 && token.keyword("AS") && i > 2)
+                    return castType(argument.subList(i + 1, size - 1), dialect);
+            }
+        }
+        if (size == 2 && argument.get(0).keyword("N") && argument.get(1).value().equals("<string>"))
+            return cast(dialect == DatabaseType.SQLSERVER ? "NVARCHAR" : dialect == DatabaseType.ORACLE ? "NCHAR" : "VARCHAR", dialect);
+        if (dialect != DatabaseType.SQLSERVER && size == 2 && argument.get(1).value().equals("<string>")
+                && (argument.get(0).keyword("DATE") || argument.get(0).keyword("TIMESTAMP") || argument.get(0).keyword("TIME")))
+            return cast(argument.get(0).value(), dialect);
+        return numericLiteral(argument, dialect);
+    }
+
+    private static Type castType(List<Token> type, DatabaseType dialect) {
+        if (type.isEmpty() || !type.get(0).name() || type.get(0).identifier()) return Type.UNKNOWN;
+        String name = type.get(0).value();
+        if (type.size() == 1 || (type.size() == 2 && type.get(1).keyword("INTEGER")
+                && (type.get(0).keyword("SIGNED") || type.get(0).keyword("UNSIGNED"))))
+            return cast(name, dialect);
+        if (type.size() >= 4 && type.get(1).keyword("(") && type.get(type.size() - 1).keyword(")")
+                && validTypeModifiers(type.subList(2, type.size() - 1), dialect)) {
+            return cast(name, dialect);
+        }
         return Type.UNKNOWN;
+    }
+
+    private static boolean validTypeModifiers(List<Token> modifiers, DatabaseType dialect) {
+        var first = modifiers.get(0);
+        if (dialect == DatabaseType.SQLSERVER && modifiers.size() == 1 && first.keyword("MAX")) return true;
+        if (!unsignedInteger(first)) return false;
+        if (modifiers.size() == 1) return true;
+        if (dialect == DatabaseType.ORACLE && modifiers.size() == 2
+                && (modifiers.get(1).keyword("BYTE") || modifiers.get(1).keyword("CHAR"))) return true;
+        if (!modifiers.get(1).keyword(",")) return false;
+        return modifiers.size() == 3 && unsignedInteger(modifiers.get(2))
+                || dialect == DatabaseType.ORACLE && modifiers.size() == 4
+                && modifiers.get(2).keyword("-") && unsignedInteger(modifiers.get(3));
+    }
+
+    private static boolean unsignedInteger(Token token) {
+        return !token.identifier() && token.value().matches("[0-9]+");
+    }
+
+    private static Type numericLiteral(List<Token> tokens, DatabaseType dialect) {
+        if (tokens.isEmpty() || tokens.size() > 7) return Type.UNKNOWN;
+        var literal = new StringBuilder();
+        int end = tokens.get(0).start();
+        for (var token : tokens) {
+            if (token.identifier() || token.start() != end) return Type.UNKNOWN;
+            literal.append(token.value());
+            end = token.end();
+        }
+        String value = literal.toString();
+        if (value.length() > 64 || !value.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"))
+            return Type.UNKNOWN;
+        if (dialect == DatabaseType.ORACLE) return cast("NUMBER", dialect);
+        if (value.indexOf('e') >= 0 || value.indexOf('E') >= 0)
+            return cast(dialect == DatabaseType.SQLSERVER ? "FLOAT" : "DOUBLE", dialect);
+        if (value.contains(".")) return cast("DECIMAL", dialect);
+        try {
+            long integral = Long.parseLong(value);
+            if (integral >= Integer.MIN_VALUE && integral <= Integer.MAX_VALUE) return cast("INT", dialect);
+            return cast(dialect == DatabaseType.SQLSERVER ? "DECIMAL" : "BIGINT", dialect);
+        } catch (NumberFormatException outsideLong) {
+            return dialect == DatabaseType.SQLSERVER && value.length() <= 38 ? cast("DECIMAL", dialect) : Type.UNKNOWN;
+        }
     }
 
     private static Type catalogType(List<Token> argument, List<SqlCompletionScope.Block> blocks,
@@ -198,7 +360,9 @@ public final class SqlRoutineSignatures {
                 var columns = catalog.catalogColumns(source, database);
                 if (columns.isEmpty()) return Type.UNKNOWN;
                 for (var column : columns) {
-                    if (column.name().equals(spelling(leaf, dialect))) candidates.add(column.jdbcType());
+                    String expected = spelling(leaf, dialect);
+                    if (column.name().equals(expected) || (dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB)
+                            && column.name().equalsIgnoreCase(expected)) candidates.add(column.jdbcType());
                 }
             }
             if (candidates.size() > 1) return Type.UNKNOWN;
@@ -227,25 +391,42 @@ public final class SqlRoutineSignatures {
         return cast(name, DatabaseType.SQLSERVER).jdbc();
     }
 
+    static int nativeType(String name, DatabaseType dialect) {
+        return cast(name, dialect).jdbc();
+    }
+
     private static Type cast(String name, DatabaseType dialect) {
         String sql = name.toUpperCase(Locale.ROOT);
         int type = switch (sql) {
             case "INT", "INTEGER", "INT4" -> dialect == DatabaseType.ORACLE ? Types.NUMERIC : Types.INTEGER;
             case "INT8", "BIGINT" -> Types.BIGINT;
+            case "SIGNED" -> dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB ? Types.BIGINT : Types.OTHER;
             case "SMALLINT", "INT2" -> Types.SMALLINT;
+            case "TINYINT" -> Types.TINYINT;
+            case "MEDIUMINT", "PLS_INTEGER", "BINARY_INTEGER" -> Types.INTEGER;
             case "NUMERIC", "NUMBER" -> Types.NUMERIC;
             case "DECIMAL", "DEC" -> dialect == DatabaseType.POSTGRESQL ? Types.NUMERIC : Types.DECIMAL;
             case "CHAR", "CHARACTER" -> Types.CHAR;
             case "VARCHAR", "VARCHAR2" -> Types.VARCHAR;
+            case "NCHAR" -> Types.NCHAR;
+            case "NVARCHAR", "NVARCHAR2" -> Types.NVARCHAR;
             case "TEXT" -> Types.LONGVARCHAR;
             case "BOOLEAN", "BOOL" -> Types.BOOLEAN;
             case "DATE" -> Types.DATE;
-            case "TIMESTAMP", "DATETIME" -> Types.TIMESTAMP;
+            case "DATETIME2", "DATETIME", "SMALLDATETIME" -> Types.TIMESTAMP;
+            case "TIMESTAMP" -> dialect == DatabaseType.SQLSERVER ? Types.BINARY : Types.TIMESTAMP;
+            case "TIME" -> Types.TIME;
+            case "BINARY", "ROWVERSION" -> Types.BINARY;
+            case "RAW", "VARBINARY" -> Types.VARBINARY;
+            case "BIT" -> Types.BIT;
             case "REAL", "FLOAT4" -> Types.REAL;
-            case "DOUBLE", "FLOAT8" -> Types.DOUBLE;
+            case "BINARY_FLOAT" -> Types.REAL;
+            case "BINARY_DOUBLE", "DOUBLE", "FLOAT8" -> Types.DOUBLE;
+            case "FLOAT" -> dialect == DatabaseType.SQLSERVER ? Types.DOUBLE
+                    : dialect == DatabaseType.ORACLE ? Types.NUMERIC : Types.FLOAT;
             default -> Types.OTHER;
         };
-        return new Type(sql, type);
+        return type == Types.OTHER ? Type.UNKNOWN : new Type(sql, type);
     }
 
     private static String escaped(String text, String escape) {

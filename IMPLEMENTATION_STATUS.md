@@ -1,5 +1,22 @@
 # AdisDB — estado de implementación
 
+## 0.19.191 · Firmas SQL por dialecto
+
+- **Firma de función…** y **Ctrl+Mayús+Espacio** consultan el catálogo de la sesión. La ventana muestra firmas candidatas mientras se escribe y distingue coincidencias exactas y compatibles. La consulta del editor permanece como borrador.
+- MySQL y MariaDB leen el esquema de la función y los tipos declarados. SQL Server conserva base, esquema, alias de tipos y retornos de tabla. Oracle resuelve funciones autónomas y paquetes visibles, incluidos argumentos por nombre y valores predeterminados. Las expresiones complejas y los tipos definidos por el usuario conservan la revisión manual cuando su identidad no puede inferirse.
+- El alcance de cinco recorridos de DataGrip suma **10/10**. El criterio global de tipos, firmas y refactorización conserva **1/2** hasta verificar referencias de catálogo y renombrados entre archivos en los dialectos restantes. [Comparación por producto](docs/PROFESSIONAL_PARITY_MATRIX.md#019191--comparación-por-recorridos) · [Pruebas](docs/TEST_MATRIX.md#019191--firmas-por-dialecto)
+
+## 0.19.190 · Zoom del 80 % en macOS
+
+- Las instalaciones de macOS sin un zoom explícito usan el 80 %. Elegir **Predeterminado** restablece esa escala en el próximo arranque. El editor, los controles y los iconos que usan el zoom conservan el mismo factor. Windows y Linux mantienen el 100 % predeterminado.
+- La firma pública y la notarización se reservan para el último hito de distribución. [Matriz de pruebas](docs/TEST_MATRIX.md#019190--zoom-del-80--en-macos) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
+
+## 0.19.189 · Escala de interfaz en macOS
+
+- La escala predeterminada en macOS baja del 90 % al 85 % en puntos lógicos. FlatLaf ajusta los controles Swing y el editor usa el mismo porcentaje. Los iconos dibujados por AdisDB siguen el zoom en macOS y los SVG de FlatLaf conservan su propio escalado.
+- **Preferencias → Idioma y apariencia → Zoom de la aplicación** admite **Predeterminado** y **85 %**. Las instalaciones con un porcentaje explícito conservan esa elección. Windows y Linux siguen iniciando al 100 % de manera predeterminada.
+- La matriz añade el recorrido gráfico de la barra de consultas con el zoom predeterminado en macOS. El aspecto del paquete debe comprobarse en macOS con pantalla Retina. [Matriz de pruebas](docs/TEST_MATRIX.md#019189--escala-y-paquetes-de-escritorio)
+
 ## 0.19.187 · Alcance de la sincronización selectiva
 
 - La comparación de MySQL y MariaDB registra la cuenta, el rol y la definición de ambas tablas. El destino se comprueba de nuevo bajo el bloqueo de las filas antes de escribir. La sesión de escritura debe mantener activas las claves foráneas. Los cambios de los perfiles y recetas programados conservan sus controles de aprobación existentes.

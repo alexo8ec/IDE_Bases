@@ -127,7 +127,7 @@ if ($LASTEXITCODE -ne 0) { throw 'La prueba del historial de versiones fallo.' }
 if ($LASTEXITCODE -ne 0) { throw 'La versión incorporada en el paquete no coincide con VERSION.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.AppearanceTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de apariencia fallaron.' }
-foreach ($zoom in @('80', '125', 'invalid')) {
+foreach ($zoom in @('default', '80', '85', '90', '125', 'invalid')) {
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.AppearanceZoomTest $zoom
     if ($LASTEXITCODE -ne 0) { throw "Falló la prueba de zoom para $zoom." }
 }

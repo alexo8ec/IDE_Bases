@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.191 — ayuda de firmas SQL en más motores
+
+- El editor muestra firmas de Oracle, MySQL, MariaDB y SQL Server, incluidas funciones anidadas, tipos explícitos y argumentos opcionales cuando el catálogo los declara.
+- Control + Mayús + Espacio abre la ayuda mientras se escribe la llamada. Las firmas no concluyentes se muestran como candidatas.
+
+## 0.19.190 — escala predeterminada del 80 % en macOS
+
+- AdisDB abre al 80 % de zoom de aplicación por defecto en macOS. Las escalas elegidas manualmente se conservan y Predeterminado vuelve al 80 %.
+
+## 0.19.189 — interfaz más compacta en macOS
+
+- macOS abre al 85 % de zoom de aplicación por defecto. Los menús, pestañas, iconos y el editor ocupan menos espacio y el renderizado Retina conserva su resolución.
+- Idioma y apariencia permite volver a la escala predeterminada o elegir 85 % de forma explícita. Las escalas guardadas se respetan.
+
 ## 0.19.188 - conexión con MongoDB Atlas SQL
 
 - El formulario conserva la URL JDBC de Atlas SQL al editar otros campos y genera TLS con autenticación en admin para endpoints federados.

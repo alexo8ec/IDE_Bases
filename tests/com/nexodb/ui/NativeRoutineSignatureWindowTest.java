@@ -112,10 +112,30 @@ public final class NativeRoutineSignatureWindowTest {
                 dialog.dispose();
                 return null;
             });
+            var incomplete = "SELECT [adisdb_diagram].[dbo].[routine_catalog_qa](";
+            edt(() -> {
+                var pane = openDraft(panel, incomplete, incomplete.length());
+                var shortcut = javax.swing.KeyStroke.getKeyStroke("ctrl shift SPACE");
+                var actionName = pane.getInputMap().get(shortcut);
+                if (actionName == null || pane.getActionMap().get(actionName) == null)
+                    throw new AssertionError("Missing function signature shortcut");
+                pane.getActionMap().get(actionName).actionPerformed(
+                        new java.awt.event.ActionEvent(pane, java.awt.event.ActionEvent.ACTION_PERFORMED, ""));
+                return null;
+            });
+            await(() -> signatureDialog() != null);
+            edt(() -> {
+                var dialog = signatureDialog();
+                var table = find(dialog, JTable.class);
+                if (table == null || table.getRowCount() != 1 || "Exact match".equals(table.getValueAt(0, 2)))
+                    throw new AssertionError("The shortcut did not show a candidate for the incomplete call");
+                dialog.dispose();
+                return null;
+            });
         } finally {
             closeEditor(frame);
         }
-        System.out.println("NativeSqlServerRoutineWindowTest: OK (editor menu, English dark theme, qualified signature and unchanged editor database)");
+        System.out.println("NativeSqlServerRoutineWindowTest: OK (editor menu, shortcut, incomplete call, English dark theme, qualified signature and unchanged editor database)");
     }
 
     private static JFrame openEditor(QueryPanel panel, JdbcSession session) throws Exception {
@@ -140,11 +160,7 @@ public final class NativeRoutineSignatureWindowTest {
 
     private static void openSignature(QueryPanel panel, String sql, int caret) throws Exception {
         edt(() -> {
-            if (!panel.openNewQuery(sql)) throw new AssertionError("Could not open the SQL draft");
-            var field = QueryPanel.class.getDeclaredField("editor");
-            field.setAccessible(true);
-            var pane = (SqlEditorPane) field.get(panel);
-            pane.setCaretPosition(caret);
+            var pane = openDraft(panel, sql, caret);
             for (var component : pane.getComponentPopupMenu().getComponents()) {
                 if (component instanceof JMenuItem item && "Function signature…".equals(item.getText())) {
                     item.doClick(0);
@@ -154,6 +170,15 @@ public final class NativeRoutineSignatureWindowTest {
             throw new AssertionError("The editor is missing its localized function signature menu item");
         });
         await(() -> signatureDialog() != null);
+    }
+
+    private static SqlEditorPane openDraft(QueryPanel panel, String sql, int caret) throws Exception {
+        if (!panel.openNewQuery(sql)) throw new AssertionError("Could not open the SQL draft");
+        var field = QueryPanel.class.getDeclaredField("editor");
+        field.setAccessible(true);
+        var pane = (SqlEditorPane) field.get(panel);
+        pane.setCaretPosition(caret);
+        return pane;
     }
 
     private static JDialog signatureDialog() {

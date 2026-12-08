@@ -1,6 +1,7 @@
 package com.nexodb.ui;
 
 import com.formdev.flatlaf.extras.FlatSVGIcon;
+import com.formdev.flatlaf.util.UIScale;
 import com.nexodb.model.DatabaseType;
 
 import javax.swing.*;
@@ -67,20 +68,26 @@ public final class IconFactory {
         };
     }
 
+    private static int logicalIconSize(int size) {
+        // FlatSVGIcon already applies FlatLaf scaling. These custom icons draw at their own logical size.
+        return ThemeManager.isMac() ? Math.max(1, Math.round(size * UIScale.getZoomFactor())) : size;
+    }
+
     private record RasterIcon(Image image, int size) implements Icon {
-        @Override public int getIconWidth() { return size; }
-        @Override public int getIconHeight() { return size; }
+        @Override public int getIconWidth() { return logicalIconSize(size); }
+        @Override public int getIconHeight() { return logicalIconSize(size); }
 
         @Override public void paintIcon(Component component, Graphics graphics, int x, int y) {
             Graphics2D g = (Graphics2D) graphics.create();
             try {
                 g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                int extent = getIconWidth();
                 int sourceWidth = Math.max(1, image.getWidth(component));
                 int sourceHeight = Math.max(1, image.getHeight(component));
-                double scale = Math.min((double) size / sourceWidth, (double) size / sourceHeight);
+                double scale = Math.min((double) extent / sourceWidth, (double) extent / sourceHeight);
                 int width = Math.max(1, (int) Math.round(sourceWidth * scale));
                 int height = Math.max(1, (int) Math.round(sourceHeight * scale));
-                g.drawImage(image, x + (size - width) / 2, y + (size - height) / 2, width, height, component);
+                g.drawImage(image, x + (extent - width) / 2, y + (extent - height) / 2, width, height, component);
             } finally {
                 g.dispose();
             }
@@ -88,14 +95,14 @@ public final class IconFactory {
     }
 
     private record VectorIcon(Kind kind, int size, Color color) implements Icon {
-        @Override public int getIconWidth() { return size; }
-        @Override public int getIconHeight() { return size; }
+        @Override public int getIconWidth() { return logicalIconSize(size); }
+        @Override public int getIconHeight() { return logicalIconSize(size); }
 
         @Override public void paintIcon(Component component, Graphics graphics, int x, int y) {
             Graphics2D g = (Graphics2D) graphics.create();
             try {
                 g.translate(x, y);
-                double scale = size / 18.0;
+                double scale = getIconWidth() / 18.0;
                 g.scale(scale, scale);
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);

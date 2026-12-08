@@ -618,7 +618,7 @@ public final class QueryPanel extends JPanel {
         menu.addSeparator();menuItem(menu,"Cortar",IconFactory.Kind.EDIT,"control X",pane::cut);menuItem(menu,"Copiar",IconFactory.Kind.SQL,"control C",pane::copy);menuItem(menu,"Pegar",IconFactory.Kind.FOLDER,"control V",pane::paste);menuItem(menu,"Seleccionar todo",IconFactory.Kind.TABLE,"control A",pane::selectAll);
         menu.addSeparator();menuItem(menu,"Guardar consulta SQL…",IconFactory.Kind.SAVE,"control S",()->saveSql(pane,false,()->{}));
         menuItem(menu,"Insertar fragmento SQL…",IconFactory.Kind.ADD,"control J",this::showSnippetLibrary);
-        menuItem(menu,"Firma de función…",IconFactory.Kind.INFO,null,this::showRoutineSignature);
+        menuItem(menu,"Firma de función…",IconFactory.Kind.INFO,"control shift SPACE",this::showRoutineSignature);
         menuItem(menu,"Renombrar identificador…",IconFactory.Kind.EDIT,"control alt R",this::renameIdentifier);
         JMenuItem inspect = menuItem(menu, "Inspeccionar SQL…", IconFactory.Kind.SEARCH, null, () -> inspectSql(pane));
         menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener(){public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e){inspect.setEnabled(!pane.getText().isBlank());undo.setEnabled(!fileBusy&&pane.canUndoEdit());redo.setEnabled(!fileBusy&&pane.canRedoEdit());}public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e){}public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e){}});return menu;
@@ -980,11 +980,15 @@ public final class QueryPanel extends JPanel {
         actions.put("cancel-sql", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { dismissCompletionOrCancelSql(); }});
         actions.put("export-csv", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { exportData(); }});
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, KeyEvent.CTRL_DOWN_MASK), "show-completions");
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, KeyEvent.CTRL_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK), "show-routine-signature");
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "completion-down");
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), "completion-up");
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "completion-enter");
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "completion-tab");
         actions.put("show-completions", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { showCompletions(true); }});
+        actions.put("show-routine-signature", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { showRoutineSignature(); }
+        });
         actions.put("completion-down", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { completionMove(1, DefaultEditorKit.downAction); }});
         actions.put("completion-up", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { completionMove(-1, DefaultEditorKit.upAction); }});
         actions.put("completion-enter", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { completionAcceptOrDefault(DefaultEditorKit.insertBreakAction); }});

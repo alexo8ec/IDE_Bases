@@ -1,0 +1,78 @@
+{
+  "product": "AdisDB",
+  "version": "0.19.190",
+  "publisher": "Alex Mite Salazar",
+  "contact": "alexo8ec@hotmail.com",
+  "installer": {
+    "file": "AdisDB-setup.exe",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/installer/AdisDB-setup.exe",
+    "sha256": "08d373fa2fd6cc3c1045dede87598738fba745066e58b1ed2729a89d9413efa6"
+  },
+  "portable": {
+    "file": "AdisDB-win64.zip",
+    "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-win64.zip",
+    "sha256": "62dea5f4ec99fa1e9889393b0870aec7958d24b77b36ead57f906a5df6b1b3e0"
+  },
+  "signing": {
+    "required": false,
+    "certificateConfigured": false,
+    "installer": {
+      "file": "AdisDB-setup.exe",
+      "sha256": "08d373fa2fd6cc3c1045dede87598738fba745066e58b1ed2729a89d9413efa6",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false,
+      "timestampAuthority": ""
+    },
+    "launcher": {
+      "file": "AdisDB.exe",
+      "sha256": "27b2eb1a1ebf3c04a930e964b0aa666ef379031ed01652989e922de8b834633f",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false,
+      "timestampAuthority": ""
+    },
+    "taskLauncher": {
+      "file": "AdisDB Tasks.exe",
+      "sha256": "989c2c9f49f97ff013944ba1caeab233ebb7b0eed6404a0a7f8da3aa79b0f4af",
+      "signed": false,
+      "status": "NotSigned",
+      "signer": "",
+      "thumbprint": "",
+      "timestamped": false,
+      "timestampAuthority": ""
+    }
+  },
+  "notes": "AdisDB 0.19.190: AdisDB abre al 80 % de zoom de aplicación por defecto en macOS. Las escalas elegidas manualmente se conservan y Predeterminado vuelve al 80 %.",
+  "platforms": {
+    "windows-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-win64.zip",
+      "sha256": "62dea5f4ec99fa1e9889393b0870aec7958d24b77b36ead57f906a5df6b1b3e0",
+      "sizeBytes": 40720108
+    },
+    "linux-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-linux-x64.deb",
+      "sha256": "7d1b5e0052e51eb5f88afae4db1fd1341240031edef2cea9327e422b30ae0f18",
+      "sizeBytes": 62175794
+    },
+    "linux-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-linux-arm64.deb",
+      "sha256": "5f3999fbf06cc8432868f23c1c7809edc60117d70e725fde9c3f0be39d3fac6c",
+      "sizeBytes": 61555136
+    },
+    "macos-x64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-macos-x64.zip",
+      "sha256": "c78c710a71b3ad01e680d001e2d1e0c955039c592d17ea71e22eabd2563dfeb2",
+      "sizeBytes": 53697050
+    },
+    "macos-arm64": {
+      "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/channels/beta/AdisDB-macos-arm64.zip",
+      "sha256": "1f986b42d97617ae2c1c17de8e263ac2fe23a8359eaa4c00094e73fbc7754294",
+      "sizeBytes": 58855359
+    }
+  }
+}
