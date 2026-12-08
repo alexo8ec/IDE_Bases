@@ -1,5 +1,50 @@
 # Matriz de paridad profesional
 
+## 0.19.197 · Navicat Premium y DBeaver Ultimate
+
+| Referente | AdisDB | Evidencia de esta entrega | Brecha principal |
+|---|---:|---|---|
+| Navicat Premium | **10/10** | La programación recurrente y la reanudación entre MySQL y PostgreSQL completan el recorrido de transferencias programadas. La prueba conserva los lotes confirmados y aplica únicamente los datos pendientes o nuevos. | Ampliar la matriz de rutas de transferencia, la conversión de rutinas y la restauración programada por edición de servidor. |
+| DBeaver Ultimate | **9/10** | Pares de tablas 2, mapeo de columnas y clave 2, comparación desde resultados cargados 2, escritura selectiva multimotor 2, cobertura de tareas multimotor 1. | Probar las tareas reutilizables en más destinos y ampliar la escritura revisada a otros motores. |
+
+La evaluación usa cinco recorridos por referente. La madurez global ponderada conserva **7,19/10**. [Pruebas del candidato](TEST_MATRIX.md#019197--resultados-cargados-y-transferencia-recurrente) · [Automatización de Navicat](https://www.navicat.com/en/products/automation?product=navicat-premium) · [Comparación de datos en DBeaver](https://dbeaver.com/docs/dbeaver/Data-compare/)
+
+## 0.19.196 · Navicat Premium
+
+| Recorrido | Puntos | Evidencia |
+|---|---:|---|
+| Copia relacionada en un mismo motor | 2/2 | Claves foráneas y reanudación en los ensayos nativos de transferencia relacionada. |
+| Revisión y sincronización selectiva | 2/2 | La CLI revisa, aprueba y sincroniza las filas elegidas de MySQL y MariaDB. |
+| Conversión entre motores | 2/2 | El recorrido definido cubre UUID y sus valores predeterminados, JSON, texto sin límite y enteros sin signo con valores máximos. |
+| Transferencia recurrente | 1/2 | Hay tareas reutilizables. Quedan por verificar recurrencia, reintentos y reanudación conjunta entre servidores de motores distintos. |
+| Restauración programada por motor | 2/2 | MySQL y MariaDB, más la restauración repetida desde un respaldo verificado hacia otra base en PostgreSQL y SQL Server LocalDB. |
+
+**Resultado de los cinco recorridos · 9/10**, frente a 7/10 en la evaluación anterior. La conversión de rutinas, los tipos dependientes del proveedor y la repetición de restauraciones con dependencias cíclicas en SQL Server quedan fuera del recorrido probado. La nota ponderada del IDE se mantiene en **7,19/10**. [Pruebas del candidato](TEST_MATRIX.md#019196--conversiones-y-restauración-programada) · [Transferencia de datos en Navicat Premium](https://www.navicat.com/en/products/data-transfer?product=navicat-premium) · [Matriz de Navicat Premium](https://www.navicat.com/en/products/navicat-premium-feature-matrix)
+
+## 0.19.195 · dbForge Studio for MySQL
+
+| Recorrido | Puntos | Evidencia |
+|---|---:|---|
+| Comparación por clave | 2/2 | Mapeo explícito de columnas y recuento de ausencias, filas adicionales y modificaciones. |
+| Sincronización selectiva | 2/2 | Escritura de la selección aprobada con comprobación del destino bajo bloqueo. |
+| Informe por columna | 2/2 | Informe HTML de la comparación y recuentos por columna. |
+| Automatización por CLI | 2/2 | Vista previa, aprobación y escritura en procesos independientes con auditoría y códigos de salida. |
+| Respaldo y restauración automatizados | 2/2 | El programador verificó recurrencia, retención, restauración en otra base, integridad y el informe del destino con roles restringidos en MySQL 8.4.13 y MariaDB 10.4.32 y 12.3.3. |
+
+**Resultado de los cinco recorridos · 10/10.** Los puntos provienen de pruebas de AdisDB. La comparación directa de cada producto con los mismos datos y hardware sigue pendiente. [Pruebas de respaldo](TEST_MATRIX.md#019195--respaldo-y-restauración-programados) · [Respaldo por CLI de dbForge](https://docs.devart.com/studio-for-mysql/backup-and-restore-of-mysql-databases/backup-arguments-cmd.html)
+
+## 0.19.194 · dbForge Studio for MySQL
+
+| Recorrido | Puntos | Evidencia |
+|---|---:|---|
+| Comparación por clave | 2/2 | La receta mapea las columnas y registra ausencias, filas adicionales y modificaciones. |
+| Sincronización selectiva | 2/2 | El comando aplica la selección aprobada y comprueba los valores bajo bloqueo. |
+| Informe por columna | 2/2 | HTML de la comparación y recuentos por columna. |
+| Automatización por CLI | 2/2 | Procesos independientes verificaron comparación, selección, aprobación, salida estructurada y auditoría en MySQL y MariaDB. |
+| Respaldo y restauración automatizados | 1/2 | Queda repetir la restauración programada en servidores con distintos roles y versiones. |
+
+**Resultado del alcance documentado · 9/10.** El punto nuevo corresponde al flujo de comparación y sincronización reproducido en AdisDB. La comparación directa bajo las mismas condiciones con dbForge queda pendiente. [Matriz de pruebas](TEST_MATRIX.md#019194--comparación-y-sincronización-por-cli) · [CLI de dbForge](https://docs.devart.com/studio-for-mysql/comparing-and-synchronizing-data-in-databases/comparing-data-through-cmd.html)
+
 ## 0.19.192 · Oracle SQL Developer
 
 La evaluación conserva los cinco recorridos de Oracle de la 0.19.191. La administración de PDB y los planes estimados suman **2/2** dentro de Oracle Free 23.26.4. Con una cuenta restringida se verificaron los operadores, el catálogo y la ausencia de ejecución de la consulta. Desde la raíz se verificaron cierre, apertura en lectura, apertura en escritura, protección de la semilla y rechazo de una aprobación obsoleta.

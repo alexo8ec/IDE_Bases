@@ -34,12 +34,19 @@ final class EngineAdministrationPanel extends JPanel {
             var store=new JButton("Query Store",IconFactory.of(IconFactory.Kind.HISTORY,16));
             store.addActionListener(event->openQueryStore.run());
             actions.add(store);
+            var agent = new JButton("SQL Server Agent", IconFactory.of(IconFactory.Kind.SETTINGS, 16));
+            agent.addActionListener(event -> new SqlServerAgentDialog(this, origin).setVisible(true));
+            actions.add(agent);
         }
         if (origin.profile().type() == com.nexodb.model.DatabaseType.POSTGRESQL) {
             var locks = UiLanguage.button("Bloqueos");
             locks.setIcon(IconFactory.of(IconFactory.Kind.LOCK, 16));
             locks.addActionListener(event -> openPostgresLocks.run());
             actions.add(locks);
+            var tools = UiLanguage.button("Administrar PostgreSQL…");
+            tools.setIcon(IconFactory.of(IconFactory.Kind.DATABASE, 16));
+            tools.addActionListener(event -> new PostgresAdministrationDialog(this, origin).setVisible(true));
+            actions.add(tools);
         }
         if (origin.profile().type() == com.nexodb.model.DatabaseType.ORACLE) {
             var tools = UiLanguage.button("Herramientas Oracle…");

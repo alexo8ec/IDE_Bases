@@ -651,14 +651,40 @@ public final class ScheduledTasks implements AutoCloseable {
                             var analyzed = SqlImportService.analyze(Path.of(task.script()), original.type(), control);
                             if (!analyzed.sha256().equals(task.hash()))
                                 throw new IOException("El archivo SQL cambió. Revisa de nuevo la tarea.");
+                            Path manifest = BackupCatalog.manifest(analyzed.file());
+                            boolean backup = Files.exists(manifest, LinkOption.NOFOLLOW_LINKS);
+                            if (backup) {
+                                var metadata = AtomicProperties.read(manifest);
+                                if (!BackupCatalog.matches(analyzed.file(), analyzed.bytes(), analyzed.sha256(), metadata))
+                                    throw new IOException("El respaldo cambió o está incompleto. Revisa su manifiesto.");
+                                String engine = metadata.getProperty("engine", "");
+                                boolean mysqlFamily = SqlBackupService.supported(original.type())
+                                        && (engine.equals("MYSQL") || engine.equals("MARIADB"));
+                                if (!engine.equals(original.type().name()) && !mysqlFamily)
+                                    throw new IOException("El respaldo corresponde a otro motor. Revisa el respaldo y la conexión de destino.");
+                            }
                             try (var pin = ManagedConnection.pin(session.connection())) {
-                                var result = SqlImportService.restoreScheduled(session, analyzed, task.database(), control, () -> {
+                                var result = SqlImportService.restoreScheduled(session, analyzed, task.database(), control, backup, () -> {
                                     control.check();
                                     beginWrite(task, null);
                                     auditScript(task, original.name(), "APPROVED");
                                 });
                                 status = "Script completado: " + result.executed() + " sentencias";
                                 auditScript(task, auditConnection, "EXECUTED");
+                                if (backup) {
+                                    Path receipt = folder.resolve(prefix + "-restauracion.json");
+                                    try {
+                                        SqlFiles.write(receipt, Json.stringify(Map.of(
+                                                "outcome", "RESTORED", "taskId", task.id(), "engine", original.type().name(),
+                                                "database", task.database(), "backupSha256", analyzed.sha256(),
+                                                "executedStatements", result.executed(), "skippedStatements", result.skipped(),
+                                                "completedAt", Instant.now().toString())) + "\n");
+                                        output = receipt.toString();
+                                    } catch (IOException error) {
+                                        reportSaved = false;
+                                        status += ". La restauración terminó y el informe quedó sin guardar.";
+                                    }
+                                }
                             }
                         }
                         case REPORT -> {
@@ -863,7 +889,7 @@ public final class ScheduledTasks implements AutoCloseable {
                             "Sincronización verificada. Insertadas " + write.inserted()
                                     + ", actualizadas " + write.updated() + " · intentos " + attempt + ".");
                 } catch (SQLException failure) {
-                    if (committed || attempt >= 3 || !retryableSynchronizationLock(failure)) throw failure;
+                    if (committed || attempt >= 3 || !retryableSynchronizationLock(failure, destination.type())) throw failure;
                     control.check();
                     Thread.sleep(200L * attempt);
                 }
@@ -902,7 +928,7 @@ public final class ScheduledTasks implements AutoCloseable {
                             "Sincronización por lotes verificada. Insertadas en destino " + forward.inserted()
                                     + ", actualizadas " + forward.updated() + ", añadidas al origen " + reverse.inserted() + ".");
                 } catch (SQLException failure) {
-                    if (committed.get() || attempt >= 3 || !retryableSynchronizationLock(failure)) throw failure;
+                    if (committed.get() || attempt >= 3 || !retryableSynchronizationLock(failure, destination.type())) throw failure;
                     control.check();
                     Thread.sleep(200L * attempt);
                 }
@@ -917,7 +943,11 @@ public final class ScheduledTasks implements AutoCloseable {
     private static void synchronizationLockTimeout(JdbcSession writer) throws SQLException {
         try (var statement = writer.connection().createStatement()) {
             statement.setQueryTimeout(5);
-            statement.execute("SET SESSION innodb_lock_wait_timeout = 5");
+            statement.execute(switch (writer.profile().type()) {
+                case POSTGRESQL -> "SET lock_timeout = '5s'";
+                case SQLSERVER -> "SET LOCK_TIMEOUT 5000";
+                default -> "SET SESSION innodb_lock_wait_timeout = 5";
+            });
         }
     }
 
@@ -934,8 +964,12 @@ public final class ScheduledTasks implements AutoCloseable {
             throw new IOException("Cambió la cuenta o la definición de una tabla. Vuelve a revisar la tarea.");
     }
 
-    private static boolean retryableSynchronizationLock(SQLException failure) {
+    private static boolean retryableSynchronizationLock(SQLException failure, DatabaseType engine) {
         String state = failure.getSQLState();
+        if (engine == DatabaseType.POSTGRESQL)
+            return "55P03".equals(state) || "40P01".equals(state) || "40001".equals(state);
+        if (engine == DatabaseType.SQLSERVER)
+            return failure.getErrorCode() == 1222 || failure.getErrorCode() == 1205;
         return ("40001".equals(state) || "HY000".equals(state))
                 && (failure.getErrorCode() == 1213 || failure.getErrorCode() == 1205);
     }

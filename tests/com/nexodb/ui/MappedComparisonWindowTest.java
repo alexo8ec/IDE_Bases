@@ -1,6 +1,7 @@
 package com.nexodb.ui;
 
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.QueryResult;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.I18n;
@@ -48,7 +49,48 @@ public final class MappedComparisonWindowTest {
             Files.deleteIfExists(report);
             Files.deleteIfExists(directory);
         }
-        System.out.println("MappedComparisonWindowTest: OK (discarded stale comparison, labeled unequal coverage, saved private HTML, visible actions)");
+        verifyLoaded();
+        System.out.println("MappedComparisonWindowTest: OK (stale comparison, private HTML, visible actions, offline results with partial coverage)");
+    }
+
+    private static void verifyLoaded() throws Exception {
+        QueryResult origin, target;
+        try (var session = JdbcSession.open(profile("mapped_cached"), new char[0])) {
+            session.execute("CREATE TABLE ITEM (ID INT PRIMARY KEY, LABEL VARCHAR(20))", 5);
+            session.execute("INSERT INTO ITEM VALUES (1, 'anterior'), (2, 'otra')", 5);
+            origin = session.execute("SELECT ID, LABEL FROM ITEM ORDER BY ID", 5);
+            session.execute("UPDATE ITEM SET LABEL='actual' WHERE ID=1", 5);
+            target = session.execute("SELECT ID, LABEL FROM ITEM ORDER BY ID", 1);
+        }
+        var dialog = edt(() -> {
+            var window = new MappedComparisonDialog(null, new MappedComparisonDialog.Loaded("Anterior", origin),
+                    new MappedComparisonDialog.Loaded("Actual", target));
+            window.setModal(false);
+            window.setSize(480, 350);
+            window.setVisible(true);
+            return window;
+        });
+        try {
+            edt(() -> {
+                var mapping = field(dialog, "mapping", DefaultTableModel.class);
+                require(mapping.getRowCount() == 2, "The loaded labels were not mapped");
+                mapping.setValueAt(Boolean.TRUE, 0, 2);
+                field(dialog, "run", JButton.class).doClick(0);
+                return null;
+            });
+            JButton report = field(dialog, "saveReport", JButton.class);
+            await(() -> edt(report::isEnabled));
+            edt(() -> {
+                var details = field(dialog, "details", DefaultTableModel.class);
+                require(details.getRowCount() == 1 && "anterior".equals(details.getValueAt(0, 4))
+                        && "actual".equals(details.getValueAt(0, 5)), "The comparison did not use the original rows");
+                require(field(dialog, "status", JLabel.class).getText().contains("sin determinar"), "Unloaded rows appeared missing");
+                require(!field(dialog, "synchronize", JMenuItem.class).isVisible(), "A cached comparison allowed writing");
+                return null;
+            });
+        } finally {
+            edt(() -> { dialog.dispose(); return null; });
+        }
     }
 
     private static void verify(MappedComparisonDialog dialog, Path report, Path preview) throws Exception {

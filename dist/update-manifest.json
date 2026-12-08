@@ -1,35 +1,35 @@
 {
-  "version": "0.19.193",
+  "version": "0.19.198",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "245c621f361cf77c9aa28f54aa31237ff4108009add056592d1481f490f6f9ae",
-  "notes": "AdisDB 0.19.193: PostgreSQL permite cambiar de base desde el Explorador, el selector de Consulta SQL o con USE al comienzo del bloque. AdisDB verifica la conexión de destino antes de ejecutar las sentencias siguientes. La ventana de comparación dedica una pestaña a cada paso, desde las fuentes hasta las diferencias. Al terminar, abre los resultados y deja visible el botón de informe, incluso con escala alta. Oracle incorpora administración de PDB, planes estimados y herramientas de Data Pump y depuración PL/SQL. El zoom predeterminado de macOS se mantiene en el 80 %.",
+  "sha256": "a4a75e4beadf82e579fd6174ee50ca8cfb9011c0fb39175ccd67f7af60149a46",
+  "notes": "AdisDB 0.19.198: Compara dos resultados cargados y aplica altas o actualizaciones revisadas entre MySQL y PostgreSQL. Las transferencias programadas entre MySQL y PostgreSQL conservan los lotes confirmados y permiten recuperar los pendientes. El programador reintenta bloqueos transitorios para sincronizaciones revisadas en PostgreSQL. Incluye los respaldos programados con manifiesto e informe de restauración, la conversión de UUID, JSON y enteros sin signo, y la sincronización revisada desde la CLI.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "245c621f361cf77c9aa28f54aa31237ff4108009add056592d1481f490f6f9ae",
-      "sizeBytes": 40788755
+      "sha256": "a4a75e4beadf82e579fd6174ee50ca8cfb9011c0fb39175ccd67f7af60149a46",
+      "sizeBytes": 40818864
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "563ad07d556a9e8c4a8d46a9ce8e9179e5bc68ce0cac3e323e5ddc7bb6d35a1c",
-      "sizeBytes": 62244434
+      "sha256": "a940f2aa9c68ae4457dc84cb207cfcba0681e013a830bd79b858a44e70439cce",
+      "sizeBytes": 62274576
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "81c7b8f6396304326b767f1c8f7d269d5a4acc233e88523f6d66561410f2bf1c",
-      "sizeBytes": 61624596
+      "sha256": "a946610524d218537b2ba265e2c15c0ef183e22a848cbb44916a063f939e737d",
+      "sizeBytes": 61654536
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "321e8cb6028d778d1bfb1a92d189f72bd286f8268edb2ef70ca67e2244eab6c0",
-      "sizeBytes": 53765786
+      "sha256": "d7242fab6f85de180bb52e2655c17b0eb71bec25aed33772f051d1edf6e15966",
+      "sizeBytes": 53795710
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "6b49d44346d14956ec988b5154398eebc58a962971e1081f4f13fe71c37eb013",
-      "sizeBytes": 58924095
+      "sha256": "7a8198bfbd8ce3051edf32f68de7878dab8ca0006d21d4e6d58358413b2491f0",
+      "sizeBytes": 58954020
     }
   },
-  "sizeBytes": 40788755
+  "sizeBytes": 40818864
 }

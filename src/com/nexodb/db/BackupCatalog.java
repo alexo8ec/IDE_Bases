@@ -27,9 +27,16 @@ public final class BackupCatalog {
     }
     public static Verification verify(Path backup)throws IOException{
         Path target=backup.toAbsolutePath().normalize(),metadata=manifest(target);if(!Files.isRegularFile(target))return new Verification(false,"No existe el archivo de respaldo.",0,"","",null);if(!Files.isRegularFile(metadata))return new Verification(false,"El respaldo no tiene manifiesto de integridad AdisDB.",Files.size(target),sha256(target),"",null);
-        Properties values=AtomicProperties.read(metadata);long size=Files.size(target);String actual=sha256(target),expected=values.getProperty("sha256","");boolean valid=target.getFileName().toString().equals(values.getProperty("file"))&&Long.toString(size).equals(values.getProperty("size"))&&MessageDigest.isEqual(actual.getBytes(java.nio.charset.StandardCharsets.US_ASCII),expected.getBytes(java.nio.charset.StandardCharsets.US_ASCII));Instant created=null;try{created=Instant.parse(values.getProperty("created",""));}catch(RuntimeException ignored){}
+        Properties values=AtomicProperties.read(metadata);long size=Files.size(target);String actual=sha256(target);boolean valid=matches(target,size,actual,values);Instant created=null;try{created=Instant.parse(values.getProperty("created",""));}catch(RuntimeException ignored){}
         return new Verification(valid,valid?"Respaldo íntegro: tamaño y SHA-256 coinciden.":"El respaldo cambió o está incompleto; no coincide con su manifiesto.",size,actual,values.getProperty("database",""),created);
     }
+    static boolean matches(Path file, long bytes, String sha256, Properties manifest) {
+        return file.getFileName().toString().equals(manifest.getProperty("file"))
+                && Long.toString(bytes).equals(manifest.getProperty("size"))
+                && MessageDigest.isEqual(sha256.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                        manifest.getProperty("sha256", "").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
     public static List<Path> prune(Path folder,String prefix,int keep,Path preserve)throws IOException{
         if(keep<=0||!Files.isDirectory(folder))return List.of();Path root=folder.toAbsolutePath().normalize(),protectedFile=preserve==null?null:preserve.toAbsolutePath().normalize();List<Path> backups;
         try(Stream<Path> stream=Files.list(root)){backups=stream.filter(Files::isRegularFile).filter(path->{String name=path.getFileName().toString();return name.startsWith(prefix+"-")&&name.endsWith(".sql");}).sorted(Comparator.comparingLong(BackupCatalog::modified).reversed().thenComparing(path->path.getFileName().toString(),Comparator.reverseOrder())).toList();}

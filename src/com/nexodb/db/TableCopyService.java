@@ -609,7 +609,15 @@ public final class TableCopyService {
         List<String> primaryKeys = missingOnly ? primaryKeys(source, table) : List.of();
         if (missingOnly && primaryKeys.isEmpty()) throw new SQLException(
                 tr("La tabla no tiene clave primaria. No es posible identificar de forma segura cuáles filas faltan; usa “Insertar todas” o crea una clave primaria."));
-        Set<RowKey> existing = missingOnly ? readKeys(target, destination, primaryKeys) : Set.of();
+        Set<RowKey> existing = missingOnly ? readKeys(target, destination, primaryKeys, columns) : Set.of();
+        Map<String, ColumnDef> targetColumns = new HashMap<>();
+        if (columns.stream().anyMatch(TransferColumnDialect::needsTypedBinding)) {
+            SchemaItem destinationTable = target.profile().type() == DatabaseType.SQLITE
+                    ? new SchemaItem(SchemaItem.Kind.TABLE, null, null, targetName, "")
+                    : findJdbcTable(target, catalog, targetName);
+            if (destinationTable == null) throw new SQLException(tr("No se pudieron comprobar los tipos de la tabla de destino."));
+            for (ColumnDef column : columns(target, destinationTable)) targetColumns.put(column.name(), column);
+        }
         boolean originalAutoCommit = target.connection().getAutoCommit();
         Savepoint savepoint = null;
         int inserted = 0, skipped = 0, pending = 0;
@@ -631,9 +639,15 @@ public final class TableCopyService {
                     if (cancelled.getAsBoolean()) throw new SQLException(tr("Migración cancelada."));
                     if (missingOnly && existing.contains(sourceKey(rows, columns, primaryKeys))) { skipped++; continue; }
                     for (int col = 1; col <= columns.size(); col++) {
-                        int jdbcType = columns.get(col - 1).jdbcType();
-                        Object value = transferValue(rows, col, jdbcType);
-                        bindValue(write, col, value, jdbcType, target.profile().type());
+                        var definition = columns.get(col - 1);
+                        Object value = transferValue(rows, col, definition);
+                        if (TransferColumnDialect.needsTypedBinding(definition)) {
+                            var destinationColumn = targetColumns.get(definition.name());
+                            if (destinationColumn == null) throw new SQLException(tr("Falta la columna de destino ") + definition.name());
+                            bindMappedValue(write, col, value, definition, destinationColumn, target.profile().type());
+                        } else {
+                            bindValue(write, col, value, definition.jdbcType(), target.profile().type());
+                        }
                     }
                     write.addBatch(); inserted++; pending++;
                     if (pending == 250) { write.executeBatch(); pending = 0; }
@@ -707,15 +721,18 @@ public final class TableCopyService {
             if (sqliteIdentity && !primary.equals(List.of(col.name()))) {
                 throw new SQLException(tr("SQLite requiere una clave primaria entera de una columna para conservar la identidad de ") + col.name());
             }
-            sql.append("  ").append(quote(col.name(), quote)).append(' ')
-                    .append(sqliteIdentity ? "INTEGER" :
-                            nativeTemporal == null ? typeFor(col, target.profile().type()) : nativeTemporal.type());
+            String declaration = sqliteIdentity ? "INTEGER" :
+                    nativeTemporal == null ? typeFor(col, target.profile().type()) : nativeTemporal.type();
+            sql.append("  ").append(quote(col.name(), quote)).append(' ').append(declaration);
+            if (TransferColumnDialect.json(col) && !declaration.equals("JSON") && !declaration.equals("JSONB")) {
+                warnings.add(col.name() + ": el documento JSON se conserva como texto " + declaration + ".");
+            }
             if (!col.nullable()) sql.append(" NOT NULL");
             else if (nativeTemporal != null) sql.append(" NULL");
             boolean forcedOmit = omittedDefaults.stream().anyMatch(omittedName -> omittedName.equalsIgnoreCase(col.name()));
             String original = nativeTemporal == null ? col.defaultValue() : nativeTemporal.defaultSql();
             String translated = forcedOmit ? null : nativeTemporal == null
-                    ? portableDefault(col, target.profile().type()) : nativeTemporal.portableDefault();
+                    ? portableDefault(col, source.profile().type(), target.profile().type()) : nativeTemporal.portableDefault();
             TransferCompatibilityPolicy.Decision decision = TransferCompatibilityPolicy.defaultDecision(
                     compatibilityMode, col.name(), original, translated);
             if (!decision.safe()) throw new SQLException("El modo estricto rechazó el DEFAULT de " + col.name() + ": " + decision.detail());
@@ -792,8 +809,9 @@ public final class TableCopyService {
         List<String> keys = primaryKeys(source, table);
         if (keys.isEmpty()) return new Verification(sourceRows, targetRows, Math.max(0, sourceRows - targetRows),
                 Math.max(0, targetRows - sourceRows), false);
-        Set<RowKey> sourceKeys = readKeys(source, sourceQualified, keys);
-        Set<RowKey> targetKeys = readKeys(target, targetQualified, keys);
+        var definitions = columns(source, table);
+        Set<RowKey> sourceKeys = readKeys(source, sourceQualified, keys, definitions);
+        Set<RowKey> targetKeys = readKeys(target, targetQualified, keys, definitions);
         long missing = sourceKeys.stream().filter(key -> !targetKeys.contains(key)).count();
         long extra = targetKeys.stream().filter(key -> !sourceKeys.contains(key)).count();
         return new Verification(sourceRows, targetRows, missing, extra, true);
@@ -806,16 +824,25 @@ public final class TableCopyService {
         }
     }
 
-    private static Set<RowKey> readKeys(JdbcSession session, String table, List<String> keys) throws SQLException {
+    private static Set<RowKey> readKeys(JdbcSession session, String table, List<String> keys,
+                                        List<ColumnDef> definitions) throws SQLException {
         String quote = identifierQuote(session);
         String selected = keys.stream().map(key -> quote(key, quote)).collect(java.util.stream.Collectors.joining(", "));
+        var logicalKeys = keys.stream().map(key -> definitions.stream()
+                .filter(column -> column.name().equals(key) && TransferColumnDialect.needsTypedBinding(column))
+                .findFirst().orElse(null)).toList();
         Set<RowKey> values = new HashSet<>();
         try (Statement statement = session.connection().createStatement();
              ResultSet rs = statement.executeQuery("SELECT " + selected + " FROM " + table)) {
             ResultSetMetaData metadata = rs.getMetaData();
             while (rs.next()) {
                 List<String> row = new ArrayList<>();
-                for (int i = 1; i <= keys.size(); i++) row.add(keyPart(transferValue(rs, i, metadata.getColumnType(i))));
+                for (int i = 1; i <= keys.size(); i++) {
+                    var definition = logicalKeys.get(i - 1);
+                    Object value = definition == null ? transferValue(rs, i, metadata.getColumnType(i))
+                            : transferValue(rs, i, definition);
+                    row.add(keyPart(value));
+                }
                 values.add(new RowKey(List.copyOf(row)));
             }
         }
@@ -828,7 +855,7 @@ public final class TableCopyService {
             int index = -1;
             for (int i = 0; i < columns.size(); i++) if (columns.get(i).name().equalsIgnoreCase(key)) { index = i + 1; break; }
             if (index < 0) throw new SQLException(tr("No se encontró la clave primaria ") + key + tr(" entre las columnas de origen."));
-            values.add(keyPart(transferValue(row, index, columns.get(index - 1).jdbcType())));
+            values.add(keyPart(transferValue(row, index, columns.get(index - 1))));
         }
         return new RowKey(List.copyOf(values));
     }
@@ -840,6 +867,44 @@ public final class TableCopyService {
             case Types.CLOB, Types.NCLOB -> rows.getString(column);
             default -> rows.getObject(column);
         };
+    }
+
+    static Object transferValue(ResultSet rows, int index, ColumnDef column) throws SQLException {
+        if (TransferColumnDialect.uuid(column)) {
+            String value = rows.getString(index);
+            return value == null ? null : uuidText(value);
+        }
+        if (TransferColumnDialect.json(column)) return rows.getString(index);
+        if (TransferColumnDialect.unsignedBigInt(column)) return rows.getBigDecimal(index);
+        return transferValue(rows, index, column.jdbcType());
+    }
+
+    static void bindMappedValue(PreparedStatement statement, int index, Object value, ColumnDef source,
+                                ColumnDef target, DatabaseType engine) throws SQLException {
+        if (value != null && TransferColumnDialect.uuid(target)) {
+            String text = uuidText(value.toString());
+            if (engine == DatabaseType.POSTGRESQL || engine == DatabaseType.H2)
+                statement.setObject(index, java.util.UUID.fromString(text));
+            else statement.setString(index, text);
+        } else if (value != null && TransferColumnDialect.json(target) && engine == DatabaseType.POSTGRESQL) {
+            statement.setObject(index, value.toString(), Types.OTHER);
+        } else if (value != null && TransferColumnDialect.unsignedBigInt(source) && engine == DatabaseType.SQLITE) {
+            if (target.jdbcType() != Types.VARCHAR && target.jdbcType() != Types.LONGVARCHAR
+                    && target.jdbcType() != Types.NVARCHAR && target.jdbcType() != Types.CHAR
+                    && target.jdbcType() != Types.CLOB) {
+                throw new SQLException(tr("La columna de destino debe ser de texto para conservar entero sin signo de 64 bits en SQLite."));
+            }
+            statement.setString(index, ((java.math.BigDecimal) value).toPlainString());
+        } else {
+            bindValue(statement, index, value, target.jdbcType(), engine);
+        }
+    }
+
+    private static String uuidText(String value) throws SQLException {
+        try { return java.util.UUID.fromString(value).toString(); }
+        catch (IllegalArgumentException failure) {
+            throw new SQLException(tr("Un valor no tiene un formato UUID válido."), "22018", failure);
+        }
     }
 
     static void bindValue(PreparedStatement statement, int index, Object value, int type, DatabaseType engine) throws SQLException {
@@ -865,6 +930,8 @@ public final class TableCopyService {
     }
 
     public static String typeFor(ColumnDef column, DatabaseType target) {
+        String logicalType = TransferColumnDialect.type(column, target);
+        if (logicalType != null) return logicalType;
         int type = column.jdbcType();
         int size = Math.max(column.size(), 1);
         return switch (type) {
@@ -889,10 +956,18 @@ public final class TableCopyService {
     }
 
     public static String portableDefault(ColumnDef column, DatabaseType target) {
+        return portableDefault(column, null, target);
+    }
+
+    private static String portableDefault(ColumnDef column, DatabaseType source, DatabaseType target) {
         String value = column.defaultValue();
         if (value == null || value.isBlank()) return null;
         String normalized = value.trim();
         String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+        if (TransferColumnDialect.hasSpecialDefault(column)) {
+            String literal = TransferColumnDialect.defaultLiteral(column, normalized, source, target);
+            if (literal != null || source != target) return literal;
+        }
         if (lower.contains("on update") || lower.contains("nextval(") || lower.contains("0000-00-00") || lower.contains("::")) return null;
         if (lower.equals("current_timestamp") || lower.startsWith("current_timestamp(") || lower.equals("now()")) {
             if (column.jdbcType() == Types.DATE) {

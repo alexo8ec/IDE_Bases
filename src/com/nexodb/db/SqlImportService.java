@@ -142,8 +142,13 @@ public final class SqlImportService {
     }
 
     static Report restoreScheduled(JdbcSession session, Analysis analysis, String target,
-                                   SqlTransferControl control, Preparation beforeWrite) throws Exception {
+                                   SqlTransferControl control, boolean verifiedBackup, Preparation beforeWrite) throws Exception {
         DatabaseType type = session.profile().type();
+        if (verifiedBackup && PortableBackupService.supported(type)) {
+            JdbcDatabaseContext.selectTaskTarget(session, target);
+            return PortableBackupService.restore(session.connection(), type, analysis, control,
+                    progress -> {}, item -> {}, beforeWrite);
+        }
         // Database-name remapping is specific to MySQL-compatible imports.
         var options = new Options(target, false, !SqlBackupService.supported(type), false);
         return restore(session.connection(), analysis, options, control, progress -> {}, type, () -> {

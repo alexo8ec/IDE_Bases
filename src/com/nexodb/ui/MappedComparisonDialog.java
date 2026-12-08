@@ -5,6 +5,7 @@ import static com.nexodb.util.I18n.tr;
 import com.nexodb.db.DataComparison;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.MysqlRowSynchronization;
+import com.nexodb.db.QueryResult;
 import com.nexodb.db.SqlTransferControl;
 import com.nexodb.reporting.ui.WrapLayout;
 import java.awt.BorderLayout;
@@ -31,7 +32,22 @@ final class MappedComparisonDialog extends CenteredDialog {
     }
 
     private record Reviewed(DataComparison.Recipe recipe, DataComparison.Result result,
-                            MysqlRowSynchronization.Plan synchronization) {}
+                            MysqlRowSynchronization.Plan synchronization, int limit) {}
+
+    record Loaded(String name, QueryResult result) {
+        JPanel form(String label) {
+            var panel = new JPanel(new BorderLayout(0, 8));
+            panel.setBorder(BorderFactory.createTitledBorder(tr(label)));
+            var nameField = new JLabel(name);
+            nameField.putClientProperty("html.disable", true);
+            panel.add(nameField, BorderLayout.NORTH);
+            panel.add(new JScrollPane(new JList<>(labels().toArray(String[]::new))), BorderLayout.CENTER);
+            panel.add(new JLabel(tr("%s filas cargadas", result.rows().size())), BorderLayout.SOUTH);
+            return panel;
+        }
+
+        List<String> labels() { return result.columns().subList(0, result.visibleColumnCount()); }
+    }
 
     private static final class Input {
         final JComboBox<Session> profile;
@@ -170,6 +186,7 @@ final class MappedComparisonDialog extends CenteredDialog {
     }
 
     private final Input left, right;
+    private final Loaded loadedLeft, loadedRight;
     private final DefaultTableModel mapping = new DefaultTableModel(
             new Object[]{tr("Columna origen"), tr("Columna destino"), tr("Clave")}, 0) {
         @Override public Class<?> getColumnClass(int column) { return column == 2 ? Boolean.class : String.class; }
@@ -198,21 +215,44 @@ final class MappedComparisonDialog extends CenteredDialog {
     private boolean synchronizing;
 
     MappedComparisonDialog(Window owner, JdbcSession active, List<JdbcSession> sessions) {
-        super(owner, tr("Comparar tablas o consultas"), Dialog.ModalityType.APPLICATION_MODAL);
-        left = new Input(sessions, active);
-        right = new Input(sessions, sessions.stream().filter(s -> s != active).findFirst().orElse(active));
+        this(owner, new Input(sessions, active),
+                new Input(sessions, sessions.stream().filter(s -> s != active).findFirst().orElse(active)), null, null);
+    }
+
+    MappedComparisonDialog(Window owner, Loaded source, Loaded target) {
+        this(owner, null, null, source, target);
+    }
+
+    private MappedComparisonDialog(Window owner, Input left, Input right, Loaded loadedLeft, Loaded loadedRight) {
+        super(owner, tr(loadedLeft == null ? "Comparar tablas o consultas" : "Comparar resultados cargados"),
+                Dialog.ModalityType.APPLICATION_MODAL);
+        this.left = left;
+        this.right = right;
+        this.loadedLeft = loadedLeft;
+        this.loadedRight = loadedRight;
+        boolean loaded = loadedLeft != null;
         var root = new JPanel(new BorderLayout(8, 8));
         root.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         var inputs = new JPanel(new GridLayout(1, 2, 8, 0));
-        inputs.add(left.form("Origen"));
-        inputs.add(right.form("Destino"));
+        inputs.add(loaded ? loadedLeft.form("Origen") : left.form("Origen"));
+        inputs.add(loaded ? loadedRight.form("Destino") : right.form("Destino"));
         var inputArea = new JPanel(new BorderLayout(0, 6));
         var options = wrappingRow(root, FlowLayout.LEFT);
         options.add(new JLabel(tr("Filas por lado")));
         options.add(limit);
-        options.add(includeValues);
-        options.add(reviewDeletions);
-        reviewDeletions.setToolTipText(tr("Las eliminaciones requieren mapear todas las columnas del destino y una confirmación adicional."));
+        if (loaded) {
+            options.add(new JLabel(tr("Se compara la página cargada de cada resultado.")));
+            for (String name : new java.util.LinkedHashSet<>(loadedLeft.labels())) {
+                if (java.util.Collections.frequency(loadedLeft.labels(), name) == 1
+                        && java.util.Collections.frequency(loadedRight.labels(), name) == 1)
+                    mapping.addRow(new Object[]{name, name, false});
+            }
+            status.setText(tr("Marca las columnas que identifican cada fila."));
+        } else {
+            options.add(includeValues);
+            options.add(reviewDeletions);
+        }
+        reviewDeletions.setToolTipText(tr("En MySQL y MariaDB se requiere mapear todas las columnas del destino y confirmar la eliminación."));
         inputArea.add(inputs, BorderLayout.CENTER);
         inputArea.add(options, BorderLayout.SOUTH);
         var inputScroll = new JScrollPane(inputArea);
@@ -250,12 +290,17 @@ final class MappedComparisonDialog extends CenteredDialog {
         extraActions.add(save);
         extraActions.addSeparator();
         extraActions.add(synchronize);
+        if (loaded) {
+            open.setVisible(false);
+            save.setVisible(false);
+            synchronize.setVisible(false);
+        }
         var more = new JButton(IconFactory.of(IconFactory.Kind.SETTINGS, 16));
         more.putClientProperty("JComponent.minimumWidth", 0);
         more.setToolTipText(tr("Recetas y sincronización"));
         more.getAccessibleContext().setAccessibleName(tr("Recetas y sincronización"));
         more.addActionListener(event -> extraActions.show(more, 0, more.getHeight()));
-        actions.add(more);
+        if (!loaded) actions.add(more);
         saveReport.setToolTipText(tr("Guardar informe HTML…"));
         actions.add(saveReport);
         actions.add(run);
@@ -278,10 +323,14 @@ final class MappedComparisonDialog extends CenteredDialog {
         });
         saveReport.setEnabled(false);
         synchronize.setEnabled(false);
-        synchronize.setToolTipText(tr("Compara dos tablas MySQL o MariaDB completas con la clave primaria del destino."));
-        mapping.addRow(new Object[]{"", "", true});
-        left.watch(this::invalidateResult);
-        right.watch(this::invalidateResult);
+        synchronize.setToolTipText(tr("Compara tablas completas de MySQL, MariaDB o PostgreSQL y marca la clave primaria del destino."));
+        if (mapping.getRowCount() == 0) mapping.addRow(new Object[]{"", "", true});
+        if (!loaded) {
+            left.watch(this::invalidateResult);
+            right.watch(this::invalidateResult);
+            right.profile.addActionListener(e -> updateDeletionReview());
+            updateDeletionReview();
+        }
         mapping.addTableModelListener(e -> invalidateResult());
         columns.addPropertyChangeListener("tableCellEditor", e -> { if (columns.isEditing()) invalidateResult(); });
         limit.addChangeListener(e -> invalidateResult());
@@ -294,6 +343,13 @@ final class MappedComparisonDialog extends CenteredDialog {
         var insets = getToolkit().getScreenInsets(screen);
         setSize(Math.min(1050, bounds.width - insets.left - insets.right - 24),
                 Math.min(670, bounds.height - insets.top - insets.bottom - 24));
+    }
+
+    private void updateDeletionReview() {
+        var type = right.selected().profile().type();
+        boolean enabled = type == com.nexodb.model.DatabaseType.MYSQL || type == com.nexodb.model.DatabaseType.MARIADB;
+        reviewDeletions.setEnabled(enabled);
+        if (!enabled) reviewDeletions.setSelected(false);
     }
 
     private static JPanel wrappingRow(JPanel workspace, int alignment) {
@@ -330,6 +386,12 @@ final class MappedComparisonDialog extends CenteredDialog {
     private boolean commitMapping() { return !columns.isEditing() || columns.getCellEditor().stopCellEditing(); }
 
     private DataComparison.Recipe recipe() throws java.text.ParseException {
+        var pairs = mappings();
+        return new DataComparison.Recipe(left.source(), right.source(), pairs, (Integer) limit.getValue(),
+                includeValues.isSelected(), synchronizationMode);
+    }
+
+    private List<DataComparison.Column> mappings() throws java.text.ParseException {
         if (!commitMapping()) throw new IllegalArgumentException(tr("Completa el mapeo."));
         limit.commitEdit();
         var pairs = new ArrayList<DataComparison.Column>();
@@ -337,8 +399,7 @@ final class MappedComparisonDialog extends CenteredDialog {
             pairs.add(new DataComparison.Column(String.valueOf(mapping.getValueAt(i, 0)).trim(),
                     String.valueOf(mapping.getValueAt(i, 1)).trim(), Boolean.TRUE.equals(mapping.getValueAt(i, 2))));
         }
-        return new DataComparison.Recipe(left.source(), right.source(), pairs, (Integer) limit.getValue(),
-                includeValues.isSelected(), synchronizationMode);
+        return List.copyOf(pairs);
     }
 
     private void openRecipe() {
@@ -388,9 +449,12 @@ final class MappedComparisonDialog extends CenteredDialog {
 
     private void start() {
         try {
-            var requested = recipe();
-            var origin = left.selected();
-            var destination = right.selected();
+            boolean loaded = loadedLeft != null;
+            var requested = loaded ? null : recipe();
+            var cachedMapping = loaded ? mappings() : List.<DataComparison.Column>of();
+            int rowLimit = (Integer) limit.getValue();
+            var origin = loaded ? null : left.selected();
+            var destination = loaded ? null : right.selected();
             boolean includeDeletions = reviewDeletions.isSelected();
             var cancellation = new SqlTransferControl();
             invalidateResult();
@@ -398,9 +462,11 @@ final class MappedComparisonDialog extends CenteredDialog {
             control = cancellation;
             for (var button : List.of(run, open, save)) button.setEnabled(false);
             stop.setEnabled(true);
-            status.setText(tr("Leyendo y comparando los resultados…"));
+            status.setText(tr(loaded ? "Comparando los resultados cargados…" : "Leyendo y comparando los resultados…"));
             new SwingWorker<DataComparison.Review, Void>() {
                 @Override protected DataComparison.Review doInBackground() throws Exception {
+                    if (loaded) return new DataComparison.Review(DataComparison.compareLoaded(loadedLeft.result(),
+                            loadedRight.result(), cachedMapping, rowLimit, cancellation), null);
                     try (var source = origin.openAuxiliary(true); var target = destination.openAuxiliary(true)) {
                         return destination.profile().readOnly()
                                 ? new DataComparison.Review(DataComparison.compare(requested, source, target, cancellation), null)
@@ -422,7 +488,7 @@ final class MappedComparisonDialog extends CenteredDialog {
                         }
                         for (var item : result.differences()) details.addRow(new Object[]{item.state(), String.join(" / ", item.key()),
                                 item.sourceColumn(), item.targetColumn(), item.sourceValue(), item.targetValue()});
-                        reviewed = new Reviewed(requested, result, review.synchronization());
+                        reviewed = new Reviewed(requested, result, review.synchronization(), rowLimit);
                         saveReport.setEnabled(!savingReport);
                         synchronize.setEnabled(review.synchronization() != null);
                         reviewTabs.setSelectedIndex(2);
@@ -546,7 +612,9 @@ final class MappedComparisonDialog extends CenteredDialog {
         saveReport.setEnabled(false);
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() throws Exception {
-                current.result().writeHtml(current.recipe(), file);
+                if (current.recipe() == null)
+                    current.result().writeHtml(loadedLeft.name(), loadedRight.name(), current.limit(), file);
+                else current.result().writeHtml(current.recipe(), file);
                 return null;
             }
 

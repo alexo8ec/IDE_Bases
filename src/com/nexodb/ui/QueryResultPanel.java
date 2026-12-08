@@ -335,6 +335,17 @@ final class QueryResultPanel extends JPanel {
         });
     }
     QueryResult result(){return model.snapshot();}
+
+    boolean canCompareLoaded() { return !disposed && !saving && !hasChanges() && !table.isEditing(); }
+
+    QueryResult comparisonResult() {
+        var loaded = model.definition();
+        return pageOffset == 0 || loaded.truncated() ? loaded : loaded.withRows(loaded.rows(), true);
+    }
+
+    void compareLoadedAction(Runnable action, java.util.function.BooleanSupplier available) {
+        grid.compareLoadedAction(action, available);
+    }
     boolean hasChanges(){return model.changeCount()!=0;}
     boolean finishEditing(){return !table.isEditing()||table.getCellEditor().stopCellEditing();}
     private void cancelEditing(){if(table.isEditing())table.getCellEditor().cancelCellEditing();}

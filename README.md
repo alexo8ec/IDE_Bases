@@ -56,6 +56,8 @@ Para crear un respaldo, proporciona la contraseña en `ADISDB_BACKUP_PASSWORD` y
 
 Usa `rehearse` con respaldos portátiles de estructura y datos de procedencia conocida. H2 ejecuta el ensayo en memoria, SQLite usa un archivo temporal y PostgreSQL conserva el esquema declarado en el respaldo. SQLite comprueba también si quedaron filas huérfanas. El conteo cubre el total de filas. Para comparar valores o restaurar sobre una base elegida, usa el comparador o el importador de AdisDB.
 
+Para automatizar una restauración, guarda una tarea SQL apuntando al respaldo revisado y a la base de destino. Conserva el archivo `.adisdb.properties` junto al SQL. El programador valida el SHA-256 aprobado y comprueba el manifiesto antes de escribir. Al completar una restauración con manifiesto guarda un informe JSON en la carpeta de salida. `--cli task run <id>` devuelve la ruta del informe en `artifact`.
+
 ## Tareas guardadas desde la terminal
 
 Guarda y revisa la tarea desde AdisDB. Desde la misma cuenta del sistema, usa el identificador que devuelve `list`.

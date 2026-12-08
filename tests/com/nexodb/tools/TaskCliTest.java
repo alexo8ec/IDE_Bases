@@ -125,7 +125,15 @@ public final class TaskCliTest {
                 key -> new char[0], message -> {}, false)) {
             scheduler.put(restore);
         }
-        result(invoke("task", "run", id), 0, "SUCCEEDED");
+        var reply = invoke("task", "run", id);
+        result(reply, 0, "SUCCEEDED");
+        Path restoreReceipt = Path.of((String) reply.json().get("artifact")).toRealPath();
+        require(restoreReceipt.startsWith(folder.resolve("restore-log").toRealPath()), "The restore report escaped its folder");
+        String receipt = Files.readString(restoreReceipt);
+        var audit = Json.object(receipt);
+        require("RESTORED".equals(audit.get("outcome")) && "main".equals(audit.get("database"))
+                && export.json().get("sha256").equals(audit.get("backupSha256"))
+                && !receipt.contains("private-source-value"), "The restore report exposed values or lost its backup identity");
         require(count(recovered) == 2, "The approved restore did not recover the copied child rows");
         try (var restored = JdbcSession.open(recovered, new char[0]); var sql = restored.connection().createStatement()) {
             try (var rows = sql.executeQuery("PRAGMA foreign_key_check")) {

@@ -18,6 +18,14 @@ La repetición en Oracle Free y la promoción por TLS en staging PostgreSQL agre
 
 **Candidato 0.19.192.** El plan con rol restringido y los cambios de estado de PDB en Oracle Free permiten subir el criterio de Oracle a **1/2** y la evaluación ponderada a **7,19/10**. [Comparación de Oracle](docs/PROFESSIONAL_PARITY_MATRIX.md#019192--oracle-sql-developer)
 
+**Candidato 0.19.194.** Los cinco recorridos frente a dbForge Studio for MySQL suman **9/10** después de verificar el flujo de comparación y sincronización por CLI. La rúbrica global conserva **7,19/10**. El alcance nuevo amplía el criterio de CLI ya puntuado. [Paridad con dbForge](docs/PROFESSIONAL_PARITY_MATRIX.md#019194--dbforge-studio-for-mysql)
+
+**Candidato 0.19.195.** La restauración programada con roles restringidos y evidencia en tres versiones de servidor cierra los cinco recorridos frente a dbForge en **10/10**. El corte global puntuado es **7,19/10**. Para completar el criterio global de recuperación aún se requiere recuperar a un instante y ampliar las pruebas por edición y motor. [Paridad con dbForge](docs/PROFESSIONAL_PARITY_MATRIX.md#019195--dbforge-studio-for-mysql) · [Pruebas](docs/TEST_MATRIX.md#019195--respaldo-y-restauración-programados)
+
+**Candidato 0.19.196.** Los cinco recorridos frente a Navicat Premium pasan de **7/10 a 9/10** con conversiones probadas y restauraciones programadas repetidas en PostgreSQL y SQL Server LocalDB. La evaluación ponderada sigue en **7,19/10**. La recurrencia y reanudación de transferencias entre motores requieren pruebas conjuntas. [Paridad con Navicat](docs/PROFESSIONAL_PARITY_MATRIX.md#019196--navicat-premium) · [Pruebas](docs/TEST_MATRIX.md#019196--conversiones-y-restauración-programada)
+
+**Candidato 0.19.197.** Navicat Premium llega a **10/10** en cinco recorridos y DBeaver Ultimate a **9/10**. La madurez ponderada permanece en **7,19/10**, porque el criterio de recetas programadas exige comprobar todos los destinos relacionales anunciados. [Paridad por producto](docs/PROFESSIONAL_PARITY_MATRIX.md#019197--navicat-premium-y-dbeaver-ultimate)
+
 ## Método
 
 Cada dimensión se divide en cinco comprobaciones de hasta dos puntos. **2** significa que el escenario descrito pasó con evidencia reproducible. **1** indica una implementación parcial, o evidencia de integración con menor cobertura que el escenario. **0** significa que faltan implementación o evidencias suficientes. Cada criterio indica su puntuación y el alcance revisado. El total pondera la nota de cada dimensión por el peso solicitado.

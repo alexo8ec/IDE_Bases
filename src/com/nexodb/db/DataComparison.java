@@ -84,11 +84,7 @@ public final class DataComparison {
             Objects.requireNonNull(target);
             Objects.requireNonNull(synchronization);
             columns = List.copyOf(columns);
-            if (limit < 1 || limit > MAX_ROWS) throw new IllegalArgumentException("El límite debe estar entre 1 y " + MAX_ROWS + ".");
-            if (columns.size() > MAX_FIELDS || columns.stream().noneMatch(Column::key)
-                    || new HashSet<>(columns.stream().map(Column::source).toList()).size() != columns.size()
-                    || new HashSet<>(columns.stream().map(Column::target).toList()).size() != columns.size())
-                throw new IllegalArgumentException("Marca una clave y asigna cada columna una sola vez.");
+            validateMapping(columns, limit);
         }
 
         public String text() {
@@ -160,12 +156,16 @@ public final class DataComparison {
 
         /** A shareable summary that excludes SQL, row keys, values and profile identifiers. */
         public void writeHtml(Recipe recipe, Path path) throws Exception {
+            writeHtml(describe(recipe.source()), describe(recipe.target()), recipe.limit(), path);
+        }
+
+        public void writeHtml(String source, String target, int limit, Path path) throws Exception {
             DataExporter.writeStreaming(path, DataExporter.Format.HTML, "", writer -> {
                 writer.start(List.of(tr("Comparación de datos"), tr("Resultado")));
                 writer.row(List.of(tr("Estado"), tr(partial() ? "Comparación parcial" : "Comparación completa")));
-                writer.row(List.of(tr("Origen"), describe(recipe.source())));
-                writer.row(List.of(tr("Destino"), describe(recipe.target())));
-                writer.row(List.of(tr("Límite por lado"), recipe.limit()));
+                writer.row(List.of(tr("Origen"), source));
+                writer.row(List.of(tr("Destino"), target));
+                writer.row(List.of(tr("Límite por lado"), limit));
                 writer.row(List.of(tr("Filas leídas en origen"), coverage(sourceRows, sourcePartial)));
                 writer.row(List.of(tr("Filas leídas en destino"), coverage(targetRows, targetPartial)));
                 writer.row(List.of(tr("Modificadas"), count(changed, partial())));
@@ -247,7 +247,49 @@ public final class DataComparison {
             throws IOException, SQLException {
         var left = read(recipe.source(), source, recipe, true, control);
         var right = read(recipe.target(), target, recipe, false, control);
-        return differences(recipe, left, right, control);
+        return differences(recipe.columns(), left, right, control);
+    }
+
+    public static Result compareLoaded(QueryResult source, QueryResult target, List<Column> columns, int limit,
+                                       SqlTransferControl control) throws SQLException {
+        validateMapping(columns, limit);
+        return differences(columns, loaded(source, columns, limit, true, control),
+                loaded(target, columns, limit, false, control), control);
+    }
+
+    private static void validateMapping(List<Column> columns, int limit) {
+        if (limit < 1 || limit > MAX_ROWS) throw new IllegalArgumentException("El límite debe estar entre 1 y " + MAX_ROWS + ".");
+        if (columns.size() > MAX_FIELDS || columns.stream().noneMatch(Column::key)
+                || new HashSet<>(columns.stream().map(Column::source).toList()).size() != columns.size()
+                || new HashSet<>(columns.stream().map(Column::target).toList()).size() != columns.size())
+            throw new IllegalArgumentException("Marca una clave y asigna cada columna una sola vez.");
+    }
+
+    private static Snapshot loaded(QueryResult result, List<Column> columns, int limit, boolean left,
+                                   SqlTransferControl control) throws SQLException {
+        var labels = result.columns().subList(0, result.visibleColumnCount());
+        var positions = new HashMap<String, Integer>();
+        for (int i = 0; i < labels.size(); i++) positions.merge(labels.get(i), i + 1, (a, b) -> 0);
+        int[] indexes = mappedColumns(positions, columns, left);
+        Map<List<Object>, List<Object>> snapshot = new LinkedHashMap<>();
+        long bytes = 0;
+        for (var row : result.rows()) {
+            control.check();
+            if (snapshot.size() == limit) return new Snapshot(snapshot, true);
+            var values = new ArrayList<Object>(indexes.length);
+            var keys = new ArrayList<Object>();
+            for (int col = 0; col < indexes.length; col++) {
+                int index = indexes[col] - 1;
+                Object raw = row.get(index);
+                Object value = cachedValue(raw, result.jdbcTypes().get(index));
+                bytes += retainedSize(value);
+                checkBudget(bytes);
+                values.add(value);
+                if (columns.get(col).key()) addKey(keys, value);
+            }
+            recordRow(snapshot, keys, values);
+        }
+        return new Snapshot(snapshot, result.truncated());
     }
 
     public record Review(Result result, MysqlRowSynchronization.Plan synchronization, String synchronizationBlock) {
@@ -268,7 +310,7 @@ public final class DataComparison {
         var initial = canSynchronize ? reviewScopeOrNull(recipe, source, target) : null;
         var left = read(recipe.source(), source, recipe, true, control);
         var right = read(recipe.target(), target, recipe, false, control);
-        var result = differences(recipe, left, right, control);
+        var result = differences(recipe.columns(), left, right, control);
         if (!canSynchronize) return new Review(result, null);
         if (result.partial())
             return new Review(result, null, "Lectura incompleta. Ajusta el límite y vuelve a comparar para sincronizar.");
@@ -299,9 +341,9 @@ public final class DataComparison {
         return snapshot.rows();
     }
 
-    private static Result differences(Recipe recipe, Snapshot left, Snapshot right, SqlTransferControl control) {
+    private static Result differences(List<Column> columns, Snapshot left, Snapshot right, SqlTransferControl control) {
         var sample = new ArrayList<Difference>();
-        int[] changedCounts = new int[recipe.columns().size()];
+        int[] changedCounts = new int[columns.size()];
         int missing = 0, additional = 0, changed = 0;
         for (var item : left.rows().entrySet()) {
             control.check();
@@ -315,11 +357,11 @@ public final class DataComparison {
             }
             if (item.getValue().equals(match)) continue;
             changed++;
-            for (int i = 0; i < recipe.columns().size(); i++) {
+            for (int i = 0; i < columns.size(); i++) {
                 Object before = item.getValue().get(i), after = match.get(i);
                 if (Objects.equals(before, after)) continue;
                 changedCounts[i]++;
-                Column column = recipe.columns().get(i);
+                Column column = columns.get(i);
                 add(sample, "Modificada", item.getKey(), column.source(), column.target(), display(before), display(after));
             }
         }
@@ -335,7 +377,7 @@ public final class DataComparison {
         var changedColumns = new ArrayList<ColumnDifference>();
         for (int i = 0; i < changedCounts.length; i++) {
             if (changedCounts[i] == 0) continue;
-            Column mapping = recipe.columns().get(i);
+            Column mapping = columns.get(i);
             changedColumns.add(new ColumnDifference(mapping.source(), mapping.target(), changedCounts[i]));
         }
         control.check();
@@ -380,15 +422,11 @@ public final class DataComparison {
                         for (int col = 0; col < indexes.length; col++) {
                             Object value = value(rows, indexes[col]);
                             bytes += retainedSize(value);
-                            if (bytes > MAX_VALUE_CHARS) throw new SQLException("El resultado supera el presupuesto de memoria. Reduce el límite o las columnas.");
+                            checkBudget(bytes);
                             values.add(value);
-                            if (recipe.columns().get(col).key()) {
-                                if (value == Null.VALUE) throw new SQLException("La clave de comparación contiene NULL.");
-                                keys.add(value);
-                            }
+                            if (recipe.columns().get(col).key()) addKey(keys, value);
                         }
-                        if (snapshot.putIfAbsent(List.copyOf(keys), List.copyOf(values)) != null)
-                            throw new SQLException("La clave de comparación se repite en un resultado.");
+                        recordRow(snapshot, keys, values);
                     }
                 }
             } finally {
@@ -398,6 +436,21 @@ public final class DataComparison {
             }
         }
         return new Snapshot(snapshot, false);
+    }
+
+    private static void checkBudget(long bytes) throws SQLException {
+        if (bytes > MAX_VALUE_CHARS) throw new SQLException("El resultado supera el presupuesto de memoria. Reduce el límite o las columnas.");
+    }
+
+    private static void addKey(List<Object> keys, Object value) throws SQLException {
+        if (value == Null.VALUE) throw new SQLException("La clave de comparación contiene NULL.");
+        keys.add(value);
+    }
+
+    private static void recordRow(Map<List<Object>, List<Object>> snapshot, List<Object> keys, List<Object> values)
+            throws SQLException {
+        if (snapshot.putIfAbsent(List.copyOf(keys), List.copyOf(values)) != null)
+            throw new SQLException("La clave de comparación se repite en un resultado.");
     }
 
     private static String query(Source source, DatabaseType type, List<Column> columns, boolean left) throws IOException {
@@ -425,6 +478,10 @@ public final class DataComparison {
             String label = metadata.getColumnLabel(i);
             positions.merge(label, i, (a, b) -> 0);
         }
+        return mappedColumns(positions, columns, left);
+    }
+
+    private static int[] mappedColumns(Map<String, Integer> positions, List<Column> columns, boolean left) throws SQLException {
         int[] indexes = new int[columns.size()];
         for (int i = 0; i < columns.size(); i++) {
             String label = left ? columns.get(i).source() : columns.get(i).target();
@@ -441,6 +498,12 @@ public final class DataComparison {
                 || type == Types.LONGVARBINARY || type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR)
             throw new SQLException("Excluye las columnas de objetos grandes del mapeo.");
         Object value = rows.getObject(index);
+        if (value == null || value instanceof Number || value instanceof byte[] || value instanceof Boolean)
+            return cachedValue(value, type);
+        return boundedText(rows.getString(index));
+    }
+
+    private static Object cachedValue(Object value, int type) throws SQLException {
         if (value == null) return Null.VALUE;
         if (value instanceof Number number) {
             String text = number.toString();
@@ -453,7 +516,12 @@ public final class DataComparison {
             return new Binary(Base64.getEncoder().encodeToString(data));
         }
         if (value instanceof Boolean flag) return flag;
-        String text = rows.getString(index);
+        if (type == Types.BINARY || type == Types.VARBINARY || type == Types.LONGVARBINARY || type == Types.BLOB)
+            throw new SQLException("El resultado cargado solo muestra un resumen del binario. Excluye esa columna.");
+        return boundedText(value.toString());
+    }
+
+    private static Object boundedText(String text) throws SQLException {
         if (text == null) return Null.VALUE;
         if (text.length() > MAX_VALUE) throw new SQLException("Un valor supera el tamaño admitido.");
         return text;

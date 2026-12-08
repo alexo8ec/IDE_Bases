@@ -4,7 +4,8 @@ param(
     [Parameter(ParameterSetName = "test")][string]$Jar = 'build/nexodb-studio.jar',
     [Parameter(ParameterSetName = "test")][string]$Libraries = 'build/lib',
     [Parameter(ParameterSetName = "test")][switch]$Dark,
-    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor','Backup')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][string]$H2Driver = 'build/h2-test.jar',
     [Parameter(ParameterSetName = "test")][ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [Parameter(ParameterSetName = "test")][string]$ReportRoot = 'build/qa-sqlserver-diagram',
     [Parameter(ParameterSetName = "relay", Mandatory)][string]$Pipe,
@@ -81,6 +82,7 @@ $testName = switch ($Scenario) {
     'Toolbar' { 'QueryEngineToolbarWindowTest' }
     'Checkpoint' { 'NativeCheckpointLoadTest' }
     'Monitor' { 'ServerActivityTest' }
+    'Backup' { 'NativePortableBackupTasksTest' }
     default { 'NativeSqlServerDiagramCatalogTest' }
 }
 $sources = @((Join-Path $repo "tests/com/nexodb/db/$testName.java"))
@@ -117,6 +119,9 @@ try {
         Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_diagram ON (NAME='diagram',FILENAME='$sqlPath\diagram.mdf') LOG ON (NAME='diagram_log',FILENAME='$sqlPath\diagram.ldf');"
         Invoke-FixtureSql 'adisdb_diagram' "EXEC('CREATE SCHEMA sales'); EXEC('CREATE SCHEMA archive');"
     }
+    if ($Scenario -eq 'Backup') {
+        Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_restore ON (NAME='restore',FILENAME='$sqlPath\restore.mdf') LOG ON (NAME='restore_log',FILENAME='$sqlPath\restore.ldf');"
+    }
 
     $pwsh = (Get-Process -Id $PID).Path
     $arguments = @('-NoProfile', '-File', ('"' + $PSCommandPath + '"'), '-Pipe', $pipeName, '-Ready', ('"' + $readyFile + '"'))
@@ -131,11 +136,15 @@ try {
     $testArgs = if ($Scenario -eq 'Toolbar') { @('sqlserver', $port, $token, $driver, $fixture) } else { @($port, $token, $driver) }
     if ($Scenario -eq 'Checkpoint') { $testArgs += (Join-Path $fixture 'checkpoint-journal') }
     if ($Scenario -eq 'Monitor') { $testArgs = @('--localdb', $port, $token, $driver) }
+    if ($Scenario -eq 'Backup') { $testArgs = @('sqlserver', $port, $token, $driver, $fixture, (Resolve-Path -LiteralPath $H2Driver).Path) }
     & "$jdk/java.exe" "-Djava.library.path=$authDirectory" '-Djava.awt.headless=false' '-Dfile.encoding=UTF-8' '-Dnexodb.disableDraftPersistence=true' "-Dnexodb.settingsFile=$fixture/settings.properties" "-Dadisdb.test.darkDiagram=$($Dark.IsPresent.ToString().ToLowerInvariant())" "-Dflatlaf.uiScale=$Scale" -cp $testCp $entry @testArgs
     if ($LASTEXITCODE) { throw 'Falló la prueba de SQL Server.' }
 } finally {
     if ($relayProcess -and !$relayProcess.HasExited) { Stop-Process -Id $relayProcess.Id }
     if ($created) {
+        if ($Scenario -eq 'Backup') {
+            & sqlcmd -S $route -E -C -b -d master -l 5 -Q 'DROP DATABASE IF EXISTS adisdb_restore;'
+        }
         if ($Scenario -ne 'Monitor') {
             $fixtureDatabase = if ($Scenario -eq 'Checkpoint') { 'adisdb_checkpoint_load' } else { 'adisdb_diagram' }
             & sqlcmd -S $route -E -C -b -d master -l 5 -Q "DROP DATABASE IF EXISTS [$fixtureDatabase];"

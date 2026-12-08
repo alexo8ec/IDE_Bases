@@ -80,10 +80,12 @@ public final class PortableBackupService {
                 if (structure) {
                     if (options.drop()) {
                         writeDrops(connection, type, database, orderedViews(connection, type, views), "VIEW", out);
-                        if (type == DatabaseType.H2) {
-                            writeH2TableDrops(connection, database, tables, out);
+                        if (type == DatabaseType.H2 || type == DatabaseType.POSTGRESQL) {
+                            writeTableGroupDrop(connection, type, database, tables, out);
                         } else {
-                            writeDrops(connection, type, database, tables, "TABLE", out);
+                            var dropOrder = type == DatabaseType.SQLSERVER
+                                    ? sqlServerTableCreationOrder(connection, database, tables) : tables;
+                            writeDrops(connection, type, database, dropOrder, "TABLE", out);
                         }
                     }
                     Map<String, List<String>> uniqueConstraints = type == DatabaseType.H2
@@ -147,6 +149,12 @@ public final class PortableBackupService {
     static SqlImportService.Report restore(Connection connection, DatabaseType type, SqlImportService.Analysis analysis,
                                            SqlTransferControl control, Consumer<SqlImportService.Progress> progress,
                                            StatementReview review) throws Exception {
+        return restore(connection, type, analysis, control, progress, review, () -> {});
+    }
+
+    static SqlImportService.Report restore(Connection connection, DatabaseType type, SqlImportService.Analysis analysis,
+                                           SqlTransferControl control, Consumer<SqlImportService.Progress> progress,
+                                           StatementReview review, SqlImportService.Preparation beforeWrite) throws Exception {
         if (!supported(type)) throw new IllegalArgumentException("Este motor no admite la restauración SQL portátil.");
         if (!connection.getAutoCommit()) throw new SQLException("La importación requiere una conexión sin transacciones pendientes.");
         if (type == DatabaseType.SQLSERVER && analysis.preview().contains("-- AdisDB portable SQL backup")
@@ -173,6 +181,7 @@ public final class PortableBackupService {
                         line = item.line();
                         validateScope(item.sql(), type, connection.getCatalog());
                         review.check(item);
+                        if (completed == 0) beforeWrite.run();
                         try (Statement statement = connection.createStatement()) {
                             control.active(statement);
                             statement.execute(item.sql());
@@ -242,12 +251,46 @@ public final class PortableBackupService {
         }
     }
 
-    private static void writeH2TableDrops(Connection connection, String database, List<SqlBackupService.ObjectInfo> tables,
-                                          Writer writer) throws SQLException, IOException {
+    private static void writeTableGroupDrop(Connection connection, DatabaseType type, String database,
+                                            List<SqlBackupService.ObjectInfo> tables, Writer writer) throws SQLException, IOException {
         List<String> names = new ArrayList<>();
-        for (var table : tables) names.add(qualified(connection, DatabaseType.H2, database, table.name()));
-        // H2 validates dependencies for the entire group before dropping any table.
+        for (var table : tables) names.add(qualified(connection, type, database, table.name()));
+        // RESTRICT permits dependencies within the group while protecting objects outside it.
         if (!names.isEmpty()) writer.write("DROP TABLE IF EXISTS " + String.join(", ", names) + " RESTRICT;\n");
+    }
+
+    private static List<SqlBackupService.ObjectInfo> sqlServerTableCreationOrder(Connection connection, String database,
+                                                                                List<SqlBackupService.ObjectInfo> tables)
+            throws SQLException {
+        String scope = schema(connection, database);
+        var pending = new LinkedHashMap<String, SqlBackupService.ObjectInfo>();
+        var dependencies = new HashMap<String, Set<String>>();
+        var metadata = connection.getMetaData();
+        for (var table : tables) {
+            pending.put(table.name(), table);
+            Set<String> parents = new HashSet<>();
+            try (var keys = metadata.getImportedKeys(catalog(connection, database), scope, table.name())) {
+                while (keys.next()) {
+                    String parent = keys.getString("PKTABLE_NAME");
+                    if (!table.name().equals(parent) && Objects.equals(scope, keys.getString("PKTABLE_SCHEM"))) {
+                        parents.add(parent);
+                    }
+                }
+            }
+            dependencies.put(table.name(), parents);
+        }
+        var ordered = new ArrayList<SqlBackupService.ObjectInfo>();
+        while (!pending.isEmpty()) {
+            var ready = pending.keySet().stream()
+                    .filter(name -> Collections.disjoint(dependencies.get(name), pending.keySet())).toList();
+            if (ready.isEmpty()) {
+                // The dump can still be restored to an empty database. Existing cycles require separate review.
+                ordered.addAll(pending.values());
+                break;
+            }
+            for (String name : ready) ordered.add(pending.remove(name));
+        }
+        return ordered;
     }
 
     private static String createTable(Connection connection, DatabaseType type, String database,

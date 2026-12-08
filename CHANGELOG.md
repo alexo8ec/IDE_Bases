@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.19.198 — actualización de escritorio
+
+- Compara dos resultados cargados y aplica altas o actualizaciones revisadas entre MySQL y PostgreSQL.
+- Las transferencias programadas entre MySQL y PostgreSQL conservan los lotes confirmados y permiten recuperar los pendientes. El programador reintenta bloqueos transitorios para sincronizaciones revisadas en PostgreSQL.
+- Incluye los respaldos programados con manifiesto e informe de restauración, la conversión de UUID, JSON y enteros sin signo, y la sincronización revisada desde la CLI.
+
+## 0.19.197 — comparación de resultados y transferencias
+
+- Compara las filas cargadas en dos resultados sin volver a ejecutar las consultas. AdisDB indica si la cobertura es parcial y permite exportar el informe.
+- La sincronización revisada admite tablas PostgreSQL y MySQL/MariaDB. Aplica las altas y actualizaciones elegidas después de validar las definiciones, la clave primaria y los valores revisados.
+
+## 0.19.196 — conversiones y restauraciones entre motores
+
+- La transferencia reconoce UUID, JSON y enteros MySQL sin signo. Conserva sus valores con el tipo que admite el destino y traduce valores predeterminados literales compatibles.
+- Las tareas de restauración de respaldos portátiles reutilizan el importador del motor y generan el informe de ejecución. Para repetir una restauración, PostgreSQL agrupa las tablas relacionadas y SQL Server ordena las tablas hijas antes de sus padres cuando las relaciones no forman ciclos.
+
+## 0.19.195 — restauraciones programadas verificables
+
+- Al ejecutar una restauración programada de un respaldo de AdisDB, el programador comprueba su manifiesto de integridad antes de escribir. Si la restauración termina, deja un informe JSON con el destino, la huella del respaldo y las sentencias ejecutadas.
+
+## 0.19.194 — comparación y sincronización por CLI
+
+- La CLI compara tablas o consultas y puede generar un informe HTML y una bitácora JSONL. En MySQL y MariaDB permite revisar y aplicar altas y actualizaciones con una aprobación vinculada a las filas seleccionadas y a las conexiones revisadas.
+- Las tareas automatizadas reciben códigos distintos para diferencias, lectura parcial, aprobación rechazada, resultado de transacción incierto y fallo de auditoría.
+
 ## 0.19.193 — actualización de escritorio
 
 - PostgreSQL permite cambiar de base desde el Explorador, el selector de Consulta SQL o con `USE` al comienzo del bloque. AdisDB verifica la conexión de destino antes de ejecutar las sentencias siguientes.

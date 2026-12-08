@@ -468,7 +468,7 @@ public final class RelatedRowTransfer {
                     check(cancelled);
                     var values = new Object[map.columns().size()];
                     for (int i = 0; i < values.length; i++)
-                        values[i] = transferValue(rows, i + 1, map.columns().get(i).source().jdbcType());
+                        values[i] = transferValue(rows, i + 1, map.columns().get(i).source());
                     window.add(values);
                 } while (window.size() < limit && scanNext(control, scan, rows));
 
@@ -595,7 +595,10 @@ public final class RelatedRowTransfer {
         Match match = Match.EQUAL;
         for (int i = 0; i < values.length; i++) {
             Pair pair = map.columns().get(i);
-            if (sameValue(values[i], transferValue(present, i + firstColumn, pair.target().jdbcType()))) continue;
+            var definition = TransferColumnDialect.needsTypedBinding(pair.source()) ? pair.source() : pair.target();
+            Object actual = transferValue(present, i + firstColumn, definition);
+            if (sameValue(values[i], actual)
+                    || TransferColumnDialect.json(definition) && TransferColumnDialect.sameJson(values[i], actual)) continue;
             if (map.keyColumns().contains(i))
                 throw error("El destino iguala dos valores de clave distintos. Revisa los tipos y la intercalación", map.table());
             match = Match.DIFFERENT;
@@ -633,7 +636,7 @@ public final class RelatedRowTransfer {
     }
 
     private static void bind(PreparedStatement statement, int index, Object value, Pair pair, JdbcSession target) throws SQLException {
-        bindValue(statement, index, value, pair.target().jdbcType(), target.profile().type());
+        bindMappedValue(statement, index, value, pair.source(), pair.target(), target.profile().type());
     }
 
     private static boolean sameValue(Object left, Object right) {

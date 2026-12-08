@@ -16,21 +16,45 @@ SCENARIOS = {
     "editor": "NativeMariaDbEditorCancellationTest",
     "diagram": "NativeMariaDbCatalogRelationshipTest",
     "sync": "NativeMysqlRowSynchronizationTest",
+    "sync-cli": "NativeMysqlComparisonCliTest",
+    "backup-tasks": "NativeMysqlBackupTasksTest",
+    "cross-sync": "NativeCrossEngineComparisonTest",
     "routine": "NativeMysqlRoutineSignatureTest",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
 
-def server_commands(bin_dir, folder, data, port, password, engine):
+def backup_accounts(engine, secrets_by_role):
+    statements = []
+    roles = (
+        ("reader", "SELECT, SHOW VIEW", "adisdb_sync"),
+        ("writer", "SELECT, INSERT, CREATE, DROP, REFERENCES, CREATE VIEW, SHOW VIEW", "adisdb_sync_restore"),
+    )
+    for name, grants, database in roles:
+        user = f"'adisdb_backup_{name}'@'127.0.0.1'"
+        role = f"adisdb_backup_{name}_role"
+        keyword = "TO" if engine == "mysql" else "FOR"
+        statements.extend([
+            f"CREATE USER {user} IDENTIFIED BY '{secrets_by_role[name]}';\n",
+            f"CREATE ROLE {role};\n",
+            f"GRANT {grants} ON {database}.* TO {role};\n",
+            f"GRANT {role} TO {user};\n",
+            f"SET DEFAULT ROLE {role} {keyword} {user};\n",
+        ])
+    return "".join(statements)
+
+
+def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets):
+    init = folder / "init.sql"
+    backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
-        init = folder / "init.sql"
         account = "'adisdb_fixture'@'127.0.0.1'"
         init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
                         "CREATE ROLE adisdb_sync_review_role;\n"
                         f"GRANT adisdb_sync_review_role TO {account};\n"
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
-                        f"GRANT SHUTDOWN ON *.* TO {account};\n", encoding="ascii")
+                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql, encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
@@ -44,9 +68,16 @@ def server_commands(bin_dir, folder, data, port, password, engine):
             "root", "")
 
 
-def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None):
+def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
+    backup_secrets = {role: secrets.token_hex(24) for role in ("reader", "writer")} if scenario in {"backup-tasks", "cross-sync"} else {}
+
+    def redact(text):
+        for secret in (password, *backup_secrets.values()):
+            text = text.replace(secret, "[REDACTED]")
+        return text
+
     with tempfile.TemporaryDirectory(prefix="adisdb-maria-editor-") as tmp:
         folder = Path(tmp)
         data = folder / "data"
@@ -56,15 +87,17 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
         sources = [test]
         if scenario == "sync":
             sources += [ROOT / "tests" / "com" / "nexodb" / "db" / name for name in SYNC_SUPPORT]
+        if scenario == "sync-cli":
+            sources.append(test.with_name("ComparisonAndSymbolsTest.java"))
         subprocess.run([java_compiler, "--release", "17", "-encoding", "UTF-8", "-cp", cp,
                         "-d", classes, *sources], check=True, timeout=60)
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
-        initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine)
+        initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine, backup_secrets)
         bootstrap = subprocess.run(initialize, capture_output=True, timeout=90, creationflags=WINDOWLESS)
         if bootstrap.returncode:
-            raise RuntimeError(bootstrap.stderr.decode(errors="replace").replace(password, "[REDACTED]"))
+            raise RuntimeError(redact(bootstrap.stderr.decode(errors="replace")))
         client = folder / "fixture-client.ini"
         client.write_text(f"[client]\nuser={user}\npassword={password}\nhost=127.0.0.1\nport={port}\nprotocol=TCP\n{tls}",
                           encoding="ascii")
@@ -87,30 +120,43 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                 time.sleep(0.2)
             else:
                 raise TimeoutError("The disposable MariaDB process did not start")
+            if backup_secrets and engine == "mariadb":
+                mysql = [bin_dir / "mysql.exe", f"--defaults-file={client}", "--batch", "--raw", "--skip-column-names"]
+                location = subprocess.check_output(mysql + ["--execute", "SELECT @@datadir"], timeout=15,
+                                                   creationflags=WINDOWLESS).decode().strip()
+                if not Path(location).samefile(data):
+                    raise RuntimeError("Refusing to provision a server outside the fixture")
+                seed = subprocess.run(mysql, input=backup_accounts(engine, backup_secrets).encode("ascii"),
+                                      capture_output=True, timeout=15, creationflags=WINDOWLESS)
+                if seed.returncode:
+                    raise RuntimeError(redact(seed.stderr.decode("utf-8", errors="replace")))
             env = dict(os.environ, ADISDB_MARIA_EDITOR_PASSWORD=password, APPDATA=str(folder), LOCALAPPDATA=str(folder))
+            env.update({f"ADISDB_NATIVE_BACKUP_{role.upper()}_PASSWORD": secret for role, secret in backup_secrets.items()})
             headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
-            package = "db" if scenario in {"sync", "routine"} else "ui"
+            package = "ui" if scenario in {"editor", "diagram"} else "db"
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
+            if scenario == "backup-tasks" and h2_driver:
+                options.append(f"-Dadisdb.test.h2.driver={h2_driver}")
             try:
                 attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
                                           "-Dflatlaf.uiScale=2",
                                           "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
                                           f"com.nexodb.{package}." + SCENARIOS[scenario],
-                                          str(port), folder, driver, engine], capture_output=True, timeout=160 if scenario == "sync" else 75, cwd=folder,
+                                          str(port), folder, driver, engine], capture_output=True,
+                                         timeout=170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync"} else 75, cwd=folder,
                                          env=env, creationflags=WINDOWLESS)
             except subprocess.TimeoutExpired as error:
                 if error.stdout:
-                    print(error.stdout.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), end="")
+                    print(redact(error.stdout.decode("utf-8", errors="replace")), end="")
                 if error.stderr:
-                    print(error.stderr.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), file=sys.stderr)
+                    print(redact(error.stderr.decode("utf-8", errors="replace")), file=sys.stderr)
                 raise TimeoutError("The isolated database scenario did not finish in time") from None
-            print(attempt.stdout.decode("utf-8", errors="replace").replace(password, "[REDACTED]"), end="")
+            print(redact(attempt.stdout.decode("utf-8", errors="replace")), end="")
             if attempt.returncode:
-                raise RuntimeError(attempt.stderr.decode("utf-8", errors="replace").replace(password, "[REDACTED]"))
+                raise RuntimeError(redact(attempt.stderr.decode("utf-8", errors="replace")))
         except Exception:
             if log_path.is_file():
-                print(log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
-                      .replace(password, "[REDACTED]"), file=sys.stderr)
+                print(redact(log_path.read_text(encoding="utf-8", errors="replace"))[-2000:], file=sys.stderr)
             raise
         finally:
             if server.poll() is None:
@@ -134,6 +180,7 @@ if __name__ == "__main__":
     parser.add_argument("--server-bin", type=Path, required=True)
     parser.add_argument("--jdbc-driver", type=Path, required=True)
     parser.add_argument("--sqlite-driver", type=Path, help="Pinned SQLite JDBC driver for the commit recovery fixture")
+    parser.add_argument("--h2-driver", type=Path, help="Pinned H2 JDBC driver for the transfer fixture")
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
     parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
     parser.add_argument("--test-source", type=Path)
@@ -142,10 +189,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if os.name != "nt" or not shutil.which("javac"):
         parser.error("Windows database binaries and the Java compiler are required")
-    if args.engine == "mysql" and args.scenario not in {"sync", "routine"}:
-        parser.error("MySQL is supported for the synchronization and routine scenarios")
-    package = "db" if args.scenario in {"sync", "routine"} else "ui"
+    if args.engine == "mysql" and args.scenario in {"editor", "diagram"}:
+        parser.error("The desktop editor and diagram fixtures require MariaDB")
+    package = "ui" if args.scenario in {"editor", "diagram"} else "db"
     source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,
-             args.sqlite_driver.resolve(strict=True) if args.sqlite_driver else None)
+             args.sqlite_driver.resolve(strict=True) if args.sqlite_driver else None,
+             args.h2_driver.resolve(strict=True) if args.h2_driver else None)

@@ -1884,6 +1884,8 @@ public final class QueryPanel extends JPanel {
         panel.putClientProperty(RESULT_PROPERTY, result);
         panel.setColumnEditor(columnEditor);
         panel.setExportAction(this::exportData);
+        panel.compareLoadedAction(() -> compareLoaded(panel), () -> panel.canCompareLoaded()
+                && resultPanels().anyMatch(other -> other != panel && other.canCompareLoaded()));
         panel.setWriteEnabled(()->readOnly.setSelected(false));panel.setRowLimit(this::rowLimit);
         panel.setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);
         int messagesIndex = outputTabs.indexOfComponent(messagesScroll);
@@ -1899,6 +1901,37 @@ public final class QueryPanel extends JPanel {
         int messagesIndex = outputTabs.indexOfComponent(messagesScroll);
         outputTabs.insertTab(uniqueTabName(requestedName), IconFactory.of(IconFactory.Kind.INFO, 16),
                 panel, null, Math.max(0, messagesIndex));
+    }
+
+    private record LoadedChoice(String label, QueryResultPanel panel) {
+        @Override public String toString() { return label; }
+
+        MappedComparisonDialog.Loaded capture() {
+            return new MappedComparisonDialog.Loaded(label, panel.comparisonResult());
+        }
+    }
+
+    private void compareLoaded(QueryResultPanel origin) {
+        var choices = new ArrayList<LoadedChoice>();
+        LoadedChoice source = null;
+        for (var pane : queryEditors) {
+            var document = documents.get(pane);
+            var tabs = document.output.tabs;
+            for (int i = 0; i < tabs.getTabCount(); i++) {
+                if (!(tabs.getComponentAt(i) instanceof QueryResultPanel panel) || !panel.canCompareLoaded()) continue;
+                var item = new LoadedChoice(document.title + " · " + tabs.getTitleAt(i), panel);
+                if (panel == origin) source = item;
+                else choices.add(item);
+            }
+        }
+        if (source == null || choices.isEmpty()) return;
+        var options = choices.toArray(LoadedChoice[]::new);
+        var owner = SwingUtilities.getWindowAncestor(this);
+        var selected = (LoadedChoice) JOptionPane.showInputDialog(owner, tr("Elige otro resultado cargado."),
+                tr("Comparar resultados cargados"), JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
+        if (selected != null && origin.canCompareLoaded() && selected.panel().canCompareLoaded()) {
+            new MappedComparisonDialog(owner, source.capture(), selected.capture()).setVisible(true);
+        }
     }
 
     private void addMessageTab(String requestedName, String message) {

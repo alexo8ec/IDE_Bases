@@ -2,6 +2,8 @@ package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.AuditLog;
+import com.nexodb.util.Json;
+import com.nexodb.util.SqlFiles;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -28,6 +30,12 @@ public final class MysqlRowSynchronization {
     public record Change(Operation operation, List<String> key, List<Field> fields) {}
     public record Result(int inserted, int updated, int deleted) {}
 
+    public static final class ReviewChangedException extends SQLException {
+        private ReviewChangedException() {
+            super("Cambió una fila, la cuenta, el rol o la definición de alguna tabla. Vuelve a comparar antes de sincronizar.");
+        }
+    }
+
     @FunctionalInterface
     interface WriteApproval { void verify() throws SQLException, IOException; }
 
@@ -39,6 +47,7 @@ public final class MysqlRowSynchronization {
     public static final class Plan {
         private final DataComparison.Recipe recipe;
         private final Identity identity;
+        private final DatabaseType targetEngine;
         private final ReviewScope reviewScope;
         private final List<Mutation> mutations;
         private final List<Change> changes;
@@ -46,10 +55,11 @@ public final class MysqlRowSynchronization {
         private final AtomicBoolean used = new AtomicBoolean();
         private final String auditId = UUID.randomUUID().toString();
 
-        private Plan(DataComparison.Recipe recipe, Identity identity, ReviewScope reviewScope,
+        private Plan(DataComparison.Recipe recipe, Identity identity, DatabaseType targetEngine, ReviewScope reviewScope,
                      List<Mutation> mutations, int total) {
             this.recipe = recipe;
             this.identity = identity;
+            this.targetEngine = targetEngine;
             this.reviewScope = reviewScope;
             this.mutations = List.copyOf(mutations);
             this.total = total;
@@ -63,30 +73,65 @@ public final class MysqlRowSynchronization {
 
         public List<Change> changes() { return changes; }
         public int total() { return total; }
-        public String target() { return recipe.target().database() + "." + recipe.target().table(); }
+        public String target() {
+            var target = recipe.target();
+            return target.database() + "." + (mysql(targetEngine) ? "" : target.schema() + ".") + target.table();
+        }
         public String account() { return identity.account(); }
+
+        /** Stable numbering for approvals reconstructed in a new process. */
+        public List<Integer> reviewOrder() {
+            var keys = mutations.stream().map(item -> Json.stringify(encodeRow(item.key()))).toList();
+            return java.util.stream.IntStream.range(0, mutations.size()).boxed()
+                    .sorted(java.util.Comparator.comparing(keys::get)).toList();
+        }
+
+        public String approvalDigest(List<Integer> rows, String context) {
+            Objects.requireNonNull(reviewScope);
+            var reviewedRows = reviewOrder().stream().map(mutations::get).map(item -> List.of(
+                    encodeRow(item.key()), encodeRow(item.before()), encodeRow(item.after()), item.columns())).toList();
+            return SqlFiles.hash(Json.stringify(List.of(context, recipe.text(), encodeScope(reviewScope.source()),
+                    encodeScope(reviewScope.target()), total, reviewedRows, rows)));
+        }
+
+        private static List<Object> encodeScope(TableContext table) {
+            var identity = table.identity();
+            return List.of(identity.account(), identity.host(), identity.port(), identity.serverId(),
+                    table.role(), table.definition());
+        }
+
+        private static List<List<String>> encodeRow(List<Object> row) {
+            if (row == null) return List.of();
+            return row.stream().map(value -> List.of(value.getClass().getName(), value.toString())).toList();
+        }
     }
 
-    static boolean supports(DataComparison.Recipe recipe, JdbcSession source, JdbcSession target) {
-        return mysql(source.profile().type()) && mysql(target.profile().type())
-                && mysqlTable(recipe.source()) && mysqlTable(recipe.target())
-                && !recipe.source().equals(recipe.target());
+    public static boolean supports(DataComparison.Recipe recipe, JdbcSession source, JdbcSession target) {
+        var from = source.profile().type();
+        var to = target.profile().type();
+        return !recipe.source().equals(recipe.target()) && supportedTable(recipe.source(), from)
+                && supportedTable(recipe.target(), to) && (mysql(from) && mysql(to)
+                || recipe.synchronization() == DataComparison.SynchronizationMode.REVIEWED_BATCH);
     }
 
     private static boolean mysql(DatabaseType engine) {
         return engine == DatabaseType.MYSQL || engine == DatabaseType.MARIADB;
     }
 
-    private static boolean mysqlTable(DataComparison.Source side) {
-        return !side.table().isBlank() && (side.schema().isBlank() || side.schema().equals(side.database()));
+    private static boolean supportedTable(DataComparison.Source side, DatabaseType engine) {
+        if (side.table().isBlank()) return false;
+        return engine == DatabaseType.POSTGRESQL || engine == DatabaseType.SQLSERVER ? !side.schema().isBlank()
+                : mysql(engine) && (side.schema().isBlank() || side.schema().equals(side.database()));
     }
 
     static Plan plan(DataComparison.Recipe recipe, JdbcSession target, Map<List<Object>, List<Object>> source,
                      Map<List<Object>, List<Object>> destination, int total, boolean includeDeletions,
                      ReviewScope reviewScope) throws SQLException {
+        DatabaseType engine = target.profile().type();
+        includeDeletions &= mysql(engine);
         if (total == 0 && !includeDeletions) return null;
         try (var pin = ManagedConnection.pin(target.connection())) {
-            if (!validTable(target.connection(), recipe)) return null;
+            if (!validTable(target.connection(), recipe, engine)) return null;
             var changes = new ArrayList<Mutation>();
             for (var entry : source.entrySet()) {
                 var before = destination.get(entry.getKey());
@@ -111,8 +156,8 @@ public final class MysqlRowSynchronization {
                 }
             }
             if (changes.isEmpty()) return null;
-            Identity expected = reviewScope == null ? identity(target.connection()) : reviewScope.target().identity();
-            return new Plan(recipe, expected, reviewScope, changes, total);
+            Identity expected = reviewScope == null ? identity(target.connection(), engine) : reviewScope.target().identity();
+            return new Plan(recipe, expected, engine, reviewScope, changes, total);
         }
     }
 
@@ -144,7 +189,8 @@ public final class MysqlRowSynchronization {
             throws SQLException, IOException {
         var recipe = plan.recipe;
         var selected = List.copyOf(selectedRows);
-        if (!supports(recipe, source, target) || target.profile().readOnly() || target.getReadOnly()
+        if (!supports(recipe, source, target) || plan.targetEngine != target.profile().type()
+                || target.profile().readOnly() || target.getReadOnly()
                 || !target.profile().id().equals(recipe.target().profile()))
             throw new SQLException("El destino revisado debe seguir abierto y permitir escritura.");
         if (selected.isEmpty() || selected.stream().distinct().count() != selected.size()
@@ -153,7 +199,8 @@ public final class MysqlRowSynchronization {
         var mutations = selected.stream().sorted().map(plan.mutations::get).toList();
         if (!plan.used.compareAndSet(false, true)) throw stale();
         var audit = AuditLog.configured();
-        audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), "APPROVED", plan.auditId);
+        String auditAction = mysql(source.profile().type()) && mysql(target.profile().type()) ? "MYSQL_ROW_SYNC" : "ROW_SYNC";
+        audit.record(auditAction, target.profile().name(), plan.target(), "APPROVED", plan.auditId);
         try (var pin = ManagedConnection.pin(source.connection())) {
             verifySource(plan, source);
             var original = sourceCheck.read(mutations.stream().map(Mutation::key).toList());
@@ -161,15 +208,15 @@ public final class MysqlRowSynchronization {
                 if (!Objects.equals(mutation.after(), original.get(mutation.key()))) throw stale();
             }
             var result = write(plan, mutations, source, target, control, approval);
-            audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), "EXECUTED", plan.auditId);
+            audit.record(auditAction, target.profile().name(), plan.target(), "EXECUTED", plan.auditId);
             return result;
         } catch (CancellationException failure) {
-            audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), "CANCELLED", plan.auditId);
+            audit.record(auditAction, target.profile().name(), plan.target(), "CANCELLED", plan.auditId);
             throw failure;
         } catch (SQLException | IOException | RuntimeException failure) {
             String outcome = failure instanceof SQLException sql && "08007".equals(sql.getSQLState())
                     ? "RESULT_UNKNOWN" : "FAILED";
-            audit.record("MYSQL_ROW_SYNC", target.profile().name(), plan.target(), outcome, plan.auditId);
+            audit.record(auditAction, target.profile().name(), plan.target(), outcome, plan.auditId);
             throw failure;
         }
     }
@@ -177,31 +224,39 @@ public final class MysqlRowSynchronization {
     private static Result write(Plan plan, List<Mutation> mutations, JdbcSession reader, JdbcSession session,
                                 SqlTransferControl control, WriteApproval approval) throws SQLException, IOException {
         var recipe = plan.recipe;
+        var engine = session.profile().type();
         var connection = session.connection();
         try (var pin = ManagedConnection.pin(connection)) {
             if (!connection.getAutoCommit() || ManagedConnection.hasActiveTransaction(connection)) throw stale();
             JdbcDatabaseContext.selectTaskTarget(session, recipe.target().database());
-            if (!plan.identity.equals(identity(connection))) throw stale();
+            if (!plan.identity.equals(identity(connection, engine))) throw stale();
             control.check();
             connection.setAutoCommit(false);
             boolean committing = false;
             int inserted = 0, deleted = 0;
             try {
-                var table = quote(recipe.target().database()) + "." + quote(recipe.target().table());
-                var names = recipe.columns().stream().map(column -> quote(column.target())).toList();
+                var table = switch (engine) {
+                    case POSTGRESQL -> PostgresRowSynchronization.qualified(recipe.target());
+                    case SQLSERVER -> SqlServerRowSynchronization.qualified(recipe.target());
+                    default -> quote(recipe.target().database()) + "." + quote(recipe.target().table());
+                };
+                if (engine == DatabaseType.POSTGRESQL) lockPostgresTable(connection, table, control);
+                var names = recipe.columns().stream().map(column -> JdbcDatabaseContext.quote(column.target(), engine)).toList();
                 String where = recipe.columns().stream().filter(DataComparison.Column::key)
-                        .map(column -> quote(column.target()) + " = ?").collect(Collectors.joining(" AND "));
-                String select = "SELECT " + String.join(", ", names) + " FROM " + table + " WHERE " + where + " FOR UPDATE";
+                        .map(column -> JdbcDatabaseContext.quote(column.target(), engine) + " = ?").collect(Collectors.joining(" AND "));
+                String select = "SELECT " + String.join(", ", names) + " FROM " + table
+                        + (engine == DatabaseType.SQLSERVER ? " WITH (UPDLOCK, HOLDLOCK)" : "") + " WHERE " + where
+                        + (engine == DatabaseType.SQLSERVER ? "" : " FOR UPDATE");
                 for (var item : mutations) {
-                    if (!Objects.equals(item.before(), readLocked(connection, select, item.key(), control))) throw stale();
+                    if (!Objects.equals(item.before(), readLocked(connection, select, item.key(), engine, control))) throw stale();
                 }
                 // The locking reads retain a metadata lock through commit, including when a row is missing.
-                if (!validTable(connection, recipe)) throw stale();
+                if (!validTable(connection, recipe, engine)) throw stale();
                 if (plan.reviewScope != null) {
                     if (!plan.reviewScope.target().equals(tableContext(session, recipe.target()))) throw stale();
                     verifySource(plan, reader);
                 }
-                if (!foreignKeysEnabled(connection))
+                if (!foreignKeysEnabled(connection, engine, recipe.target()))
                     throw new SQLException("El destino tiene desactivada la comprobación de claves foráneas. Actívala y vuelve a comparar.");
                 if (mutations.stream().anyMatch(item -> item.after() == null)
                         && !allTargetColumnsMapped(connection, recipe)) throw stale();
@@ -227,7 +282,7 @@ public final class MysqlRowSynchronization {
                         values.addAll(item.key());
                     }
                     try (var statement = connection.prepareStatement(sql)) {
-                        prepare(statement, values, control);
+                        prepare(statement, values, engine, control);
                         if (statement.executeUpdate() != 1 || statement.getWarnings() != null)
                             throw new SQLException("El destino rechazó el valor revisado o cambió más de una fila.");
                     } finally {
@@ -235,7 +290,7 @@ public final class MysqlRowSynchronization {
                     }
                 }
                 for (var item : mutations) {
-                    if (!Objects.equals(item.after(), readLocked(connection, select, item.key(), control)))
+                    if (!Objects.equals(item.after(), readLocked(connection, select, item.key(), engine, control)))
                         throw new SQLException("La fila escrita difiere del valor revisado. Se revierte el lote.");
                 }
                 control.check();
@@ -256,6 +311,16 @@ public final class MysqlRowSynchronization {
         }
     }
 
+    private static void lockPostgresTable(Connection connection, String table, SqlTransferControl control) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            control.active(statement);
+            statement.setQueryTimeout(30);
+            statement.execute("LOCK TABLE ONLY " + table + " IN ROW EXCLUSIVE MODE");
+        } finally {
+            control.active(null);
+        }
+    }
+
     private static void verifySource(Plan plan, JdbcSession source) throws SQLException {
         if (plan.reviewScope != null && !plan.reviewScope.source().equals(tableContext(source, plan.recipe.source())))
             throw stale();
@@ -271,8 +336,11 @@ public final class MysqlRowSynchronization {
 
     private static TableContext tableContext(JdbcSession session, DataComparison.Source table) throws SQLException {
         var connection = session.connection();
+        var engine = session.profile().type();
+        if (engine == DatabaseType.POSTGRESQL && !table.database().equals(connection.getCatalog())) throw stale();
+        if (engine == DatabaseType.SQLSERVER) JdbcDatabaseContext.selectTaskTarget(session, table.database());
         String role = "";
-        if (session.profile().type() == DatabaseType.MARIADB || connection.getMetaData().getDatabaseMajorVersion() >= 8) {
+        if (mysql(engine) && (engine == DatabaseType.MARIADB || connection.getMetaData().getDatabaseMajorVersion() >= 8)) {
             try (var statement = connection.createStatement()) {
                 statement.setQueryTimeout(15);
                 try (var row = statement.executeQuery("SELECT CURRENT_ROLE()")) {
@@ -281,7 +349,8 @@ public final class MysqlRowSynchronization {
                 }
             }
         }
-        return new TableContext(identity(connection), role, tableDefinition(connection, table));
+        if (engine == DatabaseType.SQLSERVER) role = StoredObjectService.scalar(connection, "SELECT CURRENT_USER");
+        return new TableContext(identity(connection, engine), role, tableDefinition(connection, table, engine));
     }
 
     private static boolean allTargetColumnsMapped(Connection connection, DataComparison.Recipe recipe) throws SQLException {
@@ -296,38 +365,54 @@ public final class MysqlRowSynchronization {
         return columns.equals(recipe.columns().stream().map(DataComparison.Column::target).collect(Collectors.toSet()));
     }
 
-    private static boolean foreignKeysEnabled(Connection connection) throws SQLException {
+    private static boolean foreignKeysEnabled(Connection connection, DatabaseType engine, DataComparison.Source target) throws SQLException {
+        if (engine == DatabaseType.SQLSERVER) return SqlServerRowSynchronization.constraintsEnabled(connection, target);
         try (var statement = connection.createStatement()) {
             statement.setQueryTimeout(15);
-            try (var row = statement.executeQuery("SELECT @@SESSION.foreign_key_checks")) {
+            String sql = engine == DatabaseType.POSTGRESQL
+                    ? "SELECT pg_catalog.current_setting('session_replication_role') = 'origin'"
+                    : "SELECT @@SESSION.foreign_key_checks";
+            try (var row = statement.executeQuery(sql)) {
                 return row.next() && row.getBoolean(1);
             }
         }
     }
 
     static String scope(DataComparison.Recipe recipe, JdbcSession source, JdbcSession target) throws SQLException {
+        var from = source.profile().type();
+        var to = target.profile().type();
         if (!supports(recipe, source, target) || target.profile().readOnly() || target.getReadOnly())
-            throw new SQLException("Se requieren dos tablas MySQL o MariaDB y un destino que permita escritura.");
+            throw new SQLException("Selecciona tablas compatibles y una conexión de destino que permita escritura.");
         var left = source.connection();
         var right = target.connection();
         try (var sourcePin = ManagedConnection.pin(left); var targetPin = ManagedConnection.pin(right)) {
-            if (!validTable(right, recipe))
-                throw new SQLException("La tabla destino debe usar InnoDB y el mapeo debe incluir su clave primaria completa.");
-            var sourceIdentity = identity(left);
-            var targetIdentity = identity(right);
+            if (from == DatabaseType.SQLSERVER) JdbcDatabaseContext.selectTaskTarget(source, recipe.source().database());
+            if (to == DatabaseType.SQLSERVER) JdbcDatabaseContext.selectTaskTarget(target, recipe.target().database());
+            if (!validTable(right, recipe, to))
+                throw new SQLException("El destino debe admitir escritura revisada y el mapeo debe incluir su clave primaria completa.");
+            if (from == DatabaseType.POSTGRESQL && !recipe.source().database().equals(left.getCatalog())
+                    || to == DatabaseType.POSTGRESQL && !recipe.target().database().equals(right.getCatalog())) throw stale();
+            var sourceIdentity = identity(left, from);
+            var targetIdentity = identity(right, to);
             var origin = recipe.source();
             var destination = recipe.target();
             if (sourceIdentity.host().equals(targetIdentity.host()) && sourceIdentity.port() == targetIdentity.port()
                     && sourceIdentity.serverId() == targetIdentity.serverId()
-                    && origin.database().equalsIgnoreCase(destination.database())
-                    && origin.table().equalsIgnoreCase(destination.table()))
+                    && (from == DatabaseType.POSTGRESQL
+                            ? origin.database().equals(destination.database()) && origin.schema().equals(destination.schema())
+                                    && origin.table().equals(destination.table())
+                            : origin.database().equalsIgnoreCase(destination.database())
+                                    && (from != DatabaseType.SQLSERVER || origin.schema().equalsIgnoreCase(destination.schema()))
+                                    && origin.table().equalsIgnoreCase(destination.table())))
                 throw new SQLException("El origen y el destino corresponden a la misma tabla.");
             return com.nexodb.util.SqlFiles.hash(recipe.text() + "\0" + sourceIdentity + "\0" + targetIdentity
-                    + "\0" + tableDefinition(left, origin) + "\0" + tableDefinition(right, destination));
+                    + "\0" + tableDefinition(left, origin, from) + "\0" + tableDefinition(right, destination, to));
         }
     }
 
-    private static String tableDefinition(Connection connection, DataComparison.Source table) throws SQLException {
+    private static String tableDefinition(Connection connection, DataComparison.Source table, DatabaseType engine) throws SQLException {
+        if (engine == DatabaseType.POSTGRESQL) return PostgresRowSynchronization.definition(connection, table);
+        if (engine == DatabaseType.SQLSERVER) return SqlServerRowSynchronization.definition(connection, table);
         try (var statement = connection.createStatement()) {
             statement.setQueryTimeout(15);
             try (var row = statement.executeQuery("SHOW CREATE TABLE " + quote(table.database()) + "." + quote(table.table()))) {
@@ -339,9 +424,9 @@ public final class MysqlRowSynchronization {
     }
 
     private static List<Object> readLocked(Connection connection, String sql, List<Object> key,
-                                           SqlTransferControl control) throws SQLException {
+                                           DatabaseType engine, SqlTransferControl control) throws SQLException {
         try (var statement = connection.prepareStatement(sql)) {
-            prepare(statement, key, control);
+            prepare(statement, key, engine, control);
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) return null;
                 var values = new ArrayList<Object>();
@@ -354,24 +439,40 @@ public final class MysqlRowSynchronization {
         }
     }
 
-    private static void prepare(PreparedStatement statement, List<Object> values, SqlTransferControl control)
+    private static void prepare(PreparedStatement statement, List<Object> values, DatabaseType engine, SqlTransferControl control)
             throws SQLException {
         control.active(statement);
         statement.setQueryTimeout(30);
-        for (int i = 0; i < values.size(); i++) statement.setObject(i + 1, DataComparison.jdbcValue(values.get(i)));
+        for (int i = 0; i < values.size(); i++) {
+            Object value = DataComparison.jdbcValue(values.get(i));
+            if (engine == DatabaseType.POSTGRESQL && value instanceof String)
+                statement.setObject(i + 1, value, java.sql.Types.OTHER);
+            else statement.setObject(i + 1, value);
+        }
     }
 
-    private static Identity identity(Connection connection) throws SQLException {
+    private static Identity identity(Connection connection, DatabaseType engine) throws SQLException {
         try (var statement = connection.createStatement()) {
             statement.setQueryTimeout(15);
-            try (var row = statement.executeQuery("SELECT CURRENT_USER(), @@hostname, @@port, @@server_id")) {
+            String sql = switch (engine) {
+                case SQLSERVER -> "SELECT SUSER_SNAME(), CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)), 0, DB_ID()";
+                case POSTGRESQL -> """
+                    SELECT current_user, 'postgresql:' || COALESCE(pg_catalog.inet_server_addr()::text, '') || ':' || current_database(),
+                           COALESCE(pg_catalog.inet_server_port(), 0), oid::bigint
+                    FROM pg_catalog.pg_database WHERE datname = current_database()
+                    """;
+                default -> "SELECT CURRENT_USER(), @@hostname, @@port, @@server_id";
+            };
+            try (var row = statement.executeQuery(sql)) {
                 if (!row.next()) throw stale();
                 return new Identity(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4));
             }
         }
     }
 
-    private static boolean validTable(Connection connection, DataComparison.Recipe recipe) throws SQLException {
+    private static boolean validTable(Connection connection, DataComparison.Recipe recipe, DatabaseType engine) throws SQLException {
+        if (engine == DatabaseType.POSTGRESQL) return PostgresRowSynchronization.hasMappedKey(connection, recipe);
+        if (engine == DatabaseType.SQLSERVER) return SqlServerRowSynchronization.hasMappedKey(connection, recipe);
         String tableFilter = " WHERE BINARY TABLE_SCHEMA = ? AND BINARY TABLE_NAME = ?";
         try (var statement = connection.prepareStatement(
                 "SELECT ENGINE FROM information_schema.TABLES" + tableFilter + " AND TABLE_TYPE = 'BASE TABLE'")) {
@@ -403,7 +504,7 @@ public final class MysqlRowSynchronization {
     }
 
     private static SQLException stale() {
-        return new SQLException("Cambió una fila, la cuenta, el rol o la definición de alguna tabla. Vuelve a comparar antes de sincronizar.");
+        return new ReviewChangedException();
     }
 
     private static SQLException unknown(Exception cause) {

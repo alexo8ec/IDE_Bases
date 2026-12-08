@@ -1,5 +1,11 @@
 # AdisDB — hoja maestra de ejecución
 
+**Candidato 0.19.197.** Se verifica la reanudación de una transferencia programada entre MySQL y PostgreSQL y se amplía la comparación a resultados cargados y escritura selectiva PostgreSQL. La siguiente brecha en este recorrido es repetir la ejecución programada con más motores de destino. [Estado](IMPLEMENTATION_STATUS.md#019197--resultados-cargados-y-transferencias-recurrentes)
+
+**Candidato 0.19.196.** La transferencia amplía los mapeos de UUID, JSON, texto sin límite y enteros sin signo. El programador usa el importador portátil por motor. Para completar el alcance frente a Navicat, quedan perfiles recurrentes de transferencia con reintentos verificados y más rutas de conversión por dialecto. [Estado de implementación](IMPLEMENTATION_STATUS.md#019196--conversión-entre-motores-y-restauración-programada)
+
+**Candidato 0.19.195.** El respaldo y la restauración programados completan los recorridos frente a dbForge Studio for MySQL. Siguen abiertas la recuperación a un instante, la prueba nativa de Data Pump y la gestión de SQL Server Agent. [Paridad por producto](docs/PROFESSIONAL_PARITY_MATRIX.md#019195--dbforge-studio-for-mysql) · [Estado](IMPLEMENTATION_STATUS.md#019195--respaldo-y-restauración-programados)
+
 **Candidato 0.19.192.** La siguiente evaluación de Oracle cubre la PDB, el plan estimado, Data Pump y la depuración PL/SQL con usuarios y objetos sintéticos. La publicación requiere que la matriz de escritorio vuelva a aprobar el comparador en ventana compacta. [Estado](IMPLEMENTATION_STATUS.md#019192--postgresql-oracle-y-publicación-de-escritorio)
 
 **Candidato 0.19.191.** Cinco motores tienen evidencia nativa de firmas. Los cinco recorridos de DataGrip suman 10/10 dentro del alcance publicado. Continúa la etapa de productividad con navegación de archivos a objetos de catálogo, renombrado por identidad de sobrecarga y verificación del conjunto ampliado de DDL por motor. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md#019191--comparación-por-recorridos) · [Criterios globales](docs/CRITERIOS_PENDIENTES.md#b-editor-conexiones-y-administración)

@@ -1,5 +1,32 @@
 # AdisDB — estado de implementación
 
+## 0.19.198 · Entrega de escritorio
+
+- Los archivos rastreados de `dist` reúnen el instalador y ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon. El candidato empaqueta los cambios probados hasta 0.19.197 y conserva los nombres fijos del actualizador.
+- El instalador y runtime Windows pasaron la comprobación local. Los paquetes Linux y macOS pasaron integridad, arquitectura, permisos y contenido. Se verificó el SHA-256 de cada archivo contra el manifiesto estable de la 0.19.198. [Evidencia de build](build/release-019198/packaging.log) · [Manifiesto](dist/update-manifest.json)
+
+## 0.19.197 · Resultados cargados y transferencias recurrentes
+
+- El menú de la cuadrícula compara dos páginas cargadas, incluso después de cerrar las conexiones. El comparador conserva el mapeo por clave, marca cobertura parcial y permite exportar el informe.
+- La sincronización selectiva acepta tablas PostgreSQL con esquema explícito y tablas InnoDB. Comprueba la clave, la cuenta, el catálogo y las filas bloqueadas. El destino PostgreSQL admite altas y actualizaciones. El programador acota y reintenta la espera ante bloqueos transitorios.
+- Las pruebas de transferencia cubren una receta programada de MySQL a PostgreSQL con claves foráneas, reanudación mediante un registro persistente y ejecución posterior automática. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Guía de comparación](docs/DATA_COMPARE.md)
+
+## 0.19.196 · Conversión entre motores y restauración programada
+
+- La copia reconoce UUID, JSON, texto sin límite y enteros MySQL sin signo. Cuando el destino recibe los documentos JSON como texto, la transferencia lo informa. Se traducen los valores predeterminados literales de los tipos cubiertos.
+- El programador comprueba que el manifiesto corresponda al motor de destino antes de escribir y aplica los respaldos portátiles con el importador correspondiente. PostgreSQL conserva el esquema del respaldo y agrupa las tablas relacionadas dentro de una transacción. SQL Server ordena el borrado de dependientes antes de sus padres en grafos sin ciclos.
+- Quedan pendientes las transferencias recurrentes entre motores con reintentos tras un reinicio, la restauración repetida con ciclos de claves foráneas en SQL Server y la recuperación a un instante. [Matriz de pruebas](docs/TEST_MATRIX.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
+
+## 0.19.195 · Respaldo y restauración programados
+
+- El programador comprueba el manifiesto cuando acompaña al archivo SQL aprobado. La restauración completada guarda un informe con el destino y el SHA-256 del respaldo. Desde la CLI, `task run` devuelve su ruta.
+- MySQL 8.4.13 y MariaDB 10.4.32 y 12.3.3 verificaron los horarios, la retención y la recuperación con cuentas separadas de lectura y escritura. Los cinco recorridos frente a dbForge suman 10/10. [Pruebas](docs/TEST_MATRIX.md#019195--respaldo-y-restauración-programados) · [Paridad](docs/PROFESSIONAL_PARITY_MATRIX.md#019195--dbforge-studio-for-mysql)
+
+## 0.19.194 · Comparación y sincronización por CLI
+
+- `compare` conserva la comparación de solo lectura y añade vista previa, selección y aplicación aprobada de altas y actualizaciones en tablas MySQL y MariaDB. La aprobación vincula la receta, las conexiones y los valores revisados.
+- El comando genera un HTML de la comparación y una bitácora JSONL con resultado y códigos de salida. Las dos rutas nativas comprobaron la selección, el rechazo por cambios concurrentes, los conteos y la privacidad del informe. [Uso de la CLI](docs/DATA_COMPARE.md#comparación-y-sincronización-desde-la-cli) · [Pruebas](docs/TEST_MATRIX.md#019194--comparación-y-sincronización-por-cli)
+
 ## 0.19.193 · Paquetes de escritorio
 
 - El candidato reúne el cambio de base PostgreSQL y las herramientas de Oracle de la 0.19.192. El comparador usa pestañas para las fuentes, el mapeo y las diferencias. Al finalizar abre la pestaña de resultados y mantiene el informe a mano. macOS conserva el 80 % de zoom predeterminado.

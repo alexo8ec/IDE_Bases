@@ -46,6 +46,13 @@ final class ResultGridActions {
     private ColumnEditor columnEditor;
     private EditingActions editing;
     private Runnable reference;private BooleanSupplier hasReference=()->false;
+    private Runnable compareLoaded;
+    private BooleanSupplier canCompareLoaded;
+
+    void compareLoadedAction(Runnable action, BooleanSupplier available) {
+        compareLoaded = action;
+        canCompareLoaded = available;
+    }
     private Consumer<com.nexodb.util.DataExporter.Format> exporter;
     private Consumer<ViewState> serverView;
     private boolean suppressView;
@@ -179,6 +186,7 @@ final class ResultGridActions {
             action(menu,"Copiar todas las filas al portapapeles",()->copy(visibleRows(),allColumns()),table.getRowCount()>0);
             action(menu,"Copiar filas seleccionadas al portapapeles",()->copy(selectedRows(),allColumns()),!selectedRows().isEmpty());
             if(exporter!=null){JMenu formats=UiLanguage.text(new JMenu(),UiLanguage.key("Exportar datos cargados"));for(var format:com.nexodb.util.DataExporter.Format.values())submenu(menu,formats,format.toString()+"…",()->exporter.accept(format));menu.add(formats);}
+            if (compareLoaded != null) action(menu, "Comparar con otro resultado cargado…", compareLoaded, canCompareLoaded.getAsBoolean());
             menu.addSeparator();
         }
         if(!heading&&reference!=null&&hasReference.getAsBoolean()){action(menu,"Ver registro relacionado…",reference,true);menu.addSeparator();}

@@ -23,11 +23,14 @@ SCENARIOS = {
     "schema-compare": "ui.NativePostgresSchemaComparisonTest",
     "devops": "ui.NativePostgresDevOpsConcurrencyTest",
     "backup": "db.NativePostgresBackupRehearsalTest",
+    "backup-tasks": "db.NativePortableBackupTasksTest",
     "staging": "db.NativePostgresRestoreTest",
     "locks": "db.NativePostgresLockMonitorTest",
     "activity": "db.ServerActivityTest",
     "create-database": "db.DatabaseCreationReviewTest",
     "mapped-compare": "db.NativeMappedComparisonTest",
+    "administration": "db.NativePostgresAdministrationTest",
+    "cross-sync": "db.NativeCrossEngineComparisonTest",
     "search": "ui.NativePostgresDataSearchWindowTest",
     "toolbar": "ui.QueryEngineToolbarWindowTest",
 }
@@ -104,11 +107,22 @@ def run_fixture(args, folder):
                         time.sleep(0.1)
                 else:
                     raise TimeoutError("The temporary PostgreSQL server did not start")
+                if args.scenario == "cross-sync":
+                    env = dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password, ADISDB_QA_PG_PORT=str(port),
+                               ADISDB_QA_PG_FOLDER=str(folder), ADISDB_QA_PG_DRIVER=str(driver))
+                    subprocess.run([sys.executable, ROOT / "tools" / "verify-mariadb-desktop.py",
+                                    "--scenario", "cross-sync", "--engine", "mysql", "--server-bin", args.mysql_bin,
+                                    "--jdbc-driver", args.mysql_driver, "--jar", jar, "--libraries", libraries],
+                                   check=True, env=env, timeout=240)
+                    return
                 heap = "-Xmx128m" if args.scenario == "devops" else "-Xmx512m"
+                test_args = [str(port), folder, driver]
+                if args.scenario == "backup-tasks":
+                    test_args = ["postgres", *test_args, args.h2_driver.resolve(strict=True)]
                 result = subprocess.run([java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
                                 *(["-Dnexodb.test.databaseCreationWindow=true"] if args.scenario == "create-database" else []),
                                 f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
-                                str(port), folder, driver], capture_output=True, timeout=120,
+                                *test_args], capture_output=True, timeout=120,
                                creationflags=NO_WINDOW, env=dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password,
                                                                  ADISDB_QA_PG_BIN=str(pg)))
                 sys.stdout.buffer.write(result.stdout)
@@ -131,6 +145,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--jdbc-driver", type=Path, required=True)
+    parser.add_argument("--h2-driver", type=Path)
+    parser.add_argument("--mysql-bin", type=Path)
+    parser.add_argument("--mysql-driver", type=Path)
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
     parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
     parser.add_argument("--openssl", default="openssl")
@@ -139,6 +156,10 @@ def main():
     args = parser.parse_args()
     if not shutil.which("javac"):
         parser.error("A JDK with javac is required")
+    if args.scenario == "backup-tasks" and args.h2_driver is None:
+        parser.error("--h2-driver is required for the cross-engine fixture")
+    if args.scenario == "cross-sync" and (not WINDOWS or args.mysql_bin is None or args.mysql_driver is None):
+        parser.error("The cross-sync fixture requires Windows, --mysql-bin and --mysql-driver")
     with tempfile.TemporaryDirectory(prefix="adisdb-pg128-") as folder:
         run_fixture(args, Path(folder))
 

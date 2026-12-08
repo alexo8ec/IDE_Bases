@@ -65,6 +65,16 @@ public final class ComparisonAndSymbolsTest {
         checkHtml(cliHtml, "Comparación completa", "VALUE_TEXT");
         equal(2, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--html", file.toString()},
                 new java.io.PrintStream(output), new java.io.PrintStream(errors)));
+        equal(2, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--rows", "1"},
+                new java.io.PrintStream(output), new java.io.PrintStream(errors)));
+        Path audit = directory.resolve("strict.jsonl");
+        output.reset();
+        equal(3, com.nexodb.tools.AdisDbCli.run(new String[]{"compare", file.toString(), "--fail-on-difference",
+                "--audit", audit.toString()}, new java.io.PrintStream(output), new java.io.PrintStream(errors)));
+        var lines = Files.readAllLines(audit);
+        equal(2, lines.size());
+        equal("DIFFERENT", com.nexodb.util.Json.object(lines.get(1)).get("outcome"));
+        equal(false, lines.get(1).contains("SELECT CODE") || lines.get(1).contains("Before"));
         equal(recipe, DataComparison.load(file));
 
 

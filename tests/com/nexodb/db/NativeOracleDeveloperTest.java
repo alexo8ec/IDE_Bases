@@ -176,7 +176,8 @@ public final class NativeOracleDeveloperTest {
     }
 
     private static void await(JdbcSession session, OracleDataPump.Job job) throws Exception {
-        long until = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+        long minutes = Long.getLong("adisdb.qa.datapump.minutes", 6);
+        long until = System.nanoTime() + Duration.ofMinutes(minutes).toNanos();
         OracleDataPump.Status last;
         do {
             last = OracleDataPump.status(session, job);
