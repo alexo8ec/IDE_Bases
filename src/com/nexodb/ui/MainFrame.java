@@ -1935,6 +1935,7 @@ public final class MainFrame extends JFrame {
     private void openPlan(){
         if(!LicenseGate.ensure(this))return;if(session==null||!session.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta primero una base de datos."));return;}JdbcSession origin=session;
         var panel=new ExecutionPlanPanel(origin,queryPanel.analysisSql(),busy->{queryPanel.setExternalBusy(busy);setBusy(busy);},sql->{if(origin.isOpen())activateSession(origin);queryPanel.openNewQuery(sql);});
+        if (origin.effectiveType() == DatabaseType.ORACLE) panel.setOracleSchema(queryPanel.activeDatabase());
         panel.setAiHandler((query,rawPlan)->{if(origin.isOpen())activateSession(origin);openAi(query,rawPlan);});addToolTab(tr("Plan de ejecución"),panel);
     }
     private void openTasks(com.nexodb.db.ScheduledTasks.Kind kind){

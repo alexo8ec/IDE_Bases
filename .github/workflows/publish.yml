@@ -168,6 +168,18 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Alinear la publicación con la revisión actual
+        shell: pwsh
+        run: |
+          git fetch origin refs/heads/main
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo consultar main.' }
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'La revisión verificada ya no pertenece a main.' }
+          git diff --quiet HEAD FETCH_HEAD -- . ':(exclude)docs/**' ':(exclude)ADISDB_EXCELLENCE_SCORECARD.md' ':(exclude)ADISDB_MASTER_ROADMAP.md' ':(exclude)IMPLEMENTATION_STATUS.md' ':(exclude)README.md'
+          if ($LASTEXITCODE -ne 0) { throw 'Cambió el código, la compilación o la distribución. Publica desde la revisión actual.' }
+          git switch --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo alinear la publicación con main.' }
+
       - name: Recuperar el candidato que pasó las pruebas
         uses: actions/download-artifact@v4
         with:
@@ -192,8 +204,7 @@ jobs:
           git config user.name 'adisdb-release-bot'
           git config user.email 'adisdb-release-bot@users.noreply.github.com'
           if ($env:ADISDB_CHANNEL -eq 'STABLE') {
-            $candidateReadme = Join-Path $env:RUNNER_TEMP 'adisdb-candidate/README.md'
-            $readme = Get-Content -LiteralPath $candidateReadme -Raw -Encoding UTF8
+            $readme = Get-Content -LiteralPath README.md -Raw -Encoding UTF8
             $version = (Get-Content VERSION -Raw).Trim()
             $publishedVersion = [regex]::new('(?m)(La última entrega publicada es )\*\*\d+\.\d+\.\d+\*\*')
             $readme = $publishedVersion.Replace($readme, ('$1**' + $version + '**'), 1)

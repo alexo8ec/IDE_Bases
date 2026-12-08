@@ -31,6 +31,7 @@ public final class ExecutionPlanPanel extends JPanel {
     private final JButton askAi=UiLanguage.button("Analizar con IA");
     private BiConsumer<String,String> aiHandler;
     private QueryPlan.Result result;private QueryPlan.Control control;private boolean running;
+    private String oracleSchema="";
     public ExecutionPlanPanel(JdbcSession origin,String input,Consumer<Boolean> busy,Consumer<String> openSql) {
         this(origin,input,busy,openSql,false);
     }
@@ -56,22 +57,24 @@ public final class ExecutionPlanPanel extends JPanel {
         generate.addActionListener(e->generate());cancel.addActionListener(e->{if(control!=null){UiLanguage.text(status,UiLanguage.key("Cancelando análisis…"));Thread thread=new Thread(control::cancel,"nexodb-plan-cancel");thread.setDaemon(true);thread.start();}});cancel.setEnabled(false);
         save.addActionListener(e->save());open.addActionListener(e->{if(result!=null&&!result.suggestions().isEmpty())openSql.accept(String.join("\n\n",result.suggestions()));});
         UiLanguage.text(status,UiLanguage.key("El plan estimado no ejecuta la consulta. Los costos no son tiempos medidos; el plan real solicita métricas al servidor."));
-        actual.setEnabled(origin.profile().type()!=DatabaseType.SQLITE);
+        actual.setEnabled(QueryPlan.supportsActual(origin.effectiveType()));
     }
+    void setOracleSchema(String schema){oracleSchema=Objects.toString(schema,"");}
     private void generate() {
         if(captured||running||!origin.isOpen()||!LicenseGate.ensure(this))return;String query=sql.getText().trim();boolean run=actual.isSelected();
-        try{QueryPlan.validate(origin.profile().type(),query,run);}catch(Exception error){status.setText(error.getMessage());return;}
+        try{QueryPlan.validate(origin.effectiveType(),query,run);}catch(Exception error){status.setText(error.getMessage());return;}
         if(run&&!Confirmations.ask(this,"Plan real",origin.profile().name()+"\n"+tr("Se ejecutará el SELECT para medir su plan. Puede tardar y consumir recursos del servidor. ¿Continuar?")+"\n\n"+query.substring(0,Math.min(2000,query.length()))))return;
         running=true;control=new QueryPlan.Control();generate.setEnabled(false);cancel.setEnabled(true);actual.setEnabled(false);busy.accept(true);UiLanguage.text(status,UiLanguage.key("Obteniendo plan del servidor…"));
         new SwingWorker<QueryPlan.Result,Void>() {
-            protected QueryPlan.Result doInBackground()throws Exception{return QueryPlan.capture(origin,query,run,control);}
-            protected void done(){running=false;busy.accept(false);generate.setEnabled(origin.isOpen());cancel.setEnabled(false);actual.setEnabled(origin.profile().type()!=DatabaseType.SQLITE);try{setResult(get());}catch(Exception error){Throwable cause=error instanceof java.util.concurrent.ExecutionException?error.getCause():error;status.setText(cause.getMessage());}}
+            protected QueryPlan.Result doInBackground()throws Exception{return QueryPlan.capture(origin,query,run,control,oracleSchema);}
+            protected void done(){running=false;busy.accept(false);generate.setEnabled(origin.isOpen());cancel.setEnabled(false);actual.setEnabled(QueryPlan.supportsActual(origin.effectiveType()));try{setResult(get());}catch(Exception error){Throwable cause=error instanceof java.util.concurrent.ExecutionException?error.getCause():error;status.setText(cause.getMessage());}}
         }.execute();
     }
     private void setResult(QueryPlan.Result value){
         result=value;raw.setText(value.raw());raw.setCaretPosition(0);suggestions.setText(value.suggestions().isEmpty()?tr(QueryPlan.indexAdvice(origin.profile().type(),sql.getText())):String.join("\n\n",value.suggestions()));suggestions.setCaretPosition(0);
         var findings=PlanDiagnostics.findings(value.root());long high=findings.stream().filter(n->"Alta".equals(n.attributes().get(PlanDiagnostics.LEVEL))).count();
-        String timing=value.actual()?tr("Tiempos reales por operador cuando el motor los reporta."):tr("Plan estimado: no hay tiempos medidos. Activa Plan real para medir.");
+        String timing=value.actual()?tr("Tiempos reales por operador cuando el motor los reporta."):QueryPlan.supportsActual(origin.effectiveType())
+                ?tr("Plan estimado: no hay tiempos medidos. Activa Plan real para medir."):tr("Plan estimado · costos, cardinalidad y predicados del optimizador.");
         if(captured)timing=tr("Plan histórico de Query Store. Las métricas de ejecución se muestran en la tabla de Query Store.");
         boolean measured=hasTime(value.root());if(value.actual()&&!measured)timing=tr("El motor no reportó tiempos por operador; no se pueden deducir de los costos.");
         var queryTimes=PlanDiagnostics.queryTimes(value.root());String queryTiming=queryTimes.size()==1?tr("Tiempo de ejecución reportado: ")+queryTimes.get(0)+" ms · ":"";

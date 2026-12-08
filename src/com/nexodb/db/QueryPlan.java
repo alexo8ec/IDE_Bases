@@ -26,11 +26,24 @@ public final class QueryPlan {
         boolean procedure=type==DatabaseType.SQLSERVER&&!actual&&statements.size()==1&&!tokens.isEmpty()&&(tokens.get(0).is("EXEC")||tokens.get(0).is("EXECUTE"));
         if(!read&&!procedure)throw new IllegalArgumentException("Selecciona una sola consulta SELECT o WITH de lectura. SQL Server también admite EXEC para el plan estimado.");
         if(tokens.stream().anyMatch(t->t.is("SET")||t.text().toUpperCase(Locale.ROOT).startsWith("SHOWPLAN_")))throw new IllegalArgumentException("No incluyas cambios SET/SHOWPLAN en el SQL a analizar.");
-        if(!Set.of(DatabaseType.SQLSERVER,DatabaseType.MYSQL,DatabaseType.MARIADB,DatabaseType.POSTGRESQL,DatabaseType.SQLITE,DatabaseType.H2).contains(type))throw new IllegalArgumentException("El plan visual está disponible para SQL Server, MySQL, MariaDB, PostgreSQL, SQLite y H2.");
-        if(actual&&type==DatabaseType.SQLITE)throw new IllegalArgumentException("SQLite ofrece EXPLAIN QUERY PLAN estimado; no ofrece tiempos reales por operador con esta interfaz.");
+        if(!Set.of(DatabaseType.SQLSERVER,DatabaseType.MYSQL,DatabaseType.MARIADB,DatabaseType.POSTGRESQL,DatabaseType.SQLITE,DatabaseType.H2,DatabaseType.ORACLE).contains(type))throw new IllegalArgumentException("El plan visual está disponible para SQL Server, MySQL, MariaDB, PostgreSQL, SQLite, H2 y Oracle.");
+        if(actual&&!supportsActual(type))throw new IllegalArgumentException("Usa el plan estimado para este motor.");
+        if(type==DatabaseType.ORACLE&&tokens.stream().anyMatch(token->token.is("FUNCTION")||token.is("PROCEDURE")))
+            throw new IllegalArgumentException("Selecciona un SELECT de Oracle sin declaraciones PL/SQL locales.");
     }
+    public static boolean supportsActual(DatabaseType type){return type!=DatabaseType.SQLITE&&type!=DatabaseType.ORACLE;}
+
     public static Result capture(JdbcSession session,String sql,boolean actual,Control control)throws Exception {
+        return capture(session,sql,actual,control,"");
+    }
+
+    public static Result capture(JdbcSession session,String sql,boolean actual,Control control,String oracleSchema)throws Exception {
         DatabaseType type=effectiveType(session.profile().type(),session.connection());validate(type,sql,actual);long start=System.nanoTime();String raw;
+        if(type==DatabaseType.ORACLE){
+            var plan=OracleExecutionPlan.capture(session,SqlText.executionStatements(sql).get(0),oracleSchema,control);
+            control.check();
+            return new Result(PlanDiagnostics.enrich(type,plan.root(),false),plan.raw(),"txt",List.of(),false,(System.nanoTime()-start)/1_000_000);
+        }
         synchronized(session.connection()) {
             control.check();
             if(type==DatabaseType.SQLSERVER) {
@@ -55,6 +68,8 @@ public final class QueryPlan {
         }
         return parsed;
     }
+    static void planStatement(Control control,Statement statement){control.statement=statement;}
+    static void checkControl(Control control)throws SQLException{control.check();}
     static DatabaseType effectiveType(DatabaseType declared,Connection connection) {
         try {
             DatabaseMetaData metadata=connection.getMetaData();
