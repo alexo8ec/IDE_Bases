@@ -45,6 +45,10 @@ public final class JdbcSessionTest {
         assertProperty(windowsProperties, "user", "root");
         if (windowsProperties.containsKey("password")) throw new AssertionError("Windows mode must not send a password");
         if (windowsProperties.containsKey("restrictedAuth")) throw new AssertionError("Windows mode must allow GSSAPI");
+        assertSql("jdbc:mongodb://demo.a.query.mongodb.net:27017/VirtualDatabase?ssl=true&authSource=admin",
+                DatabaseType.MONGODB.buildUrl("demo.a.query.mongodb.net", 27017, "VirtualDatabase"));
+        assertSql("jdbc:mongodb://localhost:27017/local",
+                DatabaseType.MONGODB.buildUrl("localhost", 27017, "local"));
         verifyTableMaintenanceSql();
         verifyGenericTableMaintenance();
         if (args.length == 2 && args[0].equals("--mysql-fixture")) verifyMysqlCatalogSwitch(Integer.parseInt(args[1]));

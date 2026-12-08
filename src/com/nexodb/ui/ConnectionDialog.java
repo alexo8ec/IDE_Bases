@@ -85,8 +85,9 @@ public final class ConnectionDialog extends CenteredDialog {
     private boolean nameProgrammaticChange;
     private boolean nameManuallyEdited;
     private DatabaseType currentEngine;
+    private String generatedJdbcUrl;
     private final java.util.Map<DatabaseType, EngineDraft> engineDrafts = new java.util.EnumMap<>(DatabaseType.class);
-    private record EngineDraft(String host, int port, String database, String user, String url, String driverClass, String driverJar, TlsMode tls, AuthenticationMode authentication, boolean readOnly, boolean advanced) {}
+    private record EngineDraft(String host, int port, String database, String user, String url, String generatedUrl, String driverClass, String driverJar, TlsMode tls, AuthenticationMode authentication, boolean readOnly, boolean advanced) {}
 
     public ConnectionDialog(Window owner, ConnectionProfile profile) {
         this(owner, profile, new SecretStore());
@@ -349,7 +350,7 @@ public final class ConnectionDialog extends CenteredDialog {
         sshAuthentication.addActionListener(e->updateSshUi());
         sshStrictHostKey.addActionListener(e->updateSshUi());
         tlsMode.addItemListener(e -> {
-            if (e.getStateChange() == ItemEvent.SELECTED && !internalChange) generateUrl();
+            if (e.getStateChange() == ItemEvent.SELECTED && !internalChange) refreshGeneratedUrl();
         });
         DocumentListener addressListener = new DocumentListener() {
             @Override public void insertUpdate(DocumentEvent e) { refreshGeneratedUrl(); }
@@ -424,11 +425,14 @@ public final class ConnectionDialog extends CenteredDialog {
     }
 
     private void refreshGeneratedUrl() {
-        if (!internalChange && type.getSelectedItem() != DatabaseType.GENERIC) generateUrl();
+        if (internalChange || type.getSelectedItem() == DatabaseType.GENERIC) return;
+        if (type.getSelectedItem() == DatabaseType.MONGODB && !jdbcUrl.getText().isBlank()
+                && !jdbcUrl.getText().equals(generatedJdbcUrl)) return;
+        generateUrl();
     }
 
     private void switchEngine(DatabaseType next) {
-        if (currentEngine != null) engineDrafts.put(currentEngine, new EngineDraft(host.getText(), ((Number)port.getValue()).intValue(), database.getText(), username.getText(), jdbcUrl.getText(), driverClass.getText(), driverJar.getText(), (TlsMode)tlsMode.getSelectedItem(), (AuthenticationMode)authentication.getSelectedItem(), readOnly.isSelected(), advancedToggle.isSelected()));
+        if (currentEngine != null) engineDrafts.put(currentEngine, new EngineDraft(host.getText(), ((Number)port.getValue()).intValue(), database.getText(), username.getText(), jdbcUrl.getText(), generatedJdbcUrl, driverClass.getText(), driverJar.getText(), (TlsMode)tlsMode.getSelectedItem(), (AuthenticationMode)authentication.getSelectedItem(), readOnly.isSelected(), advancedToggle.isSelected()));
         internalChange = true;
         try {
             EngineDraft saved = engineDrafts.get(next);
@@ -437,7 +441,7 @@ public final class ConnectionDialog extends CenteredDialog {
                 authentication.setSelectedItem(AuthenticationMode.DATABASE); applyPreset(false);
                 readOnly.setSelected(next == DatabaseType.SQLITE); advancedToggle.setSelected(next == DatabaseType.GENERIC); advancedPanel.setVisible(next == DatabaseType.GENERIC);
             } else {
-                host.setText(saved.host()); port.setValue(saved.port()); database.setText(saved.database()); username.setText(saved.user()); driverClass.setText(saved.driverClass()); driverJar.setText(saved.driverJar()); tlsMode.setSelectedItem(saved.tls()); authentication.setSelectedItem(saved.authentication()); readOnly.setSelected(saved.readOnly()); jdbcUrl.setText(saved.url()); advancedToggle.setSelected(saved.advanced()); advancedPanel.setVisible(saved.advanced());
+                host.setText(saved.host()); port.setValue(saved.port()); database.setText(saved.database()); username.setText(saved.user()); driverClass.setText(saved.driverClass()); driverJar.setText(saved.driverJar()); tlsMode.setSelectedItem(saved.tls()); authentication.setSelectedItem(saved.authentication()); readOnly.setSelected(saved.readOnly()); jdbcUrl.setText(saved.url()); generatedJdbcUrl = saved.generatedUrl(); advancedToggle.setSelected(saved.advanced()); advancedPanel.setVisible(saved.advanced());
                 headingIcon.setIcon(IconFactory.database(next,36));
             }
             password.setText(""); rememberPassword.setSelected(false);
@@ -492,15 +496,20 @@ public final class ConnectionDialog extends CenteredDialog {
     }
 
     private void generateUrl() {
+        generatedJdbcUrl = buildJdbcUrl();
+        jdbcUrl.setText(generatedJdbcUrl);
+    }
+
+    private String buildJdbcUrl() {
         DatabaseType selected = (DatabaseType) type.getSelectedItem();
-        if (selected == null) return;
+        if (selected == null) return "";
         String url = selected.buildUrl(host.getText(), ((Number) port.getValue()).intValue(), database.getText());
         TlsMode mode = (TlsMode) tlsMode.getSelectedItem();
         if (mode == null) mode = TlsMode.AUTOMATIC;
         if (selected == DatabaseType.MARIADB && mode != TlsMode.AUTOMATIC) {
             url = url.replace("?sslMode=disable", "");
         }
-        url = switch (selected) {
+        return switch (selected) {
             case POSTGRESQL -> switch (mode) {
                 case AUTOMATIC -> url;
                 case DISABLED -> addQuery(url, "sslmode=disable");
@@ -524,7 +533,7 @@ public final class ConnectionDialog extends CenteredDialog {
                 case DISABLED -> url.replace("encrypt=true", "encrypt=false");
                 case VERIFY_FULL -> url.replace("trustServerCertificate=true", "trustServerCertificate=false");
             };
-            case MONGODB -> switch (mode) {
+            case MONGODB -> DatabaseType.isAtlasFederatedHost(host.getText()) ? url : switch (mode) {
                 case AUTOMATIC -> url;
                 case DISABLED -> addQuery(url, "ssl=false");
                 case REQUIRED, VERIFY_FULL -> addQuery(url, "ssl=true");
@@ -532,7 +541,6 @@ public final class ConnectionDialog extends CenteredDialog {
             case SNOWFLAKE -> url;
             default -> url;
         };
-        jdbcUrl.setText(url);
     }
 
     private static String addQuery(String url, String option) {
@@ -568,6 +576,7 @@ public final class ConnectionDialog extends CenteredDialog {
             database.setText(profile.database());
             username.setText(profile.username());
             tlsMode.setSelectedItem(detectTlsMode(profile.jdbcUrl()));
+            generatedJdbcUrl = buildJdbcUrl();
             jdbcUrl.setText(profile.jdbcUrl());
             driverClass.setText(profile.driverClass());
             driverJar.setText(profile.driverJar());
@@ -841,7 +850,15 @@ public final class ConnectionDialog extends CenteredDialog {
 
     private void showConnectionError(Exception exception) {
         String message = connectionFailureMessage(exception);
-        if (message != null && message.toLowerCase().contains("handshake_failure")) {
+        if (type.getSelectedItem() == DatabaseType.MONGODB) {
+            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.sql.SQLTimeoutException) {
+                    message = tr("Atlas SQL agotó el tiempo de conexión. Comprueba la URL JDBC, la lista de acceso de IP y que Java pueda conectarse con TLS al puerto del endpoint.")
+                            + "\n\n" + message;
+                    break;
+                }
+            }
+        } else if (message != null && message.toLowerCase().contains("handshake_failure")) {
             Object[] options = {tr("Usar sin SSL/TLS"), tr("Cancelar")};
             int answer = JOptionPane.showOptionDialog(DialogPosition.owner(this),
                     tr("El controlador JDBC está disponible, pero el servidor rechazó la negociación SSL/TLS.\n\n")

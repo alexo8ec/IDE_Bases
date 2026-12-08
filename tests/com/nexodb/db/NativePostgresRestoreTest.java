@@ -267,10 +267,21 @@ public final class NativePostgresRestoreTest {
     }
 
     private static void verifyPromotion(int port, Path root, Path driver, char[] password) throws Exception {
+        String rolePassword = java.util.UUID.randomUUID().toString();
+        try (var staging = open(port, STAGING, driver, password); var rejected = open(port, REJECT, driver, password)) {
+            execute(staging.connection(), "CREATE ROLE stage_writer LOGIN PASSWORD '" + rolePassword + "'");
+            execute(staging.connection(), "CREATE ROLE stage_reader LOGIN PASSWORD '" + rolePassword + "'");
+            for (var session : List.of(staging, rejected)) {
+                execute(session.connection(), "GRANT USAGE, CREATE ON SCHEMA public TO stage_writer");
+                execute(session.connection(), "GRANT SELECT ON environment_marker TO stage_writer, stage_reader");
+            }
+        }
         Path migrations = Files.createDirectory(root.resolve("migrations"));
         Path artifact = Files.createDirectory(migrations.resolve("V1__staging"));
         Files.writeString(artifact.resolve("metadata.json"), "{\"engine\":\"POSTGRESQL\",\"requiresApproval\":true}");
-        Files.writeString(artifact.resolve("up.sql"), "CREATE TABLE stage_probe(id integer PRIMARY KEY);\nINSERT INTO stage_probe VALUES(12);");
+        Path up = artifact.resolve("up.sql");
+        String approvedSql = "CREATE TABLE stage_probe(id integer PRIMARY KEY);\nINSERT INTO stage_probe VALUES(12);";
+        Files.writeString(up, approvedSql);
         Files.writeString(artifact.resolve("verify.sql"), "SELECT id FROM stage_probe WHERE id=12 AND EXISTS (SELECT 1 FROM environment_marker WHERE allowed);");
         Files.writeString(artifact.resolve("down.sql"), "DROP TABLE stage_probe;");
         var evidence = MigrationSandboxService.run(ENGINE, () -> {
@@ -280,23 +291,39 @@ public final class NativePostgresRestoreTest {
         }, artifact, () -> false);
         if (!evidence.success()) throw new AssertionError(evidence.errors());
         MigrationApprovalService.write(artifact, evidence);
+        if (!promote(root, migrations, STAGING, port, "stage_reader", rolePassword, 1).contains("42501"))
+            throw new AssertionError("The CLI did not reject the read-only staging role");
+        Files.writeString(up, approvedSql + "\nINSERT INTO stage_probe VALUES(13);");
+        try {
+            if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 1).contains("artefacto cambió"))
+                throw new AssertionError("The changed artifact was not rejected by the approval check");
+            try (var staging = open(port, STAGING, driver, password)) {
+                equal("0", scalar(staging.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
+            }
+        } finally {
+            Files.writeString(up, approvedSql);
+        }
         try (var blocker = open(port, STAGING, driver, password)) {
             equal("1", scalar(blocker.connection(),
                     "SELECT CASE WHEN pg_try_advisory_lock(1972536486,790134) THEN 1 ELSE 0 END"));
-            if (!promote(root, migrations, STAGING, port, 1).contains("bloqueo de promoción")) {
+            if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 1).contains("bloqueo de promoción")) {
                 throw new AssertionError("The CLI did not report the held promotion lock");
             }
             equal("0", scalar(blocker.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
         }
-        String result = promote(root, migrations, STAGING, port, 0);
+        String result = promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 0);
         if (!result.contains("\"applied\":1")) throw new AssertionError(result);
-        if (!promote(root, migrations, STAGING, port, 0).contains("\"applied\":0")) throw new AssertionError("Migración repetida");
-        if (!promote(root, migrations, REJECT, port, 1).contains("22000")) throw new AssertionError("Se aceptó verify.sql sin filas");
+        if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 0).contains("\"applied\":0"))
+            throw new AssertionError("Migración repetida");
+        if (!promote(root, migrations, REJECT, port, "stage_writer", rolePassword, 1).contains("22000"))
+            throw new AssertionError("Se aceptó verify.sql sin filas");
         try (var staging = open(port, STAGING, driver, password); var rejected = open(port, REJECT, driver, password)) {
             equal("12", scalar(staging.connection(), "SELECT id FROM stage_probe"));
+            equal("stage_writer", scalar(staging.connection(), "SELECT tableowner FROM pg_tables WHERE tablename='stage_probe'"));
             equal("1", scalar(staging.connection(), "SELECT COUNT(*) FROM adisdb_schema_history WHERE success"));
             equal("0", scalar(rejected.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
         }
+        System.out.println("TLS staging: restricted writer applied once, read-only role and altered approval rejected, empty verification rolled back");
     }
 
     private static void verifyPinnedSession(int port, Path driver, char[] password) throws Exception {
@@ -320,7 +347,8 @@ public final class NativePostgresRestoreTest {
         }
     }
 
-    private static String promote(Path root, Path migrations, String db, int port, int exit) throws Exception {
+    private static String promote(Path root, Path migrations, String db, int port, String user, String password, int exit)
+            throws Exception {
         var executable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var process = new ProcessBuilder(executable, "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
                 "-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli", "migration", "promote",
@@ -330,8 +358,8 @@ public final class NativePostgresRestoreTest {
         env.put("ADISDB_PROMOTION_HOST", "localhost");
         env.put("ADISDB_PROMOTION_PORT", Integer.toString(port));
         env.put("ADISDB_PROMOTION_DATABASE", db);
-        env.put("ADISDB_PROMOTION_USER", "qa");
-        env.put("ADISDB_PROMOTION_PASSWORD", System.getenv("ADISDB_NATIVE_QA_PASSWORD"));
+        env.put("ADISDB_PROMOTION_USER", user);
+        env.put("ADISDB_PROMOTION_PASSWORD", password);
         env.put("ADISDB_PROMOTION_TLS_CA", root.resolve("server.crt").toString());
         var running = process.start();
         if (!running.waitFor(45, java.util.concurrent.TimeUnit.SECONDS)) {

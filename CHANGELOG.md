@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.188 - conexión con MongoDB Atlas SQL
+
+- El formulario conserva la URL JDBC de Atlas SQL al editar otros campos y genera TLS con autenticación en admin para endpoints federados.
+- AdisDB libera los clientes del controlador antes de cerrar el JAR y da indicaciones concretas cuando Atlas SQL agota el tiempo de conexión.
+
 ## 0.19.187 — revisión de alcance para sincronizar filas
 
 - La sincronización selectiva vuelve a comprobar la cuenta, el rol activo y la definición de ambas tablas MySQL o MariaDB. Un cambio de definición impide reutilizar la revisión aunque los valores de las filas sigan iguales.

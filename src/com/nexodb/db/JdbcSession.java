@@ -326,8 +326,24 @@ public final class JdbcSession implements AutoCloseable {
             } catch (Exception error) { java.util.Arrays.fill(retained, '\0'); throw error; }
         } catch (Exception error) {
             if (connection != null) try { connection.close(); } catch (Exception ignored) {}
-            if (loader != null) try { loader.close(); } catch (Exception ignored) {}
+            try { closeDriverLoader(loader, loadedDriver == null ? null : loadedDriver.getClass()); }
+            catch (Exception cleanupError) { error.addSuppressed(cleanupError); }
             throw error;
+        }
+    }
+
+    private static void closeDriverLoader(URLClassLoader loader, Class<?> driverType) throws Exception {
+        if (loader == null) return;
+        try (loader) {
+            if (driverType == null || driverType.getClassLoader() != loader
+                    || !DatabaseType.MONGODB.driverClass().equals(driverType.getName())) return;
+            // The Atlas driver keeps clients in a static cache and installs a shutdown hook.
+            // Release them while their implementation classes are still available.
+            try {
+                driverType.getMethod("closeAllClients").invoke(null);
+            } catch (NoSuchMethodException ignored) {
+                // A manually selected older driver may not expose the hook.
+            }
         }
     }
 
@@ -793,8 +809,11 @@ public final class JdbcSession implements AutoCloseable {
         } finally {
             try { connection.close(); } finally {
                 BackgroundOperations.unregisterConnection(connection);
-                try { if (driverLoader != null) driverLoader.close(); }
-                finally { if(sshTunnel!=null)sshTunnel.close(); }
+                try {
+                    Class<?> driverType = driverLoader != null && profile.type() == DatabaseType.MONGODB
+                            ? driverLoader.loadClass(profile.driverClass()) : null;
+                    closeDriverLoader(driverLoader, driverType);
+                } finally { if(sshTunnel!=null)sshTunnel.close(); }
             }
         }
     }

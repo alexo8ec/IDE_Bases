@@ -342,8 +342,14 @@ public final class UpdateServiceTest {
             var now = java.time.Instant.parse("2026-12-06T12:00:00Z");
             var clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC);
             var service = new UpdateService();
-            String json = "{\"version\":\"1.2.3\",\"downloadUrl\":\"https://example.com/package.zip\",\"sha256\":\""
-                    + "a".repeat(64) + "\"}";
+            var assets = new LinkedHashMap<String, Object>();
+            for (String platform : List.of("windows-x64", "macos-x64", "macos-arm64", "linux-x64", "linux-arm64")) {
+                assets.put(platform, Map.of("downloadUrl", "https://example.com/" + platform + ".zip", "sha256", "a".repeat(64)));
+            }
+            String json = Json.stringify(Map.of("version", "1.2.3", "platforms", assets));
+            for (String platform : assets.keySet()) {
+                equal("https://example.com/" + platform + ".zip", UpdateService.parseManifest(json, platform).downloadUrl());
+            }
             Files.writeString(manifest, json);
             rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
             writeProof(manifest, proof, manifest.toUri(), keys, 5, now.minusSeconds(60), now.plusSeconds(60));

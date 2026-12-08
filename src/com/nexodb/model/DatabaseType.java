@@ -42,10 +42,15 @@ public enum DatabaseType {
             case ORACLE -> "jdbc:oracle:thin:@//" + h + ":" + p + "/" + db;
             case SQLITE -> "jdbc:sqlite:" + db;
             case H2 -> "jdbc:h2:" + db;
-            case MONGODB -> "jdbc:mongodb://" + h + ":" + p + "/" + db;
+            case MONGODB -> "jdbc:mongodb://" + h + ":" + p + "/" + db
+                    + (isAtlasFederatedHost(h) ? "?ssl=true&authSource=admin" : "");
             case SNOWFLAKE -> "jdbc:snowflake://"+h+"/?db="+URLEncoder.encode(db,StandardCharsets.UTF_8).replace("+","%20");
             case GENERIC -> "jdbc:";
         };
+    }
+
+    public static boolean isAtlasFederatedHost(String host) {
+        return host != null && host.trim().toLowerCase(java.util.Locale.ROOT).endsWith(".a.query.mongodb.net");
     }
 
     private static boolean isLocalHost(String host) {

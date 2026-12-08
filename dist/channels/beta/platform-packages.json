@@ -1,0 +1,50 @@
+[
+  {
+    "platform": "linux-x64",
+    "file": "AdisDB-linux-x64.deb",
+    "sha256": "351864a5830bea885e08809e2c6969b674709d93ee4869dfb1f26cc30dff64ad",
+    "runtime": {
+      "platform": "linux-x64",
+      "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_x64_linux_hotspot_17.0.21_9.tar.gz",
+      "sha256": "9f41bf88c7900c7097444a1bdeb84146ae692bc08842490ab098063c74bf9a8a",
+      "version": "jdk-17.0.21+9",
+      "source": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jre_x64_linux_hotspot_17.0.21_9.tar.gz"
+    }
+  },
+  {
+    "platform": "linux-arm64",
+    "file": "AdisDB-linux-arm64.deb",
+    "sha256": "9bda333a7c06659bd3fd1b4bd10f1b9df841879a8350894b86d9851aab1f71f3",
+    "runtime": {
+      "platform": "linux-arm64",
+      "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_aarch64_linux_hotspot_17.0.21_9.tar.gz",
+      "sha256": "1114f09d6174f54270c3117410b5e4022b43ebc0b43b751af08b927c55ed7bb5",
+      "version": "jdk-17.0.21+9",
+      "source": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jre_aarch64_linux_hotspot_17.0.21_9.tar.gz"
+    }
+  },
+  {
+    "platform": "macos-x64",
+    "file": "AdisDB-macos-x64.zip",
+    "sha256": "96b6a29539a6924a21e0bd1d94cc74aeae93d4baa93dcb658ecb1f7ed977a019",
+    "runtime": {
+      "platform": "macos-x64",
+      "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_x64_mac_hotspot_17.0.21_9.tar.gz",
+      "sha256": "890214eb4d6c88dc06f990d5a6a3b72b91d5dffab6a0a6d8cffb98468bf26181",
+      "version": "jdk-17.0.21+9",
+      "source": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jre_x64_mac_hotspot_17.0.21_9.tar.gz"
+    }
+  },
+  {
+    "platform": "macos-arm64",
+    "file": "AdisDB-macos-arm64.zip",
+    "sha256": "943165f522c8cad56ae2a567e8dd098362f7b5026c88e8105dc2b4922fceb3bb",
+    "runtime": {
+      "platform": "macos-arm64",
+      "archive": "C:\\Users\\amite\\OneDrive - MDCONSGROUP\\Documentos\\ChatGPT\\Personales\\nexodb-studio\\build\\runtimes\\OpenJDK17U-jre_aarch64_mac_hotspot_17.0.21_9.tar.gz",
+      "sha256": "a5ab5bacd6e719d5a5570580ed14dceb2ed532208a39af927906b9742da1745e",
+      "version": "jdk-17.0.21+9",
+      "source": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jre_aarch64_mac_hotspot_17.0.21_9.tar.gz"
+    }
+  }
+]

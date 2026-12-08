@@ -23,6 +23,7 @@ SCENARIOS = {
     "schema-compare": "ui.NativePostgresSchemaComparisonTest",
     "devops": "ui.NativePostgresDevOpsConcurrencyTest",
     "backup": "db.NativePostgresBackupRehearsalTest",
+    "staging": "db.NativePostgresRestoreTest",
     "locks": "db.NativePostgresLockMonitorTest",
     "activity": "db.ServerActivityTest",
     "create-database": "db.DatabaseCreationReviewTest",
@@ -51,6 +52,10 @@ def run_fixture(args, folder):
         sources.append(TESTS / "ui" / "NativeRoutineSignatureWindowTest.java")
     if args.scenario == "backup":
         sources.append(TESTS / "ui" / "NativePostgresBackupRehearsalWindowTest.java")
+    if args.scenario == "staging":
+        sources.extend(TESTS / "db" / (name + ".java") for name in (
+            "SandboxProvidersTest", "NativeCheckpointLoadTest", "NativePostgresDiagramForeignKeysTest",
+        ))
     if args.scenario == "locks":
         sources.append(TESTS / "ui" / "NativePostgresLockMonitorWindowTest.java")
     if args.scenario == "create-database":

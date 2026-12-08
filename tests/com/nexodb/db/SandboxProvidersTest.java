@@ -20,6 +20,10 @@ public final class SandboxProvidersTest {
             verifySqlServerFixtureAbruptExit(Integer.parseInt(args[1]), args[2], Path.of(args[3]).toRealPath(), Path.of(args[4]));
             return;
         }
+        if (args.length == 5 && "--oracle-crash-fixture".equals(args[0])) {
+            verifyOracleFixtureAbruptExit(Integer.parseInt(args[1]), args[2], Path.of(args[3]).toRealPath(), Path.of(args[4]));
+            return;
+        }
         if (args.length == 2 && args[0].equals("--crash-writer")) {
             crashWriter(Path.of(args[1]));
             return;
@@ -134,7 +138,10 @@ public final class SandboxProvidersTest {
         }
     }
 
-    private static final RelatedTablePlan.Table CRASH_SEED = new RelatedTablePlan.Table("main", null, "crash_child");
+    private static SchemaItem crashSeed(java.util.Properties data) {
+        String child = DatabaseType.ORACLE.name().equals(data.getProperty("type")) ? "CRASH_CHILD" : "crash_child";
+        return new RelatedTablePlan.Table("main", null, child).item();
+    }
 
     private static void verifyAbruptExit(MigrationSandboxService.SandboxTarget sandbox, Path directory, Path root)
             throws Exception {
@@ -204,18 +211,49 @@ public final class SandboxProvidersTest {
         verifyAbruptExit(session.connection(), directory, data, new String(password), false);
     }
 
+    private static void verifyOracleFixtureAbruptExit(int port, String marker, Path driver, Path directory)
+            throws Exception {
+        require(port > 1024 && port <= 65535 && port != 1521 && marker.matches("[0-9a-f]{32}"),
+                "Invalid Oracle crash fixture");
+        String ownerPassword = System.getenv("ADISDB_CHECKPOINT_OWNER_PASSWORD");
+        String writerPassword = System.getenv("ADISDB_CHECKPOINT_WRITER_PASSWORD");
+        require(ownerPassword != null && !ownerPassword.isBlank() && writerPassword != null
+                && !writerPassword.isBlank() && !ownerPassword.equals(writerPassword), "Missing separate Oracle fixture credentials");
+        var data = new java.util.Properties();
+        data.setProperty("type", DatabaseType.ORACLE.name());
+        data.setProperty("port", Integer.toString(port));
+        data.setProperty("database", "ADISDB_CHECKPOINT_OWNER");
+        data.setProperty("user", "ADISDB_CHECKPOINT_OWNER");
+        data.setProperty("driver", driver.toString());
+        data.setProperty("sqliteDriver", crashDriver(DatabaseType.SQLITE));
+        try (var owner = JdbcSession.open(crashTarget(data), ownerPassword.toCharArray())) {
+            var connection = owner.connection();
+            String version = connection.getMetaData().getDatabaseProductVersion();
+            require(version.contains("23.26.4") && version.contains("Oracle AI Database 26ai Free")
+                            && "FREEPDB1".equals(StoredObjectService.scalar(connection, "SELECT SYS_CONTEXT('USERENV','CON_NAME') FROM dual"))
+                            && marker.equals(StoredObjectService.scalar(connection, "SELECT token FROM CHECKPOINT_FIXTURE_MARKER")),
+                    "The isolated Oracle Free 23.26.4 fixture was not verified");
+            System.out.println("Verified Oracle PDB fixture · " + version.replace('\n', ' '));
+            data.setProperty("user", "ADISDB_CHECKPOINT_WRITER");
+            verifyAbruptExit(connection, Files.createDirectory(directory), data, writerPassword, false);
+        }
+    }
+
     private static void verifyAbruptExit(java.sql.Connection connection, Path directory, java.util.Properties data,
                                          String password, boolean createDatabase) throws Exception {
         boolean sqlServer = DatabaseType.SQLSERVER.name().equals(data.getProperty("type"));
+        boolean oracle = DatabaseType.ORACLE.name().equals(data.getProperty("type"));
         String database = data.getProperty("database");
         data.setProperty("marker", java.util.UUID.randomUUID().toString());
         var source = crashSource(directory, data, true);
         Files.createFile(directory.resolve("source.sqlite"));
         String writerPassword = password;
+        String parentTable = oracle ? "CRASH_PARENT" : "crash_parent";
+        String childTable = crashSeed(data).name();
         try (var sql = connection.createStatement();
              JdbcSession seed = JdbcSession.open(crashSource(directory, data, false), new char[0]); var origin = seed.connection().createStatement()) {
             if (createDatabase) sql.execute("CREATE DATABASE " + database);
-            connection.setCatalog(database);
+            if (!oracle) connection.setCatalog(database);
             String prefix = sqlServer ? "dbo." : "";
             sql.execute("CREATE TABLE " + prefix + "ADISDB_CRASH_MARKER (TOKEN VARCHAR(36) NOT NULL)");
             try (var marker = connection.prepareStatement("INSERT INTO " + prefix + "ADISDB_CRASH_MARKER VALUES (?)")) {
@@ -224,13 +262,13 @@ public final class SandboxProvidersTest {
             }
             for (var target : List.of(sql, origin)) {
                 String schema = target == sql ? prefix : "";
-                target.execute("CREATE TABLE " + schema + "crash_parent (TENANT INT, ID INT, PRIMARY KEY(TENANT,ID))");
-                target.execute("CREATE TABLE " + schema + "crash_child (TENANT INT, ID INT, PID INT, PRIMARY KEY(TENANT,ID), "
-                        + "FOREIGN KEY(TENANT,PID) REFERENCES " + schema + "crash_parent(TENANT,ID))");
+                target.execute("CREATE TABLE " + schema + parentTable + " (TENANT INT, ID INT, PRIMARY KEY(TENANT,ID))");
+                target.execute("CREATE TABLE " + schema + childTable + " (TENANT INT, ID INT, PID INT, PRIMARY KEY(TENANT,ID), "
+                        + "FOREIGN KEY(TENANT,PID) REFERENCES " + schema + parentTable + "(TENANT,ID))");
             }
             String rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<301) ";
-            origin.execute(rows + "INSERT INTO crash_parent SELECT i%3,i FROM n");
-            origin.execute(rows + "INSERT INTO crash_child SELECT i%3,i,i FROM n");
+            origin.execute(rows + "INSERT INTO " + parentTable + " SELECT i%3,i FROM n");
+            origin.execute(rows + "INSERT INTO " + childTable + " SELECT i%3,i,i FROM n");
             if (sqlServer) {
                 writerPassword = "QA1!" + java.util.UUID.randomUUID();
                 sql.execute("CREATE LOGIN adisdb_crash_writer WITH PASSWORD = '" + writerPassword + "'");
@@ -239,6 +277,11 @@ public final class SandboxProvidersTest {
                 sql.execute("GRANT SELECT, INSERT ON dbo.crash_parent TO adisdb_crash_writer");
                 sql.execute("GRANT SELECT, INSERT ON dbo.crash_child TO adisdb_crash_writer");
                 data.setProperty("user", "adisdb_crash_writer");
+            }
+            if (oracle) {
+                sql.execute("GRANT SELECT ON ADISDB_CRASH_MARKER TO ADISDB_CHECKPOINT_WRITER");
+                sql.execute("GRANT SELECT, INSERT ON crash_parent TO ADISDB_CHECKPOINT_WRITER");
+                sql.execute("GRANT SELECT, INSERT ON crash_child TO ADISDB_CHECKPOINT_WRITER");
             }
         }
         com.nexodb.util.AtomicProperties.write(directory.resolve("fixture.properties"), data);
@@ -251,11 +294,30 @@ public final class SandboxProvidersTest {
                         "The SQL Server writer has administrative permissions");
             }
         }
+        if (oracle) {
+            try (var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
+                var session = writer.connection();
+                require("ADISDB_CHECKPOINT_WRITER".equals(StoredObjectService.scalar(session, "SELECT USER FROM dual"))
+                                && "1".equals(StoredObjectService.scalar(session, "SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE='CREATE SESSION'"))
+                                && "0".equals(StoredObjectService.scalar(session, "SELECT COUNT(*) FROM SESSION_PRIVS WHERE PRIVILEGE<>'CREATE SESSION'"))
+                                && "0".equals(StoredObjectService.scalar(session, "SELECT COUNT(*) FROM USER_ROLE_PRIVS"))
+                                && "5".equals(StoredObjectService.scalar(session, "SELECT COUNT(*) FROM USER_TAB_PRIVS_RECD "
+                                        + "WHERE OWNER='ADISDB_CHECKPOINT_OWNER'"))
+                                && "0".equals(StoredObjectService.scalar(session, "SELECT COUNT(*) FROM USER_TAB_PRIVS_RECD "
+                                        + "WHERE OWNER='ADISDB_CHECKPOINT_OWNER' AND (GRANTABLE<>'NO' OR NOT ("
+                                        + "(TABLE_NAME='ADISDB_CRASH_MARKER' AND PRIVILEGE='SELECT') OR "
+                                        + "(TABLE_NAME IN ('CRASH_PARENT','CRASH_CHILD') AND PRIVILEGE IN ('SELECT','INSERT'))))")),
+                        "The Oracle writer has permissions outside the synthetic tables");
+            }
+        }
         String launcher = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var command = new ProcessBuilder(launcher, "-Dnexodb.disableDraftPersistence=true", "-cp", System.getProperty("java.class.path"),
                 SandboxProvidersTest.class.getName(), "--crash-writer", directory.toString()).inheritIO();
         command.environment().remove("MSSQL_SA_PASSWORD");
         command.environment().remove("SQLCMDPASSWORD");
+        command.environment().remove("ADISDB_CHECKPOINT_OWNER_PASSWORD");
+        command.environment().remove("ADISDB_CHECKPOINT_WRITER_PASSWORD");
+        command.environment().remove("ORACLE_PASSWORD");
         command.environment().put("ADISDB_LAB_CRASH_PASSWORD", writerPassword);
         Process child = command.start();
         try {
@@ -277,7 +339,7 @@ public final class SandboxProvidersTest {
                     "The committed batch was lost");
             require("0".equals(StoredObjectService.scalar(writer.connection(), "SELECT COUNT(*) FROM crash_child")),
                     "Child rows were written before the process exited");
-            var plan = RelatedTablePlan.read(reader, CRASH_SEED.item(), false);
+            var plan = RelatedTablePlan.read(reader, crashSeed(data), false);
             var result = RelatedRowTransfer.runCheckpointed(reader, writer, database, plan, List.of(),
                     directory.resolve("journal"), () -> false, ignored -> {});
             require(!result.incomplete() && result.tables().stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum() == 352,
@@ -292,7 +354,7 @@ public final class SandboxProvidersTest {
         try (var reader = JdbcSession.open(source, new char[0]); var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
             JdbcDatabaseContext.selectTaskTarget(writer, database);
             var replay = RelatedRowTransfer.runCheckpointed(reader, writer, database,
-                    RelatedTablePlan.read(reader, CRASH_SEED.item(), false), List.of(),
+                    RelatedTablePlan.read(reader, crashSeed(data), false), List.of(),
                     directory.resolve("journal"), () -> false, ignored -> {});
             require(!replay.incomplete()
                             && replay.tables().stream().allMatch(table -> table.inserted() == 0 && table.matching() == 301),
@@ -319,6 +381,8 @@ public final class SandboxProvidersTest {
         try (var reader = JdbcSession.open(source, new char[0]);
              var owner = JdbcSession.open(target, System.getenv("ADISDB_LAB_CRASH_PASSWORD").toCharArray());
              var pin = ManagedConnection.pin(owner.connection())) {
+            if (target.type() == DatabaseType.ORACLE)
+                JdbcDatabaseContext.selectTaskTarget(owner, data.getProperty("database"));
             require(data.getProperty("marker").equals(StoredObjectService.scalar(owner.connection(),
                     "SELECT TOKEN FROM ADISDB_CRASH_MARKER")), "The writer did not verify the disposable target");
             var proxy = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(SandboxProvidersTest.class.getClassLoader(),
@@ -334,7 +398,7 @@ public final class SandboxProvidersTest {
             constructor.setAccessible(true);
             try (var destination = constructor.newInstance(target, proxy, null)) {
                 RelatedRowTransfer.runCheckpointed(reader, destination, data.getProperty("database"),
-                        RelatedTablePlan.read(reader, CRASH_SEED.item(), false), List.of(), directory.resolve("journal"),
+                        RelatedTablePlan.read(reader, crashSeed(data), false), List.of(), directory.resolve("journal"),
                         () -> false, ignored -> {});
                 throw new AssertionError("The writer did not stop after the first commit");
             }
@@ -352,9 +416,12 @@ public final class SandboxProvidersTest {
         boolean sqlServer = type == DatabaseType.SQLSERVER;
         int port = Integer.parseInt(data.getProperty("port"));
         String db = data.getProperty("database");
-        String url = sqlServer ? "jdbc:sqlserver://127.0.0.1:" + port + ";databaseName=" + db
-                + ";encrypt=false;trustServerCertificate=true"
-                : "jdbc:mysql://127.0.0.1:" + port + "/" + db + "?useSSL=false&allowPublicKeyRetrieval=true";
+        String url = switch (type) {
+            case SQLSERVER -> "jdbc:sqlserver://127.0.0.1:" + port + ";databaseName=" + db
+                    + ";encrypt=false;trustServerCertificate=true";
+            case ORACLE -> "jdbc:oracle:thin:@//127.0.0.1:" + port + "/FREEPDB1";
+            default -> "jdbc:mysql://127.0.0.1:" + port + "/" + db + "?useSSL=false&allowPublicKeyRetrieval=true";
+        };
         return new ConnectionProfile("crash-target", "crash-target", type, "127.0.0.1", port, db,
                 data.getProperty("user", sqlServer ? "sa" : "adisdb_lab"), data.getProperty("jdbcUrl", url),
                 type.driverClass(), data.getProperty("driver"), false);
