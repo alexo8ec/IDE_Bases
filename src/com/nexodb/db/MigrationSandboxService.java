@@ -119,20 +119,25 @@ public final class MigrationSandboxService {
 
     public static Evidence run(DatabaseType expectedType, SandboxFactory factory, Path artifactFolder,
                                BooleanSupplier cancelled, Consumer<Progress> progress) throws Exception {
-        Objects.requireNonNull(factory, "factory");
         Objects.requireNonNull(artifactFolder, "artifactFolder");
+        Path root = resolveArtifact(artifactFolder);
+        return runPrepared(expectedType, factory, root, root, cancelled, progress);
+    }
+
+    static Evidence runPrepared(DatabaseType type, SandboxFactory factory, Path root, Path scripts,
+                                BooleanSupplier cancelled, Consumer<Progress> progress) throws Exception {
+        Objects.requireNonNull(factory, "factory");
         BooleanSupplier stop = cancelled == null ? () -> false : cancelled;
         Consumer<Progress> report = progress == null ? ignored -> {} : progress;
-        Path root = resolveArtifact(artifactFolder);
-        Path up = required(root, "up.sql");
-        Path verify = required(root, "verify.sql");
-        Path down = root.resolve("down.sql");
+        Path up = required(scripts, "up.sql");
+        Path verify = required(scripts, "verify.sql");
+        Path down = scripts.resolve("down.sql");
         boolean hasDown = Files.isRegularFile(down);
         Instant started = Instant.now();
         SandboxTarget target = factory.open();
         if (target == null) throw new IllegalStateException("El sandbox no devolvió un destino.");
         try (target) {
-            return runOnTarget(expectedType, target, new ArtifactFiles(root, up, verify, down, hasDown), started, stop, report);
+            return runOnTarget(type, target, new ArtifactFiles(root, up, verify, down, hasDown), started, stop, report);
         }
     }
 
@@ -240,7 +245,7 @@ public final class MigrationSandboxService {
                 started, finished, Math.max(0, Duration.between(started, finished).toMillis()));
     }
 
-    private static Path resolveArtifact(Path supplied) throws Exception {
+    static Path resolveArtifact(Path supplied) throws Exception {
         Path root = supplied.toAbsolutePath().normalize();
         if (!Files.isDirectory(root)) throw new java.io.IOException("La carpeta del artefacto no existe: " + root);
         if (Files.isRegularFile(root.resolve("up.sql"))) return root;

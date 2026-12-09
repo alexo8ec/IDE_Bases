@@ -30,7 +30,7 @@ public final class App {
         SwingUtilities.invokeLater(() -> {
             StartupSplash.show(() -> {
                 if(!com.nexodb.ui.LicenseGate.start())return;
-                new MainFrame().setVisible(true);
+                new MainFrame(true).setVisible(true);
             });
         });
     }

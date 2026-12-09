@@ -29,11 +29,18 @@ public final class MigrationApprovalService {
     private MigrationApprovalService() {}
 
     public static Approval write(Path artifactFolder, MigrationSandboxService.Evidence evidence) throws Exception {
+        return write(artifactFolder, evidence, null);
+    }
+
+    public static Approval write(Path artifactFolder, MigrationSandboxService.Evidence evidence, String expectedHash) throws Exception {
         Objects.requireNonNull(artifactFolder, "artifactFolder");
         Objects.requireNonNull(evidence, "evidence");
         if (!evidence.success()) throw new IllegalArgumentException("Solo se puede aprobar un sandbox exitoso.");
         Path root = artifactFolder.toAbsolutePath().normalize();
         String artifactHash = artifactHash(root);
+        if (expectedHash != null && !expectedHash.equals(artifactHash)) {
+            throw new IllegalArgumentException("El artefacto cambió después del ensayo. Vuelve a ejecutarlo.");
+        }
         Instant approvedAt = Instant.now();
         String payload = payload(artifactHash, evidence);
         String approvalHash = sha256(payload);
@@ -65,7 +72,7 @@ public final class MigrationApprovalService {
         StringBuilder content = new StringBuilder();
         for (String name : new String[]{"up.sql", "down.sql", "verify.sql", "metadata.json"}) {
             Path file = root.resolve(name);
-            if (Files.isRegularFile(file)) content.append(name).append('\n').append(sha256(Files.readAllBytes(file))).append('\n');
+            if (Files.isRegularFile(file)) content.append(name).append('\n').append(BackupCatalog.sha256(file)).append('\n');
         }
         if (!Files.isRegularFile(root.resolve("up.sql")) || !Files.isRegularFile(root.resolve("verify.sql")))
             throw new java.io.IOException("El artefacto debe contener up.sql y verify.sql.");

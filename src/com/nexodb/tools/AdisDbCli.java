@@ -1,7 +1,7 @@
 package com.nexodb.tools;
 
 import com.nexodb.db.MigrationApprovalService;
-import com.nexodb.db.MigrationSandboxService;
+import com.nexodb.db.MigrationReviewReport;
 import com.nexodb.db.MigrationService;
 import com.nexodb.db.SandboxProviders;
 import com.nexodb.db.SqlScriptReader;
@@ -94,10 +94,14 @@ public final class AdisDbCli {
                     default -> SandboxProviders.dockerCompose(engine);
                 };
                 if (factory == null) throw new IllegalArgumentException("Este motor no tiene proveedor de sandbox.");
-                var evidence = MigrationSandboxService.run(engine, factory, artifact, Thread.currentThread()::isInterrupted);
+                var reviewed = MigrationReviewReport.run(engine, factory, artifact, Thread.currentThread()::isInterrupted, null);
+                var evidence = reviewed.evidence();
+                result.put("artifactHash", reviewed.hash());
                 result.put("product", evidence.product());
                 result.put("productVersion", evidence.productVersion());
                 result.put("verificationPassed", evidence.verifyPassed());
+                result.put("assertions", evidence.assertions().stream().map(check -> Map.of(
+                        "sequence", check.sequence(), "resultRows", check.resultRows(), "passed", check.passed())).toList());
                 result.put("recovered", evidence.recovered());
                 result.put("success", evidence.success());
                 out.println(Json.stringify(result));

@@ -1,5 +1,7 @@
 # AdisDB — evaluación de excelencia
 
+**0.19.202.** La madurez global documentada se mantiene en **7,26/10**. Primeros pasos y el informe Markdown amplían la evidencia de experiencia de usuario y Database DevOps. Quedan las pruebas de primera apertura con usuarios y la promoción por ambiente en más motores. [Estado comparativo](docs/PROFESSIONAL_PARITY_MATRIX.md#019202--primera-conexión-y-revisión-en-equipo)
+
 **Corte local 0.19.181.** Las consultas usan la fila principal de pestañas y conservan sus resultados y opciones al alternar. La barra de Consulta SQL presenta el motor y el contexto activo. Las pruebas nativas comprobaron bases en MySQL, MariaDB, SQL Server LocalDB y PostgreSQL, esquemas en H2 y archivos SQLite. [Estado y pruebas](IMPLEMENTATION_STATUS.md) · [Paridad profesional](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
 **Seguimiento de SQLyog Ultimate en 0.19.185.** Los cinco recorridos del alcance MySQL/MariaDB suman 10/10. Las pruebas nativas cubrieron la sincronización en uno y dos sentidos, los lotes con más de 20.000 filas, la recuperación tras un fallo y las definiciones de vistas, disparadores, eventos y rutinas. La evaluación ponderada multimotor se mide por separado. [Matriz competitiva](docs/PROFESSIONAL_PARITY_MATRIX.md) · [Pruebas](docs/TEST_MATRIX.md#019185--paridad-mysql-y-mariadb)

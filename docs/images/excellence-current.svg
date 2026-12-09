@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 570" role="img" aria-labelledby="title description">
-<title id="title">Madurez de AdisDB 0.19.180 · 7,12 de 10</title>
-<desc id="description">Editor SQL y análisis semántico: 7 de 10 · Conectividad y adaptadores nativos: 8 de 10 · Transferencias y migraciones de datos: 7 de 10 · Database DevOps: 8 de 10 · Seguridad e integridad: 7 de 10 · Rendimiento y estabilidad: 7 de 10 · Automatización, CLI y MCP: 8 de 10 · Administración DBA: 5 de 10 · Inteligencia artificial: 5 de 10 · Experiencia de usuario y modelado: 8 de 10 · Respaldos y recuperación: 9 de 10 · Distribución, pruebas y documentación: 6 de 10</desc>
+<title id="title">Madurez de AdisDB 0.19.202 · 7,26 de 10</title>
+<desc id="description">Editor SQL y análisis semántico: 7 de 10 · Conectividad y adaptadores nativos: 8 de 10 · Transferencias y migraciones de datos: 7 de 10 · Database DevOps: 8 de 10 · Seguridad e integridad: 7 de 10 · Rendimiento y estabilidad: 7 de 10 · Automatización, CLI y MCP: 8 de 10 · Administración DBA: 7 de 10 · Inteligencia artificial: 5 de 10 · Experiencia de usuario y modelado: 8 de 10 · Respaldos y recuperación: 9 de 10 · Distribución, pruebas y documentación: 6 de 10</desc>
 <rect width="960" height="570" rx="18" fill="#151924"/>
 <g font-family="Segoe UI, Arial, sans-serif">
 <text x="28" y="42" fill="#f6f8fd" font-size="25" font-weight="700">Madurez de AdisDB</text>
-<text x="28" y="67" fill="#b9c3d9" font-size="15">Candidato local 0.19.180</text>
-<text x="930" y="49" text-anchor="end" fill="#f6f8fd" font-size="23" font-weight="700">7,12 / 10</text>
+<text x="28" y="67" fill="#b9c3d9" font-size="15">Candidato local 0.19.202</text>
+<text x="930" y="49" text-anchor="end" fill="#f6f8fd" font-size="23" font-weight="700">7,26 / 10</text>
 <path d="M28 86H932" stroke="#30394c"/>
 <path d="M360.0 111V485" stroke="#293244"/>
 <text x="360.0" y="524" fill="#b9c3d9" font-size="14" text-anchor="middle">0</text>
@@ -51,8 +51,8 @@
 <rect x="360" y="306" width="408.0" height="16" rx="4" fill="#a19cf1"/>
 <text x="779.0" y="319" fill="#f6f8fd" font-size="14">8</text>
 <text x="30" y="351" fill="#e2e8f4" font-size="15">Administración DBA</text>
-<rect x="360" y="338" width="255.0" height="16" rx="4" fill="#a19cf1"/>
-<text x="626.0" y="351" fill="#f6f8fd" font-size="14">5</text>
+<rect x="360" y="338" width="357.0" height="16" rx="4" fill="#a19cf1"/>
+<text x="728.0" y="351" fill="#f6f8fd" font-size="14">7</text>
 <text x="30" y="383" fill="#e2e8f4" font-size="15">Inteligencia artificial</text>
 <rect x="360" y="370" width="255.0" height="16" rx="4" fill="#a19cf1"/>
 <text x="626.0" y="383" fill="#f6f8fd" font-size="14">5</text>

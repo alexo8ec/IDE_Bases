@@ -2,6 +2,7 @@ package com.nexodb.ui;
 
 import com.nexodb.db.MigrationSandboxService;
 import com.nexodb.db.MigrationApprovalService;
+import com.nexodb.db.MigrationReviewReport;
 import com.nexodb.model.DatabaseType;
 
 import javax.swing.*;
@@ -63,7 +64,12 @@ final class MigrationSandboxDialog {
         content.add(progress, BorderLayout.SOUTH);
         dialog.add(content, BorderLayout.CENTER);
         JButton run = UiLanguage.button("Ejecutar sandbox"), approve = UiLanguage.button("Aprobar resultado"), close = UiLanguage.button("Cerrar");
-        final MigrationSandboxService.Evidence[] completed = new MigrationSandboxService.Evidence[1];
+        JButton report = UiLanguage.button("Ver informe…");
+        report.setEnabled(false);
+        final MigrationReviewReport.Run[] completed = new MigrationReviewReport.Run[1];
+        report.addActionListener(event -> {
+            if (completed[0] != null) MigrationReviewReportDialog.show(dialog, completed[0].markdown());
+        });
         Runnable updateArtifactState = () -> {
             Path candidate;
             try { candidate = Path.of(folder.getText().trim()); }
@@ -91,6 +97,7 @@ final class MigrationSandboxDialog {
             public void changedUpdate(DocumentEvent event) {
                 completed[0] = null;
                 approve.setEnabled(false);
+                report.setEnabled(false);
                 updateArtifactState.run();
             }
         });
@@ -116,10 +123,11 @@ final class MigrationSandboxDialog {
         close.addActionListener(e -> requestCancel.run());
         approve.setEnabled(false);
         approve.addActionListener(e -> {
-            MigrationSandboxService.Evidence result = completed[0];
-            if (result == null || !result.success()) return;
+            var reviewed = completed[0];
+            if (reviewed == null || !reviewed.evidence().success()) return;
+            var result = reviewed.evidence();
             try {
-                MigrationApprovalService.Approval approval = MigrationApprovalService.write(Path.of(result.artifact()), result);
+                MigrationApprovalService.Approval approval = MigrationApprovalService.write(Path.of(result.artifact()), result, reviewed.hash());
                 evidence.append("\n\nAprobación creada: " + approval.approvalHash());
                 approve.setEnabled(false);
                 if (approvalConsumer != null) approvalConsumer.accept(Path.of(result.artifact()).resolve("approval.json"));
@@ -145,10 +153,10 @@ final class MigrationSandboxDialog {
             progress.setVisible(true); progress.setValue(0); progress.setIndeterminate(true);
             progress.setString("Preparando el laboratorio…");
             close.setText("Cancelar");
-            completed[0] = null; approve.setEnabled(false);
-            SwingWorker<MigrationSandboxService.Evidence, MigrationSandboxService.Progress> worker = new SwingWorker<>() {
-                protected MigrationSandboxService.Evidence doInBackground() throws Exception {
-                    return MigrationSandboxService.run(type, () -> {
+            completed[0] = null; approve.setEnabled(false); report.setEnabled(false);
+            SwingWorker<MigrationReviewReport.Run, MigrationSandboxService.Progress> worker = new SwingWorker<>() {
+                protected MigrationReviewReport.Run doInBackground() throws Exception {
+                    return MigrationReviewReport.run(type, () -> {
                         synchronized (provisioning) {
                             provisioning.set(Thread.currentThread());
                         }
@@ -170,10 +178,12 @@ final class MigrationSandboxDialog {
                 }
                 protected void done() {
                     try {
-                        MigrationSandboxService.Evidence result = get();
-                        completed[0] = result;
+                        var reviewed = get();
+                        completed[0] = reviewed;
+                        var result = reviewed.evidence();
                         evidence.setText(format(result));
                         approve.setEnabled(result.success() && !cancelRequested.get());
+                        report.setEnabled(true);
                         if (resultConsumer != null) resultConsumer.accept(result);
                     } catch (ExecutionException error) {
                         Throwable cause = error.getCause();
@@ -198,7 +208,7 @@ final class MigrationSandboxDialog {
             };
             worker.execute();
         });
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); actions.add(run); actions.add(approve); actions.add(close);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); actions.add(run); actions.add(approve); actions.add(report); actions.add(close);
         dialog.add(actions, BorderLayout.SOUTH);
         updateArtifactState.run();
         dialog.pack(); dialog.setMinimumSize(new Dimension(760, 480)); dialog.setLocationRelativeTo(owner); dialog.setVisible(true);

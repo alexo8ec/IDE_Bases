@@ -140,6 +140,10 @@ public final class ConnectionDialog extends CenteredDialog {
         return result;
     }
 
+    void selectEngine(DatabaseType engine) {
+        if (engine != null) type.setSelectedItem(engine);
+    }
+
     @Override public void dispose(){char[] databaseSecret=password.getPassword(),tunnelSecret=sshPassword.getPassword();Arrays.fill(databaseSecret,'\0');Arrays.fill(tunnelSecret,'\0');password.setText("");sshPassword.setText("");super.dispose();}
 
     private JComponent buildContent() {

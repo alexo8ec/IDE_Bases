@@ -1,5 +1,20 @@
 # Matriz de paridad profesional
 
+## 0.19.202 · Primera conexión y revisión en equipo
+
+La madurez ponderada de AdisDB se mantiene en **7,26/10**. La entrega suma una demostración SQLite, conexión guiada, importación básica de perfiles y un informe de ensayo listo para revisión. En Windows, la prueba automatizada con un perfil limpio completó el recorrido en 17,3 segundos e incluyó la descarga inicial verificada del controlador. Queda medir el recorrido con usuarios nuevos. Las notas de 10/10 en las secciones siguientes corresponden a cinco flujos delimitados por referente. Sigue pendiente una comparación directa con los mismos datos, permisos y hardware. [Madurez](../ADISDB_EXCELLENCE_SCORECARD.md) · [Pruebas](TEST_MATRIX.md#019202--primeros-pasos)
+
+| Referente | Dónde mejora AdisDB 0.19.202 | Brecha competitiva |
+|---|---|---|
+| DBeaver Ultimate | El asistente acepta perfiles TCP básicos de DBeaver y pgAdmin, con vista previa y solo lectura. | DBeaver documenta más formatos de importación y conserva ventaja en controladores, conexiones avanzadas y tareas de transferencia por motor. [Importación de DBeaver](https://dbeaver.com/docs/dbeaver/How-to-import-Connections-from-External-Tools/) |
+| Navicat Premium | La conexión guiada lleva a una primera consulta y a la comparación de dos tablas. | Falta extender las conversiones de tipos y rutinas, los destinos de transferencias programadas y el modelado. [Transferencias](https://www.navicat.com/en/products/data-transfer?product=navicat-premium) |
+| DataGrip | El ejemplo y los accesos rápidos facilitan la primera sesión. | Siguen pendientes la resolución de más sobrecargas y tipos complejos y el renombrado entre archivos y catálogos. [Introspección](https://www.jetbrains.com/help/datagrip/introspection.html) |
+| SQLyog Ultimate y dbForge Studio for MySQL | El informe de ensayo vincula el SQL ejecutado, sus aserciones y un comando de repetición. | La sincronización programada sigue requiriendo un ensayo directo con latencia, claves compuestas y fallos, además de mayor cobertura de objetos del motor. [Webyog](https://sqlyogkb.webyog.com/article/157-starting-database-synchronization) · [Devart](https://docs.devart.com/studio-for-mysql/comparing-and-synchronizing-database-schemas/comparing-schemas-through-cmd.html) |
+| MySQL Workbench y pgAdmin 4 | Los accesos guiados facilitan la comparación inicial. El importador de pgAdmin acepta perfiles TCP básicos. | Falta profundizar el modelado MySQL y repetir la administración y el diagnóstico PostgreSQL por versión y permisos. [Workbench](https://dev.mysql.com/doc/workbench/en/) · [pgAdmin](https://www.pgadmin.org/features/) |
+| SQL Server Management Studio y Oracle SQL Developer | El informe estandariza la revisión del SQL ensayado. | Faltan recuperación nativa y mayor cobertura de Agent en SQL Server, y ensayos de administración de Oracle en más ediciones y topologías. [Microsoft](https://learn.microsoft.com/en-us/ssms/components-features) · [Oracle](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html) |
+| Flyway | El Markdown reúne SQL y evidencia del ensayo aislado con un comando reproducible desde el IDE. | Falta ampliar la promoción por ambiente, los controles de cambios y las pruebas de integración continua con roles restringidos. [Comprobaciones de Flyway](https://documentation.red-gate.com/flyway/reference/commands/check) |
+| MongoDB Compass y Redis Insight | Esta entrega concentra Primeros pasos en SQLite, MySQL y PostgreSQL. | Siguen pendientes la edición documental revisada y las agregaciones visuales en MongoDB, así como la gestión de claves y la verificación amplia de permisos en Redis. [Compass](https://www.mongodb.com/docs/compass/) · [Redis Insight](https://redis.io/insight/) |
+
 ## 0.19.198 y candidato de administración
 
 Cada puntuación cubre cinco recorridos definidos para AdisDB. Las pruebas se ejecutaron en AdisDB con datos desechables. La documentación de los fabricantes sirve como referencia funcional. Sigue pendiente repetir los ensayos en sus aplicaciones.

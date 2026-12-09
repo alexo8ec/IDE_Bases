@@ -1,35 +1,35 @@
 {
-  "version": "0.19.201",
+  "version": "0.19.202",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "e9a66658bd153eba3d2a02c45e47e2faf2280ca5d24ecd960e05682d18f38876",
-  "notes": "AdisDB 0.19.201: El borrado y vaciado por lotes continúan aunque el tiempo acumulado supere el límite general de operaciones. Cada sentencia conserva su límite de espera y Mensajes sigue mostrando el avance. Una cancelación manual se aplica al terminar la sentencia en curso. El IDE distingue una revisión agotada, una cancelación solicitada y una sentencia cuyo resultado quedó sin confirmar.",
+  "sha256": "6564f8e6748091877d312b0fa54cd1e5cca92d680b1eb109ad43d76d8d67c24c",
+  "notes": "AdisDB 0.19.202: Primeros pasos incorpora un ejemplo con dos bases SQLite temporales para ver una diferencia, ensayar la migración y revisar el informe. La conexión guiada a MySQL y PostgreSQL permite ejecutar una primera consulta o comparar dos tablas. Puedes importar perfiles TCP básicos de DBeaver y pgAdmin en solo lectura, sin copiar contraseñas. Ver informe exporta Markdown con el SQL ensayado, las verificaciones, el SHA-256 y el comando para repetir la prueba por CLI. Un cambio en el artefacto exige repetir el ensayo antes de aprobarlo.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "e9a66658bd153eba3d2a02c45e47e2faf2280ca5d24ecd960e05682d18f38876",
-      "sizeBytes": 40890477
+      "sha256": "6564f8e6748091877d312b0fa54cd1e5cca92d680b1eb109ad43d76d8d67c24c",
+      "sizeBytes": 40917178
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "ef4d52fd6008b5ee23a225a00f173b72b3476b011cbc04c2fe8d68c57fd8d9ed",
-      "sizeBytes": 62345864
+      "sha256": "ebcd5b94e20f69a92daaefe0729222444fa63adc081d6d970499f87e66bb8447",
+      "sizeBytes": 62372914
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "940eaf43540cab38fdd77ac5a624a09ee8f6c866e0f05872fd393f7896c2f28c",
-      "sizeBytes": 61726808
+      "sha256": "7ce89737fb77f5190e2ecd06dc114ade777ae44e3510c8c2b80b3358f34b79f4",
+      "sizeBytes": 61753404
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "e8a6dbd1be17e4e98b44438ddf616f406e65783a411f9016d9db08eaf2fe806c",
-      "sizeBytes": 53867664
+      "sha256": "fbc2a89b5b68eaa9935c07499428d1795ad8451e2c8960f6e13565f6de7c85c9",
+      "sizeBytes": 53894155
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "f39b5df14c8eaf11d594dddddc386cc6c94573fe452b363fbd1887b609ea92af",
-      "sizeBytes": 59025975
+      "sha256": "91821af08574038d4360e55971da55031a6465bb8932936b904cc1f0f473f8fc",
+      "sizeBytes": 59052465
     }
   },
-  "sizeBytes": 40890477
+  "sizeBytes": 40917178
 }

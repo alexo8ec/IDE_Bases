@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.202 — primeros pasos y revisión de migraciones
+
+- **Primeros pasos** incorpora un ejemplo con dos bases SQLite temporales para ver una diferencia, ensayar la migración y revisar el informe.
+- La conexión guiada a MySQL y PostgreSQL permite ejecutar una primera consulta o comparar dos tablas. Puedes importar perfiles TCP básicos de DBeaver y pgAdmin en solo lectura, sin copiar contraseñas.
+- **Ver informe** exporta Markdown con el SQL ensayado, las verificaciones, el SHA-256 y el comando para repetir la prueba por CLI. Un cambio en el artefacto exige repetir el ensayo antes de aprobarlo.
+
 ## 0.19.201 — mantenimiento de tablas sin corte del lote
 
 - El borrado y vaciado por lotes continúan aunque el tiempo acumulado supere el límite general de operaciones. Cada sentencia conserva su límite de espera y **Mensajes** sigue mostrando el avance.

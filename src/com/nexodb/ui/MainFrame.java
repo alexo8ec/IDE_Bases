@@ -189,6 +189,8 @@ public final class MainFrame extends JFrame {
     private JDialog notificationsDialog;
     private final ComparisonChoices schemaChoices = new ComparisonChoices();
     private final ComparisonChoices dataChoices = new ComparisonChoices();
+    private final java.util.Set<String> guidedConnections = new java.util.HashSet<>();
+    private JComponent gettingStarted;
     private final com.nexodb.db.ScheduledTasks scheduledTasks=new com.nexodb.db.ScheduledTasks(
             Boolean.getBoolean("nexodb.disableDraftPersistence")?null:com.nexodb.util.AppSettings.file().resolveSibling("scheduled-tasks.properties"),
             id->profileStore.load().stream().filter(p->p.id().equals(id)).findFirst().orElse(null),
@@ -196,6 +198,10 @@ public final class MainFrame extends JFrame {
             message->SwingUtilities.invokeLater(()->setStatus(message)),!Boolean.getBoolean("nexodb.disableDraftPersistence"));
 
     public MainFrame() {
+        this(false);
+    }
+
+    public MainFrame(boolean offerGettingStarted) {
         super(com.nexodb.util.ProductBrand.TITLE);
         recoveryTimer=new Timer(2_000,e->workspaceRecovery.checkpoint(session==null?"":session.profile().name(),queryPanel.activeDatabase(),BackgroundOperations.snapshots()));
         loadApplicationIcons();
@@ -222,7 +228,7 @@ public final class MainFrame extends JFrame {
         UiDesign.enhance(this);
         configureProfiles();
         configureTree();
-        loadProfilesAsync();
+        loadProfilesAsync(offerGettingStarted);
         updateConnectionActions();
         scheduleAutomaticUpdateCheck();
         if(recovery.unexpectedShutdown())SwingUtilities.invokeLater(()->{addToolTab(tr("Recuperación"),new WorkspaceRecoveryPanel(recovery));setStatus(tr("Se restauraron los borradores del cierre inesperado. Revisa las tareas interrumpidas."));});
@@ -1532,7 +1538,9 @@ public final class MainFrame extends JFrame {
         help.addSeparator();
         help.add(about);
         help.add(toolMenuItem("Licencia de AdisDB…",IconFactory.Kind.KEY,0,0,()->LicenseGate.show(this)));
-        help.addSeparator();help.add(toolMenuItem("Manual de uso",IconFactory.Kind.INFO,KeyEvent.VK_F1,0,this::openManual));
+        help.addSeparator();
+        help.add(toolMenuItem("Primeros pasos", IconFactory.Kind.INFO, 0, 0, this::openGettingStarted));
+        help.add(toolMenuItem("Manual de uso",IconFactory.Kind.INFO,KeyEvent.VK_F1,0,this::openManual));
         bar.add(file);
         bar.add(git);
         bar.add(edit);
@@ -2249,7 +2257,7 @@ public final class MainFrame extends JFrame {
         if (!profileModel.isEmpty()) profileList.setSelectedIndex(0);
     }
 
-    private void loadProfilesAsync() {
+    private void loadProfilesAsync(boolean offerGettingStarted) {
         setStatus(new Object[]{UiLanguage.key("Cargando perfiles…")});
         setBusy(true);
         new SwingWorker<List<ConnectionProfile>, Void>() {
@@ -2261,6 +2269,11 @@ public final class MainFrame extends JFrame {
                     for (ConnectionProfile profile : get()) profileModel.addElement(profile);
                     if (!profileModel.isEmpty()) profileList.setSelectedIndex(0);
                     setStatus(new Object[]{UiLanguage.key("Listo")});
+                    if (offerGettingStarted && profileModel.isEmpty() && workspaceTabs.getTabCount() <= 1
+                            && queryPanel.currentSql().isBlank() && !Boolean.parseBoolean(AppSettings.get("onboarding.shown", "false"))) {
+                        openGettingStarted();
+                        AppSettings.put("onboarding.shown", "true");
+                    }
                 } catch (Exception ex) {
                     setStatus(new Object[]{UiLanguage.key("No se pudieron cargar los perfiles; puedes crear uno nuevo.")});
                 }
@@ -2273,6 +2286,129 @@ public final class MainFrame extends JFrame {
     private void newConnection() {
         ConnectionDialog.Result answer = new ConnectionDialog(this, null, secretStore).showDialog();
         if (answer != null) saveConnectionForm(null, answer);
+    }
+
+    private void openGettingStarted() {
+        setWorkspaceVisible(true);
+        if (gettingStarted != null && workspaceTabs.indexOfComponent(gettingStarted) >= 0) {
+            workspaceTabs.setSelectedComponent(gettingStarted);
+            return;
+        }
+        gettingStarted = new JPanel(new GridBagLayout());
+        var actions = firstStepsPanel("Primeros pasos");
+        addFirstStep(actions, "Probar con una base de ejemplo", () -> FirstStepsDemo.show(this));
+        addFirstStep(actions, "Conectar MySQL…", () -> startConnection(DatabaseType.MYSQL));
+        addFirstStep(actions, "Conectar PostgreSQL…", () -> startConnection(DatabaseType.POSTGRESQL));
+        addFirstStep(actions, "Importar perfiles…", this::importConnectionProfiles);
+        gettingStarted.add(actions);
+        addToolTab(tr("Primeros pasos"), gettingStarted);
+    }
+
+    private static JPanel firstStepsPanel(String title) {
+        var panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        var heading = new JLabel(tr(title));
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD, 18f));
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(heading);
+        panel.add(Box.createVerticalStrut(10));
+        return panel;
+    }
+
+    private static void addFirstStep(JPanel panel, String label, Runnable action) {
+        var button = UiLanguage.button(label);
+        button.setAlignmentX(Component.LEFT_ALIGNMENT);
+        button.addActionListener(event -> action.run());
+        panel.add(button);
+        panel.add(Box.createVerticalStrut(6));
+    }
+
+    private void startConnection(DatabaseType engine) {
+        var form = new ConnectionDialog(this, null, secretStore);
+        form.selectEngine(engine);
+        var result = form.showDialog();
+        if (result != null) saveConnectionForm(null, result, true);
+    }
+
+    private void showConnectedSteps(JdbcSession origin) {
+        setWorkspaceVisible(true);
+        var actions = firstStepsPanel("Usa tu conexión");
+        addFirstStep(actions, "Ejecutar una consulta de ejemplo", () -> {
+            if (!origin.isOpen()) { setStatus(tr("La conexión está cerrada.")); return; }
+            activateSession(origin);
+            setWorkspaceVisible(true);
+            if (queryPanel.openNewQuery("SELECT 1 AS adisdb;")) queryPanel.executeCurrent();
+        });
+        addFirstStep(actions, "Comparar dos tablas…", () -> {
+            if (!origin.isOpen()) { setStatus(tr("La conexión está cerrada.")); return; }
+            var available = sessions.values().stream().filter(JdbcSession::isOpen)
+                    .filter(JdbcSession::supportsReadOnlySibling).toList();
+            if (available.contains(origin)) new MappedComparisonDialog(this, origin, available).setVisible(true);
+        });
+        addToolTab(tr("Usa tu conexión"), actions);
+    }
+
+    private void importConnectionProfiles() {
+        var chooser = new JFileChooser();
+        chooser.setDialogTitle(tr("Elige un JSON de pgAdmin o data-sources.json de DBeaver"));
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("JSON (*.json)", "json"));
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        Path source = chooser.getSelectedFile().toPath();
+        new SwingWorker<com.nexodb.util.ConnectionProfileImport.Preview, Void>() {
+            @Override protected com.nexodb.util.ConnectionProfileImport.Preview doInBackground() throws Exception {
+                return com.nexodb.util.ConnectionProfileImport.read(source);
+            }
+            @Override protected void done() {
+                if (!isDisplayable()) return;
+                try { confirmImportedProfiles(get()); }
+                catch (Exception error) { showError(tr("Importar perfiles"), rootCause(error)); }
+            }
+        }.execute();
+    }
+
+    private void confirmImportedProfiles(com.nexodb.util.ConnectionProfileImport.Preview preview) {
+        var existing = java.util.Collections.list(profileModel.elements());
+        var known = new java.util.HashSet<List<Object>>();
+        for (var profile : existing) known.add(connectionKey(profile));
+        var pending = preview.profiles().stream().filter(profile -> known.add(connectionKey(profile))).toList();
+        var list = new JList<>(pending.toArray(ConnectionProfile[]::new));
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> items, Object value, int index,
+                    boolean selected, boolean focus) {
+                putClientProperty("html.disable", true);
+                super.getListCellRendererComponent(items, value, index, selected, focus);
+                if (value instanceof ConnectionProfile p) setText(p.name() + " · " + p.type().displayName()
+                        + " · " + p.host() + ":" + p.port() + " · " + p.database());
+                return this;
+            }
+        });
+        list.setVisibleRowCount(Math.min(10, Math.max(1, pending.size())));
+        int omitted = preview.skipped() + preview.profiles().size() - pending.size();
+        if (pending.isEmpty()) {
+            JOptionPane.showMessageDialog(this, tr("No hay perfiles compatibles nuevos. Omitidos: %s.", omitted));
+            return;
+        }
+        list.setSelectionInterval(0, pending.size() - 1);
+        var description = new JTextArea(tr("Selecciona los perfiles que quieras agregar. Se guardan en solo lectura. Revisa usuario y TLS en Editar antes de conectar.")
+                + "\n" + tr("Omitidos por duplicado o configuración incompatible: %s.", omitted), 3, 59);
+        description.setEditable(false); description.setOpaque(false);
+        description.setLineWrap(true); description.setWrapStyleWord(true);
+        int choice = JOptionPane.showConfirmDialog(this, new Object[]{description, new JScrollPane(list)}, tr("Importar perfiles"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (choice != JOptionPane.OK_OPTION || list.isSelectionEmpty()) return;
+        String last = "";
+        for (var profile : list.getSelectedValuesList()) {
+            last = profileStore.save(profile).id();
+            guidedConnections.add(last);
+        }
+        loadProfiles();
+        selectProfile(last);
+        setStatus(tr("Perfiles agregados: %s.", list.getSelectedIndices().length));
+    }
+
+    private static List<Object> connectionKey(ConnectionProfile profile) {
+        return List.of(profile.type(), profile.host().toLowerCase(java.util.Locale.ROOT), profile.port(),
+                profile.database(), profile.username(), profile.ssh().enabled());
     }
 
     private void editSelected() {
@@ -2309,7 +2445,12 @@ public final class MainFrame extends JFrame {
     }
 
     private void saveConnectionForm(ConnectionProfile previous, ConnectionDialog.Result answer) {
+        saveConnectionForm(previous, answer, false);
+    }
+
+    private void saveConnectionForm(ConnectionProfile previous, ConnectionDialog.Result answer, boolean guide) {
         ConnectionProfile saved = profileStore.save(answer.profile());
+        if (guide) guidedConnections.add(saved.id());
         readingConnectionCredentials.add(saved.id());
         loadProfiles();
         selectProfile(saved.id());
@@ -2622,6 +2763,7 @@ public final class MainFrame extends JFrame {
                     showObjectsAfterConnection();
                     setStatus(new Object[]{UiLanguage.key(reconnecting ? "Conexión recuperada: " : "Conectado a "), next.profile().name()});
                     refreshConnectionObjects(next);
+                    if (guidedConnections.remove(profile.id())) showConnectedSteps(next);
                 } catch (Exception ex) {
                     if (sshForRetry != null) {
                         SwingUtilities.invokeLater(() -> {

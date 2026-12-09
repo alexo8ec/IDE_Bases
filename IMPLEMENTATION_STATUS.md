@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.202 · Primeros pasos y revisión de migraciones
+
+- La pantalla inicial ofrece una demostración SQLite temporal, conexión guiada a MySQL y PostgreSQL e importación de perfiles básicos de DBeaver y pgAdmin.
+- El ensayo exporta un informe Markdown a partir de los mismos scripts SQL que se ejecutaron. La aprobación verifica que el artefacto original conserve la huella ensayada. [Instrucciones](README.md#primeros-pasos)
+- El instalador y ZIP para Windows x64, los dos DEB de Linux y los dos ZIP de macOS se actualizaron en las rutas rastreadas de `dist`. El manifiesto estable local incluye las novedades y los SHA-256 de la 0.19.202. [Manifiesto](dist/update-manifest.json) · [Pruebas](docs/TEST_MATRIX.md#019202--primeros-pasos) · [Comparación](docs/PROFESSIONAL_PARITY_MATRIX.md#019202--primera-conexión-y-revisión-en-equipo)
+
 ## 0.19.201 · Mantenimiento de tablas
 
 - El borrado y vaciado por lotes avanzan hasta completar las tablas aprobadas, salvo que el usuario cancele o falle una sentencia. El temporizador general sigue aplicándose a la revisión. La ejecución conserva el límite JDBC por sentencia y registra los cambios confirmados en **Mensajes**.
