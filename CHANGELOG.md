@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.204 — espacio de trabajo y pruebas gráficas de macOS
+
+- En macOS, el espacio de trabajo vuelve al monitor que ocupa, incluso si está a la izquierda o encima del principal. Si se desconecta el monitor, la ventana se ajusta al área disponible del principal.
+- La confirmación de IA se ajusta al área visible y la pestaña Revisión SQL recibe más espacio en ventanas compactas al usar escala alta.
+- La validación del paquete de macOS comprueba la ventana principal con el zoom predeterminado del 80 % y un espacio de trabajo guardado fuera de pantalla.
+
 ## 0.19.203 — editor SQL, recuperación y actualización
 
 - El editor sugiere las columnas del primer SELECT al ordenar un UNION, INTERSECT o EXCEPT en PostgreSQL, SQL Server, MySQL y MariaDB. También detecta argumentos de funciones ausentes o ambiguos.

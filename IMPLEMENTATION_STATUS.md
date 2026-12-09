@@ -1,11 +1,17 @@
 # AdisDB — estado de implementación
 
+## 0.19.204 · Ventana de trabajo en macOS
+
+- La ventana guardada se ajusta al monitor donde ocupa más espacio, incluso si sus coordenadas son negativas. Si el monitor ya no está disponible, el IDE mueve la ventana al área útil del principal.
+- Intel y Apple Silicon pasaron el recorrido gráfico con el Java y el JAR de los ZIP de la 0.19.204. El IDE restauró un espacio de trabajo guardado fuera de pantalla al 80 %, y el diálogo de confirmación y la pestaña Revisión SQL se mantuvieron accesibles al 200 %. [Matriz de pruebas](docs/TEST_MATRIX.md#019204--ventana-y-paquetes-de-escritorio)
+- Los seis paquetes de escritorio 0.19.204 y sus manifiestos ocupan los nombres fijos de `dist`. Windows portable y Debian x64 verificaron el reemplazo desde la 0.19.203. Los cinco destinos del actualizador aprobaron la comprobación de integridad de los paquetes. Esta entrega deja aplazadas la firma pública y la notarización. [Manifiesto](dist/update-manifest.json) · [Informe](dist/publication-report.json)
+
 ## 0.19.203 · Editor SQL y actualización de escritorio
 
 - El `ORDER BY` global de `UNION`, `INTERSECT` y `EXCEPT` sugiere las columnas de salida del primer SELECT en PostgreSQL, SQL Server, MySQL y MariaDB. Las inspecciones señalan nombres ausentes o repetidos cuando la proyección es conocida. El recorrido nativo de PostgreSQL verificó la misma regla en el servidor.
 - El divisor del asistente calcula el espacio del editor a partir del contenido visible de las pestañas. Conserva sitio para el SQL al usar escalado alto.
 - La verificación de publicación exige que el manifiesto del actualizador, el inventario de entrega, las sumas por archivo y `SHA256SUMS.txt` coincidan. El informe también registra la huella del JAR del portable. [Pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
-- El instalador y el ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon están preparados con sus nombres fijos en `dist`. Los seis paquetes y el manifiesto estable 0.19.203 están rastreados por Git. El canal público servirá la actualización cuando se publique esta entrega. [Manifiesto](dist/update-manifest.json) · [Informe](dist/publication-report.json)
+- El instalador y el ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon se prepararon con el manifiesto estable de la versión. [Pruebas de 0.19.203](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
 - Se comprobó el reemplazo del portable de Windows y la instalación de los DEB sobre la 0.19.202. Linux x64 y Windows pasaron la prueba gráfica de IA al 200 %. En macOS queda pendiente instalar y actualizar el candidato en ambos procesadores. [Matriz de pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
 
 ## En desarrollo · Argumentos SQL y recuperación con 50.002 filas

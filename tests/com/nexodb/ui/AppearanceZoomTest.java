@@ -8,6 +8,7 @@ import javax.swing.UIManager;
 import javax.swing.text.StyleConstants;
 import java.awt.Rectangle;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Locale;
 
 public final class AppearanceZoomTest {
@@ -70,10 +71,20 @@ public final class AppearanceZoomTest {
             throw new AssertionError("The user cannot return to the platform default");
         var area = new Rectangle(-1440, 25, 1440, 800);
         var oversized = new Rectangle(-1500, 0, 1800, 1000);
-        if (!MainFrame.fitWindowBounds(oversized, area).equals(area))
+        if (!DialogPosition.fitBounds(oversized, area).equals(area))
             throw new AssertionError("An oversized window did not fit a secondary monitor");
         var normal = new Rectangle(-1200, 45, 900, 670);
-        if (!MainFrame.fitWindowBounds(normal, area).equals(normal))
+        if (!DialogPosition.fitBounds(normal, area).equals(normal))
             throw new AssertionError("A valid window was moved");
+        var primary = new Rectangle(0, 25, 1440, 800);
+        var above = new Rectangle(0, -900, 1440, 900);
+        var screens = List.of(primary, area, above);
+        if (!MainFrame.screenForWindow(normal, primary, screens).equals(area)
+                || !MainFrame.screenForWindow(new Rectangle(140, -800, 900, 670), primary, screens).equals(above))
+            throw new AssertionError("A workspace was moved away from its secondary monitor");
+        if (!MainFrame.screenForWindow(new Rectangle(4000, -800, 900, 670), primary, screens).equals(primary))
+            throw new AssertionError("A disconnected monitor did not fall back to the primary one");
+        if (!MainFrame.screenForWindow(new Rectangle(-450, 50, 900, 670), primary, screens).equals(primary))
+            throw new AssertionError("Equal overlap should leave the workspace on the primary monitor");
     }
 }
