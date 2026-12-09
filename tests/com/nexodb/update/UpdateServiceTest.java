@@ -27,6 +27,10 @@ public final class UpdateServiceTest {
             verifyWindowsTransition(Path.of(args[1]).toRealPath(), Path.of(args[2]).toRealPath());
             return;
         }
+        if (args.length == 4 && args[0].equals("--verify-macos-transition")) {
+            verifyMacTransition(Path.of(args[1]).toRealPath(), Path.of(args[2]).toRealPath(), args[3]);
+            return;
+        }
         equal("windows-x64", UpdateService.platformKey("Windows 11", "amd64"));
         equal("macos-arm64", UpdateService.platformKey("Mac OS X", "aarch64"));
         equal("linux-x64", UpdateService.platformKey("Linux", "x86_64"));
@@ -191,6 +195,63 @@ public final class UpdateServiceTest {
             throw new AssertionError("macOS updater fixture timed out");
         }
         return process.exitValue();
+    }
+
+    private static void verifyMacTransition(Path previous, Path next, String previousVersion) throws Exception {
+        if (!System.getProperty("os.name", "").startsWith("Mac")) throw new IllegalStateException("macOS required");
+        if (!UpdateService.isNewer(UpdateService.CURRENT_VERSION, previousVersion))
+            throw new IllegalArgumentException("The previous package must be an earlier version");
+        Path root = Files.createTempDirectory("adisdb-mac-real-update-");
+        try {
+            Path install = Files.createDirectory(root.resolve("Applications de prueba"));
+            Path app = install.resolve("AdisDB.app");
+            Path probeLog = root.resolve("versions.txt");
+            Path settings = Files.createDirectories(root.resolve("profile/Library/Application Support/NexoDB Studio"))
+                    .resolve("settings.properties");
+            Files.writeString(settings, "qa-sentinel=preserved\n");
+            equal(0, runMacFixture(root, "/usr/bin/ditto", "-x", "-k", previous.toString(), install.toString()));
+            var method = UpdateService.class.getDeclaredMethod("macUpdaterScript");
+            method.setAccessible(true);
+            String script = (String) method.invoke(null);
+            for (boolean launchWorks : List.of(false, true)) {
+                Path updater = root.resolve("apply.sh");
+                Path zip = Files.copy(next, root.resolve("update.zip"));
+                // Probe the packaged executable without opening an app against the runner profile.
+                String launch = """
+                        adisdb_probe() {
+                          launcher="$1/Contents/MacOS/AdisDB"
+                          version=$("$launcher" --cli version) || return 1
+                          printf '%%s\\n' "$version" >> %s
+                          if [ %s = false ] && printf '%%s' "$version" | /usr/bin/grep -Fq %s; then return 1; fi
+                        }
+                        """.formatted(shellArgument(probeLog.toString()), launchWorks, shellArgument(UpdateService.CURRENT_VERSION));
+                Files.writeString(updater, script.replace("set -eu", "set -eu\n" + launch)
+                        .replace("/usr/bin/open \"$application\"", "adisdb_probe \"$application\""));
+                Files.deleteIfExists(probeLog);
+                equal(0, runMacFixture(root, app.resolve("Contents/MacOS/AdisDB").toString(), "--cli", "version"));
+                equal(launchWorks ? 0 : 6, runMacFixture(root, "/bin/sh", updater.toString(), "2147483647",
+                        zip.toString(), app.toString(), updater.toString(), UpdateService.CURRENT_VERSION));
+                var versions = Files.readAllLines(probeLog).stream().map(line -> Json.object(line).get("version")).toList();
+                equal(launchWorks ? List.of(UpdateService.CURRENT_VERSION)
+                        : List.of(UpdateService.CURRENT_VERSION, previousVersion), versions);
+                equal("qa-sentinel=preserved\n", Files.readString(settings));
+                equal(false, Files.exists(zip));
+                equal(false, Files.exists(updater));
+                try (var siblings = Files.list(install)) {
+                    equal(false, siblings.anyMatch(path -> path.getFileName().toString().startsWith(".AdisDB-backup-")));
+                }
+            }
+            System.out.println(UpdateService.platformKey() + ": full update " + previousVersion + " -> "
+                    + UpdateService.CURRENT_VERSION + ", rollback on relaunch failure and profile preservation: OK");
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    private static String shellArgument(String value) {
+        return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 
     private static void verifyWindowsTransition(Path previous, Path next) throws Exception {
