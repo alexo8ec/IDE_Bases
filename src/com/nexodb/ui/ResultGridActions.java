@@ -68,7 +68,12 @@ final class ResultGridActions {
         this.table=table;this.model=model;this.search=search;this.changed=changed;this.copied=copied;
         installRowHeader(scroll);installHeaders();installPopup();
         search.getDocument().addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){applyFilter();}public void removeUpdate(DocumentEvent e){applyFilter();}public void changedUpdate(DocumentEvent e){applyFilter();}});
-        model.addTableModelListener(event->{if(event.getFirstRow()==TableModelEvent.HEADER_ROW){checked.clear();if(serverView==null)filters.clear();applyFilter();}rows.fireTableDataChanged();changed.run();});
+        model.addTableModelListener(event->{
+            if(event.getFirstRow()==TableModelEvent.HEADER_ROW){checked.clear();if(serverView==null)filters.clear();applyFilter();}
+            // The row header shares the grid's selection. Only rebuild it when the row layout changes.
+            if(event.getType()!=TableModelEvent.UPDATE||event.getFirstRow()==TableModelEvent.HEADER_ROW||event.getLastRow()==Integer.MAX_VALUE)rows.fireTableDataChanged();
+            changed.run();
+        });
         table.addPropertyChangeListener("rowSorter",event->{listenSorter();applyFilter();});listenSorter();
         for(String key:List.of("control C","meta C"))table.getInputMap().put(KeyStroke.getKeyStroke(key),"copy-grid");
         table.getActionMap().put("copy-grid",new AbstractAction(){public void actionPerformed(ActionEvent event){copySelection();}});

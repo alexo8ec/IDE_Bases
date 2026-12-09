@@ -1,5 +1,12 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.210 · Guardado y ventana de resultados
+
+- La prueba de cuadrícula reproduce una edición en la columna de orden de un resultado desplazado. Comprueba que el guardado automático y manual actualizan la base H2 desechable y conservan el índice visible, la celda seleccionada y ambas posiciones de desplazamiento. También vuelve a comprobar la inserción y el borrado desde la cuadrícula. [Prueba de integración](../tests/com/nexodb/ui/QueryGridIntegrationTest.java) · [Registro](../build/release-019210/grid-regression.log)
+- El mismo recorrido abre **En ventana** y comprueba que el editor sigue operativo. La ventana incluye las 35 filas visibles de un resultado de 70, conserva el orden de las columnas y muestra la cuadrícula en modo de solo lectura.
+- La regresión también pasó sobre el JAR empaquetado. Windows arrancó la 0.19.210 con el Java incluido y el actualizador reemplazó el portable 0.19.209 con relanzamiento simulado. Debian 12 x64 y ARM64 instalaron ambos DEB, iniciaron la CLI con una cuenta estándar y conservaron el perfil de prueba. Los ZIP de macOS Intel y Apple Silicon verificaron arquitectura, permisos y contenido. [Cuadrícula empaquetada](../build/release-019210/packaged-grid.log) · [Windows](../build/release-019210/windows-native.log) · [Transición de Windows](../build/release-019210/windows-transition.log) · [Debian x64](../build/release-019210/debian-x64/debian-console.log) · [Debian ARM64](../build/release-019210/debian-arm64/debian-console.log)
+- El actualizador seleccionó y verificó los cinco destinos del manifiesto. Los 18 archivos de escritorio de `dist` están rastreados por Git y coinciden con el candidato. [Actualizador](../build/release-019210/updater-manifest.log) · [Verificación de la entrega](../build/release-019210/delivery-verification.log)
+
 ## 0.19.209 · Archivos SQL grandes
 
 - La prueba de apertura verifica el recorrido completo y la huella de tres archivos mayores de 16 MiB con BOM en UTF-8, UTF-16LE y UTF-16BE. Incluye caracteres que cruzan la página, salto al final, acceso de solo lectura y ruta exacta al asistente. [Prueba de documentos SQL](../tests/com/nexodb/ui/SqlDocumentTest.java) · [Registro](../build/qa-large-sql-tests/large-sql-opening.log)

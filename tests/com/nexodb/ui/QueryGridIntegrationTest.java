@@ -124,8 +124,83 @@ public final class QueryGridIntegrationTest {
             completion(session);
             joinTargetSelector(session);
             rejectChangedTransaction(session);
+            keepPositionAndOpenWindow(session);
         }
         System.out.println("QueryGridIntegrationTest: OK (auto-save, JOIN target selector, staging, filters, copy, themes and completion)");
+    }
+
+    private static void keepPositionAndOpenWindow(JdbcSession session) throws Exception {
+        session.execute("CREATE TABLE grid_position(id INT PRIMARY KEY,price INT,note VARCHAR(30))",100);
+        session.execute("INSERT INTO grid_position SELECT X,1000+X*10,CASE WHEN MOD(X,2)=0 THEN 'visible' ELSE 'hidden' END FROM SYSTEM_RANGE(1,70)",100);
+        String sql="SELECT * FROM grid_position ORDER BY id";
+        QueryResult result=session.executeEditable(sql,100);
+        var reference=new AtomicReference<QueryResultPanel>();
+        var frame=new AtomicReference<JFrame>();
+        var busy=new AtomicBoolean();
+        var position=new AtomicReference<Point>();
+        var editedIndex=new AtomicInteger();
+        var detached=new AtomicReference<JDialog>();
+        try {
+            SwingUtilities.invokeAndWait(()->{
+                var model=new ResultTableModel();model.setResult(result);
+                JTable table=new JTable(model);table.setAutoCreateRowSorter(true);table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);table.setCellSelectionEnabled(true);
+                var panel=new QueryResultPanel(session,result,model,table,sql,100,saving->{
+                    busy.set(saving);
+                    reference.get().setAvailable(session,saving);
+                },text->{},grid->{});
+                reference.set(panel);
+                try{Field confirm=QueryResultPanel.class.getDeclaredField("confirm");confirm.setAccessible(true);confirm.set(panel,(java.util.function.BiPredicate<String,String>)(title,text)->true);}catch(Exception error){throw new AssertionError(error);}
+                JFrame window=new JFrame();frame.set(window);window.setContentPane(panel);window.setSize(900,410);window.setVisible(true);
+                for(var column:Collections.list(table.getColumnModel().getColumns()))column.setPreferredWidth(420);
+                window.validate();
+                table.getRowSorter().setSortKeys(List.of(new RowSorter.SortKey(1,SortOrder.DESCENDING)));
+                button(panel,"query-edit").doClick();
+                int row=table.convertRowIndexToView(35);
+                editedIndex.set(row);
+                table.changeSelection(row,1,false,false);
+                model.setValueAt(9999,35,1);
+                table.changeSelection(row+1,2,false,false);
+                position.set(field(panel,"scroll",JScrollPane.class).getViewport().getViewPosition());
+                if(position.get().x<=0||position.get().y<=0)throw new AssertionError("The test must scroll on both axes");
+            });
+            var panel=reference.get();
+            await(()->!busy.get()&&!panel.hasChanges());
+            SwingUtilities.invokeAndWait(()->{
+                JTable table=field(panel,"table",JTable.class);
+                equal(editedIndex.get(),table.convertRowIndexToView(35));
+                equal(editedIndex.get()+1,table.getSelectedRow());equal(2,table.getSelectedColumn());
+                equal(position.get(),field(panel,"scroll",JScrollPane.class).getViewport().getViewPosition());
+                var model=field(panel,"model",ResultTableModel.class);
+                table.changeSelection(editedIndex.get(),2,false,false);
+                model.setValueAt(1001,35,1);
+                position.set(field(panel,"scroll",JScrollPane.class).getViewport().getViewPosition());
+                button(panel,"query-save").doClick();
+            });
+            await(()->!busy.get()&&!panel.hasChanges());
+            equal(1001,session.execute("SELECT price FROM grid_position WHERE id=36",1).rows().get(0).get(0));
+            SwingUtilities.invokeAndWait(()->{
+                JTable table=field(panel,"table",JTable.class);
+                equal(editedIndex.get(),table.convertRowIndexToView(35));equal(editedIndex.get(),table.getSelectedRow());equal(2,table.getSelectedColumn());
+                equal(position.get(),field(panel,"scroll",JScrollPane.class).getViewport().getViewPosition());
+                field(panel,"filter",JTextField.class).setText("visible");
+                table.moveColumn(2,0);
+                button(panel,"query-result-window").doClick();
+                for(Window window:frame.get().getOwnedWindows())if(window instanceof JDialog dialog&&"query-result-window-dialog".equals(dialog.getName()))detached.set(dialog);
+                var dialog=detached.get();
+                equal(false,dialog.isModal());
+                JTable viewer=find(dialog,"result-window-grid",JTable.class);
+                equal(35,viewer.getRowCount());equal("NOTE",viewer.getColumnName(0));
+                equal(table.getValueAt(0,2),viewer.getValueAt(0,2));equal(false,viewer.isCellEditable(0,0));
+                equal(true,table.isShowing());
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(()->{
+                if(detached.get()!=null)detached.get().dispose();
+                if(reference.get()!=null)reference.get().disposePanel();
+                if(frame.get()!=null)frame.get().dispose();
+            });
+        }
+        System.out.println("Query grid position and result window: OK (sorted updates, both scroll axes, visible rows, no edit or query replay)");
     }
     private static void rejectChangedTransaction(JdbcSession session) throws Exception {
         String sql = "SELECT id, name FROM people WHERE id=2";

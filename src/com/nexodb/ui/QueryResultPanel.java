@@ -150,6 +150,9 @@ final class QueryResultPanel extends JPanel {
         button(discard,"query-discard",IconFactory.Kind.CANCEL,"Descartar cambios");
         button(setNull,"query-null",IconFactory.Kind.DELETE,"Establecer NULL");
         button(reload,"query-reload",IconFactory.Kind.REFRESH,"Recargar consulta");
+        JButton openWindow = UiLanguage.button("En ventana");
+        button(openWindow,"query-result-window",IconFactory.Kind.NEW_TAB,"Abrir resultado en una ventana");
+        openWindow.addActionListener(event -> openResultWindow());
         mode.setName("query-result-mode");UiLanguage.choices(mode);mode.setMaximumSize(new Dimension(180,28));toolbar.add(mode);toolbar.add(edit);toolbar.add(addRow);toolbar.add(save);toolbar.add(discard);toolbar.add(setNull);toolbar.addSeparator();toolbar.add(reload);toolbar.addSeparator();
         mode.addActionListener(e->{if(!updatingMode)selectMode();});
         JButton actions=new JButton();actions.setName("query-actions");actions.setIcon(IconFactory.of(IconFactory.Kind.DOWN,16));UiLanguage.tooltip(actions,UiLanguage.key("Acciones del resultado"));toolbar.add(actions);
@@ -205,6 +208,7 @@ final class QueryResultPanel extends JPanel {
         }
         grid.exportAction(this::exportResult);
         toolbar.add(ResultExports.button(this,target==null?"resultado":target.qualifiedTable(),this::exportResult));
+        toolbar.add(openWindow);
         grid.editingActions(new ResultGridActions.EditingActions(this::editSelectedCell,()->insertRow(false),this::deleteRows,this::save,this::requestDiscard,this::setSelectionValue,this::pasteSelectionValue,()->insertRow(true),()->{if(exportAction!=null)exportAction.run();},this::canWrite,this::hasChanges,this::canEditSelectedCell,()->origin.profile().type()!=com.nexodb.model.DatabaseType.SQLITE,()->exportAction!=null));
         grid.referenceAction(()->openReference(table.getSelectedRow(),table.getSelectedColumn()),()->table.getSelectedColumn()>=0&&hasReference(table.convertColumnIndexToModel(table.getSelectedColumn())));
         referenceButton.setName("query-reference");referenceButton.setIcon(IconFactory.of(IconFactory.Kind.KEY,16));referenceButton.addActionListener(e->openReference(table.getSelectedRow(),table.getSelectedColumn()));toolbar.add(referenceButton);
@@ -335,6 +339,55 @@ final class QueryResultPanel extends JPanel {
         });
     }
     QueryResult result(){return model.snapshot();}
+
+    private void openResultWindow() {
+        if (disposed || !finishEditing()) return;
+        var headings = new java.util.ArrayList<String>(table.getColumnCount());
+        var types = new java.util.ArrayList<Integer>(table.getColumnCount());
+        for (int column = 0; column < table.getColumnCount(); column++) {
+            int index = table.convertColumnIndexToModel(column);
+            headings.add(model.getColumnName(index));
+            types.add(model.jdbcType(index));
+        }
+        var rows = new java.util.ArrayList<List<Object>>(table.getRowCount());
+        for (int row = 0; row < table.getRowCount(); row++) {
+            if (model.isAppendRow(table.convertRowIndexToModel(row))) continue;
+            var values = new java.util.ArrayList<Object>(headings.size());
+            for (int column = 0; column < headings.size(); column++) values.add(table.getValueAt(row,column));
+            rows.add(values);
+        }
+        var snapshot = new ResultTableModel();
+        snapshot.setResult(new QueryResult(headings,rows,-1,0,false,null,List.of(),types));
+        var viewer = new JTable(snapshot);
+        viewer.setName("result-window-grid");
+        viewer.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        viewer.setAutoCreateRowSorter(true);
+        viewer.setCellSelectionEnabled(true);
+        viewer.setRowHeight(table.getRowHeight());
+        viewer.setDefaultRenderer(Object.class,new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable grid,Object value,boolean selected,boolean focus,int row,int column) {
+                super.getTableCellRendererComponent(grid,value,selected,focus,row,column);
+                int type = snapshot.jdbcType(grid.convertColumnIndexToModel(column));
+                setHorizontalAlignment(isNumericType(type) || value instanceof Number ? RIGHT : LEFT);
+                setText(value == null ? "(NULL)" : String.valueOf(value));
+                return this;
+            }
+        });
+        for (int column = 0; column < headings.size(); column++) {
+            viewer.getColumnModel().getColumn(column).setPreferredWidth(table.getColumnModel().getColumn(column).getWidth());
+        }
+        var owner = SwingUtilities.getWindowAncestor(this);
+        var dialog = new CenteredDialog(owner,tr("Resultado de consulta"),Dialog.ModalityType.MODELESS);
+        dialog.setName("query-result-window-dialog");
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.add(new JScrollPane(viewer),BorderLayout.CENTER);
+        var summary = new JLabel(tr("Solo lectura · %s filas visibles al abrir",rows.size()));
+        summary.setBorder(BorderFactory.createEmptyBorder(5,8,5,8));
+        dialog.add(summary,BorderLayout.SOUTH);
+        Rectangle screen = dialog.getGraphicsConfiguration().getBounds();
+        dialog.setSize(Math.min(1000,screen.width * 9 / 10),Math.min(620,screen.height * 8 / 10));
+        dialog.setVisible(true);
+    }
 
     boolean canCompareLoaded() { return !disposed && !saving && !hasChanges() && !table.isEditing(); }
 
@@ -563,8 +616,11 @@ final class QueryResultPanel extends JPanel {
         if(bar.isVisible()&&bar.getValue()+bar.getVisibleAmount()>=bar.getMaximum()-margin)loadPage(pageOffset+model.dataRowCount(),pageSize);
     }
     private void updateActions(){
-        boolean enabled=available&&!saving&&target!=null&&!origin.profile().readOnly();
-        CellCursor cursor=currentCursor();edit.setEnabled(enabled&&!stale);model.setEditable(enabled&&!stale&&edit.isSelected());if(table.getSelectedRow()<0)restoreCursor(cursor);
+        boolean editableContext=!disposed&&!stale&&target!=null&&!origin.profile().readOnly();
+        boolean enabled=editableContext&&available&&!saving;
+        boolean editing=editableContext&&edit.isSelected();
+        // Temporarily block writes without removing the placeholder. Its removal would resort pending values.
+        CellCursor cursor=currentCursor();edit.setEnabled(enabled);model.setEditable(enabled&&editing,(available||saving)&&editing);if(table.getSelectedRow()<0)restoreCursor(cursor);
         mode.setEnabled(enabled&&!stale);updatingMode=true;try{int index=edit.isSelected()?editTargets.indexOf(target)+1:0;mode.setSelectedIndex(Math.max(0,index));}finally{updatingMode=false;}
         addRow.setEnabled(enabled&&!stale&&edit.isSelected());save.setEnabled(enabled&&!stale&&edit.isSelected()&&hasChanges());discard.setEnabled(available&&!saving&&hasChanges());reload.setEnabled(available&&!saving&&replayable);
         int row=table.getSelectedRow(),column=table.getSelectedColumn();
@@ -600,18 +656,25 @@ final class QueryResultPanel extends JPanel {
         new SwingWorker<QueryEditSupport.BatchSaved,Void>(){
             protected QueryEditSupport.BatchSaved doInBackground()throws Exception{return batch.execute();}
             protected void done(){
-                try{QueryEditSupport.BatchSaved saved=get();pendingCommit|=saved.pendingCommit();CellCursor cursor=currentCursor();model.accept(saved.rows());restoreCursor(cursor);UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));changed.accept(tr(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));}
+                try{QueryEditSupport.BatchSaved saved=get();pendingCommit|=saved.pendingCommit();acceptUpdates(saved.rows());UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));changed.accept(tr(saved.pendingCommit()?"Fila aplicada · pendiente de Commit":"Fila guardada automáticamente"));}
                 catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se pudo guardar la fila; el cambio continúa pendiente."));handleWriteError(error);}
                 finally{autoSaveRows.remove(row);end();SwingUtilities.invokeLater(()->flushAutoSave());}
             }
         }.execute();
     }
     private record CellCursor(int row,int column){}
+    private void acceptUpdates(List<QueryEditSupport.RowChange> saved){
+        CellCursor cursor=currentCursor();
+        Point position=scroll.getViewport().getViewPosition();
+        model.accept(saved);
+        if(!cursor.equals(currentCursor()))restoreCursor(cursor);
+        scroll.getViewport().setViewPosition(position);
+    }
     private CellCursor currentCursor(){int row=table.getSelectedRow(),column=table.getSelectedColumn();return new CellCursor(row<0?-1:table.convertRowIndexToModel(row),column<0?-1:table.convertColumnIndexToModel(column));}
     private void restoreCursor(CellCursor cursor){
         if(cursor==null||cursor.row()<0||cursor.column()<0||cursor.row()>=model.getRowCount()||cursor.column()>=model.getColumnCount())return;
         int row=table.convertRowIndexToView(cursor.row()),column=table.convertColumnIndexToView(cursor.column());if(row<0||column<0)return;
-        table.changeSelection(row,column,false,false);table.scrollRectToVisible(table.getCellRect(row,column,true));
+        table.setRowSelectionInterval(row,row);table.setColumnSelectionInterval(column,column);
     }
     private void toggle(){
         writeReview = null;
@@ -777,7 +840,7 @@ final class QueryResultPanel extends JPanel {
                     SaveOutcome outcome=get();QueryEditSupport.BatchSaved saved=outcome.saved();pendingCommit|=saved.pendingCommit();
                     if(outcome.fresh()!=null){resetTotal();resetPagingState();long renderStarted=System.nanoTime();String selected=target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(outcome.fresh()));configureTargets(outcome.fresh(),selected);if(keepEditing&&approvedEditing.targets(target)){writeReview=approvedEditing;edit.setSelected(true);}estimatedRows=pageOffset+outcome.fresh().rows().size()+(outcome.fresh().truncated()?1:0);if(!outcome.fresh().truncated())totalRows=pageOffset+outcome.fresh().rows().size();resize.accept(table);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);pageCache.put(new PageKey(pageOffset,pageSize),outcome.fresh());scheduleCount();loadReferences();}
                     else if(outcome.refreshError()!=null){grid.clearChecked();model.discard();stale=true;edit.setSelected(false);UiLanguage.text(status,UiLanguage.key("Los cambios se guardaron, pero no se pudo recargar el resultado. Pulsa Recargar."));showError(outcome.refreshError(),"No se pudo recargar el resultado");return;}
-                    else model.accept(saved.rows());
+                    else acceptUpdates(saved.rows());
                     UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Cambio aplicado · pendiente de Commit":"Cambio guardado"));
                     changed.accept(tr(saved.pendingCommit()?"Cambio aplicado · pendiente de Commit":"Cambio guardado"));
                 }catch(Exception error){UiLanguage.text(status,UiLanguage.key("No se guardaron los cambios. Puedes corregirlos o descartarlos."));handleWriteError(error);}

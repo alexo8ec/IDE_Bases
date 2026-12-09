@@ -1,5 +1,10 @@
 # AdisDB — estado de implementación
 
+## 0.19.210 · Guardado y ventana de resultados
+
+- El guardado de ediciones bloquea nuevas escrituras sin retirar la fila vacía de inserción. Así la cuadrícula conserva la posición de la fila editada, la selección y el desplazamiento durante el guardado manual y automático.
+- **En ventana** abre una copia de solo lectura de las filas visibles, con el filtro y el orden de filas y columnas aplicados al abrir. El editor de consultas permanece disponible. [Matriz de pruebas](docs/TEST_MATRIX.md#019210--guardado-y-ventana-de-resultados)
+
 ## 0.19.209 · Apertura y restauración de archivos SQL grandes
 
 - **Abrir archivo SQL** y arrastrar un `.sql` al área de trabajo abren los archivos mayores de 16 MiB en una pestaña de solo lectura. Se puede avanzar, retroceder o saltar a cualquier página. Los bloques se leen en segundo plano y conservan los caracteres UTF-8 y UTF-16 con BOM aunque crucen el límite de una página.

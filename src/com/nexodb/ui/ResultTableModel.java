@@ -22,7 +22,8 @@ public final class ResultTableModel extends AbstractTableModel {
     public void setTarget(QueryEditSupport.Target target){this.target=target;if(editable)ensureAppendRow();fireTableDataChanged();changed.run();}
     public QueryEditSupport.Target target(){return target;}
     public void onChange(Runnable changed){this.changed=changed;}
-    public void setEditable(boolean editable){this.editable=editable;if(editable)ensureAppendRow();else removeAppendRows();}
+    public void setEditable(boolean editable){setEditable(editable,editable);}
+    void setEditable(boolean editable,boolean keepAppendRow){this.editable=editable;if(editable)ensureAppendRow();else if(!keepAppendRow)removeAppendRows();}
     public boolean isNewRow(int row){return row>=result.rows().size();}
     public boolean isAppendRow(int row){return appendRows.contains(row);}
     public int dataRowCount(){return rows.size()-appendRows.size();}
@@ -46,11 +47,14 @@ public final class ResultTableModel extends AbstractTableModel {
     }
     public int insertRow(Integer duplicate){
         if(!editable||target==null)return -1;
-        removeAppendRows();
-        int row=rows.size();List<Object> values=new ArrayList<>(Collections.nCopies(target.columns().size(),INSTANCE));
-        if(duplicate!=null)for(int column=0;column<getColumnCount();column++)if(target.columns().get(column).writable()&&!target.keys().contains(column))values.set(column,rows.get(duplicate).get(column));
-        rows.add(values);for(int column=0;column<values.size();column++)if(values.get(column)!=INSTANCE)pending.computeIfAbsent(row,key->new LinkedHashMap<>()).put(column,values.get(column));
-        fireTableRowsInserted(row,row);ensureAppendRow();changed.run();return row;
+        boolean reusePlaceholder=!appendRows.isEmpty();
+        int row=reusePlaceholder?appendRows.iterator().next():rows.size();
+        List<Object> values=new ArrayList<>(Collections.nCopies(target.columns().size(),INSTANCE));
+        if(duplicate!=null&&!isAppendRow(duplicate))for(int column=0;column<getColumnCount();column++)if(target.columns().get(column).writable()&&!target.keys().contains(column))values.set(column,rows.get(duplicate).get(column));
+        if(reusePlaceholder){appendRows.remove(row);rows.set(row,values);}else rows.add(values);
+        for(int column=0;column<values.size();column++)if(values.get(column)!=INSTANCE)pending.computeIfAbsent(row,key->new LinkedHashMap<>()).put(column,values.get(column));
+        if(reusePlaceholder)fireTableRowsUpdated(row,row);else fireTableRowsInserted(row,row);
+        ensureAppendRow();changed.run();return row;
     }
     public void deleteRows(List<Integer> selection){
         if(!editable)return;
@@ -72,7 +76,14 @@ public final class ResultTableModel extends AbstractTableModel {
     public Object getValueAt(int row,int column){return rows.get(row).get(column);}
     public boolean isCellEditable(int row,int column){return editable&&!deleted.contains(row)&&target!=null&&(isNewRow(row)||!target.keys().isEmpty())&&target.columns().get(column).writable()&&!(isNewRow(row)&&target.columns().get(column).autoIncrement());}
     public void setValueAt(Object value,int row,int column){if(isCellEditable(row,column)&&!Objects.equals(value,rows.get(row).get(column))){stage(value,row,column);fireTableCellUpdated(row,column);changed.run();}}
-    public void setValues(List<Integer> rowIndexes,List<Integer> columnIndexes,Object value){for(int row:rowIndexes)for(int column:columnIndexes)if(isCellEditable(row,column))stage(value,row,column);fireTableDataChanged();changed.run();}
+    public void setValues(List<Integer> rowIndexes,List<Integer> columnIndexes,Object value){
+        if(rowIndexes.isEmpty()||columnIndexes.isEmpty())return;
+        for(int row:rowIndexes){
+            for(int column:columnIndexes)if(isCellEditable(row,column))stage(value,row,column);
+        }
+        fireTableRowsUpdated(Collections.min(rowIndexes),Collections.max(rowIndexes));
+        changed.run();
+    }
     private void stage(Object value,int row,int column){
         boolean append=appendRows.remove(row);
         rows.get(row).set(column,value);Object original=isNewRow(row)?INSTANCE:result.rows().get(row).get(column);

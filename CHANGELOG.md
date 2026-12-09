@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.210 — edición de celdas y ventana de resultados
+
+- La cuadrícula conserva la posición de la fila, la celda seleccionada y el desplazamiento al guardar un cambio. También se aplica al guardado automático, incluso si se modifica la columna que ordena el resultado.
+- **En ventana** abre las filas visibles del resultado en una ventana de solo lectura y conserva el orden de las filas y columnas. La consulta permanece abierta y puede seguir usándose.
+
 ## 0.19.209 — apertura y restauración de archivos SQL grandes
 
 - Abre respaldos SQL de más de 16 MiB en una pestaña de solo lectura. Puedes avanzar, retroceder o ir a una página específica mientras AdisDB lee el archivo por bloques en segundo plano.
