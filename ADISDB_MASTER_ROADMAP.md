@@ -1,5 +1,9 @@
 # AdisDB — hoja maestra de ejecución
 
+**En desarrollo.** La etapa de editor verifica la identidad de arreglos de PostgreSQL y la precisión de conversiones explícitas. La etapa de transferencias añade la pérdida de confirmación por TCP y la escritura concurrente. En distribución, la siguiente ejecución de macOS probará las ventanas con el contenido de los ZIP del candidato. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firmas-sql-red-y-macos)
+
+**En desarrollo.** El proyecto SQL abre la estructura de tablas y vistas del catálogo desde F12 cuando falta la definición local. La primera verificación nativa con permisos restringidos cubre PostgreSQL. Se completó la recuperación tras el commit en PostgreSQL y dos versiones de MariaDB. En el editor siguen la resolución del ámbito de búsqueda, las firmas complejas y el renombrado por firma. En transferencias sigue la matriz de latencia y pérdida de sesión. [Estado](IMPLEMENTATION_STATUS.md#en-desarrollo--navegación-al-catálogo-desde-sql) · [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--navegación-al-catálogo)
+
 **Entrega 0.19.198.** Paquetes de escritorio y manifiestos preparados para Windows, Linux y macOS. Oracle Free completó Data Pump y depuración de PL/SQL sobre ese JAR. El candidato de desarrollo añade control de Agent, administración PostgreSQL, sincronización revisada en SQL Server y el informe de consultas de MySQL/MariaDB. [Estado](IMPLEMENTATION_STATUS.md#candidato-de-administración-y-transferencia) · [Evidencia](docs/TEST_MATRIX.md#candidato-de-administración-y-transferencia)
 
 **Candidato 0.19.197.** Se verifica la reanudación de una transferencia programada entre MySQL y PostgreSQL y se amplía la comparación a resultados cargados y escritura selectiva PostgreSQL. La siguiente brecha en este recorrido es repetir la ejecución programada con más motores de destino. [Estado](IMPLEMENTATION_STATUS.md#019197--resultados-cargados-y-transferencias-recurrentes)

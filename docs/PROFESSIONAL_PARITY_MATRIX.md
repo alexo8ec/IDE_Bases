@@ -1,5 +1,13 @@
 # Matriz de paridad profesional
 
+## En desarrollo · Sobrecargas en PostgreSQL
+
+AdisDB amplía su cobertura frente a DataGrip con arreglos de enteros y dominios, parámetros variádicos y conversiones de precisión en PostgreSQL. Queda ampliar la inferencia de expresiones complejas a más dialectos y la navegación y refactorización por firma. [Evidencia](TEST_MATRIX.md#en-desarrollo--firmas-sql-red-y-macos)
+
+## En desarrollo · Navegación frente a DataGrip
+
+El proyecto SQL puede seguir con **F12** una referencia a una tabla o vista hasta su estructura en el catálogo activo. Se conserva la prioridad de la definición en archivos y se comprueba el acceso con un rol restringido en PostgreSQL. Queda ampliar la resolución de nombres sin esquema, los tipos complejos, las sobrecargas y la navegación de rutinas por firma. [Pruebas de AdisDB](TEST_MATRIX.md#en-desarrollo--navegación-al-catálogo)
+
 ## 0.19.202 · Primera conexión y revisión en equipo
 
 La madurez ponderada de AdisDB se mantiene en **7,26/10**. La entrega suma una demostración SQLite, conexión guiada, importación básica de perfiles y un informe de ensayo listo para revisión. En Windows, la prueba automatizada con un perfil limpio completó el recorrido en 17,3 segundos e incluyó la descarga inicial verificada del controlador. Queda medir el recorrido con usuarios nuevos. Las notas de 10/10 en las secciones siguientes corresponden a cinco flujos delimitados por referente. Sigue pendiente una comparación directa con los mismos datos, permisos y hardware. [Madurez](../ADISDB_EXCELLENCE_SCORECARD.md) · [Pruebas](TEST_MATRIX.md#019202--primeros-pasos)

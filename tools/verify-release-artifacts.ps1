@@ -3,7 +3,8 @@ param(
     [string]$AndroidVersion = '',
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$DesktopOnly,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$RequireWindowsSigning
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,6 +82,26 @@ try {
     if (-not $marker -or -not $jar) { throw 'El ZIP no contiene el marcador de versión y el JAR principal.' }
     $reader = New-Object IO.StreamReader($marker.Open())
     try { if ($reader.ReadToEnd().Trim() -ne $Version) { throw 'El marcador interno del ZIP no coincide con VERSION.' } } finally { $reader.Dispose() }
+    if ($RequireWindowsSigning) {
+        . (Join-Path $PSScriptRoot 'CodeSigning.ps1')
+        $installSignature = Get-NexoSignatureMetadata -Path $installer
+        if (-not $installSignature.timestamped) { throw 'El instalador estable requiere firma Authenticode válida y sello de tiempo.' }
+        $launchers = @($entries | Where-Object { $_.FullName -ceq 'AdisDB.exe' })
+        if ($launchers.Count -ne 1) { throw 'El ZIP debe contener un único lanzador AdisDB.exe.' }
+        $scratch = Join-Path ([IO.Path]::GetTempPath()) ('adisdb-check-authenticode-' + [guid]::NewGuid())
+        $launcherPath = Join-Path $scratch 'AdisDB.exe'
+        New-Item -ItemType Directory -Path $scratch | Out-Null
+        try {
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($launchers[0], $launcherPath)
+            $launchSignature = Get-NexoSignatureMetadata -Path $launcherPath
+            if (-not $launchSignature.timestamped -or $launchSignature.thumbprint -ne $installSignature.thumbprint) {
+                throw 'El lanzador del ZIP requiere sello de tiempo y la misma firma válida que el instalador.'
+            }
+        } finally {
+            if (Test-Path -LiteralPath $launcherPath) { Remove-Item -LiteralPath $launcherPath -Force }
+            Remove-Item -LiteralPath $scratch
+        }
+    }
 } finally { $archive.Dispose() }
 foreach ($file in $files) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Falta el artefacto publicado: $file" }
@@ -104,7 +125,7 @@ $report = [ordered]@{
     desktopVersion = $Version
     generatedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
     reproducibleBuild = $true
-    signaturesRequired = $false
+    signaturesRequired = [bool]$RequireWindowsSigning
     artifacts = $checks
 }
 if (-not $DesktopOnly -and $androidManifest) { $report['androidVersion'] = $AndroidVersion }

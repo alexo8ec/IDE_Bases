@@ -8,6 +8,83 @@ import java.util.*;
 public final class SchemaObjectLister {
     public record Item(String catalog,String schema,String name,String remarks) {}
     private SchemaObjectLister(){}
+
+    /** Looks up a relation in the current database by identifier, without querying its rows. */
+    public static List<SchemaItem> findRelation(JdbcSession reader, List<String> names) throws SQLException {
+        var connection = reader.connection();
+        String catalog = blankToNull(connection.getCatalog());
+        DatabaseType type = reader.profile().type();
+        if (names.isEmpty() || names.size() > 3) return List.of();
+        String table = names.get(names.size() - 1);
+        String owner = names.size() >= 2 ? names.get(names.size() - 2) : null;
+        if (names.size() == 3 && (type != DatabaseType.SQLSERVER || !Objects.equals(catalog, names.get(0))))
+            return List.of();
+        if (type == DatabaseType.POSTGRESQL)
+            return owner == null ? List.of() : findPostgresRelation(connection, catalog, owner, table);
+        if (type == DatabaseType.MYSQL || type == DatabaseType.MARIADB) {
+            String database = owner == null ? catalog : owner;
+            if (database == null) database = blankToNull(connection.getSchema());
+            if (database == null || !database.equals(catalog == null ? connection.getSchema() : catalog))
+                return List.of();
+            var matches = findJdbcRelation(connection, database, null, table, false);
+            return matches.isEmpty() ? findJdbcRelation(connection, null, database, table, false) : matches;
+        }
+        if (type == DatabaseType.SQLITE) {
+            if (owner != null && !"main".equalsIgnoreCase(owner)) return List.of();
+            return findJdbcRelation(connection, null, null, table, true);
+        }
+        if (owner == null || (type != DatabaseType.H2 && type != DatabaseType.ORACLE && type != DatabaseType.SQLSERVER))
+            return List.of();
+        return findJdbcRelation(connection, catalog, owner, table, false);
+    }
+
+    private static List<SchemaItem> findPostgresRelation(Connection connection, String catalog, String owner,
+                                                         String table) throws SQLException {
+        String sql = """
+                SELECT c.relkind FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
+                WHERE n.nspname=? AND c.relname=? AND c.relkind IN ('r','p','v','m','f')
+                  AND pg_catalog.has_schema_privilege(n.oid,'USAGE')
+                  AND (pg_catalog.has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                       OR pg_catalog.has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+                """;
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setQueryTimeout(10);
+            statement.setString(1, owner);
+            statement.setString(2, table);
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) return List.of();
+                String kind = rows.getString(1);
+                return List.of(new SchemaItem(kind.equals("v") || kind.equals("m") ? SchemaItem.Kind.VIEW
+                        : SchemaItem.Kind.TABLE, catalog, owner, table, ""));
+            }
+        }
+    }
+
+    private static List<SchemaItem> findJdbcRelation(Connection connection, String catalog, String owner, String table,
+                                                     boolean sqlite) throws SQLException {
+        var metadata = connection.getMetaData();
+        String escape = metadata.getSearchStringEscape();
+        var matches = new LinkedHashSet<SchemaItem>();
+        try (var rows = metadata.getTables(catalog, SchemaMetadataReader.escapePattern(owner, escape),
+                SchemaMetadataReader.escapePattern(table, escape), null)) {
+            while (rows.next() && matches.size() < 2) {
+                String name = rows.getString("TABLE_NAME"), kind = rows.getString("TABLE_TYPE");
+                String rowCatalog = blankToNull(rows.getString("TABLE_CAT"));
+                String rowOwner = blankToNull(rows.getString("TABLE_SCHEM"));
+                if (sqlite ? !table.equalsIgnoreCase(name) : !table.equals(name)) continue;
+                if (catalog != null && rowCatalog != null && !catalog.equals(rowCatalog)) continue;
+                if (owner != null && !owner.equals(rowOwner)) continue;
+                if (sqlite && rowCatalog != null && !"main".equalsIgnoreCase(rowCatalog)) continue;
+                if (sqlite && rowOwner != null && !"main".equalsIgnoreCase(rowOwner)) continue;
+                if (!wanted(kind, true) && !wanted(kind, false)) continue;
+                matches.add(new SchemaItem(wanted(kind, true) ? SchemaItem.Kind.VIEW : SchemaItem.Kind.TABLE,
+                        rowCatalog, rowOwner, name, ""));
+            }
+        }
+        return List.copyOf(matches);
+    }
+
     public static List<Item> list(JdbcSession session,String catalog,String schema,boolean views)throws SQLException{
         LinkedHashMap<String,Item> found=new LinkedHashMap<>();DatabaseMetaData metadata=session.connection().getMetaData();
         // SQL Server's JDBC metadata may expose trace_xe_* and other

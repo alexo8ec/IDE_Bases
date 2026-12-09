@@ -23,7 +23,10 @@ public final class SqlProjectSymbols {
     public enum Kind { RELATION, COLUMN, FUNCTION, PROCEDURE }
     private record Identity(Kind kind, String key) {}
 
-    public record Hit(Path file, String name, int start, int end, int line, boolean declaration, String key, Kind kind) {
+    public record Hit(Path file, String name, int start, int end, int line, boolean declaration, String key, Kind kind,
+                      List<String> identifiers) {
+        public Hit { identifiers = List.copyOf(identifiers); }
+
         private Identity identity() { return new Identity(kind, key); }
         @Override public String toString() {
             return name + " · " + file + ":" + line + " · "
@@ -387,13 +390,10 @@ public final class SqlProjectSymbols {
         int index = java.util.Collections.binarySearch(lines, start);
         int line = index >= 0 ? index + 1 : -index - 1;
         String name = String.join(".", parts.stream().map(Token::value).toList());
-        String key = objectKey(parts, dialect);
-        hits.putIfAbsent(start, new Hit(file, name, start, base + last.end(), line, declaration, key, kind));
-    }
-
-    private static String objectKey(List<Token> parts, DatabaseType dialect) {
-        return String.join(String.valueOf((char) 1), parts.stream().map(token -> token.identifier()
-                ? token.value() : fold(token.value(), dialect)).toList());
+        List<String> identifiers = parts.stream().map(token -> token.identifier()
+                ? token.value() : fold(token.value(), dialect)).toList();
+        String key = String.join(String.valueOf((char) 1), identifiers);
+        hits.putIfAbsent(start, new Hit(file, name, start, base + last.end(), line, declaration, key, kind, identifiers));
     }
 
     private static String fold(String name, DatabaseType dialect) {

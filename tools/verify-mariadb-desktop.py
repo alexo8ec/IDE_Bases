@@ -1,7 +1,9 @@
 """Run desktop scenarios on a fresh Windows MariaDB or MySQL instance."""
 import argparse
+from contextlib import nullcontext
 import os
 from pathlib import Path
+import runpy
 import secrets
 import shutil
 import socket
@@ -22,6 +24,7 @@ SCENARIOS = {
     "routine": "NativeMysqlRoutineSignatureTest",
     "performance": "NativeMysqlWorkbenchFlowsTest",
     "maintenance": "NativeMysqlMaintenanceTest",
+    "crash": "SandboxProvidersTest",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
@@ -46,18 +49,20 @@ def backup_accounts(engine, secrets_by_role):
     return "".join(statements)
 
 
-def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance):
+def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False):
     init = folder / "init.sql"
     backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
         account = "'adisdb_fixture'@'127.0.0.1'"
         metrics = f"GRANT SELECT ON performance_schema.events_statements_summary_by_digest TO {account};\n" if performance else ""
+        checkpoint_grants = (f"GRANT CREATE USER ON *.* TO {account};\n"
+                             f"GRANT ALL ON adisdb_crash_qa.* TO {account} WITH GRANT OPTION;\n") if checkpoint else ""
         init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
                         "CREATE ROLE adisdb_sync_review_role;\n"
                         f"GRANT adisdb_sync_review_role TO {account};\n"
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
-                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics, encoding="ascii")
+                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants, encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
@@ -71,7 +76,8 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
             "root", "")
 
 
-def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None):
+def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None,
+             cut_network=False):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
     backup_secrets = {role: secrets.token_hex(24) for role in ("reader", "writer")} if scenario in {"backup-tasks", "cross-sync"} else {}
@@ -88,8 +94,9 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
         classes.mkdir()
         cp = os.pathsep.join(map(str, (classes, app, libraries / "*")))
         sources = [test]
-        if scenario == "sync":
+        if scenario in {"sync", "crash"}:
             sources += [ROOT / "tests" / "com" / "nexodb" / "db" / name for name in SYNC_SUPPORT]
+            sources = list(dict.fromkeys(sources))
         if scenario == "sync-cli":
             sources.append(test.with_name("ComparisonAndSymbolsTest.java"))
         subprocess.run([java_compiler, "--release", "17", "-encoding", "UTF-8", "-cp", cp,
@@ -98,7 +105,7 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
         initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine,
-                                                       backup_secrets, scenario == "performance")
+                                                       backup_secrets, scenario == "performance", scenario == "crash")
         if scenario == "performance":
             start.append("--performance-schema=ON")
         bootstrap = subprocess.run(initialize, capture_output=True, timeout=90, creationflags=WINDOWLESS)
@@ -143,23 +150,31 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
             if scenario in {"backup-tasks", "performance"} and h2_driver:
                 options.append(f"-Dadisdb.test.h2.driver={h2_driver}")
-            try:
-                attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
+            test_args = [str(port), folder, driver, engine]
+            if scenario == "crash":
+                test_args = [f"--{engine}-crash-fixture", str(port), folder, driver, folder / "crash-result"]
+            route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
+                     if cut_network else nullcontext((None, None)))
+            with route as (relay_port, _):
+                if relay_port:
+                    options.append(f"-Dadisdb.test.checkpoint.relayPort={relay_port}")
+                try:
+                    attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
                                           "-Dflatlaf.uiScale=2",
                                           "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
                                           f"com.nexodb.{package}." + SCENARIOS[scenario],
-                                          str(port), folder, driver, engine], capture_output=True,
-                                         timeout=170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync"} else 75, cwd=folder,
+                                          *test_args], capture_output=True,
+                                         timeout=170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync", "crash"} else 75, cwd=folder,
                                          env=env, creationflags=WINDOWLESS)
-            except subprocess.TimeoutExpired as error:
-                if error.stdout:
-                    print(redact(error.stdout.decode("utf-8", errors="replace")), end="")
-                if error.stderr:
-                    print(redact(error.stderr.decode("utf-8", errors="replace")), file=sys.stderr)
-                raise TimeoutError("The isolated database scenario did not finish in time") from None
-            print(redact(attempt.stdout.decode("utf-8", errors="replace")), end="")
-            if attempt.returncode:
-                raise RuntimeError(redact(attempt.stderr.decode("utf-8", errors="replace")))
+                except subprocess.TimeoutExpired as error:
+                    if error.stdout:
+                        print(redact(error.stdout.decode("utf-8", errors="replace")), end="")
+                    if error.stderr:
+                        print(redact(error.stderr.decode("utf-8", errors="replace")), file=sys.stderr)
+                    raise TimeoutError("The isolated database scenario did not finish in time") from None
+                print(redact(attempt.stdout.decode("utf-8", errors="replace")), end="")
+                if attempt.returncode:
+                    raise RuntimeError(redact(attempt.stderr.decode("utf-8", errors="replace")))
         except Exception:
             if log_path.is_file():
                 print(redact(log_path.read_text(encoding="utf-8", errors="replace"))[-2000:], file=sys.stderr)
@@ -186,6 +201,7 @@ if __name__ == "__main__":
     parser.add_argument("--server-bin", type=Path, required=True)
     parser.add_argument("--jdbc-driver", type=Path, required=True)
     parser.add_argument("--sqlite-driver", type=Path, help="Pinned SQLite JDBC driver for the commit recovery fixture")
+    parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local recovery fixture")
     parser.add_argument("--h2-driver", type=Path, help="Pinned H2 JDBC driver for the transfer fixture")
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
     parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
@@ -199,9 +215,13 @@ if __name__ == "__main__":
         parser.error("The desktop editor and diagram fixtures require MariaDB")
     if args.scenario == "performance" and not args.h2_driver:
         parser.error("The performance and structure scenario requires --h2-driver for the cross-engine copy")
+    if args.scenario == "crash" and not args.sqlite_driver:
+        parser.error("The crash recovery scenario requires --sqlite-driver")
+    if args.cut_network and args.scenario != "crash":
+        parser.error("--cut-network requires --scenario crash")
     package = "ui" if args.scenario in {"editor", "diagram"} else "db"
     source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,
              args.sqlite_driver.resolve(strict=True) if args.sqlite_driver else None,
-             args.h2_driver.resolve(strict=True) if args.h2_driver else None)
+             args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network)

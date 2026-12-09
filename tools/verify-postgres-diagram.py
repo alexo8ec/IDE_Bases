@@ -1,6 +1,8 @@
 """Run PostgreSQL integration scenarios against a disposable TLS cluster."""
 import argparse
+from contextlib import nullcontext
 import os
+import runpy
 import shutil
 import socket
 import subprocess
@@ -33,6 +35,8 @@ SCENARIOS = {
     "cross-sync": "db.NativeCrossEngineComparisonTest",
     "search": "ui.NativePostgresDataSearchWindowTest",
     "toolbar": "ui.QueryEngineToolbarWindowTest",
+    "project-catalog": "ui.SqlProjectPanelTest",
+    "checkpoint-crash": "db.SandboxProvidersTest",
 }
 
 
@@ -55,10 +59,11 @@ def run_fixture(args, folder):
         sources.append(TESTS / "ui" / "NativeRoutineSignatureWindowTest.java")
     if args.scenario == "backup":
         sources.append(TESTS / "ui" / "NativePostgresBackupRehearsalWindowTest.java")
-    if args.scenario == "staging":
+    if args.scenario in {"staging", "checkpoint-crash"}:
         sources.extend(TESTS / "db" / (name + ".java") for name in (
             "SandboxProvidersTest", "NativeCheckpointLoadTest", "NativePostgresDiagramForeignKeysTest",
         ))
+        sources = list(dict.fromkeys(sources))
     if args.scenario == "locks":
         sources.append(TESTS / "ui" / "NativePostgresLockMonitorWindowTest.java")
     if args.scenario == "create-database":
@@ -117,18 +122,28 @@ def run_fixture(args, folder):
                     return
                 heap = "-Xmx128m" if args.scenario == "devops" else "-Xmx512m"
                 test_args = [str(port), folder, driver]
+                options = []
                 if args.scenario == "backup-tasks":
                     test_args = ["postgres", *test_args, args.h2_driver.resolve(strict=True)]
-                result = subprocess.run([java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+                if args.scenario == "checkpoint-crash":
+                    test_args = ["--postgres-crash-fixture", *test_args, folder / "crash-result"]
+                    options.append(f"-Dadisdb.test.sqlite.driver={args.sqlite_driver.resolve(strict=True)}")
+                route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
+                         if args.cut_network else nullcontext((None, None)))
+                with route as (relay_port, _):
+                    if relay_port:
+                        options.append(f"-Dadisdb.test.checkpoint.relayPort={relay_port}")
+                    result = subprocess.run([java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+                                *options,
                                 *(["-Dnexodb.test.databaseCreationWindow=true"] if args.scenario == "create-database" else []),
                                 f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
                                 *test_args], capture_output=True, timeout=120,
                                creationflags=NO_WINDOW, env=dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password,
                                                                  ADISDB_QA_PG_BIN=str(pg)))
-                sys.stdout.buffer.write(result.stdout)
-                sys.stderr.buffer.write(result.stderr)
-                if result.returncode:
-                    raise SystemExit(result.returncode)
+                    sys.stdout.buffer.write(result.stdout)
+                    sys.stderr.buffer.write(result.stderr)
+                    if result.returncode:
+                        raise SystemExit(result.returncode)
             finally:
                 if server.poll() is None:
                     try:
@@ -146,6 +161,8 @@ def main():
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--jdbc-driver", type=Path, required=True)
     parser.add_argument("--h2-driver", type=Path)
+    parser.add_argument("--sqlite-driver", type=Path)
+    parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local checkpoint fixture")
     parser.add_argument("--mysql-bin", type=Path)
     parser.add_argument("--mysql-driver", type=Path)
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
@@ -158,6 +175,10 @@ def main():
         parser.error("A JDK with javac is required")
     if args.scenario == "backup-tasks" and args.h2_driver is None:
         parser.error("--h2-driver is required for the cross-engine fixture")
+    if args.scenario == "checkpoint-crash" and args.sqlite_driver is None:
+        parser.error("--sqlite-driver is required for the commit recovery fixture")
+    if args.cut_network and args.scenario != "checkpoint-crash":
+        parser.error("--cut-network requires --scenario checkpoint-crash")
     if args.scenario == "cross-sync" and (not WINDOWS or args.mysql_bin is None or args.mysql_driver is None):
         parser.error("The cross-sync fixture requires Windows, --mysql-bin and --mysql-driver")
     with tempfile.TemporaryDirectory(prefix="adisdb-pg128-") as folder:

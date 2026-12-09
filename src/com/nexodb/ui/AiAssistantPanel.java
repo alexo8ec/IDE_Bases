@@ -79,13 +79,32 @@ public final class AiAssistantPanel extends JPanel {
         });
         queueProposalReview();
         refreshContext.setEnabled(false);refreshContext.addActionListener(e->refreshSchema());contextStatus.setName("ai-context-status");
-        request.setMinimumSize(new Dimension(0, 100));
-        outputs.setMinimumSize(new Dimension(0, reviewNotes.getFontMetrics(reviewNotes.getFont()).getHeight() * 6));
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, request, outputs);
+        request.setMinimumSize(new Dimension());
+        outputs.setMinimumSize(new Dimension());
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, request, outputs) {
+            private boolean positioned;
+
+            @Override public void doLayout() {
+                var insets = getInsets();
+                int available = getHeight() - insets.top - insets.bottom - getDividerSize();
+                if (available > 0) {
+                    int requestChrome = requestTop.getPreferredSize().height + 5 + tabHeight(inputs);
+                    int editorRows = sql.getFontMetrics(sql.getFont()).getHeight() * 3;
+                    int resultRows = reviewNotes.getFontMetrics(reviewNotes.getFont()).getHeight() * 5;
+                    int min = Math.min(requestChrome + editorRows, available);
+                    int max = Math.max(min, available - tabHeight(outputs) - resultRows);
+                    int proportion = insets.top + (int) (available * .63);
+                    int requested = positioned ? getDividerLocation() : proportion;
+                    int location = Math.max(insets.top + min, Math.min(requested, insets.top + max));
+                    positioned = true;
+                    if (location != getDividerLocation()) setDividerLocation(location);
+                }
+                super.doLayout();
+            }
+        };
         split.setResizeWeight(.63);
         split.getAccessibleContext().setAccessibleName(tr("Solicitud y resultado de IA"));
         add(split);
-        SwingUtilities.invokeLater(() -> split.setDividerLocation(.63));
         JPanel bottom=new JPanel(new BorderLayout());JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.add(send);actions.add(cancel);actions.add(open);bottom.add(actions,BorderLayout.NORTH);bottom.add(status,BorderLayout.SOUTH);add(bottom,BorderLayout.SOUTH);
         send.addActionListener(e->send());cancel.addActionListener(e->{if(worker!=null)worker.cancel(true);});open.addActionListener(e->{if(!proposal.getText().isBlank())openSql.accept(proposal.getText(),proposalScope);});cancel.setEnabled(false);open.setEnabled(false);
         provider.addActionListener(e->{AiConfig.Provider selected=(AiConfig.Provider)provider.getSelectedItem();endpoint.setText(selected.defaultEndpoint());model.setText(selected.defaultModel());model.setEnabled(selected!=AiConfig.Provider.VICKY);key.setText("");secretEndpoint="";});model.setEnabled(initialProvider!=AiConfig.Provider.VICKY);
@@ -96,6 +115,10 @@ public final class AiAssistantPanel extends JPanel {
         sql.getDocument().addDocumentListener(contextListener);instruction.getDocument().addDocumentListener(contextListener);
         task.addActionListener(e->{updateTaskMode();updatePreview();});provider.addActionListener(e->updatePreview());updateTaskMode();updatePreview();
         status.setText(tr("Se enviarán la solicitud, el SQL y el contexto visibles al endpoint elegido. No se envían filas de resultados automáticamente."));loadSavedKey();
+    }
+
+    private static int tabHeight(JTabbedPane pane) {
+        return pane.getFontMetrics(pane.getFont()).getHeight() + com.formdev.flatlaf.util.UIScale.scale(16);
     }
 
     private JPanel providerSettings() {

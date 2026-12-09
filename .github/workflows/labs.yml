@@ -65,8 +65,13 @@ jobs:
           fi
           xvfb-run -a -s "-screen 0 1920x1080x24" python tools/verify-desktop.py --graphical-only
       - name: Verificar los recorridos con ventanas del sistema
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         run: python tools/verify-desktop.py --graphical-only
+      - name: Verificar las ventanas del paquete de macOS
+        if: runner.os == 'macOS'
+        env:
+          ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
+        run: python tools/verify-desktop.py --bundled-macos --dist-root "$ADISDB_PACKAGE_DIR"
 
   sandbox:
     name: Sandbox ${{ matrix.engine }}

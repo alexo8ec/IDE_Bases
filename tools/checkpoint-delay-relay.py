@@ -1,12 +1,14 @@
 """Insert variable TCP delay between a checkpoint test and its loopback fixture."""
 
 import argparse
+from contextlib import contextmanager
 import itertools
+from pathlib import Path
 import select
 import signal
 import socket
 import socketserver
-from threading import Lock
+from threading import Lock, Thread
 import time
 
 
@@ -28,10 +30,24 @@ class Delay:
 class Relay(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
-    def __init__(self, fixture_port):
+    def __init__(self, fixture_port, reply_marker=None):
         self.fixture = ("127.0.0.1", fixture_port)
         self.delay = Delay()
+        self.reply_marker = reply_marker
+        self.cut_replies = 0
+        self._reply_lock = Lock()
         super().__init__(("127.0.0.1", 0), RelayConnection)
+
+    def drop_reply(self):
+        if self.reply_marker is None:
+            return False
+        with self._reply_lock:
+            try:
+                self.reply_marker.unlink()
+            except FileNotFoundError:
+                return False
+            self.cut_replies += 1
+            return True
 
 
 class RelayConnection(socketserver.BaseRequestHandler):
@@ -47,6 +63,8 @@ class RelayConnection(socketserver.BaseRequestHandler):
                         chunk = source.recv(64 * 1024)
                         destination = peer[source]
                         if chunk:
+                            if source is fixture and self.server.drop_reply():
+                                return
                             self.server.delay.wait()
                             destination.sendall(chunk)
                         else:
@@ -54,6 +72,24 @@ class RelayConnection(socketserver.BaseRequestHandler):
                             destination.shutdown(socket.SHUT_WR)
         except OSError:
             return
+
+
+@contextmanager
+def interrupted_route(port, folder):
+    """Keep the same loopback destination available to the resumed writer."""
+    marker = Path(folder) / "drop-commit-reply"
+    with Relay(port, marker) as relay:
+        thread = Thread(target=relay.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield relay.server_address[1], marker
+            if relay.cut_replies != 1:
+                raise RuntimeError(f"Expected one missing server reply, got {relay.cut_replies}")
+            print(f"TCP relay dropped one server reply and delayed {relay.delay.chunks} chunks "
+                  f"by {relay.delay.total_ms} ms in total", flush=True)
+        finally:
+            relay.shutdown()
+            thread.join()
 
 
 def main():

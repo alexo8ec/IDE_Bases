@@ -224,6 +224,27 @@ public final class SqlRoutineSignatures {
         };
     }
 
+    record ArgumentGroups(List<List<Token>> arguments, boolean balanced) {}
+
+    static ArgumentGroups argumentGroups(List<Token> tokens, int start, int end, boolean brackets) {
+        var args = new ArrayList<List<Token>>();
+        var delimiters = new java.util.ArrayDeque<String>();
+        for (int i = start; i < end; i++) {
+            var token = tokens.get(i);
+            if (token.keyword("(")) delimiters.push(")");
+            else if (brackets && token.keyword("[")) delimiters.push("]");
+            else if (token.keyword(")") || brackets && token.keyword("]")) {
+                if (delimiters.isEmpty() || !token.keyword(delimiters.pop()))
+                    return new ArgumentGroups(args, false);
+            } else if (delimiters.isEmpty() && token.keyword(",")) {
+                args.add(tokens.subList(start, i));
+                start = i + 1;
+            }
+        }
+        if (start < end || !args.isEmpty()) args.add(tokens.subList(start, end));
+        return new ArgumentGroups(args, delimiters.isEmpty() && args.stream().noneMatch(List::isEmpty));
+    }
+
     static Call call(List<Token> tokens, int caret, DatabaseType dialect) {
         Call found = null;
         for (int i = 0; i + 1 < tokens.size(); i++) {
@@ -234,20 +255,7 @@ public final class SqlRoutineSignatures {
             int close = SqlCompletionScope.closing(tokens, i + 1, tokens.size());
             boolean complete = close < tokens.size();
             if (complete && caret > tokens.get(close).end()) continue;
-            var args = new ArrayList<List<Token>>();
-            int start = i + 2, depth = 0;
-            for (int j = start; j < close; j++) {
-                Token token = tokens.get(j);
-                if (token.keyword("(")) depth++;
-                else if (token.keyword(")")) depth--;
-                else if (depth == 0 && token.keyword(",")) {
-                    args.add(tokens.subList(start, j));
-                    start = j + 1;
-                }
-            }
-            if (start < close) args.add(tokens.subList(start, close));
-            else if (!args.isEmpty()) complete = false;
-            if (args.stream().anyMatch(List::isEmpty)) complete = false;
+            var groups = argumentGroups(tokens, i + 2, close, dialect == DatabaseType.POSTGRESQL);
             String schema = i >= 2 && tokens.get(i - 1).keyword(".") && tokens.get(i - 2).name()
                     ? spelling(tokens.get(i - 2), dialect) : "";
             String catalog = "";
@@ -256,7 +264,7 @@ public final class SqlRoutineSignatures {
                         || i >= 5 && tokens.get(i - 5).keyword(".")) continue;
                 catalog = spelling(tokens.get(i - 4), dialect);
             }
-            found = new Call(catalog, schema, spelling(name, dialect), args, complete);
+            found = new Call(catalog, schema, spelling(name, dialect), groups.arguments(), complete && groups.balanced());
         }
         return found;
     }

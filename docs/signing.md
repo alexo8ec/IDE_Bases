@@ -11,18 +11,17 @@ Se necesita un certificado de **firma de código** emitido por una autoridad de 
 ```powershell
 $env:NEXODB_SIGN_CERT_THUMBPRINT = 'HUELLA_DEL_CERTIFICADO_INSTALADO'
 .\installer.ps1 -RequireSigning -DownloadBaseUrl 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist'
-# Entrega completa: falla si Windows no queda firmado y verificado.
-.\release.ps1 -RequireWindowsSigning -DownloadBaseUrl 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist'
+# Entrega de escritorio con firma Authenticode obligatoria en Windows.
+.\publish.ps1 -DesktopOnly -RequireWindowsSigning
 ```
 
 El modo `-RequireSigning` falla antes de compilar si falta el certificado. Si se proporciona una huella, valida su uso, vigencia y cadena de confianza. Firma el lanzador de la aplicación antes de comprimir el portable; el EXE instalador se construye a partir de esa misma imagen, conservando el lanzador firmado, y se firma también. Verifica Authenticode y el sello de tiempo RFC 3161/SHA-256. Los hashes se calculan después de firmar.
 
 ```powershell
-Get-AuthenticodeSignature 'dist/installer/AdisDB-0.11.3.exe'
-Get-AuthenticodeSignature 'dist/0.11.3/AdisDB/AdisDB.exe'
+.\tools\verify-release-artifacts.ps1 -DesktopOnly -CheckOnly -RequireWindowsSigning
 ```
 
-Ambos deben indicar `Valid`. Sin una huella configurada, el empaquetado normal sigue sirviendo para pruebas locales, pero no se debe anunciar como una distribución firmada. Una firma autofirmada no resuelve la confianza de instalaciones públicas.
+La verificación posterior comprueba la firma y el sello de tiempo del instalador estable y del lanzador extraído del ZIP. Ambos deben compartir la identidad del editor.
 
 La firma permite identificar al editor y verificar integridad. **SmartScreen puede advertir incluso con una firma válida mientras se forma reputación.** Un certificado EV tampoco garantiza evitar esa advertencia. Consulta la documentación de [reputación de SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) y de [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
 
@@ -79,6 +78,28 @@ El manifiesto firmado identifica cada paquete por SHA-256 y, cuando está presen
 tamaño. Cada renovación usa una secuencia superior aunque el paquete sea el mismo.
 El cliente registra la mayor secuencia y versión que aceptó en `update-trust`,
 junto a sus preferencias, y vuelve a validar el manifiesto antes de descargar.
+
+### Crear la prueba de firma
+
+El firmante usa Java 17 y se ejecuta fuera del servidor de descargas. Requiere una
+clave Ed25519 privada PKCS#8 en DER y la clave pública correspondiente en DER SPKI.
+Conserva la clave privada fuera del repositorio. Usa un directorio de salida nuevo
+en cada ceremonia y el siguiente número de secuencia asignado a ese canal.
+
+```powershell
+java -cp build/nexodb-studio.jar com.nexodb.update.UpdateManifestSigner `
+  ruta/al/candidato/update-manifest.json `
+  https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/update-manifest.json `
+  1 7 ruta/privada/ed25519-pkcs8.der ruta/publica/ed25519-spki.der `
+  ruta/al/candidato/update-manifest.json.proof
+```
+
+El ejemplo usa la secuencia inicial y siete días de vigencia. El comando firma
+los bytes exactos del manifiesto, comprueba la correspondencia de las claves
+y protege una prueba existente contra sobrescritura. Distribuye la clave pública
+por un medio independiente y publica la prueba junto al manifiesto al que
+corresponde. Los clientes administrados deben tener instalada la clave de confianza
+para exigir esta comprobación.
 
 `UpdateServiceTest` genera claves efímeras y demuestra la aceptación de la
 firma válida y el rechazo de alteraciones, otro canal, expiración, firma ajena

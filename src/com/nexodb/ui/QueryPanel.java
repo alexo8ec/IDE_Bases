@@ -98,6 +98,10 @@ public final class QueryPanel extends JPanel {
             messages.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
             messages.setLineWrap(true);
             messages.setWrapStyleWord(true);
+            var popup = messagesMenu(messages);
+            messages.setComponentPopupMenu(popup);
+            messagesScroll.setComponentPopupMenu(popup);
+            messagesScroll.getViewport().setInheritsPopupMenu(true);
             UiLanguage.addTab(tabs, new Object[]{UiLanguage.key("Mensajes")}, IconFactory.of(IconFactory.Kind.INFO, 16), messagesScroll);
             tabs.putClientProperty("JTabbedPane.tabType", "card");
         }
@@ -615,8 +619,26 @@ public final class QueryPanel extends JPanel {
         int index=queryTabs.indexOfComponent(d.tab);if(index>=0){queryTabs.setTitleAt(index,d.label.getText());queryTabs.setToolTipTextAt(index,d.path==null?d.label.getText():d.path.toString());}
         updateEditorActions();
     }
-    private JMenuItem menuItem(JPopupMenu menu,String caption,IconFactory.Kind icon,String key,Runnable action){
+    private static JMenuItem menuItem(JPopupMenu menu,String caption,IconFactory.Kind icon,String key,Runnable action){
         JMenuItem item=UiLanguage.text(new JMenuItem(tr(caption),IconFactory.of(icon,16)),UiLanguage.key(caption));if(key!=null)item.setAccelerator(KeyStroke.getKeyStroke(key));item.addActionListener(e->action.run());menu.add(item);return item;
+    }
+    private static JPopupMenu messagesMenu(JTextArea area) {
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem copy = menuItem(menu, "Copiar selección", IconFactory.Kind.SQL, null, area::copy);
+        JMenuItem selectAll = menuItem(menu, "Seleccionar todo", IconFactory.Kind.TABLE, null, area::selectAll);
+        menu.addSeparator();
+        JMenuItem clear = menuItem(menu, "Limpiar mensajes", IconFactory.Kind.DELETE, null, () -> area.setText(""));
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent event) {
+                boolean hasMessages = area.getDocument().getLength() > 0;
+                copy.setEnabled(area.getSelectionStart() != area.getSelectionEnd());
+                selectAll.setEnabled(hasMessages);
+                clear.setEnabled(hasMessages);
+            }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent event) {}
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent event) {}
+        });
+        return menu;
     }
     JPopupMenu newQueryMenu(){
         JPopupMenu menu=new JPopupMenu();

@@ -222,7 +222,8 @@ public final class SchemaMetadataReader {
 
     public static String key(String type, String name) { return type.toLowerCase(Locale.ROOT) + ":" + name.toLowerCase(Locale.ROOT); }
     private static String safeEscape(DatabaseMetaData metadata) { try { return metadata.getSearchStringEscape(); } catch (SQLException ignored) { return ""; } }
-    private static String escapePattern(String value, String escape) {
+    public static String escapePattern(String value, String escape) {
+        if (value == null) return null;
         if (escape == null || escape.isEmpty()) return value;
         return value.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
     }

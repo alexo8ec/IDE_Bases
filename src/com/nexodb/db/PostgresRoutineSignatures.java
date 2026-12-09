@@ -142,6 +142,8 @@ final class PostgresRoutineSignatures {
             String declared = postgresCast(tokens, sql);
             if (declared == null) declared = postgresLiteralType(tokens, sql);
             if (declared != null) return catalogType(declared);
+            if (size >= 3 && tokens.get(0).keyword("ARRAY") && tokens.get(1).keyword("[")
+                    && tokens.get(size - 1).keyword("]")) return arrayType(tokens, depth);
 
             int operator = numericOperator(tokens);
             if (operator >= 0) {
@@ -168,6 +170,29 @@ final class PostgresRoutineSignatures {
                 }
             }
             return postgresColumn(session, null, tokens, blocks);
+        }
+
+        private Argument arrayType(List<Token> tokens, int depth) throws SQLException {
+            var groups = SqlRoutineSignatures.argumentGroups(tokens, 2, tokens.size() - 1, true);
+            if (!groups.balanced() || groups.arguments().isEmpty()) return Argument.unknown();
+            long elementOid = 0;
+            for (var argument : groups.arguments()) {
+                var element = type(argument, depth + 1);
+                if (element.oid() == 0 || elementOid != 0 && elementOid != element.oid()) return Argument.unknown();
+                elementOid = element.oid();
+            }
+            try (var query = session.connection().prepareStatement("""
+                    SELECT t.typarray::bigint, pg_catalog.format_type(t.typarray, NULL)
+                    FROM pg_catalog.pg_type t
+                    WHERE t.oid = ?::oid AND t.typarray <> 0 AND t.typelem = 0
+                    """)) {
+                query.setQueryTimeout(5);
+                query.setLong(1, elementOid);
+                try (var rows = query.executeQuery()) {
+                    if (rows.next()) return new Argument(null, rows.getString(2), rows.getLong(1));
+                }
+            }
+            return Argument.unknown();
         }
 
         private Argument catalogType(String name) throws SQLException {
@@ -387,6 +412,7 @@ final class PostgresRoutineSignatures {
     private static String postgresCast(List<Token> tokens, String sql) {
         int size = tokens.size();
         int depth = 0;
+        int brackets = 0;
         int start = -1;
         int end = size;
         boolean standard = size >= 5 && tokens.get(0).keyword("CAST") && tokens.get(1).keyword("(")
@@ -395,18 +421,30 @@ final class PostgresRoutineSignatures {
             var token = tokens.get(i);
             if (token.keyword("(")) depth++;
             if (token.keyword(")")) depth--;
-            if (!standard && depth == 0 && !token.identifier() && i != 0
+            if (token.keyword("[")) brackets++;
+            if (token.keyword("]")) brackets--;
+            if (!standard && depth == 0 && brackets == 0 && !token.identifier() && i != 0
                     && TOP_LEVEL_OPERATORS.contains(token.value().toUpperCase(Locale.ROOT))) return null;
-            if (standard && depth == 1 && token.keyword("AS")) {
+            if (standard && depth == 1 && brackets == 0 && token.keyword("AS")) {
                 start = i + 1;
                 end = size - 1;
-            } else if (!standard && depth == 0 && token.keyword(":") && i + 1 < size && tokens.get(i + 1).keyword(":")) {
+            } else if (!standard && depth == 0 && brackets == 0 && token.keyword(":")
+                    && i + 1 < size && tokens.get(i + 1).keyword(":")) {
                 start = i + 2;
             }
         }
         if (start < 0 || start >= end) return null;
         for (int i = start; i < end; i++) {
             var token = tokens.get(i);
+            if (token.keyword("(")) {
+                int close = SqlCompletionScope.closing(tokens, i, end);
+                if (close >= end || close == i + 1) return null;
+                for (var modifier : tokens.subList(i + 1, close))
+                    if (!modifier.value().matches("[0-9]+") && !modifier.keyword(",") && !modifier.keyword("-"))
+                        return null;
+                i = close;
+                continue;
+            }
             if (!token.name() && !token.keyword(".") && !token.keyword("[") && !token.keyword("]")) return null;
         }
         return sql.substring(tokens.get(start).start(), tokens.get(end - 1).end());

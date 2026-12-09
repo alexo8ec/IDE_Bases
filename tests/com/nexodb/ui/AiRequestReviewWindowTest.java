@@ -28,6 +28,7 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
@@ -42,7 +43,12 @@ public final class AiRequestReviewWindowTest {
         System.setProperty("nexodb.settingsFile", root.resolve("settings.properties").toString());
         System.clearProperty("nexodb.disableDraftPersistence");
         I18n.initialize("es");
-        ThemeManager.select("dark");
+        if (Boolean.getBoolean("adisdb.test.applyDefaultZoom")) {
+            AppSettings.put("theme", "dark");
+            SwingUtilities.invokeAndWait(ThemeManager::initialize);
+        } else {
+            ThemeManager.select("dark");
+        }
         var sent = new AtomicInteger();
         var body = new AtomicReference<String>();
         HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -103,6 +109,9 @@ public final class AiRequestReviewWindowTest {
                     throw new AssertionError("The provider key field is hidden after opening settings");
                 }
                 tabs.setSelectedIndex(0);
+                frame.validate();
+                var split = (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, tabs);
+                split.setDividerLocation(0);
                 frame.validate();
                 var editor = field(panel, "sql", SqlEditorPane.class);
                 var sqlScroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, editor);

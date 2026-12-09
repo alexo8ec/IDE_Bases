@@ -1,5 +1,23 @@
 # AdisDB — estado de implementación
 
+## En desarrollo · Firma de actualizaciones y limpieza de mensajes
+
+- El firmante Ed25519 genera una prueba para los bytes del manifiesto final, el canal canónico, una secuencia y una vigencia. El laboratorio verificó la aceptación del manifiesto 0.19.202 y el rechazo de una modificación. La opción de publicar con Authenticode obligatorio comprueba el certificado antes de compilar y exige un sello de tiempo también en los dos ejecutables distribuidos. Quedan pendientes instalar la identidad pública de Windows, disponer de Developer ID en macOS y aprovisionar la clave de confianza para el canal público. [Firma](docs/signing.md) · [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firma-y-mensajes)
+- **Mensajes** ofrece **Copiar selección**, **Seleccionar todo** y **Limpiar mensajes** mediante clic derecho. La limpieza se limita a la pestaña activa y permite que esa pestaña siga recibiendo la salida de una operación en curso.
+
+## En desarrollo · Firmas SQL, red y macOS
+
+- PostgreSQL resuelve sobrecargas con arreglos homogéneos y conversiones como `numeric(12, 2)`. Los arreglos de dominios conservan su identidad nativa. Un arreglo vacío sin tipo, uno mixto o uno incompleto mantiene las opciones sin escoger una sobrecarga.
+- Los laboratorios de PostgreSQL, MySQL y MariaDB retrasan los bloques TCP y descartan la respuesta de `COMMIT`. El destino conserva el lote confirmado, el diario mantiene el estado pendiente y la reanudación conserva una fila insertada por otra sesión. [Pruebas y comandos](docs/TEST_MATRIX.md#en-desarrollo--firmas-sql-red-y-macos)
+- El canal público 0.19.202 arrancó en macOS Intel y Apple Silicon en modo CLI. Ambas arquitecturas detectaron el mismo recorte en la prueba gráfica de IA al 200 %. Se ajustó el divisor de esa pantalla y se prepararon ZIP de prueba. El flujo de verificación de macOS ahora prueba las ventanas con el JAR y Java incluidos en el paquete. Falta ejecutar el candidato corregido en macOS. [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--firmas-sql-red-y-macos)
+
+## En desarrollo · Navegación al catálogo desde SQL
+
+- **F12** busca primero la definición en los archivos del proyecto. Cuando encuentra una referencia a una tabla o vista sin definición local, intenta resolver el objeto en el catálogo de la conexión activa y abre su estructura. La búsqueda usa una sesión auxiliar de solo lectura. Si cambia la conexión durante la búsqueda, pide repetirla.
+- Abrir la estructura carga metadatos. El IDE consulta las filas al seleccionar **Datos**. Se verificaron nombres y vistas en H2 y SQLite. PostgreSQL comprobó el acceso desde un rol limitado a los objetos autorizados. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--navegación-al-catálogo)
+- Las transferencias con mapeo automático prefieren el nombre exacto. Cuando la única coincidencia difiere por mayúsculas, usan el nombre real del catálogo de destino. Si hay varias coincidencias, se exige elegir el nombre exacto. Las asignaciones guardadas conservan la revisión explícita.
+- Los laboratorios PostgreSQL 16.9 y MariaDB 12.3.3 y 10.4.32 verificaron la recuperación de una transferencia al cerrar el proceso después del commit, con un escritor limitado a las tablas sintéticas. En cada versión se conservaron 250 filas confirmadas, se reanudaron 352, se verificaron 301 relaciones y se repitió la transferencia con cero inserciones. [Prueba nativa](docs/TEST_MATRIX.md#en-desarrollo--navegación-al-catálogo)
+
 ## 0.19.202 · Primeros pasos y revisión de migraciones
 
 - La pantalla inicial ofrece una demostración SQLite temporal, conexión guiada a MySQL y PostgreSQL e importación de perfiles básicos de DBeaver y pgAdmin.

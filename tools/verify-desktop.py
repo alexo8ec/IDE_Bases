@@ -121,13 +121,16 @@ def regressions(build):
                             "com.nexodb.ui.AppearanceZoomTest", *zoom], cwd=ROOT, check=True, timeout=45)
 
 
-def graphical_regressions(build):
+def graphical_regressions(build, packaged_app=None, packaged_java=None):
     javac, java = java_tools()
+    app = packaged_app if packaged_app is not None else build
+    if packaged_java is not None:
+        java = packaged_java
     ensure_drivers(build)
     with tempfile.TemporaryDirectory(prefix="adisdb-graphical-test-") as directory:
         scratch = Path(directory)
         classpath = os.pathsep.join(str(path) for path in (
-            scratch, build / "nexodb-studio.jar", build / "lib" / "*", build / "h2-test.jar", build / "sqlite-test.jar",
+            scratch, app / "nexodb-studio.jar", app / "lib" / "*", build / "h2-test.jar", build / "sqlite-test.jar",
         ))
         tests = ROOT / "tests" / "com" / "nexodb"
         scenarios = (
@@ -152,7 +155,7 @@ def graphical_regressions(build):
         subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
                         "-d", scratch, *map(str, sources)], cwd=ROOT, check=True)
         if platform.system() == "Darwin":
-            scenarios += (("QueryCommandBarWindowTest", "default"),)
+            scenarios += (("QueryCommandBarWindowTest", "default"), ("AiRequestReviewWindowTest", "default"))
         for test, scale in scenarios:
             profile = scratch / f"{test}-{scale}"
             profile.mkdir()
@@ -167,7 +170,7 @@ def graphical_regressions(build):
                            cwd=profile, env=env, check=True, timeout=60)
 
 
-def package_smoke(dist):
+def host_package(dist):
     systems = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
     cpus = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
     system = systems[platform.system()]
@@ -180,6 +183,22 @@ def package_smoke(dist):
     package = dist / Path(urlparse(asset["downloadUrl"]).path).name
     if sha256(package) != asset["sha256"] or package.stat().st_size != asset["sizeBytes"]:
         raise ValueError(f"Invalid package: {package.name}")
+    return system, key, manifest["version"], package
+
+
+def macos_graphical_regressions(build, dist):
+    if platform.system() != "Darwin":
+        raise ValueError("The macOS package window test requires macOS")
+    _, key, version, package = host_package(dist)
+    with tempfile.TemporaryDirectory(prefix="adisdb-macos-windows-") as directory:
+        subprocess.run(["/usr/bin/ditto", "-x", "-k", package, directory], check=True)
+        contents = Path(directory) / "AdisDB.app" / "Contents"
+        graphical_regressions(build, contents / "Resources/app", contents / "runtime/Contents/Home/bin/java")
+    print(f"{key}: AdisDB {version} passed window tests with the packaged Java runtime and application", flush=True)
+
+
+def package_smoke(dist):
+    system, key, expected_version, package = host_package(dist)
     with tempfile.TemporaryDirectory(prefix="adisdb-native-package-") as directory:
         folder = Path(directory)
         if system == "linux":
@@ -209,8 +228,8 @@ def package_smoke(dist):
                 version = app.read("com/nexodb/version.txt").decode("utf-8").strip()
         else:
             version = json.loads(result.stdout)["version"]
-        if version != manifest["version"]:
-            raise ValueError(f"{key}: package reports {version} instead of {manifest['version']}")
+        if version != expected_version:
+            raise ValueError(f"{key}: package reports {version} instead of {expected_version}")
         print(f"{key}: bundled runtime started AdisDB {version}", flush=True)
 
 
@@ -221,11 +240,14 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--drivers-only", action="store_true")
     modes.add_argument("--graphical-only", action="store_true")
+    modes.add_argument("--bundled-macos", action="store_true")
     args = parser.parse_args()
     if args.drivers_only:
         ensure_drivers(args.build_root.resolve())
     elif args.graphical_only:
         graphical_regressions(args.build_root.resolve())
+    elif args.bundled_macos:
+        macos_graphical_regressions(args.build_root.resolve(), args.dist_root.resolve())
     else:
         package_smoke(args.dist_root.resolve())
         regressions(args.build_root.resolve())

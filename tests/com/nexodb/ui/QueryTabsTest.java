@@ -116,6 +116,8 @@ public final class QueryTabsTest {
             equal(List.of(List.of(2)), selectedResult(panel).result().rows());
             equal(0, field(selectedResult(panel), "table", JTable.class).getSelectedRow());
             equal(secondMessages.get(), messages(panel).getText());
+            secondMessages.set(verifyMessagesMenu(panel));
+            outputTabs(panel).setSelectedIndex(0);
             JPanel firstTabHeader = (JPanel) tabs(panel).getTabComponentAt(0);
             ((JButton) firstTabHeader.getComponent(1)).doClick(0);
             equal(1, tabs(panel).getTabCount());
@@ -124,6 +126,50 @@ public final class QueryTabsTest {
             equal(List.of(List.of(2)), selectedResult(panel).result().rows());
             equal(secondMessages.get(), messages(panel).getText());
         });
+    }
+
+    private static String verifyMessagesMenu(QueryPanel panel) {
+        tabs(panel).setSelectedIndex(0);
+        String first = messages(panel).getText();
+        tabs(panel).setSelectedIndex(1);
+        var ongoing = panel.maintenanceMessages("Mantenimiento de prueba", "Salida anterior");
+        var area = messages(panel);
+        var menu = area.getComponentPopupMenu();
+        var copy = messageCommand(menu, "Copiar selección");
+        var selectAll = messageCommand(menu, "Seleccionar todo");
+        var clear = messageCommand(menu, "Limpiar mensajes");
+        area.select(0, 0);
+        showMessageCommands(menu);
+        equal(false, copy.isEnabled());
+        selectAll.doClick(0);
+        showMessageCommands(menu);
+        equal(true, copy.isEnabled());
+        equal(area.getText(), area.getSelectedText());
+        clear.doClick(0);
+        equal("", area.getText());
+        showMessageCommands(menu);
+        equal(false, clear.isEnabled());
+
+        tabs(panel).setSelectedIndex(0);
+        ongoing.accept("Salida posterior");
+        equal(first, messages(panel).getText());
+        tabs(panel).setSelectedIndex(1);
+        equal(true, messages(panel).getText().contains("Salida posterior"));
+        equal(false, messages(panel).getText().contains("Salida anterior"));
+        equal("SELECT id FROM generated", editor(panel).getText());
+        return messages(panel).getText();
+    }
+
+    private static void showMessageCommands(JPopupMenu menu) {
+        var event = new javax.swing.event.PopupMenuEvent(menu);
+        for (var listener : menu.getPopupMenuListeners()) listener.popupMenuWillBecomeVisible(event);
+    }
+
+    private static JMenuItem messageCommand(JPopupMenu menu, String name) {
+        for (var component : menu.getComponents()) {
+            if (component instanceof JMenuItem item && item.getText().equals(I18n.tr(name))) return item;
+        }
+        throw new AssertionError("Missing message command: " + name);
     }
 
     private static void executeAndWait(QueryPanel panel, AtomicBoolean busy) throws Exception {

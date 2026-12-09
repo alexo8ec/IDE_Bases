@@ -24,7 +24,7 @@ public final class UpdateService {
     private static final URI OFFICIAL_MANIFEST = URI.create("https://raw.githubusercontent.com"
             + OFFICIAL_REPOSITORY + "/main" + MANIFEST_PATH);
     private static volatile String sessionManifestUrl = "";
-    private static final long MAX_MANIFEST_BYTES = 1024 * 1024;
+    static final long MAX_MANIFEST_BYTES = 1024 * 1024;
     private static final long MAX_PACKAGE_BYTES = 2L * 1024 * 1024 * 1024;
 
     public record UpdateInfo(String version, String downloadUrl, String sha256, String notes, long sizeBytes) {

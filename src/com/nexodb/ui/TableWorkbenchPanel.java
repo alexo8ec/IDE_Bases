@@ -5,6 +5,7 @@ import static com.nexodb.util.I18n.tr;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.SchemaItem;
+import com.nexodb.db.SchemaMetadataReader;
 import com.nexodb.model.DatabaseType;
 
 import javax.swing.*;
@@ -57,12 +58,18 @@ public final class TableWorkbenchPanel extends JPanel {
     private SwingWorker<Snapshot, Void> worker;
     private List<String> primaryKeys = List.of();
     private boolean updatingMode;
+    private boolean dataLoaded;
     private boolean structureWriteConfirmed;
     private Runnable pendingColumnAction;
     private Runnable structureChanged=()->{};
 
     public TableWorkbenchPanel(JdbcSession session, SchemaItem item, String qualifiedName,
                                Consumer<String> statusConsumer) {
+        this(session, item, qualifiedName, statusConsumer, DATA);
+    }
+
+    TableWorkbenchPanel(JdbcSession session, SchemaItem item, String qualifiedName,
+                        Consumer<String> statusConsumer, int initialSection) {
         super(new BorderLayout());
         this.session = session;
         this.item = item;
@@ -85,6 +92,10 @@ public final class TableWorkbenchPanel extends JPanel {
         }
         sections.putClientProperty("JTabbedPane.tabType", "card");
         add(sections, BorderLayout.CENTER);
+        selectSection(initialSection);
+        sections.addChangeListener(e -> {
+            if (sections.getSelectedIndex() == DATA && !dataLoaded) refresh();
+        });
         refresh();
     }
 
@@ -101,7 +112,7 @@ public final class TableWorkbenchPanel extends JPanel {
             for(int row=0;row<columnsModel.getRowCount();row++)if(column.equals(value(columnsModel,row,0))){int view=columnsTable.convertRowIndexToView(row);columnsTable.setRowSelectionInterval(view,view);deleteColumn();return;}
             info(tr("La columna ya no existe. Actualiza la consulta."));
         };
-        if(worker==null||worker.isDone())refresh();
+        if(worker==null)refresh();
     }
 
     private JComponent buildToolbar() {
@@ -192,35 +203,49 @@ public final class TableWorkbenchPanel extends JPanel {
 
     void refresh() {
         if(!LicenseGate.ensure(this))return;
-        if (worker != null && !worker.isDone()) return;
+        if (worker != null) return;
+        boolean includeData = sections.getSelectedIndex() == DATA;
         UiLanguage.text(state, UiLanguage.key("Cargando…"));
         progress.setVisible(true);
         int limit = limitRows.isSelected()?((Number)maxRows.getValue()).intValue():Integer.MAX_VALUE;
         worker = new SwingWorker<>() {
             @Override protected Snapshot doInBackground() throws Exception {
                 synchronized(session.connection()){
-                QueryResult data = session.execute("SELECT * FROM " + qualifiedName, limit);
+                QueryResult data = includeData ? session.execute("SELECT * FROM " + qualifiedName, limit) : null;
                 return new Snapshot(data, readColumns(), readIndexes(), readForeignKeys(), readDdl(), readPrimaryKeys());
                 }
             }
 
             @Override protected void done() {
+                boolean loaded = false;
                 try {
                     Snapshot snapshot = get();
+                    loaded = true;
                     primaryKeys = snapshot.primaryKeys();
-                    dataModel.setResult(snapshot.data());
-                    editMode.setEnabled(item.kind() == SchemaItem.Kind.TABLE && !primaryKeys.isEmpty()&&!session.profile().readOnly());
+                    dataLoaded = snapshot.data() != null;
+                    if (dataLoaded) dataModel.setResult(snapshot.data());
+                    else {
+                        if (dataTable.isEditing()) dataTable.getCellEditor().cancelCellEditing();
+                        resetEditMode();
+                    }
+                    editMode.setEnabled(dataLoaded && item.kind() == SchemaItem.Kind.TABLE
+                            && !primaryKeys.isEmpty() && !session.profile().readOnly());
                     replaceRows(columnsModel, snapshot.columns());
                     replaceRows(indexesModel, snapshot.indexes());
                     replaceRows(foreignKeysModel, snapshot.foreignKeys());
                     ddl.setText(snapshot.ddl());
                     ddl.setCaretPosition(0);
-                    resizeColumns(dataTable);
                     resizeColumns(columnsTable);
                     resizeColumns(indexesTable);
-                    String suffix = snapshot.data().truncated() ? tr(" · límite alcanzado") : "";
-                    UiLanguage.text(state, (snapshot.data().rows().size()), UiLanguage.key(" filas"), suffix);
-                    statusConsumer.accept(qualifiedName + " · " + snapshot.data().rows().size() + tr(" filas"));
+                    if (dataLoaded) {
+                        resizeColumns(dataTable);
+                        String suffix = snapshot.data().truncated() ? tr(" · límite alcanzado") : "";
+                        UiLanguage.text(state, snapshot.data().rows().size(), UiLanguage.key(" filas"), suffix);
+                        statusConsumer.accept(qualifiedName + " · " + snapshot.data().rows().size() + tr(" filas"));
+                    } else {
+                        UiLanguage.text(state, UiLanguage.key("Estructura cargada"));
+                        statusConsumer.accept(qualifiedName + " · " + tr("Estructura cargada"));
+                    }
                     if(pendingColumnAction!=null){Runnable action=pendingColumnAction;pendingColumnAction=null;SwingUtilities.invokeLater(action);}
                 } catch (Exception error) {
                     pendingColumnAction=null;
@@ -230,7 +255,9 @@ public final class TableWorkbenchPanel extends JPanel {
                     JOptionPane.showMessageDialog(DialogPosition.owner(TableWorkbenchPanel.this),
                             cause.getMessage(), tr("No se pudo abrir la tabla"), JOptionPane.ERROR_MESSAGE);
                 } finally {
+                    worker = null;
                     progress.setVisible(false);
+                    if (loaded && !includeData && sections.getSelectedIndex() == DATA) refresh();
                 }
             }
         };
@@ -240,8 +267,11 @@ public final class TableWorkbenchPanel extends JPanel {
     private List<Object[]> readColumns() throws SQLException {
         List<Object[]> rows = new ArrayList<>();
         DatabaseMetaData metadata = session.connection().getMetaData();
-        try (ResultSet rs = metadata.getColumns(item.catalog(), item.schema(), item.name(), "%")) {
+        String escape = metadata.getSearchStringEscape();
+        try (ResultSet rs = metadata.getColumns(item.catalog(), SchemaMetadataReader.escapePattern(item.schema(), escape),
+                SchemaMetadataReader.escapePattern(item.name(), escape), "%")) {
             while (rs.next()) {
+                if (!item.name().equals(rs.getString("TABLE_NAME"))) continue;
                 int nullable = rs.getInt("NULLABLE");
                 rows.add(new Object[]{
                         rs.getString("COLUMN_NAME"), rs.getString("TYPE_NAME"), formatSize(rs),

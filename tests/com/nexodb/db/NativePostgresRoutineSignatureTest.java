@@ -54,6 +54,7 @@ public final class NativePostgresRoutineSignatureTest {
                 sql.execute("CREATE FUNCTION primary_app.mix(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
                 sql.execute("CREATE FUNCTION primary_app.mix(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
                 sql.execute("CREATE FUNCTION primary_app.mix(text) RETURNS text LANGUAGE sql AS $$ SELECT 'text' $$");
+                sql.execute("CREATE FUNCTION primary_app.mix(int[]) RETURNS int[] LANGUAGE sql AS $$ SELECT $1 $$");
                 sql.execute("CREATE FUNCTION primary_app.widen_only(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
                 sql.execute("CREATE FUNCTION primary_app.widen_ambiguous(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
                 sql.execute("CREATE FUNCTION primary_app.widen_ambiguous(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
@@ -75,6 +76,17 @@ public final class NativePostgresRoutineSignatureTest {
             require(session, "SELECT pick(code) FROM primary_app.codes l CROSS JOIN secondary_app.codes r",
                     null, null, true);
             require(session, "SELECT mix(1e2)", "primary_app", "numeric", false);
+            require(session, "SELECT mix(CAST(1 AS numeric(12, 2)))", "primary_app", "numeric", false);
+            require(session, "SELECT mix(1::numeric(12, 2))", "primary_app", "numeric", false);
+            require(session, "SELECT mix(ARRAY[1, 2])", "primary_app", "integer[]", false);
+            require(session, "SELECT mix(ARRAY[1 + 2, (3 * 4)])", "primary_app", "integer[]", false);
+            require(session, "SELECT mix(ARRAY[]::integer[])", "primary_app", "integer[]", false);
+            require(session, "SELECT mix(ARRAY[1, 2147483648])", null, null, true);
+            require(session, "SELECT mix(ARRAY[])", null, null, true);
+            require(session, "SELECT mix(ARRAY[1, ])", null, null, true);
+            var constructed = require(session, "SELECT pick(ARRAY['A'::primary_app.\"CaseCode\", 'B'::primary_app.\"CaseCode\"])",
+                    "primary_app", "text", false);
+            if (!constructed.parameters().get(0).type().endsWith("[]")) throw new AssertionError("Lost exact domain array from constructor");
             require(session, "SELECT mix(-2147483649)", "primary_app", "bigint", false);
             require(session, "SELECT mix('prefix'::text || 4::integer)", null, null, true);
             require(session, "SELECT mix(CAST('prefix'::text || 4::integer AS text))", "primary_app", "text", false);
@@ -83,6 +95,7 @@ public final class NativePostgresRoutineSignatureTest {
             require(session, "SELECT pick('unknown')", null, null, true);
             require(session, "SELECT variadic_test(1, 2)", "primary_app", "integer", false);
             require(session, "SELECT variadic_test(VARIADIC NULL::int[])", "primary_app", "integer", false);
+            require(session, "SELECT variadic_test(VARIADIC ARRAY[1, 2])", "primary_app", "integer", false);
             require(session, "SELECT mix((1 + 2) * 3)", "primary_app", "integer", false);
             require(session, "SELECT mix(1 + 2147483648)", "primary_app", "bigint", false);
             require(session, "SELECT mix(zero() + 3)", "primary_app", "integer", false);

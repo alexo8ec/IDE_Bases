@@ -2,7 +2,8 @@ param(
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$SkipTests,
-    [switch]$DesktopOnly
+    [switch]$DesktopOnly,
+    [switch]$RequireWindowsSigning
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,7 +13,10 @@ $androidVersion = (Get-Content -Raw -LiteralPath (Join-Path $root 'android\VERSI
 
 Write-Host "Publicación reproducible de AdisDB $desktopVersion"
 Write-Host "Canal de publicación: $Channel"
-Write-Host "Firma pública: desactivada para esta entrega"
+if ($RequireWindowsSigning) {
+    . (Join-Path $root 'tools/CodeSigning.ps1')
+    $null = Get-NexoSigner -Thumbprint $env:NEXODB_SIGN_CERT_THUMBPRINT
+}
 
 if (-not $SkipTests) {
     Write-Host 'Ejecutando pruebas automáticas…'
@@ -32,13 +36,13 @@ $channelBaseUrl = if ($Channel -eq 'STABLE') { $DownloadBaseUrl } else {
         $normalizedBase + $channelSuffix
     }
 }
-& (Join-Path $root 'release.ps1') -DownloadBaseUrl $channelBaseUrl -Channel $Channel -DesktopOnly:$DesktopOnly
+& (Join-Path $root 'release.ps1') -DownloadBaseUrl $channelBaseUrl -Channel $Channel -DesktopOnly:$DesktopOnly -RequireWindowsSigning:$RequireWindowsSigning
 if ($LASTEXITCODE -ne 0) { throw 'La generación multiplataforma falló.' }
 
 & (Join-Path $root 'tools\promote-latest-release.ps1') -DesktopVersion $desktopVersion -AndroidVersion $androidVersion -DownloadBaseUrl $channelBaseUrl -Channel $Channel -DesktopOnly:$DesktopOnly
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron promover los paquetes a nombres estables.' }
 
-& (Join-Path $root 'tools\verify-release-artifacts.ps1') -Version $desktopVersion -AndroidVersion $androidVersion -Channel $Channel -DesktopOnly:$DesktopOnly
+& (Join-Path $root 'tools\verify-release-artifacts.ps1') -Version $desktopVersion -AndroidVersion $androidVersion -Channel $Channel -DesktopOnly:$DesktopOnly -RequireWindowsSigning:$RequireWindowsSigning
 if ($LASTEXITCODE -ne 0) { throw 'La verificación final de artefactos falló.' }
 & (Join-Path $root 'tools\clean-old-desktop-builds.ps1') -DistRoot (Join-Path $root 'dist')
-Write-Host 'Publicación completada sin firma pública.'
+Write-Host 'Paquetes de publicación preparados.'

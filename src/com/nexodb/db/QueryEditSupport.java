@@ -464,7 +464,7 @@ public final class QueryEditSupport {
                     continue;
                 }
             }
-            if(c=='\''||c=='"'||c=='`'||c=='[') {
+            if(c=='\''||c=='"'||c=='`'||(c=='[' && dialect!=DatabaseType.POSTGRESQL)) {
                 int start=i;char end=c=='['?']':c;boolean identifier=c!='\'';StringBuilder value=new StringBuilder();boolean closed=false;i++;
                 while(i<sql.length()) {
                     char next=sql.charAt(i++);

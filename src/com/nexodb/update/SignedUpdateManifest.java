@@ -11,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Clock;
@@ -36,6 +38,27 @@ final class SignedUpdateManifest {
         if (channel.getRawQuery() != null || channel.getRawFragment() != null || channel.getUserInfo() != null)
             throw new SecurityException("El canal firmado requiere una dirección fija sin parámetros.");
         return URI.create(channel.toASCIIString() + ".proof");
+    }
+
+    static byte[] sign(URI channel, byte[] manifest, long sequence, Instant issued, Instant expires,
+                       PrivateKey privateKey, PublicKey publicKey) throws Exception {
+        proofUri(channel);
+        if (sequence < 1) throw new IllegalArgumentException("La secuencia debe ser positiva.");
+        if (!expires.isAfter(issued) || expires.isAfter(issued.plus(MAX_VALIDITY)))
+            throw new IllegalArgumentException("La vigencia debe ser positiva y de hasta 30 días.");
+        byte[] payload = Json.stringify(Map.of("format", "adisdb-update-v1", "channel", channel.toASCIIString(),
+                "issued", issued.toString(), "expires", expires.toString(), "sequence", sequence,
+                "length", manifest.length, "sha256", hash(manifest))).getBytes(StandardCharsets.UTF_8);
+        var signer = Signature.getInstance("Ed25519");
+        signer.initSign(privateKey);
+        signer.update(payload);
+        byte[] signature = signer.sign();
+        signer.initVerify(publicKey);
+        signer.update(payload);
+        if (!signer.verify(signature)) throw new SecurityException("Las claves privada y pública no corresponden.");
+        var encoder = Base64.getEncoder();
+        return (Json.stringify(Map.of("payload", encoder.encodeToString(payload),
+                "signature", encoder.encodeToString(signature))) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
     static UpdateService.UpdateInfo verify(URI channel, byte[] manifest, byte[] proof, Path publicKey,

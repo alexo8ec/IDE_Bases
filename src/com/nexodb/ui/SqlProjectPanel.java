@@ -19,6 +19,7 @@ import java.awt.datatransfer.StringSelection;
 import java.io.IOException;
 import java.nio.file.*;
 import java.net.URI;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -104,7 +105,7 @@ public final class SqlProjectPanel extends JPanel {
         filePath.setToolTipText(file.path().toString());
         loading = true;
         try {
-            editor.setDialect(projectDialect());
+            editor.setDialect(projectDialect(catalogSession.get()));
             editor.restoreText(file.text());
             editor.setCaretPosition(0);
         } finally {
@@ -150,9 +151,8 @@ public final class SqlProjectPanel extends JPanel {
         });
     }
 
-    private DatabaseType projectDialect() {
-        var active = catalogSession.get();
-        return active == null ? DatabaseType.POSTGRESQL : active.profile().type();
+    private static DatabaseType projectDialect(JdbcSession session) {
+        return session == null ? DatabaseType.POSTGRESQL : session.profile().type();
     }
 
     private void symbolAtCaret(SymbolAction action) {
@@ -164,18 +164,36 @@ public final class SqlProjectPanel extends JPanel {
         var path = current;
         String hash = diskHash;
         int caret = editor.getCaretPosition();
-        DatabaseType dialect = projectDialect();
+        var active = catalogSession.get();
+        DatabaseType dialect = projectDialect(active);
         setBusy(true, tr("Indexando símbolos SQL…"));
         new SwingWorker<SqlProjectSymbols.Index, Void>() {
+            private CatalogScope scope;
+            private List<SchemaItem> relations = List.of();
+            private boolean catalogError;
+
             @Override protected SqlProjectSymbols.Index doInBackground() throws Exception {
-                return SqlProjectSymbols.index(project, dialect);
+                var index = SqlProjectSymbols.index(project, dialect);
+                var hit = index.at(path, caret);
+                if (action != SymbolAction.DEFINITION || hit == null || hit.kind() != SqlProjectSymbols.Kind.RELATION
+                        || active == null || !active.supportsReadOnlySibling()
+                        || index.uses(hit).stream().anyMatch(SqlProjectSymbols.Hit::declaration)) return index;
+                try {
+                    scope = CatalogScope.capture(active);
+                    try (var reader = active.openAuxiliary(true)) {
+                        relations = SchemaObjectLister.findRelation(reader, hit.identifiers());
+                    }
+                } catch (SQLException failure) {
+                    catalogError = true;
+                }
+                return index;
             }
 
             @Override protected void done() {
                 setBusy(false, null);
                 try {
                     var index = get();
-                    if (!Objects.equals(path, current) || !hash.equals(diskHash)) return;
+                    if (!Objects.equals(path, current) || !hash.equals(diskHash) || dirty) return;
                     var saved = index.documents().get(path);
                     if (saved == null || !hash.equals(saved.diskHash()))
                         throw new IOException(tr("El archivo cambió. Vuelve a abrirlo para buscar el símbolo."));
@@ -189,8 +207,15 @@ public final class SqlProjectPanel extends JPanel {
                         case DEFINITION -> {
                             var definitions = uses.stream().filter(SqlProjectSymbols.Hit::declaration).toList();
                             if (definitions.size() == 1) openSymbol(index, definitions.get(0));
-                            else if (definitions.isEmpty()) status.setText(tr("La definición no está en el proyecto SQL."));
-                            else chooseSymbol(definitions.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
+                            else if (definitions.isEmpty()) {
+                                if (!hash.equals(SqlFiles.diskHash(project.root().resolve(path))))
+                                    throw new IOException(tr("El archivo cambió. Vuelve a buscar el símbolo."));
+                                if (catalogError) status.setText(tr("No se pudo consultar el catálogo activo."));
+                                else if (relations.size() == 1) openCatalog(scope, relations.get(0));
+                                else if (relations.size() > 1) chooseSymbol(relations.stream()
+                                        .map(item -> new SymbolMatch(null, item)).toList(), index, dialect, scope, null);
+                                else status.setText(tr("Definición sin resolver. Califica la tabla o vista y verifica el acceso al catálogo activo."));
+                            } else chooseSymbol(definitions.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
                                     index, dialect, null, null);
                         }
                         case USES -> chooseSymbol(uses.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
@@ -202,6 +227,24 @@ public final class SqlProjectPanel extends JPanel {
                 }
             }
         }.execute();
+    }
+
+    private record CatalogScope(JdbcSession session, String database, String schema) {
+        static CatalogScope capture(JdbcSession session) throws SQLException {
+            var connection = session.connection();
+            return new CatalogScope(session, connection.getCatalog(), connection.getSchema());
+        }
+    }
+
+    private void openCatalog(CatalogScope scope, SchemaItem item) {
+        try {
+            if (scope != null && scope.session() == catalogSession.get() && scope.session().isOpen()
+                    && scope.equals(CatalogScope.capture(scope.session()))) {
+                catalogOpener.accept(scope.session(), item);
+                return;
+            }
+        } catch (SQLException ignored) { }
+        status.setText(tr("Cambió la conexión o el catálogo. Vuelve a buscar el símbolo."));
     }
 
     private record SymbolMatch(SqlProjectSymbols.Hit hit, SchemaItem item) {
@@ -218,7 +261,7 @@ public final class SqlProjectPanel extends JPanel {
         var active = catalogSession.get();
         var terms = new JTextField(editor.getSelectedText(), 26);
         var dialects = new JComboBox<>(DatabaseType.values());
-        dialects.setSelectedItem(active == null ? DatabaseType.POSTGRESQL : active.profile().type());
+        dialects.setSelectedItem(projectDialect(active));
         var form = new JPanel(new GridLayout(0, 2, 6, 6));
         form.add(new JLabel(tr("Nombre del símbolo")));
         form.add(terms);
@@ -231,6 +274,7 @@ public final class SqlProjectPanel extends JPanel {
         setBusy(true, tr("Indexando símbolos SQL…"));
         new SwingWorker<List<SymbolMatch>, Void>() {
             private SqlProjectSymbols.Index index;
+            private CatalogScope scope;
             private String catalogError;
 
             @Override protected List<SymbolMatch> doInBackground() throws Exception {
@@ -239,14 +283,17 @@ public final class SqlProjectPanel extends JPanel {
                 index.hits().stream().filter(hit -> hit.name().toLowerCase(Locale.ROOT).contains(term)).limit(400)
                         .forEach(hit -> matches.add(new SymbolMatch(hit, null)));
                 if (active != null && active.profile().type() == dialect && active.supportsReadOnlySibling()) {
-                    try (var reader = active.openAuxiliary(true)) {
-                        String catalog = reader.connection().getCatalog(), schema = reader.connection().getSchema();
-                        for (boolean views : new boolean[]{false, true}) {
-                            SchemaObjectLister.list(reader, catalog, schema, views).stream()
-                                    .map(item -> new SchemaItem(views ? SchemaItem.Kind.VIEW : SchemaItem.Kind.TABLE,
-                                            item.catalog(), item.schema(), item.name(), item.remarks()))
-                                    .filter(item -> item.qualifiedName().toLowerCase(Locale.ROOT).contains(term)).limit(100)
-                                    .forEach(item -> matches.add(new SymbolMatch(null, item)));
+                    try {
+                        scope = CatalogScope.capture(active);
+                        try (var reader = active.openAuxiliary(true)) {
+                            String catalog = reader.connection().getCatalog(), schema = reader.connection().getSchema();
+                            for (boolean views : new boolean[]{false, true}) {
+                                SchemaObjectLister.list(reader, catalog, schema, views).stream()
+                                        .map(item -> new SchemaItem(views ? SchemaItem.Kind.VIEW : SchemaItem.Kind.TABLE,
+                                                item.catalog(), item.schema(), item.name(), item.remarks()))
+                                        .filter(item -> item.qualifiedName().toLowerCase(Locale.ROOT).contains(term)).limit(100)
+                                        .forEach(item -> matches.add(new SymbolMatch(null, item)));
+                            }
                         }
                     } catch (Exception failure) { catalogError = failure.getMessage(); }
                 }
@@ -255,14 +302,14 @@ public final class SqlProjectPanel extends JPanel {
 
             @Override protected void done() {
                 setBusy(false, null);
-                try { chooseSymbol(get(), index, dialect, active, catalogError); }
+                try { chooseSymbol(get(), index, dialect, scope, catalogError); }
                 catch (Exception failure) { showError(rootCause(failure)); }
             }
         }.execute();
     }
 
     private void chooseSymbol(List<SymbolMatch> matches, SqlProjectSymbols.Index index, DatabaseType dialect,
-                              JdbcSession active, String catalogError) throws IOException {
+                              CatalogScope scope, String catalogError) throws IOException {
         var list = new JList<>(matches.toArray(SymbolMatch[]::new));
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         if (!matches.isEmpty()) list.setSelectedIndex(0);
@@ -278,7 +325,7 @@ public final class SqlProjectPanel extends JPanel {
         var selected = list.getSelectedValue();
         if (selected == null || choice < 0 || choice > 1) return;
         if (choice == 0) {
-            if (selected.hit() == null) catalogOpener.accept(active, selected.item());
+            if (selected.hit() == null) openCatalog(scope, selected.item());
             else openSymbol(index, selected.hit());
         } else if (selected.hit() != null) {
             askRename(index, selected.hit(), dialect);

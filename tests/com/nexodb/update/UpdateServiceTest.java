@@ -19,6 +19,10 @@ public final class UpdateServiceTest {
             verifyRelease(Path.of(args[1]).toAbsolutePath());
             return;
         }
+        if (args.length == 3 && args[0].equals("--rehearse-signing")) {
+            rehearseSigning(Path.of(args[1]).toRealPath(), Files.createDirectory(Path.of(args[2]).toAbsolutePath()));
+            return;
+        }
         if (args.length == 3 && args[0].equals("--verify-windows-transition")) {
             verifyWindowsTransition(Path.of(args[1]).toRealPath(), Path.of(args[2]).toRealPath());
             return;
@@ -352,7 +356,15 @@ public final class UpdateServiceTest {
             }
             Files.writeString(manifest, json);
             rejects(() -> service.checkSignedManifest(manifest.toUri(), trust, state, clock));
-            writeProof(manifest, proof, manifest.toUri(), keys, 5, now.minusSeconds(60), now.plusSeconds(60));
+            rejects(() -> UpdateManifestSigner.writeProof(manifest, manifest.toUri(), 5, now.minusSeconds(60),
+                    now.plusSeconds(60), wrongKey.getPrivate(), keys.getPublic(), proof));
+            equal(false, Files.exists(proof));
+            UpdateManifestSigner.writeProof(manifest, manifest.toUri(), 5, now.minusSeconds(60), now.plusSeconds(60),
+                    keys.getPrivate(), keys.getPublic(), proof);
+            byte[] original = Files.readAllBytes(proof);
+            rejects(() -> UpdateManifestSigner.writeProof(manifest, manifest.toUri(), 6, now.minusSeconds(60),
+                    now.plusSeconds(60), keys.getPrivate(), keys.getPublic(), proof));
+            equal(true, Arrays.equals(original, Files.readAllBytes(proof)));
             equal("1.2.3", service.checkSignedManifest(manifest.toUri(), trust, state, clock).version());
             equal("1.2.3", new UpdateService().checkSignedManifest(manifest.toUri(), trust, state, clock).version());
             Files.writeString(manifest, json + " ");
@@ -385,6 +397,30 @@ public final class UpdateServiceTest {
                 for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    private static void rehearseSigning(Path source, Path output) throws Exception {
+        var keys = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        Path manifest = Files.copy(source, output.resolve("update-manifest.json"));
+        Path proof = output.resolve("update-manifest.json.proof");
+        Path publicKey = Files.write(output.resolve("lab-public-spki.der"), keys.getPublic().getEncoded());
+        var local = manifest.toUri();
+        var now = java.time.Instant.now();
+        UpdateManifestSigner.writeProof(manifest, local, 1, now, now.plus(java.time.Duration.ofDays(7)),
+                keys.getPrivate(), keys.getPublic(), proof);
+        var clock = java.time.Clock.fixed(now.plusSeconds(1), java.time.ZoneOffset.UTC);
+        byte[] bytes = Files.readAllBytes(manifest);
+        var service = new UpdateService();
+        Path state = output.resolve("update-trust");
+        String version = service.checkSignedManifest(local, publicKey, state, clock).version();
+        Files.writeString(manifest, " ", StandardOpenOption.APPEND);
+        try {
+            rejects(() -> service.checkSignedManifest(local, publicKey, state, clock));
+        } finally {
+            Files.write(manifest, bytes);
+        }
+        equal(version, service.checkSignedManifest(local, publicKey, state, clock).version());
+        System.out.println("Laboratorio Ed25519 · " + version + " · manifiesto íntegro aceptado y modificación rechazada");
     }
 
     private static void writeProof(Path manifest, Path proof, URI channel, java.security.KeyPair keys, long sequence,

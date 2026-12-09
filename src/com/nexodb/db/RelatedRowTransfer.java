@@ -50,6 +50,8 @@ public final class RelatedRowTransfer {
 
     private record Pair(ColumnDef source, ColumnDef target) {}
     private record Mapping(Table table, List<Pair> columns, List<Integer> keyColumns, List<ColumnDef> destinationColumns) {}
+    private record ColumnReview(Table table, SchemaItem destination, List<ColumnDef> sourceColumns,
+                                List<ColumnDef> targetColumns, List<ColumnMapping> pairs) {}
 
     static List<Object> reviewedColumns(JdbcSession source, JdbcSession target, String namespace,
                                         RelatedTablePlan plan, List<ColumnMapping> requested,
@@ -82,8 +84,14 @@ public final class RelatedRowTransfer {
     }
 
     public static List<ColumnMapping> columnsToReview(JdbcSession source, JdbcSession target, String namespace,
-                                                RelatedTablePlan plan, List<ColumnMapping> saved) throws SQLException {
-        var result = new ArrayList<ColumnMapping>();
+                                                     RelatedTablePlan plan, List<ColumnMapping> saved) throws SQLException {
+        return prepareColumnReview(source, target, namespace, plan, saved).stream()
+                .flatMap(review -> review.pairs().stream()).toList();
+    }
+
+    private static List<ColumnReview> prepareColumnReview(JdbcSession source, JdbcSession target, String namespace,
+                                                          RelatedTablePlan plan, List<ColumnMapping> saved) throws SQLException {
+        var result = new ArrayList<ColumnReview>();
         var remaining = new LinkedHashMap<Table, Map<String, String>>();
         for (ColumnMapping mapping : saved) {
             String old = remaining.computeIfAbsent(mapping.table(), table -> new LinkedHashMap<>())
@@ -93,11 +101,25 @@ public final class RelatedRowTransfer {
         for (Table table : plan.tables()) {
             if (!tableExists(target, namespace, table.name())) throw error("Falta la tabla en el destino", table);
             Map<String, String> previous = remaining.remove(table);
-            for (ColumnDef column : columns(source, table.item())) {
+            var destination = targetTable(target, namespace, table);
+            var sourceColumns = columns(source, table.item());
+            var targetColumns = columns(target, destination);
+            var targetNames = targetColumns.stream().map(ColumnDef::name).toList();
+            var byFoldedName = targetNames.stream().collect(java.util.stream.Collectors.groupingBy(
+                    name -> name.toLowerCase(Locale.ROOT)));
+            var exactNames = new HashSet<>(targetNames);
+            var pairs = new ArrayList<ColumnMapping>();
+            for (ColumnDef column : sourceColumns) {
                 String targetName = previous == null ? null : previous.remove(column.name());
-                result.add(new ColumnMapping(table, column.name(), targetName == null ? column.name() : targetName));
+                if (targetName == null) {
+                    String sourceName = column.name();
+                    var candidates = byFoldedName.getOrDefault(sourceName.toLowerCase(Locale.ROOT), List.of());
+                    targetName = !exactNames.contains(sourceName) && candidates.size() == 1 ? candidates.get(0) : sourceName;
+                }
+                pairs.add(new ColumnMapping(table, column.name(), targetName));
             }
             if (previous != null && !previous.isEmpty()) throw error("Cambió el catálogo de columnas de origen", table);
+            result.add(new ColumnReview(table, destination, sourceColumns, targetColumns, List.copyOf(pairs)));
         }
         if (!remaining.isEmpty()) throw new SQLException(tr("Las tablas de la tarea guardada cambiaron. Revisa el plan."));
         return result;
@@ -374,33 +396,27 @@ public final class RelatedRowTransfer {
 
     private static List<Mapping> mappings(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                                            List<ColumnMapping> requested) throws SQLException {
-        List<ColumnMapping> reviewed = columnsToReview(source, target, namespace, plan, requested);
         var result = new ArrayList<Mapping>();
-        for (Table table : plan.tables()) {
-            var spec = reviewed.stream().filter(column -> column.table().equals(table)).toList();
-            result.add(validate(source, target, namespace, table, spec));
-        }
+        for (var review : prepareColumnReview(source, target, namespace, plan, requested))
+            result.add(validate(source, target, review));
         return result;
     }
 
-    private static Mapping validate(JdbcSession source, JdbcSession target, String namespace, Table table,
-                                    List<ColumnMapping> requested) throws SQLException {
-        SchemaItem targetTable = switch (target.profile().type()) {
-            case MYSQL, MARIADB -> new SchemaItem(SchemaItem.Kind.TABLE, namespace, null, table.name(), "");
-            case SQLSERVER -> new SchemaItem(SchemaItem.Kind.TABLE, namespace, "dbo", table.name(), "");
-            case SQLITE -> new SchemaItem(SchemaItem.Kind.TABLE, null, null, table.name(), "");
-            default -> new SchemaItem(SchemaItem.Kind.TABLE, target.connection().getCatalog(), namespace, table.name(), "");
-        };
-        Map<String, ColumnDef> left = byName(columns(source, table.item()));
-        Map<String, ColumnDef> right = byName(columns(target, targetTable));
+    private static Mapping validate(JdbcSession source, JdbcSession target, ColumnReview review) throws SQLException {
+        Table table = review.table();
+        Map<String, ColumnDef> left = byName(review.sourceColumns());
+        Map<String, ColumnDef> right = byName(review.targetColumns());
         List<String> sourceKeys = primaryKeys(source, table.item());
-        List<String> targetKeys = primaryKeys(target, targetTable);
+        List<String> targetKeys = primaryKeys(target, review.destination());
         if (sourceKeys.isEmpty() || targetKeys.isEmpty())
             throw error("La comparación requiere clave primaria en origen y destino", table);
         var used = new HashSet<String>();
         var pairs = new ArrayList<Pair>();
-        for (ColumnMapping column : requested) {
+        for (ColumnMapping column : review.pairs()) {
             ColumnDef targetColumn = right.get(column.target());
+            if (targetColumn == null && right.keySet().stream()
+                    .filter(name -> name.toLowerCase(Locale.ROOT).equals(column.target().toLowerCase(Locale.ROOT))).count() > 1)
+                throw error(tr("Selecciona una columna de destino con su nombre exacto") + " · " + column.target(), table);
             if (targetColumn == null || !used.add(column.target()))
                 throw error("Columna de destino inexistente o repetida: " + column.target(), table);
             pairs.add(new Pair(left.get(column.source()), targetColumn));
@@ -419,6 +435,15 @@ public final class RelatedRowTransfer {
         if (keyColumns.size() != sourceKeys.size() || !mappedKeys.equals(new HashSet<>(targetKeys)))
             throw error("El mapeo debe conservar todas las columnas de la clave primaria", table);
         return new Mapping(table, pairs, keyColumns, List.copyOf(right.values()));
+    }
+
+    private static SchemaItem targetTable(JdbcSession target, String namespace, Table table) throws SQLException {
+        return switch (target.profile().type()) {
+            case MYSQL, MARIADB -> new SchemaItem(SchemaItem.Kind.TABLE, namespace, null, table.name(), "");
+            case SQLSERVER -> new SchemaItem(SchemaItem.Kind.TABLE, namespace, "dbo", table.name(), "");
+            case SQLITE -> new SchemaItem(SchemaItem.Kind.TABLE, null, null, table.name(), "");
+            default -> new SchemaItem(SchemaItem.Kind.TABLE, target.connection().getCatalog(), namespace, table.name(), "");
+        };
     }
 
     private static Comparison transfer(JdbcSession source, JdbcSession target, String namespace, Mapping map,
