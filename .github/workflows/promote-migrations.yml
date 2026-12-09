@@ -47,6 +47,9 @@ jobs:
           ENGINE: ${{ inputs.engine }}
         run: |
           bash build.sh
+          jar_hash=$(sha256sum build/nexodb-studio.jar | cut -d ' ' -f 1)
+          jq -n --arg revision "$GITHUB_SHA" --arg jarSha256 "$jar_hash" \
+            --arg engine "$ENGINE" '{revision:$revision,jarSha256:$jarSha256,engine:$engine}' > promotion-context.json
           java -jar build/nexodb-studio.jar --cli migration plan "$ENGINE" migrations --require-approval
       - name: Aplicar y registrar el resultado
         env:
@@ -60,18 +63,22 @@ jobs:
           ADISDB_PROMOTION_DATABASE: ${{ vars.ADISDB_PROMOTION_DATABASE }}
           ADISDB_PROMOTION_USER: ${{ secrets.ADISDB_PROMOTION_USER }}
           ADISDB_PROMOTION_PASSWORD: ${{ secrets.ADISDB_PROMOTION_PASSWORD }}
-          POSTGRESQL_CA_PEM: ${{ secrets.ADISDB_PROMOTION_TLS_CA_PEM }}
+          PROMOTION_CA_PEM: ${{ secrets.ADISDB_PROMOTION_TLS_CA_PEM }}
         run: |
           set -o pipefail
-          if [[ "$ENGINE" == POSTGRESQL && -n "$POSTGRESQL_CA_PEM" ]]; then
+          if [[ ( "$ENGINE" == POSTGRESQL || "$ENGINE" == MARIADB ) && -n "$PROMOTION_CA_PEM" ]]; then
             umask 077
             export ADISDB_PROMOTION_TLS_CA="$RUNNER_TEMP/adisdb-ca.pem"
-            printf '%s\n' "$POSTGRESQL_CA_PEM" > "$ADISDB_PROMOTION_TLS_CA"
+            printf '%s\n' "$PROMOTION_CA_PEM" > "$ADISDB_PROMOTION_TLS_CA"
             trap 'rm -f -- "$ADISDB_PROMOTION_TLS_CA"' EXIT
           fi
           java -jar build/nexodb-studio.jar --cli migration promote "$ENGINE" migrations \
-            "$SELECTED_ENVIRONMENT" "$EXPECTED_TARGET" "$CONFIRMATION" | tee promotion-result.json
+            "$SELECTED_ENVIRONMENT" "$EXPECTED_TARGET" "$CONFIRMATION" 2>promotion-error.log | tee promotion-result.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: promotion-result
-          path: promotion-result.json
+          path: |
+            promotion-context.json
+            promotion-result.json
+            promotion-error.log

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.208 — calidad de las propuestas de IA y revisión de catálogos
+
+- El asistente adapta la sintaxis de límite de filas al motor y pide precisiones o explica permisos faltantes. El perfil de solo lectura impide cargar borradores de escritura o cambios de sesión. Vicky deja fuera del editor los bloques SQL truncados o ambiguos.
+- La evaluación de IA distingue coincidencias, consultas equivalentes, aclaraciones, permisos denegados y errores de efecto en siete dialectos.
+- MCP permite revisar un catálogo PostgreSQL limitado por rol y esquema. La promoción por TLS admite un certificado de confianza explícito en MariaDB.
+
 ## 0.19.207 — firmas SQL y renombrado de funciones
 
 - En Proyecto SQL, PostgreSQL distingue sobrecargas para ir a su declaración, buscar usos y preparar el renombrado con vista previa de archivos y SQL de catálogo.

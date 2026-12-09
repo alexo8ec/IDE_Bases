@@ -2,6 +2,11 @@ name: Verificar laboratorios SQL
 
 on:
   workflow_dispatch:
+    inputs:
+      previous_macos_revision:
+        description: SHA completo de la versión anterior para probar la actualización en macOS
+        type: string
+        required: false
   workflow_call:
     inputs:
       revision:
@@ -25,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        os: ${{ fromJSON(inputs.previous_macos_revision != '' && '["macos-latest","macos-15-intel"]' || '["windows-latest","ubuntu-latest","ubuntu-24.04-arm","macos-latest","macos-15-intel"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,8 +77,27 @@ jobs:
         env:
           ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
         run: python tools/verify-desktop.py --bundled-macos --dist-root "$ADISDB_PACKAGE_DIR"
+      - name: Verificar actualización y recuperación con paquetes completos en macOS
+        if: runner.os == 'macOS' && inputs.previous_macos_revision != ''
+        env:
+          PREVIOUS: ${{ inputs.previous_macos_revision }}
+          ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
+        run: |
+          [[ "$PREVIOUS" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$PREVIOUS"
+          previous_dist="$RUNNER_TEMP/previous-dist"
+          mkdir -p "$previous_dist"
+          git show FETCH_HEAD:dist/update-manifest.json > "$previous_dist/update-manifest.json"
+          case "$(uname -m)" in
+            arm64) asset=AdisDB-macos-arm64.zip ;;
+            x86_64) asset=AdisDB-macos-x64.zip ;;
+            *) exit 1 ;;
+          esac
+          git show "FETCH_HEAD:dist/$asset" > "$previous_dist/$asset"
+          python tools/verify-desktop.py --dist-root "$ADISDB_PACKAGE_DIR" --previous-macos-dist "$previous_dist"
 
   sandbox:
+    if: inputs.previous_macos_revision == ''
     name: Sandbox ${{ matrix.engine }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

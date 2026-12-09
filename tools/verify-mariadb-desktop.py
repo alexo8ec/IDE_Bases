@@ -25,7 +25,7 @@ SCENARIOS = {
     "performance": "NativeMysqlWorkbenchFlowsTest",
     "maintenance": "NativeMysqlMaintenanceTest",
     "crash": "SandboxProvidersTest",
-    "promotion": "NativeMysqlPromotionTest",
+    "promotion": "NativeMysqlFamilyPromotionTest",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
@@ -50,6 +50,25 @@ def backup_accounts(engine, secrets_by_role):
     return "".join(statements)
 
 
+def promotion_accounts(secret, authority):
+    if not secret:
+        return ""
+    writer = "'adisdb_stage_writer'@'127.0.0.1'"
+    statements = [f"CREATE USER {writer} IDENTIFIED BY '{secret}';\n"]
+    for suffix in ("denied", "partial", "approved", "cli", "cli_approved", "approval"):
+        database = f"adisdb_stage_{suffix}"
+        statements.append(f"CREATE DATABASE {database};\n")
+        if suffix != "approval":
+            statements.append(f"GRANT CREATE, SELECT, INSERT ON {database}.* TO {writer};\n")
+        elif authority:
+            statements.append(f"GRANT ALL ON {database}.* TO {authority};\n")
+        if suffix in ("cli", "cli_approved", "approval"):
+            allowed = "FALSE" if suffix == "cli" else "TRUE"
+            statements.append(f"CREATE TABLE {database}.environment_marker(allowed BOOLEAN NOT NULL);\n"
+                              f"INSERT INTO {database}.environment_marker VALUES({allowed});\n")
+    return "".join(statements)
+
+
 def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False,
                     promotion_secret=None):
     init = folder / "init.sql"
@@ -59,38 +78,27 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
         metrics = f"GRANT SELECT ON performance_schema.events_statements_summary_by_digest TO {account};\n" if performance else ""
         checkpoint_grants = (f"GRANT CREATE USER ON *.* TO {account};\n"
                              f"GRANT ALL ON adisdb_crash_qa.* TO {account} WITH GRANT OPTION;\n") if checkpoint else ""
-        promotion_sql = ""
-        if promotion_secret:
-            stage_account = "'adisdb_stage_writer'@'127.0.0.1'"
-            promotion_sql = f"CREATE USER {stage_account} IDENTIFIED BY '{promotion_secret}';\n"
-            for environment in ("denied", "partial", "approved"):
-                database = f"adisdb_stage_{environment}"
-                promotion_sql += f"CREATE DATABASE {database};\nGRANT CREATE, SELECT, INSERT ON {database}.* TO {stage_account};\n"
-            promotion_sql += ("CREATE DATABASE adisdb_stage_approval;\n"
-                              f"GRANT ALL ON adisdb_stage_approval.* TO {account};\n"
-                              "CREATE DATABASE adisdb_stage_cli;\n"
-                              f"GRANT CREATE, SELECT, INSERT ON adisdb_stage_cli.* TO {stage_account};\n"
-                              "CREATE TABLE adisdb_stage_approval.environment_marker(allowed BOOLEAN NOT NULL);\n"
-                              "INSERT INTO adisdb_stage_approval.environment_marker VALUES(TRUE);\n"
-                              "CREATE TABLE adisdb_stage_cli.environment_marker(allowed BOOLEAN NOT NULL);\n"
-                              "INSERT INTO adisdb_stage_cli.environment_marker VALUES(FALSE);\n")
         init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
                         "CREATE ROLE adisdb_sync_review_role;\n"
                         f"GRANT adisdb_sync_review_role TO {account};\n"
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
                         f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants
-                        + promotion_sql, encoding="ascii")
+                        + promotion_accounts(promotion_secret, account), encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
                 base + ["--no-monitor", "--skip-name-resolve", "--mysqlx=OFF",
                         "--bind-address=127.0.0.1", f"--port={port}", "--skip-log-bin", f"--init-file={init}"],
                 "adisdb_fixture", "ssl-mode=REQUIRED\n")
-    return ([bin_dir / "mysql_install_db.exe", f"--datadir={data}", f"--port={port}", f"--password={password}"],
-            [bin_dir / "mysqld.exe", f"--defaults-file={data / 'my.ini'}", f"--basedir={bin_dir.parent}",
+    start = [bin_dir / "mysqld.exe", f"--defaults-file={data / 'my.ini'}", f"--basedir={bin_dir.parent}",
              f"--datadir={data}", "--innodb-use-native-aio=0", "--bind-address=127.0.0.1", f"--port={port}",
-             f"--log-error={folder / 'server.log'}"],
+             f"--log-error={folder / 'server.log'}"]
+    if promotion_secret:
+        init.write_text(promotion_accounts(promotion_secret, None), encoding="ascii")
+        start.append(f"--init-file={init}")
+    return ([bin_dir / "mysql_install_db.exe", f"--datadir={data}", f"--port={port}", f"--password={password}"],
+            start,
             "root", "")
 
 
@@ -138,6 +146,11 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                             "-file", certificate, "-keystore", folder / "staging-trust.p12", "-storetype", "PKCS12",
                             "-storepass", "fixture-truststore"], check=True, capture_output=True, timeout=25,
                            creationflags=WINDOWLESS)
+            if engine == "mariadb":
+                subprocess.run([openssl, "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2",
+                                "-subj", "/CN=other-authority", "-keyout", folder / "other-key.pem",
+                                "-out", folder / "other-cert.pem"], check=True, capture_output=True, timeout=25,
+                               creationflags=WINDOWLESS)
             start.extend((f"--ssl-ca={certificate}", f"--ssl-cert={certificate}", f"--ssl-key={key}"))
         if scenario == "performance":
             start.append("--performance-schema=ON")
@@ -264,8 +277,6 @@ if __name__ == "__main__":
         parser.error("Windows database binaries and the Java compiler are required")
     if args.engine == "mysql" and args.scenario in {"editor", "diagram"}:
         parser.error("The desktop editor and diagram fixtures require MariaDB")
-    if args.scenario == "promotion" and args.engine != "mysql":
-        parser.error("The staging fixture requires the MySQL server binaries")
     if args.scenario == "performance" and not args.h2_driver:
         parser.error("The performance and structure scenario requires --h2-driver for the cross-engine copy")
     if args.scenario == "crash" and not args.sqlite_driver:

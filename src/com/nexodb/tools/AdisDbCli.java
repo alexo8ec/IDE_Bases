@@ -37,6 +37,7 @@ public final class AdisDbCli {
                       task list
                       task run <task-id>
                       mcp migration-review <ENGINE> <artifact>
+                      mcp catalog-review <profile.json>
                       migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]
                       migration plan <ENGINE> <directory> [--require-approval]
                       migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>"""

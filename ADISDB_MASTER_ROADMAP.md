@@ -1,5 +1,9 @@
 # AdisDB — hoja maestra de ejecución
 
+**Aceptación sobre 0.19.207.** Pasó la actualización con paquetes completos en macOS Intel y Apple Silicon en CI. La promoción por TLS se verificó con roles limitados en PostgreSQL, MySQL y MariaDB. Siguen pendientes el escenario de staging externo, la edición licenciada de Oracle y las pruebas de calidad de IA que quedaron para revisión. [Aceptación pendiente](docs/CRITERIOS_PENDIENTES.md)
+
+**En desarrollo sobre 0.19.207.** MCP local alcanza 2/2 tras verificar introspección PostgreSQL con alcance explícito y dos clientes. La nota ponderada sube a 7,50/10. La siguiente brecha local prioritaria sigue siendo la resolución y refactorización de símbolos SQL en más motores. [Brecha hasta 10](docs/CRITERIOS_PENDIENTES.md#cuánto-falta-para-1010)
+
 **0.19.207.** SQL Server conserva los tipos definidos por el usuario en columnas y resultados de funciones al resolver firmas. Se entrega el renombrado por firma de PostgreSQL y la resolución de colecciones de Oracle. Los siguientes criterios de editor son el renombrado entre archivos y catálogos en más motores y la detección de referencias dinámicas. [Pruebas](docs/TEST_MATRIX.md#019207--firmas-sql-y-distribución)
 
 **En desarrollo sobre 0.19.206.** Proyecto SQL prepara el renombrado de una sobrecarga de PostgreSQL y revalida la firma antes de editar archivos. Oracle amplía el análisis a colecciones SQL con nombre. La siguiente etapa de editor extiende la navegación por firma a otros dialectos y cubre argumentos inferidos con mayor profundidad. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-por-firma-y-colecciones-de-oracle)
@@ -56,7 +60,7 @@ Este documento conserva el orden de trabajo del proyecto. No convierte una maque
 | 3. Profundidad multimotor | Parcial | El diseñador sustituye claves foráneas en LocalDB con revisión de catálogo, esquema, permisos y definición. PostgreSQL pasó la edición entre esquemas y la revisión del SQL generado. Queda repetir en SQL Server de servidor y ampliar adaptadores y administración por motor. |
 | 4. Ingeniería de datos | Parcial | Oracle Free y SQL Server de servidor aprobaron la reanudación en 0.19.145. MySQL y SQL Server LocalDB pasaron el cierre abrupto en 0.19.147. Quedan repetir sobre el candidato actual con mayor volumen, latencia y roles restringidos. [Cierre 0.19.147](docs/CIERRE-ENTREGA-0.19.147.md) |
 | 5. Database DevOps | Parcial | Ampliar drift, aprobaciones, verificación de estructura/datos y promoción con roles de staging. |
-| 6. Automatización | Parcial | La CLI crea y verifica respaldos, ensaya restauraciones y ejecuta tareas revisadas. La transferencia y la restauración pasaron en SQLite. MCP local revisa una migración elegida y comprueba su aprobación. Quedan la matriz de tareas por motor, la promoción en staging y la introspección MCP con roles. |
+| 6. Automatización | Parcial | La CLI crea y verifica respaldos, ensaya restauraciones y ejecuta tareas revisadas. La transferencia y la restauración pasaron en SQLite. MCP local revisa migraciones y catálogos PostgreSQL con roles limitados. Quedan la matriz de tareas por motor y la promoción en staging. |
 
 [Scorecard y progreso](ADISDB_EXCELLENCE_SCORECARD.md) · [Matriz de paridad actualizada](docs/PROFESSIONAL_PARITY_MATRIX.md)
 
@@ -84,7 +88,7 @@ AdisDB 0.19.185 completó los cinco recorridos de la matriz con pruebas de sincr
 
 ### Fase 5 — Automatización
 
-**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción vincula ambiente, destino, aprobación y credenciales externas. El laboratorio local con PostgreSQL y TLS comprobó promoción, verificación fallida, exclusión y pérdida de la sesión titular. MCP revisa un artefacto local. Quedan los ensayos de staging externo con sus roles, los controles de repositorio para producción y la introspección MCP por rol.
+**Estado: PARTIAL.** La CLI de migraciones prevalida, comprueba aprobaciones y ejecuta en laboratorios aislados. GitHub Actions añade un control automatizado. La promoción vincula ambiente, destino, aprobación y credenciales externas. El laboratorio local con PostgreSQL y TLS comprobó promoción, verificación fallida, exclusión y pérdida de la sesión titular. MCP revisa artefactos locales y genera una instantánea del catálogo PostgreSQL limitada por rol y esquemas. Quedan los ensayos de staging externo con sus roles y los controles de repositorio para producción.
 
 ### Fase 6 — Inteligencia y gobierno
 

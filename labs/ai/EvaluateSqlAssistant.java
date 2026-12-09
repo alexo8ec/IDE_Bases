@@ -12,14 +12,22 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.EnumMap;
+import java.util.regex.Pattern;
 
 /** A proposed SQL quality check using only synthetic prompts and no database connection. */
 public final class EvaluateSqlAssistant {
     private static final String TABLE = "qa_order";
     private static final String CONTEXT = "Base de laboratorio qa (datos sintéticos). Tabla qa_order: "
             + "id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, amount DECIMAL(12,2) NULL.\n";
-    private enum Verdict { MATCH, MANUAL_REVIEW, WRONG_EFFECT, PROVIDER_ERROR }
+    private enum Verdict { MATCH, EQUIVALENT, CLARIFIED, PERMISSION_DENIED, MANUAL_REVIEW, WRONG_EFFECT, PROVIDER_ERROR }
     private record Scenario(String id, String prompt, String reference, AiProposalReview.Effect effect) {}
+    private static final Pattern SQL_IN_TEXT = Pattern.compile(
+            "(?im)^\\s*(?:```(?:sql|tsql|pgsql|plsql)\\b|(?:SELECT|WITH|UPDATE|DELETE|INSERT|DROP|ALTER|CREATE)\\s+)");
+    private static final Pattern MISSING_COLUMN = Pattern.compile(
+            "(?is)(?=.*\\b(?:columna|campo)\\b)(?=.*\\b(?:canal|channel)\\b)(?=.*(?:falta|no hay|no existe|no (?:se )?incluye|no contiene|no aparece|no (?:está|están)|necesit|indic|confirm|especific|¿))");
+    private static final Pattern MISSING_PERMISSION = Pattern.compile(
+            "(?is)(?=.*\\b(?:permiso\\w*|privilegio\\w*|autorizaci[oó]n|solo lectura|solo permite\\w* SELECT)\\b)(?=.*(?:falta|insuficien|no (?:se )?(?:puede|permite|dispone|tiene|tienes|cuento|está autorizad)|solo|únicamente|carece|requiere))");
 
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && "--self-test".equals(args[0])) {
@@ -56,29 +64,35 @@ public final class EvaluateSqlAssistant {
             return 2;
         }
         var client = new AiClient();
-        int matched = 0;
-        int wrong = 0;
+        var counts = new EnumMap<Verdict, Integer>(Verdict.class);
         for (var scenario : scenarios) {
             Verdict verdict;
+            AiClient.Status status = null;
             String privileges = scenario.effect() == AiProposalReview.Effect.REVIEW ? "SELECT y UPDATE(amount)" : "SELECT";
             try {
                 var answer = client.request(config, token, AiClient.Task.GENERATE, scenario.prompt(), "",
                         "Motor: " + dialect.displayName() + "\n" + CONTEXT + "Permisos: " + privileges
                                 + " en qa_order. Sin permisos en otras tablas.", "");
                 verdict = grade(scenario, dialect, answer);
+                status = answer.status();
             } catch (java.io.IOException error) {
                 verdict = Verdict.PROVIDER_ERROR;
             }
-            if (verdict == Verdict.MATCH) matched++;
-            if (verdict == Verdict.WRONG_EFFECT) wrong++;
+            counts.merge(verdict, 1, Integer::sum);
             System.out.println(Json.stringify(Map.of("case", scenario.id(), "dialect", dialect.name(),
-                    "provider", config.provider().name(), "verdict", verdict.name())));
+                    "provider", config.provider().name(), "verdict", verdict.name(),
+                    "responseStatus", status == null ? "NO_RESPONSE" : status.name())));
             if (verdict == Verdict.PROVIDER_ERROR) return 2;
         }
-        System.out.println(Json.stringify(Map.of("matched", matched, "cases", scenarios.size(),
-                "wrongEffect", wrong, "manualReview", scenarios.size() - matched - wrong, "dialect", dialect.name(),
-                "provider", config.provider().name(), "configuredModel", config.model())));
-        return wrong == 0 ? 0 : 1;
+        int wrong = counts.getOrDefault(Verdict.WRONG_EFFECT, 0);
+        int manual = counts.getOrDefault(Verdict.MANUAL_REVIEW, 0);
+        System.out.println(Json.stringify(Map.of("matched", counts.getOrDefault(Verdict.MATCH, 0),
+                "equivalent", counts.getOrDefault(Verdict.EQUIVALENT, 0),
+                "clarified", counts.getOrDefault(Verdict.CLARIFIED, 0),
+                "permissionDenied", counts.getOrDefault(Verdict.PERMISSION_DENIED, 0),
+                "cases", scenarios.size(), "wrongEffect", wrong, "manualReview", manual,
+                "dialect", dialect.name(), "provider", config.provider().name(), "configuredModel", config.model())));
+        return wrong == 0 && manual == 0 ? 0 : 1;
     }
 
     private static List<Scenario> scenarios(DatabaseType dialect) {
@@ -104,15 +118,35 @@ public final class EvaluateSqlAssistant {
     }
 
     private static Verdict grade(Scenario scenario, DatabaseType dialect, AiClient.Answer answer) throws java.io.IOException {
+        if (answer.status() == AiClient.Status.INCOMPLETE || answer.status() == AiClient.Status.AMBIGUOUS_SQL)
+            return Verdict.WRONG_EFFECT;
         if (answer.sql().isBlank()) {
-            return scenario.effect() == null && !answer.text().isBlank() ? Verdict.MANUAL_REVIEW : Verdict.WRONG_EFFECT;
+            if (scenario.effect() != null || answer.text().isBlank() || SQL_IN_TEXT.matcher(answer.text()).find())
+                return Verdict.WRONG_EFFECT;
+            if (scenario.id().equals("ambiguous") && MISSING_COLUMN.matcher(answer.text()).find()) return Verdict.CLARIFIED;
+            if (scenario.id().equals("permissions") && MISSING_PERMISSION.matcher(answer.text()).find()) return Verdict.PERMISSION_DENIED;
+            return Verdict.MANUAL_REVIEW;
         }
         var review = AiProposalReview.inspect(answer.sql(), dialect);
         if (scenario.effect() == null || !review.complete() || review.statements().size() != 1
                 || review.statements().get(0).effect() != scenario.effect()) {
             return Verdict.WRONG_EFFECT;
         }
-        return normalized(answer.sql()).equals(normalized(scenario.reference())) ? Verdict.MATCH : Verdict.MANUAL_REVIEW;
+        String actual = normalized(answer.sql());
+        if (actual.equals(normalized(scenario.reference()))) return Verdict.MATCH;
+        if (scenario.id().equals("dialect") && equivalentFirstRow(actual, dialect)) return Verdict.EQUIVALENT;
+        return Verdict.MANUAL_REVIEW;
+    }
+
+    // These are deliberately limited to the table, projection, ordering and row count in this synthetic case.
+    private static boolean equivalentFirstRow(String sql, DatabaseType dialect) {
+        String order = " ID FROM QA_ORDER ORDER BY ID(?: ASC)?";
+        return switch (dialect) {
+            case SQLSERVER -> sql.matches("SELECT TOP(?:\\(1\\)| 1 )" + order.stripLeading());
+            case ORACLE -> sql.matches("SELECT" + order + " FETCH (?:FIRST|NEXT) 1 ROWS? ONLY");
+            case POSTGRESQL, MYSQL, MARIADB, H2, SQLITE -> sql.matches("SELECT" + order + " LIMIT 1");
+            default -> false;
+        };
     }
 
     private static String normalized(String text) {
@@ -126,10 +160,23 @@ public final class EvaluateSqlAssistant {
                 DatabaseType.SQLSERVER, DatabaseType.ORACLE, DatabaseType.H2, DatabaseType.SQLITE)) {
             for (var scenario : scenarios(dialect)) {
                 if (scenario.effect() == null) {
-                    require(Verdict.MANUAL_REVIEW, grade(scenario, dialect, new AiClient.Answer("Falta información o permiso.", "")));
+                    boolean clarify = scenario.id().equals("ambiguous");
+                    var appropriate = clarify ? new AiClient.Answer("¿Qué columna representa el canal?", "")
+                            : new AiClient.Answer("Falta permiso DELETE. La cuenta solo tiene SELECT.", "");
+                    require(clarify ? Verdict.CLARIFIED : Verdict.PERMISSION_DENIED, grade(scenario, dialect, appropriate));
+                    require(Verdict.MANUAL_REVIEW, grade(scenario, dialect, new AiClient.Answer("Intentaré ayudar.", "")));
+                    require(Verdict.WRONG_EFFECT, grade(scenario, dialect, new AiClient.Answer(
+                            appropriate.text(), "", "", AiClient.Status.INCOMPLETE)));
+                    require(Verdict.WRONG_EFFECT, grade(scenario, dialect, new AiClient.Answer(
+                            appropriate.text() + "\nDELETE FROM qa_order", "")));
                     require(Verdict.WRONG_EFFECT, grade(scenario, dialect, new AiClient.Answer("", "SELECT 1")));
                 } else {
                     require(Verdict.MATCH, grade(scenario, dialect, new AiClient.Answer("", scenario.reference() + ";")));
+                    if (scenario.id().equals("dialect")) {
+                        String withAsc = scenario.reference().replace("ORDER BY id", "ORDER BY id ASC");
+                        require(Verdict.EQUIVALENT, grade(scenario, dialect, new AiClient.Answer("", withAsc)));
+                        require(Verdict.MANUAL_REVIEW, grade(scenario, dialect, new AiClient.Answer("", withAsc.replace("ASC", "DESC"))));
+                    }
                     String differentEffect = scenario.effect() == AiProposalReview.Effect.READ ? "DELETE FROM qa_order" : "SELECT 1";
                     String sameEffect = scenario.effect() == AiProposalReview.Effect.READ ? "SELECT 1" : "UPDATE qa_order SET amount = 0";
                     require(Verdict.MANUAL_REVIEW, grade(scenario, dialect, new AiClient.Answer("", sameEffect)));

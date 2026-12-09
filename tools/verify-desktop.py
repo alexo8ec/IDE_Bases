@@ -171,14 +171,14 @@ def graphical_regressions(build, packaged_app=None, packaged_java=None):
                            cwd=profile, env=env, check=True, timeout=60)
 
 
-def host_package(dist):
+def host_package(dist, *, previous=False):
     systems = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
     cpus = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
     system = systems[platform.system()]
     key = f"{system}-{cpus[platform.machine().lower()]}"
     manifest = json.loads((dist / "update-manifest.json").read_text(encoding="utf-8-sig"))
     expected_version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
-    if manifest["version"] != expected_version:
+    if not previous and manifest["version"] != expected_version:
         raise ValueError(f"Manifest reports {manifest['version']} instead of VERSION {expected_version}")
     asset = manifest["platforms"][key]
     package = dist / Path(urlparse(asset["downloadUrl"]).path).name
@@ -196,6 +196,22 @@ def macos_graphical_regressions(build, dist):
         contents = Path(directory) / "AdisDB.app" / "Contents"
         graphical_regressions(build, contents / "Resources/app", contents / "runtime/Contents/Home/bin/java")
     print(f"{key}: AdisDB {version} passed window tests with the packaged Java runtime and application", flush=True)
+
+
+def macos_transition(build, dist, previous_dist):
+    if platform.system() != "Darwin":
+        raise ValueError("The full macOS package transition requires macOS")
+    _, _, _, package = host_package(dist)
+    _, _, previous_version, previous = host_package(previous_dist, previous=True)
+    javac, java = java_tools()
+    app = build / "nexodb-studio.jar"
+    source = ROOT / "tests/com/nexodb/update/UpdateServiceTest.java"
+    with tempfile.TemporaryDirectory(prefix="adisdb-macos-transition-") as classes:
+        subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", app,
+                        "-d", classes, source], cwd=ROOT, check=True, timeout=60)
+        subprocess.run([java, "-Djava.awt.headless=true", "-cp", os.pathsep.join((classes, str(app))),
+                        "com.nexodb.update.UpdateServiceTest", "--verify-macos-transition",
+                        previous, package, previous_version], cwd=ROOT, check=True, timeout=180)
 
 
 def package_smoke(dist):
@@ -242,6 +258,7 @@ if __name__ == "__main__":
     modes.add_argument("--drivers-only", action="store_true")
     modes.add_argument("--graphical-only", action="store_true")
     modes.add_argument("--bundled-macos", action="store_true")
+    modes.add_argument("--previous-macos-dist", type=Path)
     args = parser.parse_args()
     if args.drivers_only:
         ensure_drivers(args.build_root.resolve())
@@ -249,6 +266,8 @@ if __name__ == "__main__":
         graphical_regressions(args.build_root.resolve())
     elif args.bundled_macos:
         macos_graphical_regressions(args.build_root.resolve(), args.dist_root.resolve())
+    elif args.previous_macos_dist:
+        macos_transition(args.build_root.resolve(), args.dist_root.resolve(), args.previous_macos_dist.resolve())
     else:
         package_smoke(args.dist_root.resolve())
         regressions(args.build_root.resolve())

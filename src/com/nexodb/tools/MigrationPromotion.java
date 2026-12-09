@@ -165,10 +165,15 @@ final class MigrationPromotion {
             default -> throw new IllegalArgumentException("Motor de promoción no disponible para este ambiente.");
         };
         String ca = variables.getOrDefault(PREFIX + "TLS_CA", "");
-        if (engine == DatabaseType.POSTGRESQL && !ca.isBlank()) {
+        if ((engine == DatabaseType.POSTGRESQL || engine == DatabaseType.MARIADB) && !ca.isBlank()) {
             Path certificate = Path.of(ca).toRealPath();
-            if (!Files.isRegularFile(certificate)) throw new IllegalArgumentException("Selecciona un certificado CA PostgreSQL válido.");
-            url += "&sslrootcert=" + java.net.URLEncoder.encode(certificate.toString(), java.nio.charset.StandardCharsets.UTF_8);
+            if (!Files.isRegularFile(certificate)) throw new IllegalArgumentException("Selecciona un certificado CA válido.");
+            if (engine == DatabaseType.POSTGRESQL) {
+                url += "&sslrootcert=" + java.net.URLEncoder.encode(certificate.toString(), java.nio.charset.StandardCharsets.UTF_8);
+            } else {
+                // Connector/J interprets this value as a path or URI without decoding JDBC query values.
+                url += "&serverSslCert=" + certificate.toUri().toASCIIString().replace("&", "%26").replace("=", "%3D");
+            }
         }
         return new ConnectionProfile("", environment, engine, host, port, database, username, url, engine.driverClass(), "", false);
     }

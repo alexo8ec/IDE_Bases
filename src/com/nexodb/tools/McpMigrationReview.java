@@ -19,8 +19,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
-/** Stdio MCP server limited to the migration supplied by the process owner. */
+/** Local stdio MCP server limited to the snapshot selected by the process owner. */
 final class McpMigrationReview {
     private static final String VERSION = "2025-11-25";
     private static final String TOOL = "review_migration_artifact";
@@ -43,25 +45,46 @@ final class McpMigrationReview {
     private enum State { NEW, INITIALIZING, READY }
 
     private final Map<String, Object> snapshot;
+    private final Map<String, Object> tool;
+    private final String serverName;
     private final PrintStream audit;
     private State state = State.NEW;
 
-    private McpMigrationReview(Map<String, Object> snapshot, PrintStream audit) {
+    private McpMigrationReview(Map<String, Object> snapshot, Map<String, Object> tool, String serverName, PrintStream audit) {
         this.snapshot = snapshot;
+        this.tool = tool;
+        this.serverName = serverName;
         this.audit = audit;
     }
 
     static int run(String[] args, InputStream input, PrintStream output, PrintStream error) {
-        if (args.length != 4 || !"migration-review".equals(args[1])) {
-            error.println("Uso: --cli mcp migration-review <ENGINE> <artefacto>");
+        boolean migration = args.length == 4 && "migration-review".equals(args[1]);
+        boolean catalog = args.length == 3 && "catalog-review".equals(args[1]);
+        if (!migration && !catalog) {
+            error.println("Uso: --cli mcp migration-review <ENGINE> <artefacto> | catalog-review <perfil.json>");
             return 2;
         }
         try {
-            var engine = DatabaseType.valueOf(args[2].toUpperCase(Locale.ROOT));
-            if (engine == DatabaseType.MONGODB || engine == DatabaseType.GENERIC) {
-                throw new IllegalArgumentException("SQL engine required");
+            McpMigrationReview server;
+            if (catalog) {
+                // PgJDBC can log endpoints and certificate details before throwing a TLS exception.
+                var driverLog = Logger.getLogger("org.postgresql");
+                var previousLevel = driverLog.getLevel();
+                driverLog.setLevel(Level.OFF);
+                try {
+                    server = new McpMigrationReview(McpPostgresCatalog.snapshot(Path.of(args[2]), System.getenv()),
+                            McpPostgresCatalog.TOOL_DESCRIPTION, "AdisDB Catalog Review", error);
+                } finally {
+                    driverLog.setLevel(previousLevel);
+                }
+            } else {
+                var engine = DatabaseType.valueOf(args[2].toUpperCase(Locale.ROOT));
+                if (engine == DatabaseType.MONGODB || engine == DatabaseType.GENERIC) {
+                    throw new IllegalArgumentException("SQL engine required");
+                }
+                server = new McpMigrationReview(snapshot(Path.of(args[3]).toRealPath(), engine),
+                        TOOL_DESCRIPTION, "AdisDB Migration Review", error);
             }
-            var server = new McpMigrationReview(snapshot(Path.of(args[3]).toRealPath(), engine), error);
             var buffered = new BufferedInputStream(input);
             for (byte[] frame; (frame = readFrame(buffered)) != null; ) {
                 var response = server.transact(frame);
@@ -73,7 +96,8 @@ final class McpMigrationReview {
             }
             return 0;
         } catch (Exception failure) {
-            error.println(Json.stringify(Map.of("operation", "migration-review", "outcome", "START_OR_IO_FAILED")));
+            String outcome = failure instanceof McpPostgresCatalog.Rejected rejected ? rejected.reason : "START_OR_IO_FAILED";
+            error.println(Json.stringify(Map.of("operation", catalog ? "catalog-review" : "migration-review", "outcome", outcome)));
             return 1;
         }
     }
@@ -151,7 +175,7 @@ final class McpMigrationReview {
     private Map<String, Object> list(Object id, Map<?, ?> options) {
         if (state != State.READY) return notReady(id);
         if (options.containsKey("cursor")) return error(id, -32602, "Invalid cursor");
-        return result(id, Map.of("tools", List.of(TOOL_DESCRIPTION)));
+        return result(id, Map.of("tools", List.of(tool)));
     }
 
     private Map<String, Object> initialize(Object id, Map<?, ?> options) {
@@ -164,16 +188,17 @@ final class McpMigrationReview {
         state = State.INITIALIZING;
         return result(id, Map.of("protocolVersion", VERSION,
                 "capabilities", Map.of("tools", Map.of("listChanged", false)),
-                "serverInfo", Map.of("name", "AdisDB Migration Review", "version", AppVersion.current())));
+                "serverInfo", Map.of("name", serverName, "version", AppVersion.current())));
     }
 
     private Map<String, Object> call(Object id, Map<?, ?> options) {
-        if (!TOOL.equals(options.get("name")) || options.containsKey("arguments")
+        Object operation = tool.get("name");
+        if (!operation.equals(options.get("name")) || options.containsKey("arguments")
                 && (!(options.get("arguments") instanceof Map<?, ?> args) || !args.isEmpty())) {
-            audit.println(Json.stringify(Map.of("operation", TOOL, "outcome", "REJECTED")));
+            audit.println(Json.stringify(Map.of("operation", operation, "outcome", "REJECTED")));
             return error(id, -32602, "Invalid tool or arguments");
         }
-        audit.println(Json.stringify(Map.of("operation", TOOL, "outcome", "REVIEWED", "engine", snapshot.get("engine"))));
+        audit.println(Json.stringify(Map.of("operation", operation, "outcome", "REVIEWED", "engine", snapshot.get("engine"))));
         return result(id, Map.of("content", List.of(Map.of("type", "text", "text", Json.stringify(snapshot))),
                 "structuredContent", snapshot, "isError", false));
     }

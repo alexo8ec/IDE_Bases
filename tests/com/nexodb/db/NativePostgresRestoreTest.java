@@ -303,8 +303,9 @@ public final class NativePostgresRestoreTest {
         }, artifact, () -> false);
         if (!evidence.success()) throw new AssertionError(evidence.errors());
         MigrationApprovalService.write(artifact, evidence);
-        if (!promote(root, migrations, STAGING, port, "stage_reader", rolePassword, 1).contains("42501"))
-            throw new AssertionError("The CLI did not reject the read-only staging role");
+        String denied = promote(root, migrations, STAGING, port, "stage_reader", rolePassword, 1);
+        if (!denied.contains("42501"))
+            throw new AssertionError("The CLI did not reject the read-only staging role with SQLSTATE 42501: " + denied);
         Files.writeString(up, approvedSql + "\nINSERT INTO stage_probe VALUES(13);");
         try {
             if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 1).contains("artefacto cambió"))
@@ -363,6 +364,7 @@ public final class NativePostgresRestoreTest {
             throws Exception {
         var executable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var process = new ProcessBuilder(executable, "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+                "-Dnexodb.settingsFile=" + root.resolve("settings.properties"),
                 "-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli", "migration", "promote",
                 "POSTGRESQL", migrations.toString(), "staging", "localhost:" + port + "/" + db, "APLICAR").redirectErrorStream(true);
         var env = process.environment();

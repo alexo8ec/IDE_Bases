@@ -1,10 +1,25 @@
 # AdisDB — estado de implementación
 
+## 0.19.208 · Propuestas de IA y paquetes
+
+- En la generación de SQL, el asistente indica la sintaxis de límite del motor, pide la información faltante y explica las denegaciones. Vicky aprobó los 42 casos sintéticos en siete dialectos. El perfil de solo lectura bloquea borradores de escritura o cambios de sesión antes de cargarlos. [Resultados de IA](docs/AI_SQL_QUALITY.md#019208)
+- Los paquetes de escritorio de Windows, Linux x64 y ARM64, macOS Intel y Apple Silicon y los manifiestos están preparados en las rutas fijas del repositorio. [Pruebas](docs/TEST_MATRIX.md#019208--calidad-de-ia-y-distribución-de-escritorio) · [Manifiesto](dist/update-manifest.json)
+
+## En desarrollo · Aceptación de entornos
+
+- La transición macOS de 0.19.206 a 0.19.207 se verificó con los dos paquetes completos y relanzamiento simulado. La matriz nativa de GitHub aprobó desde la rama de prueba. [Ejecución](https://github.com/alexo8ec/IDE_Bases/actions/runs/48302064265)
+- La promoción por TLS acepta un PEM explícito en MariaDB. Los laboratorios de PostgreSQL, MySQL y MariaDB comprobaron cuentas limitadas, aprobaciones y repetición idempotente. La evaluación de IA incorporó ensayos con Vicky y un proveedor compatible con modelo local. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--aceptación-de-entornos)
+
+## En desarrollo · Catálogo PostgreSQL por MCP
+
+- El modo `catalog-review` usa un perfil JSON explícito, TLS con verificación de nombre y una lista de esquemas. Devuelve los nombres de relaciones y columnas legibles en una instantánea de solo lectura.
+- PostgreSQL pasó las pruebas con dos clientes MCP y roles de laboratorio. El criterio MCP local pasa a 2/2 y la madurez global a 7,50/10 en el candidato. Los paquetes de `dist` corresponden a la entrega anterior de 0.19.207. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--catálogo-postgresql-por-mcp)
+
 ## 0.19.207 · Firmas de SQL Server y refactorización de PostgreSQL
 
 - La lectura de tipos de SQL Server conserva la base, el esquema y el nombre del tipo de alias para columnas y retornos de funciones. La prueba de LocalDB distinguió tipos entre bases y dejó sin resolver las referencias ambiguas o privadas.
 - Proyecto SQL incorpora la navegación por firma y la vista previa de renombrado de PostgreSQL. Oracle incorpora la resolución de tipos de colección de esquema. [Pruebas](docs/TEST_MATRIX.md#019207--firmas-sql-y-distribución)
-- Los seis paquetes de escritorio ocupan los nombres fijos rastreados en `dist`. Windows portable y Debian x64 y ARM64 aprobaron la transición desde 0.19.206. La arquitectura y la integridad de los ZIP de macOS quedaron comprobadas. Siguen pendientes el arranque de este candidato en macOS y la firma pública. [Manifiesto](dist/update-manifest.json) · [Informe de publicación](dist/publication-report.json)
+- Los seis paquetes de escritorio ocupan los nombres fijos rastreados en `dist`. Windows portable y Debian x64 y ARM64 aprobaron la transición desde 0.19.206. GitHub Actions comprobó el arranque y las ventanas de la 0.19.207 usando los ZIP nativos de macOS Intel y Apple Silicon, con zoom inicial de 80 %. [Manifiesto](dist/update-manifest.json) · [Ejecución de publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/48288424603)
 
 ## En desarrollo · Renombrado por firma y colecciones de Oracle
 

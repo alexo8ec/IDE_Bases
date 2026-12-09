@@ -153,6 +153,29 @@ java -jar nexodb-studio.jar --cli mcp migration-review POSTGRESQL /ruta/a/la/mig
 
 La herramienta `review_migration_artifact` recibe cero argumentos y devuelve el motor, la huella SHA-256, el número de sentencias por archivo y el resultado de la verificación de integridad de la aprobación. La revisión refleja los archivos leídos al iniciar. Reinicia el proceso para revisar otra carpeta o una edición. La auditoría local sale por el canal de errores sin contenido SQL, rutas ni identidades. [Prueba del protocolo](tools/verify-mcp-migration.py)
 
+### Revisar un catálogo PostgreSQL desde MCP
+
+Inicia un proceso por perfil, con una base explícita, una cuenta PostgreSQL de solo lectura y una lista de esquemas aprobados por el operador. Usa rutas absolutas para el perfil y el certificado raíz.
+
+```sh
+java -jar nexodb-studio.jar --cli mcp catalog-review /ruta/absoluta/perfil.json
+```
+
+```json
+{
+  "host": "db-staging.example.invalid",
+  "port": 5432,
+  "database": "inventario",
+  "role": "catalog_reader",
+  "schemas": ["productos"],
+  "tlsRootCertificate": "/ruta/absoluta/ca.pem"
+}
+```
+
+Configura `ADISDB_MCP_POSTGRES_DRIVER` con la ruta absoluta del JDBC de PostgreSQL y proporciona la contraseña al proceso mediante `ADISDB_MCP_POSTGRES_PASSWORD`. El perfil JSON contiene el alcance y el destino TLS. PostgreSQL verifica el nombre del servidor con `verify-full`.
+
+`list_catalog_relations` devuelve los nombres de relaciones y columnas que la cuenta puede leer dentro de los esquemas autorizados. La instantánea se genera en una transacción de solo lectura al inicio. Reinicia el proceso al cambiar el perfil, los permisos o los esquemas. La herramienta se publica sin argumentos y la auditoría registra la operación y su resultado. [Prueba del catálogo](tools/verify-mcp-catalog.py) · [Transporte MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
 ## Comparar tablas o consultas
 
 Abre **Comparación → Comparar tablas o consultas…**, selecciona los dos orígenes y asigna las columnas y la clave. Puedes guardar la receta o ejecutar la comparación. El resultado indica cuándo el límite dejó un lado incompleto. En ese caso se muestran los hallazgos confirmados y quedan sin determinar las ausencias que requieren leer el lado incompleto.
@@ -184,7 +207,7 @@ java -jar build/nexodb-studio.jar --cli migration plan POSTGRESQL migrations --r
 java -jar build/nexodb-studio.jar --cli migration promote POSTGRESQL migrations staging db.example.com:5432/app APLICAR
 ```
 
-La promoción a producción exige la confirmación `PRODUCCION`. El flujo manual **Promover migraciones de AdisDB** registra el JSON con versiones aplicadas y huellas. La aprobación comprueba la integridad de los archivos revisados en sandbox. La ejecución aplica `up.sql`, comprueba `verify.sql` en el destino y usa el historial para omitir versiones ya instaladas. En PostgreSQL puedes indicar un certificado de confianza con `ADISDB_PROMOTION_TLS_CA`. En GitHub Actions puedes definir el PEM como secreto `ADISDB_PROMOTION_TLS_CA_PEM` del ambiente. En motores cuyo DDL se confirma de inmediato, un fallo puede dejar cambios parciales que requieren revisar el historial y el script de reversión.
+La promoción a producción exige la confirmación `PRODUCCION`. El flujo manual **Promover migraciones de AdisDB** guarda el JSON con versiones aplicadas y huellas y conserva el informe de error si falla la CLI. La aprobación comprueba la integridad de los archivos revisados en sandbox. La ejecución aplica `up.sql`, comprueba `verify.sql` en el destino y usa el historial para omitir versiones ya instaladas. En PostgreSQL y MariaDB puedes indicar un certificado de confianza con `ADISDB_PROMOTION_TLS_CA`. En GitHub Actions puedes definir el PEM como secreto `ADISDB_PROMOTION_TLS_CA_PEM` del ambiente. En motores cuyo DDL se confirma de inmediato, un fallo puede dejar cambios parciales que requieren revisar el historial y el script de reversión.
 
 ## Automatización Git por proyecto — 0.19.46
 

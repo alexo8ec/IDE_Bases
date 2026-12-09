@@ -27,7 +27,11 @@ public final class AiSchemaContext {
     private AiSchemaContext() {}
 
     public static String header(JdbcSession session,String database) {
-        return "Motor: "+(session==null?"no especificado":session.profile().type().displayName())+"\nBase seleccionada: "+Objects.toString(database,"")+"\n";
+        String heading = "Motor: " + (session == null ? "no especificado" : session.profile().type().displayName())
+                + "\nBase seleccionada: " + Objects.toString(database, "") + "\n";
+        return session != null && session.profile().readOnly()
+                ? heading + "Restricción del perfil: solo lectura. No se permiten escrituras ni cambios de sesión.\n"
+                : heading;
     }
     /** Builds bounded context for a natural-language request without reading table rows. */
     public static Snapshot readForRequest(JdbcSession session,String database,String request)throws SQLException,InterruptedException {
@@ -39,13 +43,15 @@ public final class AiSchemaContext {
         List<SchemaMetadataReader.DbObject> selected=ranked.stream().filter(value->requestScore(value.name(),terms)>0).limit(MAX_TABLES).toList();
         if(selected.isEmpty())selected=ranked.stream().limit(Math.min(8,ranked.size())).toList();
         StringBuilder lookup=new StringBuilder();for(var object:selected)lookup.append("SELECT * FROM ").append(quote(object.name(),session.profile().type())).append(";\n");
-        Snapshot detail=read(session,database,lookup.toString());StringBuilder text=new StringBuilder(header(session,database));
+        Snapshot detail=read(session,database,lookup.toString());
+        String heading = header(session, database);
+        StringBuilder text = new StringBuilder(heading);
         text.append("Objetos disponibles en la base (tabla/vista; úsalo para elegir nombres reales):\n");
         int visible=Math.min(objects.size(),MAX_OBJECT_NAMES);for(int i=0;i<visible;i++)text.append("  ").append(objects.get(i).type()).append(' ').append(objects.get(i).name()).append('\n');
         List<String> warnings=new ArrayList<>(detail.warnings());
         if(objects.size()>visible)warnings.add("Lista de objetos limitada a "+MAX_OBJECT_NAMES+" de "+objects.size()+".");
         text.append("\nDetalle de los objetos más relacionados con la solicitud:\n");
-        String detailed=detail.text();int afterHeader=detailed.indexOf('\n');text.append(afterHeader>=0?detailed.substring(afterHeader+1):detailed);
+        text.append(detail.text(), heading.length(), detail.text().length());
         if(text.length()>MAX_TEXT){text.setLength(MAX_TEXT);warnings.add("El contexto para lenguaje natural fue truncado a 100.000 caracteres.");}
         return new Snapshot(text.toString(),detail.tables(),detail.columns(),detail.indexes(),warnings);
     }

@@ -36,6 +36,7 @@ SCENARIOS = {
     "search": "ui.NativePostgresDataSearchWindowTest",
     "toolbar": "ui.QueryEngineToolbarWindowTest",
     "project-catalog": "ui.SqlProjectPanelTest",
+    "mcp-catalog": "db.NativePostgresMcpCatalogTest",
     "checkpoint-crash": "db.SandboxProvidersTest",
 }
 
@@ -136,20 +137,30 @@ def run_fixture(args, folder):
                     ))
                 route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
                          if args.cut_network else nullcontext((None, None)))
+                fixture_env = dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password, ADISDB_QA_PG_BIN=str(pg))
+                if args.scenario == "mcp-catalog":
+                    fixture_env["ADISDB_MCP_POSTGRES_PASSWORD"] = uuid.uuid4().hex
                 with route as (relay_port, _):
                     if relay_port:
                         options.append(f"-Dadisdb.test.checkpoint.relayPort={relay_port}")
-                    result = subprocess.run([java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+                    test_command = [java, heap, f"-Djava.io.tmpdir={folder}", "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
                                 *options,
                                 *(["-Dnexodb.test.databaseCreationWindow=true"] if args.scenario == "create-database" else []),
                                 f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
-                                *test_args], capture_output=True, timeout=300 if args.checkpoint_rows > 301 else 120,
-                               creationflags=NO_WINDOW, env=dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password,
-                                                                 ADISDB_QA_PG_BIN=str(pg)))
+                                *test_args]
+                    result = subprocess.run(test_command, capture_output=True,
+                                            timeout=300 if args.checkpoint_rows > 301 else 120,
+                                            creationflags=NO_WINDOW, env=fixture_env)
                     sys.stdout.buffer.write(result.stdout)
                     sys.stderr.buffer.write(result.stderr)
                     if result.returncode:
                         raise SystemExit(result.returncode)
+                    if args.scenario == "mcp-catalog":
+                        clients = [sys.executable, ROOT / "tools/verify-mcp-catalog.py", java, jar, folder, str(port), driver]
+                        if args.mcp_sdk_dir:
+                            clients.extend(("--sdk-dir", args.mcp_sdk_dir.resolve(strict=True)))
+                        subprocess.run(clients, check=True, timeout=90, env=fixture_env)
+                        subprocess.run([*test_command, "verify"], check=True, timeout=25, env=fixture_env)
             finally:
                 if server.poll() is None:
                     try:
@@ -181,7 +192,10 @@ def main():
     parser.add_argument("--openssl", default="openssl")
     parser.add_argument("--scale", choices=("1", "1.25", "1.5", "2"), default="1")
     parser.add_argument("--scenario", choices=SCENARIOS, default="diagram")
+    parser.add_argument("--mcp-sdk-dir", type=Path, help="Optional local MCP Python SDK for the catalog fixture")
     args = parser.parse_args()
+    if args.mcp_sdk_dir and args.scenario != "mcp-catalog":
+        parser.error("--mcp-sdk-dir requires --scenario mcp-catalog")
     if not shutil.which("javac"):
         parser.error("A JDK with javac is required")
     if args.scenario == "backup-tasks" and args.h2_driver is None:

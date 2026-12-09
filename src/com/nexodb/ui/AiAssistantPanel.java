@@ -268,7 +268,7 @@ public final class AiAssistantPanel extends JPanel {
                 String outcome = "FAILED";
                 try {
                     var result = request.send(password);
-                    outcome = "OK";
+                    outcome = result.status() == AiClient.Status.COMPLETE ? "OK" : result.status().name();
                     return result;
                 } catch (InterruptedException interrupted) {
                     outcome = "CANCELLED";
@@ -337,7 +337,10 @@ public final class AiAssistantPanel extends JPanel {
         String preview() { return AiClient.preview(config, task, instruction, sql, schema, plan); }
 
         AiClient.Answer send(char[] secret) throws java.io.IOException, InterruptedException {
-            return new AiClient().request(config, secret, task, instruction, sql, schema, plan);
+            var answer = new AiClient().request(config, secret, task, instruction, sql, schema, plan);
+            var source = selection.session();
+            return source != null && source.profile().readOnly()
+                    ? AiClient.restrictToReadOnly(answer, source.profile().type()) : answer;
         }
     }
     private void showAnswer(AiClient.Answer response){answer.setText(response.text());answer.setCaretPosition(0);proposal.restoreText(response.sql());open.setEnabled(!response.sql().isBlank());UiLanguage.text(status,UiLanguage.key(response.sql().isBlank()?"Respuesta recibida sin SQL propuesto. Revisa las explicaciones y el diagnóstico.":"Propuesta lista. Revisa el SQL antes de abrirlo en el editor."));}

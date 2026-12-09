@@ -1,35 +1,35 @@
 {
-  "version": "0.19.207",
+  "version": "0.19.208",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "011093fbd19be0e27bfd6dea2fc54f1c03d519d1426e3e8afe43e359efc00894",
-  "notes": "AdisDB 0.19.207: En Proyecto SQL, PostgreSQL distingue sobrecargas para ir a su declaración, buscar usos y preparar el renombrado con vista previa de archivos y SQL de catálogo. La ayuda de firmas de Oracle distingue colecciones con nombre, incluidas VARRAY y tablas anidadas. SQL Server conserva la identidad de tipos definidos por el usuario cuando el argumento viene de una columna o de otra función. Respeta los permisos de lectura y mantiene sin resolver las referencias ambiguas.",
+  "sha256": "66736ae4554833cfaed45ded4149e0a8b33820e85bac6c262acaa22caf321512",
+  "notes": "AdisDB 0.19.208: El asistente adapta la sintaxis de límite de filas al motor y pide precisiones o explica permisos faltantes. El perfil de solo lectura impide cargar borradores de escritura o cambios de sesión. Vicky deja fuera del editor los bloques SQL truncados o ambiguos. La evaluación de IA distingue coincidencias, consultas equivalentes, aclaraciones, permisos denegados y errores de efecto en siete dialectos. MCP permite revisar un catálogo PostgreSQL limitado por rol y esquema. La promoción por TLS admite un certificado de confianza explícito en MariaDB.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "011093fbd19be0e27bfd6dea2fc54f1c03d519d1426e3e8afe43e359efc00894",
-      "sizeBytes": 40958528
+      "sha256": "66736ae4554833cfaed45ded4149e0a8b33820e85bac6c262acaa22caf321512",
+      "sizeBytes": 40971507
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "eb9abe13398c1609bd7dd5c4e2d28fb09f0a722d1063cd93cd014956a5318b1c",
-      "sizeBytes": 62413742
+      "sha256": "aabd3897fcbe21b3668bf8c6bca9f8915923abe2125b012a71271b1ccda74869",
+      "sizeBytes": 62426958
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "e0964a8139b3a5434e3db8709314647a90af4d5c0cff6fb74e57f6298420a388",
-      "sizeBytes": 61795832
+      "sha256": "01a231316d335dd1e871567b50f2e770e7af14cf2325277051edf01d1dc298c9",
+      "sizeBytes": 61807282
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "8d1bb93d7797731d976d6918efbf58d8b2e9f4b69504f0ef9529e7d2b4496a0b",
-      "sizeBytes": 53935611
+      "sha256": "452f5121a08d54f4fb53f378a0bfd7835f8888a36e28d1073537f7563611b481",
+      "sizeBytes": 53948563
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "b94fa95042ce11ab8c3fd44adf3bb1c35e5ecbec9a5b298231ff410de043a5a3",
-      "sizeBytes": 59093921
+      "sha256": "4815a9f8ba65ec0ca5361057ed0913cf77c7b56124c82bf0eab4c62aa383bae6",
+      "sizeBytes": 59106872
     }
   },
-  "sizeBytes": 40958528
+  "sizeBytes": 40971507
 }

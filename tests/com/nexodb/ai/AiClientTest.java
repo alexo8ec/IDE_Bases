@@ -33,11 +33,15 @@ public final class AiClientTest {
             new AiClient().request(new AiConfig(AiConfig.Provider.OLLAMA,URI.create(base+"/chat"),"local-test"),new char[0],AiClient.Task.GENERATE,"Generate a SELECT","","H2","");equal(null,auth.get());
             var openai=new AiConfig(AiConfig.Provider.OPENAI,URI.create(AiConfig.Provider.OPENAI.defaultEndpoint()),"user-selected-model");var body=AiClient.requestBody(openai,AiClient.Task.OPTIMIZE_PROCEDURE,"Preserve parameters","CREATE PROCEDURE x AS SELECT 1","SQL Server","");equal(false,body.get("store"));equal("user-selected-model",body.get("model"));if(body.containsKey("tools"))throw new AssertionError("Unexpected tools");var generated=AiClient.requestBody(openai,AiClient.Task.GENERATE,"Agrega una columna ice con contenido 1","","Motor: MySQL\nTABLE bm_productos","");contains(generated.get("instructions").toString(),"1 AS ice");contains(generated.get("instructions").toString(),"'ice' AS 1");
             verifySqlResponses();
+            verifyVickyResponses();
+            verifyReadOnlyDraft();
             for(String path:List.of("/redirect","/error"))try{new AiClient().request(new AiConfig(AiConfig.Provider.COMPATIBLE,URI.create(base+path),"model"),"secret-test-key".toCharArray(),AiClient.Task.GENERATE,"SQL","","","");throw new AssertionError("Expected HTTP error");}catch(java.io.IOException error){if(error.getMessage().contains("secret-test-key"))throw new AssertionError("Error leaked credential");}
             equal(0,redirected.get());
             for(String url:List.of("http://external.example/chat","https://user:password@example.com/chat","https://example.com/chat?key=secret"))try{new AiConfig(AiConfig.Provider.COMPATIBLE,URI.create(url),"model");throw new AssertionError("Unsafe endpoint accepted");}catch(IllegalArgumentException expected){}
             var tailscale=new AiConfig(AiConfig.Provider.VICKY,URI.create(AiConfig.Provider.VICKY.defaultEndpoint()),"");equal("vicky-core",tailscale.model());
             String naturalPrompt=AiClient.prompt(AiClient.Task.GENERATE,"Obtén los usuarios activos","","Motor: MySQL\nBase seleccionada: aitrol_db\nTABLE users\n  estado TINYINT","");contains(naturalPrompt,"lenguaje natural");contains(naturalPrompt,"Base seleccionada: aitrol_db");contains(naturalPrompt,"sin ejecutarlo");
+            contains(AiClient.prompt(AiClient.Task.GENERATE, "Primera fila", "", "Motor: SQL Server\nBase seleccionada: qa", ""), "TOP (n)");
+            contains(AiClient.prompt(AiClient.Task.GENERATE, "Primera fila", "", "Motor: Oracle\nBase seleccionada: qa", ""), "FETCH FIRST n ROWS ONLY");
             try{AiClient.prompt(AiClient.Task.GENERATE,"x".repeat(200001),"","","");throw new AssertionError("Unbounded context accepted");}catch(IllegalArgumentException expected){}
         }finally{server.stop(0);}
         System.out.println("AiClientTest: OK (HTTP contract, response completion, refusal, one unambiguous SQL block, Unicode, no tools, no redirects or credential disclosure)");
@@ -60,12 +64,14 @@ public final class AiClientTest {
                 List.of(block, Map.of("type", "refusal", "refusal", "No hay autorización."))), "HTTP 200");
         equal("", refused.sql());
         contains(refused.text(), "No hay autorización.");
+        equal(AiClient.Status.REFUSED, refused.status());
 
         for (String reason : List.of("length", "content_filter", "tool_calls", "function_call")) {
             var answer = AiClient.decode(AiConfig.Provider.COMPATIBLE, completion(reason, reply), "HTTP 200");
             equal("", answer.sql());
             contains(answer.text(), sql);
             contains(answer.diagnostics(), "El SQL no se cargó");
+            equal(AiClient.Status.INCOMPLETE, answer.status());
         }
         var unknown = new LinkedHashMap<String, Object>();
         unknown.put("finish_reason", null);
@@ -78,6 +84,7 @@ public final class AiClientTest {
                 completion("stop", reply + "\n\n```sql\nSELECT 2;\n```"), "HTTP 200");
         equal("", alternatives.sql());
         contains(alternatives.diagnostics(), "varios bloques SQL");
+        equal(AiClient.Status.AMBIGUOUS_SQL, alternatives.status());
         var unfinished = AiClient.decode(AiConfig.Provider.OLLAMA,
                 completion("stop", "```sql\nSELECT 2;"), "HTTP 200");
         equal("", unfinished.sql());
@@ -86,6 +93,33 @@ public final class AiClientTest {
                 completion("stop", "````text\n```sql\nSELECT 3;\n```\n````"), "HTTP 200").sql());
         equal("SELECT 4;", AiClient.decode(AiConfig.Provider.COMPATIBLE,
                 completion("stop", "```text\nNotes\n```\n```sql\nSELECT 4;\n```"), "HTTP 200").sql());
+    }
+
+    private static void verifyVickyResponses() throws Exception {
+        var clarification = AiClient.vickyAnswer(Map.of("text", "¿Qué columna representa el canal?"), "HTTP 200");
+        equal("", clarification.sql());
+        equal(AiClient.Status.COMPLETE, clarification.status());
+        var fenced = AiClient.vickyAnswer(Map.of("sql", "```sql\nSELECT 1;\n```"), "HTTP 200");
+        equal("SELECT 1;", fenced.sql());
+        var truncated = AiClient.vickyAnswer(Map.of("sql", "```sql\nSELECT 1;"), "HTTP 200");
+        equal("", truncated.sql());
+        equal(AiClient.Status.INCOMPLETE, truncated.status());
+        var alternatives = AiClient.vickyAnswer(Map.of("sql", "```sql\nSELECT 1;\n```\n```sql\nSELECT 2;\n```"), "HTTP 200");
+        equal("", alternatives.sql());
+        equal(AiClient.Status.AMBIGUOUS_SQL, alternatives.status());
+    }
+
+    private static void verifyReadOnlyDraft() throws Exception {
+        var mysql = com.nexodb.model.DatabaseType.MYSQL;
+        var read = new AiClient.Answer("Consulta.", "SELECT id FROM qa_order;");
+        equal(read, AiClient.restrictToReadOnly(read, mysql));
+        for (String sql : List.of("DELETE FROM qa_order WHERE id = 10;", "USE other_db;", "SELECT id FROM qa_order; UPDATE qa_order SET id=2;",
+                "SELECT id FROM qa_order FOR UPDATE;")) {
+            var rejected = AiClient.restrictToReadOnly(new AiClient.Answer("Revisa el SQL.", sql), mysql);
+            equal("", rejected.sql());
+            equal(AiClient.Status.READ_ONLY_REJECTED, rejected.status());
+            equal("Revisa el SQL.", rejected.text());
+        }
     }
 
     private static Map<String, Object> responses(String status, String messageStatus, List<Map<String, String>> content) {
