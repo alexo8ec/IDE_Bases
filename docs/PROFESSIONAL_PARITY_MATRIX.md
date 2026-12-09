@@ -1,5 +1,9 @@
 # Matriz de paridad profesional
 
+## 0.19.206 · Firmas con tipos compuestos frente a DataGrip
+
+La ayuda de firmas amplía su cobertura en PostgreSQL a campos anidados y dominios sobre arreglos. La prueba nativa verificó la identidad de tipo con permisos por columna. Siguen pendientes la resolución de tipos complejos en más dialectos y la refactorización por firma. [Pruebas](TEST_MATRIX.md#019206--tipos-compuestos-de-postgresql)
+
 ## 0.19.203 · Ordenación de operaciones de conjunto
 
 La mejora del editor frente a DataGrip cubre el nombre de las columnas disponibles en el ORDER BY global de consultas combinadas. PostgreSQL comprobó el comportamiento con resultados reales. La evaluación ampliada conserva **7,32/10** hasta completar los recorridos de catálogo, refactorización y distribución pendientes. [Pruebas](TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)

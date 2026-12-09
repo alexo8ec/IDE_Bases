@@ -1,5 +1,7 @@
 # AdisDB — evaluación de excelencia
 
+**0.19.206.** La madurez global sigue en **7,42/10** y el editor SQL en **7/10**. PostgreSQL aporta evidencia nativa de tipos compuestos, dominios sobre arreglos y permisos por columna. El criterio de tipos, firmas y refactorización conserva **1/2** hasta completar la cobertura entre dialectos y la refactorización por firma. [Pruebas](docs/TEST_MATRIX.md#019206--tipos-compuestos-de-postgresql)
+
 **0.19.205.** Madurez global de **7,42/10**. Transferencias sube de **7/10 a 8/10** porque la reanudación persistente pasó de **1/2 a 2/2** con 50.002 filas en los siete destinos relacionales que admiten reanudación. Las búsquedas agrupadas en MySQL y MariaDB y la resolución de firmas con arreglos en PostgreSQL amplían la evidencia. Quedan las recetas en más rutas, el traslado de objetos avanzados y el estrés prolongado. [Resultados](docs/TEST_MATRIX.md#019205--recuperación-de-50002-filas)
 
 **0.19.204.** Madurez global de **7,32/10**, con experiencia visual en **8/10** y distribución en **6/10**. La revisión de IA y la ventana principal aprobaron en los dos paquetes nativos de macOS. La nota conserva los criterios de aceptación pendientes, entre ellos la instalación y actualización gráfica en equipos de usuario y los recorridos con operadores. La firma pública y la notarización quedan aplazadas. [Evidencia del candidato](docs/TEST_MATRIX.md#019204--ventana-y-paquetes-de-escritorio)

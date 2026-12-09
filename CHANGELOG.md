@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.206 — firmas SQL con tipos compuestos de PostgreSQL
+
+- La ayuda de firmas reconoce campos de tipos compuestos, incluidos campos anidados, nombres entrecomillados y valores devueltos por funciones. Usa el tipo exacto del campo al identificar la sobrecarga.
+- Distingue elementos y cortes de dominios sobre arreglos. Cuando el campo es inaccesible, se eliminó o su tipo es desconocido, la ayuda muestra las firmas disponibles sin elegir una por su cuenta.
+
 ## 0.19.205 — recuperación de transferencias y firmas de PostgreSQL
 
 - La validación de reanudación cubre la escritura del lote, el momento anterior al COMMIT, el cierre tras confirmar y la pérdida del acuse por red. Comprueba claves compuestas, restricciones CHECK y repetición sin duplicados.

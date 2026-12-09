@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.206 · Tipos compuestos de PostgreSQL en el editor
+
+- La ayuda de firmas usa los identificadores de tipo del catálogo para campos anidados, dominios y nombres entrecomillados. Reconoce campos de resultados de funciones y distingue el tipo de un elemento del de un corte cuando el arreglo está envuelto en un dominio.
+- El laboratorio PostgreSQL 16.9 por TLS contrastó las sobrecargas con el servidor bajo un rol con SELECT por columna. La inferencia queda abierta para campos inaccesibles, eliminados o de tipo desconocido. [Pruebas](docs/TEST_MATRIX.md#019206--tipos-compuestos-de-postgresql)
+- El actualizador identificó y verificó los cinco paquetes de escritorio por plataforma. Windows portable y Debian x64 pasaron la transición desde 0.19.205. El candidato tiene comprobación de empaquetado para macOS Intel y Apple Silicon. Quedan pendientes sus ensayos gráficos en estos binarios y la firma pública. [Manifiesto](dist/update-manifest.json) · [Informe](dist/publication-report.json)
+
 ## 0.19.205 · Recuperación de transferencias por lotes
 
 - El escenario nativo de 50.002 filas interrumpe al escritor en el quinto lote, después de escribir y antes de registrar el COMMIT, antes de confirmar, después de confirmar o al perder el acuse por TCP. Verifica el mismo diario, las 25.001 relaciones compuestas, las restricciones activas, una fila concurrente y una repetición sin inserciones. Registra tiempos, consultas por clave y picos de memoria por área del heap. [Matriz de pruebas](docs/TEST_MATRIX.md#019205--recuperación-de-50002-filas)

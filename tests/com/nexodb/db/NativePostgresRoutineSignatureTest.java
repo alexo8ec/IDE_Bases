@@ -106,6 +106,7 @@ public final class NativePostgresRoutineSignatureTest {
                         || !"integer".equals(row.getString(3)) || !"integer[]".equals(row.getString(4)))
                     throw new AssertionError("The inspected overloads did not agree with PostgreSQL");
             }
+            verifyCompositeArguments(session);
             var constructed = require(session, "SELECT pick(ARRAY['A'::primary_app.\"CaseCode\", 'B'::primary_app.\"CaseCode\"])",
                     "primary_app", "text", false);
             if (!constructed.parameters().get(0).type().endsWith("[]")) throw new AssertionError("Lost exact domain array from constructor");
@@ -169,7 +170,55 @@ public final class NativePostgresRoutineSignatureTest {
                 if (!rows.next() || rows.getInt(1) != 0) throw new AssertionError("A routine under inspection executed");
             }
         }
-        System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, domain and array subscripts, editor search_path on the auxiliary connection, mismatched role rejected, named/default input, exact column OIDs, numeric types, conservative complex expressions, zero args and conservative unknown/variadic)");
+        System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, composite fields, domain and array subscripts, "
+                + "column grants, editor search_path, mismatched role, named/default input, numeric types and variadic arguments)");
+    }
+
+    private static void verifyCompositeArguments(JdbcSession session) throws Exception {
+        try (var sql = session.connection().createStatement()) {
+            sql.execute("CREATE TYPE primary_app.contact AS (\"Code\" secondary_app.\"CaseCode\", obsolete int)");
+            sql.execute("ALTER TYPE primary_app.contact DROP ATTRIBUTE obsolete");
+            sql.execute("CREATE DOMAIN primary_app.code_list AS primary_app.\"CaseCode\"[]");
+            sql.execute("CREATE TYPE primary_app.profile AS (\"Contact\" primary_app.contact, codes primary_app.code_list)");
+            sql.execute("CREATE DOMAIN primary_app.profile_domain AS primary_app.profile");
+            sql.execute("CREATE TABLE primary_app.profiles(details primary_app.profile_domain, private_details primary_app.profile)");
+            sql.execute("CREATE FUNCTION primary_app.make_contact() RETURNS primary_app.contact LANGUAGE sql AS $$ "
+                    + "SELECT ROW('A')::primary_app.contact $$");
+            sql.execute("INSERT INTO primary_app.profiles VALUES "
+                    + "(ROW(make_contact(), ARRAY['B'::primary_app.\"CaseCode\"])::primary_app.profile, NULL)");
+            sql.execute("CREATE ROLE signature_reader");
+            sql.execute("GRANT USAGE ON SCHEMA primary_app, secondary_app TO signature_reader");
+            sql.execute("GRANT SELECT (details) ON primary_app.profiles TO signature_reader");
+            sql.execute("SET ROLE signature_reader");
+            try {
+                String source = " FROM primary_app.profiles p";
+                var member = require(session, "SELECT pick((p.details).\"Contact\".\"Code\")" + source,
+                        "primary_app", "text", false);
+                if (!"secondary_app.\"CaseCode\"".equals(member.parameters().get(0).type()))
+                    throw new AssertionError("A nested field lost its domain OID");
+                require(session, "SELECT pick((make_contact()).\"Code\")", "primary_app", "text", false);
+                require(session, "SELECT pick((CAST(NULL AS contact)).\"Code\")", "primary_app", "text", false);
+                require(session, "SELECT pick((p.details).codes[1])" + source, "primary_app", "text", false);
+                var slice = require(session, "SELECT pick((p.details).codes[:1])" + source, "primary_app", "text", false);
+                if (!"\"CaseCode\"[]".equals(slice.parameters().get(0).type()))
+                    throw new AssertionError("A slice through a domain must have the underlying array type");
+                require(session, "SELECT pick((p.private_details).\"Contact\".\"Code\")" + source, null, null, true);
+                require(session, "SELECT mix((p.details).\"Contact\".obsolete)" + source, null, null, true);
+                require(session, "SELECT pick((p.details).contact.\"Code\")" + source, null, null, true);
+                require(session, "SELECT mix((1).anything)", null, null, true);
+                try (var rows = sql.executeQuery("""
+                        SELECT pick((details)."Contact"."Code"), pick((make_contact())."Code"),
+                               pick((details).codes[1]), pick((details).codes[:1])
+                        FROM primary_app.profiles
+                        """)) {
+                    if (!rows.next() || !"two".equals(rows.getString(1)) || !"two".equals(rows.getString(2))
+                            || !"one".equals(rows.getString(3)) || !"array".equals(rows.getString(4)))
+                        throw new AssertionError("The inspected composite fields did not agree with PostgreSQL");
+                }
+            } finally {
+                sql.execute("RESET ROLE");
+            }
+        }
     }
 
     private static SqlRoutineSignatures.Signature require(JdbcSession session, String sql, String schema,
