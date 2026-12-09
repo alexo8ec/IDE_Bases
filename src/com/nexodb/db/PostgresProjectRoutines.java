@@ -67,6 +67,10 @@ final class PostgresProjectRoutines {
                 throw new SQLException(tr("Cambió la base, el rol o la ruta de esquemas durante la lectura de firmas."));
             String ddl = newName == null ? "" : "ALTER FUNCTION " + chosen.identity() + " RENAME TO " + quote(newName) + ";";
             return new Preview(context, hits, List.copyOf(catalog.values()), ddl);
+        } catch (IOException | SQLException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new SQLException(tr("No se pudo cerrar la lectura auxiliar del catálogo."), failure);
         }
     }
 
@@ -101,12 +105,21 @@ final class PostgresProjectRoutines {
     }
 
     private static String canonicalType(JdbcSession reader, String spelling) throws SQLException {
-        try (var query = reader.connection().prepareStatement(
-                "SELECT pg_catalog.format_type(pg_catalog.to_regtype(?)::oid, NULL)")) {
+        try (var query = reader.connection().prepareStatement("""
+                SELECT pg_catalog.format_type(t.oid, NULL), n.nspname
+                FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                WHERE t.oid = pg_catalog.to_regtype(?)
+                """)) {
             query.setQueryTimeout(5);
             query.setString(1, spelling);
             try (var rows = query.executeQuery()) {
-                return rows.next() ? rows.getString(1) : null;
+                if (!rows.next()) return null;
+                if (!"pg_catalog".equals(rows.getString(2))) {
+                    var tokens = QueryEditSupport.tokenize(spelling, DIALECT);
+                    if (tokens.size() < 3 || !tokens.get(0).name() || !tokens.get(1).keyword(".") || !tokens.get(2).name())
+                        return null;
+                }
+                return rows.getString(1);
             }
         } catch (SQLException invalidType) {
             if ("42601".equals(invalidType.getSQLState()) || "22P02".equals(invalidType.getSQLState())) return null;
@@ -118,8 +131,10 @@ final class PostgresProjectRoutines {
         try (var query = reader.connection().prepareStatement("""
                 SELECT p.oid::bigint, o.identity, pg_catalog.pg_get_functiondef(p.oid)
                 FROM pg_catalog.pg_proc p
-                CROSS JOIN LATERAL pg_catalog.pg_identify_object('pg_catalog.pg_proc'::regclass, p.oid, 0) o
+                CROSS JOIN LATERAL pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, p.oid, 0) o
                 WHERE p.oid = pg_catalog.to_regprocedure(?) AND p.prokind = 'f'
+                  AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+                  AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
                 """)) {
             query.setQueryTimeout(5);
             query.setString(1, lookup);
@@ -155,6 +170,6 @@ final class PostgresProjectRoutines {
     private static String quote(String identifier) { return JdbcDatabaseContext.quote(identifier, DIALECT); }
 
     private static IOException unresolved(Hit hit) {
-        return new IOException(tr("No se pudo verificar la firma de PostgreSQL en ") + hit.file() + ":" + hit.line());
+        return new IOException(tr("No se pudo verificar la firma de PostgreSQL en") + " " + hit.file() + ":" + hit.line());
     }
 }

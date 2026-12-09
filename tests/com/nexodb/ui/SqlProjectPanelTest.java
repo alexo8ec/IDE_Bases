@@ -75,12 +75,15 @@ public final class SqlProjectPanelTest {
             require(Path.of(dataDirectory.toString()).toRealPath().equals(lab.resolve("data").toRealPath()),
                     "Expected disposable PostgreSQL data directory");
             prepareCatalog(admin);
+            admin.execute("CREATE FUNCTION \"Lab_\".project_probe(integer) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$", 1);
+            admin.execute("CREATE FUNCTION \"Lab_\".project_probe(text) RETURNS int LANGUAGE sql AS $$ SELECT 2 $$", 1);
             admin.execute("CREATE ROLE catalog_reader LOGIN PASSWORD '" + new String(password) + "'", 1);
             admin.execute("GRANT USAGE ON SCHEMA \"Lab_\" TO catalog_reader", 1);
             admin.execute("GRANT SELECT (identidad) ON \"Lab_\".\"registro_1\" TO catalog_reader", 1);
             admin.execute("GRANT SELECT ON \"Lab_\".\"vista_riesgo\" TO catalog_reader", 1);
             try (var reader = JdbcSession.open(postgres(port, "catalog_reader", url, driver), password)) {
                 verifyCatalogNavigation(lab.resolve("catalog-project"), reader, true);
+                verifyRoutineNavigation(lab.resolve("routine-project"), reader);
                 var metadata = reader.connection().getMetaData();
                 System.out.println("SqlProjectPanelTest: OK (PostgreSQL " + metadata.getDatabaseProductVersion()
                         + ", JDBC " + metadata.getDriverVersion() + ", TLS, column grant and invisible relation)");
@@ -89,6 +92,26 @@ public final class SqlProjectPanelTest {
             Arrays.fill(adminPassword, '\0');
             Arrays.fill(password, '\0');
         }
+    }
+
+    private static void verifyRoutineNavigation(Path root, JdbcSession reader) throws Exception {
+        var project = SqlProjectService.create(root, "Routines");
+        Path source = Path.of("calls.sql"), expected = Path.of("integer.sql"), other = Path.of("text.sql");
+        project.write(source, "SELECT \"Lab_\".project_probe(1);");
+        project.write(expected, "CREATE FUNCTION \"Lab_\".project_probe(integer) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;");
+        project.write(other, "CREATE FUNCTION \"Lab_\".project_probe(text) RETURNS int LANGUAGE sql AS $$ SELECT 2 $$;");
+        var holder = new AtomicReference<SqlProjectPanel>();
+        SwingUtilities.invokeAndWait(() -> holder.set(new SqlProjectPanel(project, path -> {}, () -> reader, (session, item) -> {})));
+        var panel = holder.get();
+        var tree = field(panel, "tree", JTree.class);
+        await(() -> tree.getRowCount() >= 4 && !field(panel, "busy", Boolean.class));
+        SwingUtilities.invokeAndWait(() -> selectTreePath(tree, source));
+        await(() -> source.equals(field(panel, "current", Path.class)) && !field(panel, "busy", Boolean.class));
+        var editor = field(panel, "editor", SqlEditorPane.class);
+        SwingUtilities.invokeAndWait(() -> definitionAt(editor, "project_probe"));
+        await(() -> expected.equals(field(panel, "current", Path.class)) && !field(panel, "busy", Boolean.class));
+        equal("project_probe", editor.getSelectedText());
+        System.out.println("SqlProjectPanelTest: OK (F12 opens only the matching PostgreSQL overload in its source file)");
     }
 
     private static ConnectionProfile postgres(int port, String user, String url, Path driver) {

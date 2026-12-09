@@ -66,8 +66,50 @@ public final class NativeOracleRoutineSignatureTest {
                 require(answer.exact() != null, answer);
             }
             require(READER.equals(JdbcDatabaseContext.oracleSchema(reader.connection())), "Changed editor schema");
+            verifyCollectionSignatures(owner, reader);
         }
         System.out.println("NativeOracleRoutineSignatureTest: OK (package overloads, defaults, named and nested arguments, restricted catalog)");
+    }
+
+    private static void verifyCollectionSignatures(JdbcSession owner, JdbcSession reader) throws Exception {
+        try (var sql = owner.connection().createStatement()) {
+            sql.execute("CREATE TYPE QA_NUMBER_LIST AS VARRAY(4) OF NUMBER");
+            sql.execute("CREATE TYPE \"QaTextList\" AS TABLE OF VARCHAR2(32)");
+            sql.execute("CREATE TYPE QA_PRIVATE_LIST AS TABLE OF NUMBER");
+            sql.execute("""
+                    CREATE PACKAGE QA_COLLECTION_SIG AS
+                      FUNCTION pick(p QA_NUMBER_LIST) RETURN NUMBER;
+                      FUNCTION pick(p "QaTextList") RETURN NUMBER;
+                      FUNCTION make_list RETURN QA_NUMBER_LIST;
+                    END QA_COLLECTION_SIG;
+                    """);
+            sql.execute("""
+                    CREATE PACKAGE BODY QA_COLLECTION_SIG AS
+                      FUNCTION pick(p QA_NUMBER_LIST) RETURN NUMBER IS BEGIN RETURN 1; END;
+                      FUNCTION pick(p "QaTextList") RETURN NUMBER IS BEGIN RETURN 2; END;
+                      FUNCTION make_list RETURN QA_NUMBER_LIST IS BEGIN RETURN QA_NUMBER_LIST(3); END;
+                    END QA_COLLECTION_SIG;
+                    """);
+            sql.execute("GRANT EXECUTE ON QA_NUMBER_LIST TO " + READER);
+            sql.execute("GRANT EXECUTE ON \"QaTextList\" TO " + READER);
+            sql.execute("GRANT EXECUTE ON QA_COLLECTION_SIG TO " + READER);
+        }
+        String call = "SELECT " + OWNER + ".qa_collection_sig.pick(";
+        String numbers = call + "CAST(MULTISET(SELECT 7 FROM dual) AS " + OWNER + ".QA_NUMBER_LIST)) FROM dual";
+        String texts = call + "CAST(MULTISET(SELECT 'x' FROM dual) AS " + OWNER + ".\"QaTextList\")) FROM dual";
+        var first = resolve(reader, numbers, "pick");
+        var second = resolve(reader, texts, "pick");
+        require(first.exact() != null && first.exact().parameters().get(0).typeIdentity().equals(
+                java.util.List.of(OWNER, "QA_NUMBER_LIST")), first);
+        require(second.exact() != null && second.exact().parameters().get(0).typeIdentity().equals(
+                java.util.List.of(OWNER, "QaTextList")), second);
+        require("1".equals(StoredObjectService.scalar(reader.connection(), numbers)), numbers);
+        require("2".equals(StoredObjectService.scalar(reader.connection(), texts)), texts);
+        var nested = resolve(reader, call + OWNER + ".qa_collection_sig.make_list()) FROM dual", "pick");
+        require(nested.exact() != null && nested.exact().specificName().equals(first.exact().specificName()), nested);
+        var denied = resolve(reader, call + "CAST(NULL AS " + OWNER + ".QA_PRIVATE_LIST)) FROM dual", "pick");
+        require(denied.exact() == null && denied.arguments().equals(java.util.List.of("?")), denied);
+        System.out.println("Oracle collection signatures: OK (VARRAY and nested table overloads, quoted identity, restricted grants)");
     }
 
     private static JdbcSession open(int port, String driver, String user, String variable) throws Exception {

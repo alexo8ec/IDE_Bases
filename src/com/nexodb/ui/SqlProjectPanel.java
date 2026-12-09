@@ -339,7 +339,7 @@ public final class SqlProjectPanel extends JPanel {
             if (selected.hit() == null) openCatalog(scope, selected.item());
             else openSymbol(index, selected.hit());
         } else if (selected.hit() != null) {
-            askRename(index, selected.hit(), dialect);
+            askRename(index, selected.hit(), dialect, catalogSession.get());
         }
     }
 

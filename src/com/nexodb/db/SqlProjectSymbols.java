@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import static com.nexodb.util.I18n.tr;
+
 /** Index of relation declarations and references with dialect-aware identifier ranges. */
 public final class SqlProjectSymbols {
     private SqlProjectSymbols() {}
@@ -450,7 +452,7 @@ public final class SqlProjectSymbols {
     private record Installed(Edit edit, byte[] original, String hash) {}
 
     public static void apply(SqlProjectService project, RenamePlan plan) throws IOException {
-        if (plan.catalog != null) throw new IOException("El renombrado requiere volver a verificar el catálogo activo.");
+        if (plan.catalog != null) throw new IOException(tr("El renombrado requiere volver a verificar el catálogo activo."));
         verifyProject(project, plan.hashes);
         apply(project, plan.edits, plan.hashes);
     }
@@ -463,7 +465,7 @@ public final class SqlProjectSymbols {
         var review = plan.catalog;
         if (review.session() != active || !review.preview().equals(
                 PostgresProjectRoutines.preview(review.index(), review.hit(), review.name(), active)))
-            throw new IOException("Cambió la firma o el contexto del catálogo desde la vista previa. Vuelve a revisar.");
+            throw new IOException(tr("Cambió la firma o el contexto del catálogo desde la vista previa. Vuelve a revisar."));
         verifyProject(project, plan.hashes);
         apply(project, plan.edits, plan.hashes);
     }

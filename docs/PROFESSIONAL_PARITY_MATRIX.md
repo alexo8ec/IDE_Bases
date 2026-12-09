@@ -1,5 +1,13 @@
 # Matriz de paridad profesional
 
+## 0.19.207 · Firmas SQL en tres catálogos
+
+Frente al editor de DataGrip, se amplía la evidencia con tipos de alias en SQL Server y colecciones en Oracle, además de la navegación y el renombrado por firma en PostgreSQL. La refactorización de rutinas en otros motores y el SQL dinámico conservan cobertura pendiente. [Pruebas](TEST_MATRIX.md#019207--firmas-sql-y-distribución)
+
+## En desarrollo · Navegación y renombrado por firma frente a DataGrip
+
+El proyecto puede distinguir una sobrecarga de PostgreSQL para navegar a su archivo, buscar sus usos y preparar un cambio de nombre con SQL de revisión. En Oracle, la ayuda de firmas distingue colecciones de esquema homónimas por su identidad de catálogo y conserva los nombres entrecomillados. Sigue pendiente extender el renombrado por firma a otros dialectos. [Pruebas](TEST_MATRIX.md#en-desarrollo--renombrado-por-firma-y-colecciones-de-oracle)
+
 ## 0.19.206 · Firmas con tipos compuestos frente a DataGrip
 
 La ayuda de firmas amplía su cobertura en PostgreSQL a campos anidados y dominios sobre arreglos. La prueba nativa verificó la identidad de tipo con permisos por columna. Siguen pendientes la resolución de tipos complejos en más dialectos y la refactorización por firma. [Pruebas](TEST_MATRIX.md#019206--tipos-compuestos-de-postgresql)

@@ -198,8 +198,8 @@ public final class NativePostgresRoutineSignatureTest {
             if (uses.size() != 2 || !uses.get(0).declaration() || !uses.get(0).file().equals(definition))
                 throw new AssertionError("The selected signature did not navigate to exactly one declaration: " + uses);
 
-            var proposed = index.prepareRoutineRename(hit, "refactor_contact", session);
-            if (proposed.edits().size() != 2 || proposed.catalogSql().isBlank())
+            var initial = index.prepareRoutineRename(hit, "refactor_contact", session);
+            if (initial.edits().size() != 2 || initial.catalogSql().isBlank())
                 throw new AssertionError("Missing the catalog statement or affected files");
             if (!project.read(definition).text().equals(declarations) || !project.read(references).text().equals(calls))
                 throw new AssertionError("Preview changed the project");
@@ -207,12 +207,15 @@ public final class NativePostgresRoutineSignatureTest {
             project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(NULL);");
             var ambiguous = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             rejectProjectRename(() -> ambiguous.prepareRoutineRename(ambiguous.at(references, hit.start()), "refactor_contact", session));
-            rejectProjectRename(() -> SqlProjectSymbols.apply(project, proposed, session));
+            rejectProjectRename(() -> SqlProjectSymbols.apply(project, initial, session));
+            project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(NULL::contact);");
+            var unqualified = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            rejectProjectRename(() -> unqualified.prepareRoutineRename(unqualified.at(references, hit.start()), "refactor_contact", session));
             Files.delete(root.resolve("ambiguous.sql"));
             sql.execute("CREATE OR REPLACE FUNCTION primary_app.refactor_probe(value primary_app.contact) "
                     + "RETURNS int LANGUAGE sql AS $$ SELECT 3 $$");
-            rejectProjectRename(() -> SqlProjectSymbols.apply(project, proposed, session));
-            proposed = index.prepareRoutineRename(hit, "refactor_contact", session);
+            rejectProjectRename(() -> SqlProjectSymbols.apply(project, initial, session));
+            var proposed = index.prepareRoutineRename(hit, "refactor_contact", session);
             SqlProjectSymbols.apply(project, proposed, session);
             var renamed = project.read(references).text();
             if (!renamed.contains("primary_app.\"refactor_contact\"(NULL::primary_app.contact)")
@@ -222,7 +225,12 @@ public final class NativePostgresRoutineSignatureTest {
             try (var row = sql.executeQuery("SELECT primary_app.refactor_probe(NULL::primary_app.contact)")) {
                 if (!row.next() || row.getInt(1) != 3) throw new AssertionError("File changes wrote to the database");
             }
-            sql.execute(proposed.catalogSql());
+            sql.execute("SET search_path TO pg_catalog");
+            try {
+                sql.execute(proposed.catalogSql());
+            } finally {
+                sql.execute("SET search_path TO primary_app, secondary_app");
+            }
             try (var row = sql.executeQuery("SELECT primary_app.refactor_contact(NULL::primary_app.contact), primary_app.refactor_probe(42)")) {
                 if (!row.next() || row.getInt(1) != 3 || row.getInt(2) != 2)
                     throw new AssertionError("Catalog SQL renamed the wrong overload");

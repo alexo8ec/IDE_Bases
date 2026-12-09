@@ -28,10 +28,19 @@ public final class NativeSqlServerRoutineSignatureTest {
                 statement.execute("CREATE FUNCTION dbo.qa_total(@p decimal(12,2)) RETURNS decimal(12,2) AS BEGIN RETURN @p END");
                 statement.execute("CREATE FUNCTION dbo.qa_big(@p bigint) RETURNS bigint AS BEGIN RETURN @p END");
                 statement.execute("CREATE FUNCTION dbo.qa_unicode(@p nvarchar(10)) RETURNS nvarchar(10) AS BEGIN RETURN @p END");
+                statement.execute("CREATE TYPE dbo.[Branch Code] FROM nvarchar(12) NULL");
+                statement.execute("CREATE TABLE dbo.other_branches(code dbo.[Branch Code])");
                 connection.setCatalog("adisdb_diagram");
                 statement.execute("CREATE FUNCTION dbo.routine_catalog_qa(@code int) RETURNS bigint AS BEGIN RETURN @code END");
                 statement.execute("CREATE TYPE sales.[Branch Code] FROM nvarchar(12) NULL");
                 statement.execute("CREATE FUNCTION sales.typed_argument(@code sales.[Branch Code]) RETURNS nvarchar(12) AS BEGIN RETURN @code END");
+                statement.execute("CREATE FUNCTION sales.return_code(@code sales.[Branch Code]) RETURNS sales.[Branch Code] AS BEGIN RETURN @code END");
+                statement.execute("CREATE TABLE sales.branches(public_code sales.[Branch Code], private_code sales.[Branch Code])");
+                statement.execute("INSERT INTO sales.branches VALUES (N'A1', N'B2')");
+                statement.execute("CREATE USER adisdb_branch_reader WITHOUT LOGIN");
+                statement.execute("GRANT SELECT ON OBJECT::sales.branches(public_code) TO adisdb_branch_reader");
+                statement.execute("GRANT EXECUTE ON OBJECT::sales.typed_argument TO adisdb_branch_reader");
+                statement.execute("GRANT REFERENCES ON TYPE::sales.[Branch Code] TO adisdb_branch_reader");
                 statement.execute("CREATE FUNCTION sales.rows_for_customer(@code int) RETURNS TABLE AS RETURN(SELECT @code AS code)");
             } finally {
                 connection.setCatalog("master");
@@ -54,6 +63,27 @@ public final class NativeSqlServerRoutineSignatureTest {
                 throw new AssertionError("Alias and length must appear without marking a known overload: " + alias);
             }
             requireReturn(session, "SELECT * FROM adisdb_diagram.sales.rows_for_customer(1)", "TABLE");
+            String call = "SELECT [adisdb_diagram].sales.typed_argument(";
+            String source = " FROM [adisdb_diagram].sales.branches b";
+            String typed = call + "b.public_code)" + source;
+            requireReturn(session, typed, "nvarchar(12)");
+            requireReturn(session, call + "[adisdb_diagram].sales.return_code(b.public_code))" + source, "nvarchar(12)");
+            if (!"A1".equals(StoredObjectService.scalar(connection, typed)))
+                throw new AssertionError("SQL Server did not return the fixture column");
+            requireUnknown(session, call + "o.code) FROM dbo.other_branches o", "[dbo].[Branch Code]");
+            requireUnknown(session, call + "public_code)" + source + " CROSS JOIN [adisdb_diagram].sales.branches c", "?");
+            connection.setCatalog("adisdb_diagram");
+            try (var statement = connection.createStatement()) {
+                statement.execute("EXECUTE AS USER = 'adisdb_branch_reader'");
+                try {
+                    requireReturn(session, "SELECT sales.typed_argument(b.public_code) FROM sales.branches b", "nvarchar(12)");
+                    requireUnknown(session, "SELECT sales.typed_argument(b.private_code) FROM sales.branches b", "?");
+                } finally {
+                    statement.execute("REVERT");
+                }
+            } finally {
+                connection.setCatalog("master");
+            }
             try (var reader = session.openAuxiliary(true)) {
                 var answer = SqlRoutineSignatures.resolve(session, reader, "SELECT dbo.routine_catalog_qa(1)", 15);
                 if (answer.exact() == null) throw new AssertionError("Same-context auxiliary lookup failed");
@@ -73,7 +103,14 @@ public final class NativeSqlServerRoutineSignatureTest {
             if (!"master".equals(connection.getCatalog())) throw new AssertionError("The catalog lookup changed the editor database");
             com.nexodb.ui.NativeRoutineSignatureWindowTest.verifySqlServer(session);
         }
-        System.out.println("NativeSqlServerRoutineSignatureTest: OK (three-part names, homonymous functions, aliases and lengths, table-valued result, active user and unchanged catalog)");
+        System.out.println("NativeSqlServerRoutineSignatureTest: OK (column and return alias identities, cross-database names, "
+                + "ambiguity, column grants, table-valued result, active user and unchanged catalog)");
+    }
+
+    private static void requireUnknown(JdbcSession session, String sql, String argument) throws Exception {
+        var result = SqlRoutineSignatures.resolve(session, sql, sql.indexOf('(') + 1);
+        if (result.exact() != null || result.compatible() != null || !result.arguments().equals(java.util.List.of(argument)))
+            throw new AssertionError(sql + " incorrectly resolved to " + result);
     }
 
     private static void requireReturn(JdbcSession session, String sql, String expected) throws Exception {

@@ -1,5 +1,9 @@
 # AdisDB — hoja maestra de ejecución
 
+**0.19.207.** SQL Server conserva los tipos definidos por el usuario en columnas y resultados de funciones al resolver firmas. Se entrega el renombrado por firma de PostgreSQL y la resolución de colecciones de Oracle. Los siguientes criterios de editor son el renombrado entre archivos y catálogos en más motores y la detección de referencias dinámicas. [Pruebas](docs/TEST_MATRIX.md#019207--firmas-sql-y-distribución)
+
+**En desarrollo sobre 0.19.206.** Proyecto SQL prepara el renombrado de una sobrecarga de PostgreSQL y revalida la firma antes de editar archivos. Oracle amplía el análisis a colecciones SQL con nombre. La siguiente etapa de editor extiende la navegación por firma a otros dialectos y cubre argumentos inferidos con mayor profundidad. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-por-firma-y-colecciones-de-oracle)
+
 **0.19.206.** La ayuda de firmas cubre campos compuestos y dominios de PostgreSQL con permisos por columna. Sigue pendiente la navegación y el renombrado por firma entre archivos y catálogos, así como ampliar la resolución de tipos complejos a otros dialectos. [Pruebas](docs/TEST_MATRIX.md#019206--tipos-compuestos-de-postgresql)
 
 **0.19.205.** La recuperación por lotes cubre cuatro puntos de fallo y comprueba las relaciones, las restricciones y la repetición. MySQL y MariaDB agrupan búsquedas por clave en transferencias elegibles. PostgreSQL distingue elementos y cortes de arreglo al resolver la firma. Las siguientes mejoras de editor son tipos compuestos y refactorización por firma. [Pruebas](docs/TEST_MATRIX.md#019205--recuperación-de-50002-filas)

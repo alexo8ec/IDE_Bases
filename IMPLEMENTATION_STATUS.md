@@ -1,5 +1,17 @@
 # AdisDB — estado de implementación
 
+## 0.19.207 · Firmas de SQL Server y refactorización de PostgreSQL
+
+- La lectura de tipos de SQL Server conserva la base, el esquema y el nombre del tipo de alias para columnas y retornos de funciones. La prueba de LocalDB distinguió tipos entre bases y dejó sin resolver las referencias ambiguas o privadas.
+- Proyecto SQL incorpora la navegación por firma y la vista previa de renombrado de PostgreSQL. Oracle incorpora la resolución de tipos de colección de esquema. [Pruebas](docs/TEST_MATRIX.md#019207--firmas-sql-y-distribución)
+- Los seis paquetes de escritorio ocupan los nombres fijos rastreados en `dist`. Windows portable y Debian x64 y ARM64 aprobaron la transición desde 0.19.206. La arquitectura y la integridad de los ZIP de macOS quedaron comprobadas. Siguen pendientes el arranque de este candidato en macOS y la firma pública. [Manifiesto](dist/update-manifest.json) · [Informe de publicación](dist/publication-report.json)
+
+## En desarrollo · Renombrado por firma y colecciones de Oracle
+
+- En Proyecto SQL, F12, Buscar usos y F2 distinguen las funciones PostgreSQL sobrecargadas mediante su identidad en el catálogo. La vista previa muestra los archivos afectados y el `ALTER FUNCTION` con sus tipos de entrada. Aplicar vuelve a comprobar el catálogo y los archivos, y guarda los cambios del proyecto.
+- La ayuda de firmas de Oracle conserva el propietario y el nombre de los tipos SQL al resolver conversiones explícitas y resultados de funciones anidadas. Los nombres entrecomillados conservan sus mayúsculas y minúsculas.
+- Este candidato conserva la versión de escritorio 0.19.206. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-por-firma-y-colecciones-de-oracle)
+
 ## 0.19.206 · Tipos compuestos de PostgreSQL en el editor
 
 - La ayuda de firmas usa los identificadores de tipo del catálogo para campos anidados, dominios y nombres entrecomillados. Reconoce campos de resultados de funciones y distingue el tipo de un elemento del de un corte cuando el arreglo está envuelto en un dominio.

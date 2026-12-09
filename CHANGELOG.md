@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.207 — firmas SQL y renombrado de funciones
+
+- En Proyecto SQL, PostgreSQL distingue sobrecargas para ir a su declaración, buscar usos y preparar el renombrado con vista previa de archivos y SQL de catálogo.
+- La ayuda de firmas de Oracle distingue colecciones con nombre, incluidas VARRAY y tablas anidadas.
+- SQL Server conserva la identidad de tipos definidos por el usuario cuando el argumento viene de una columna o de otra función. Respeta los permisos de lectura y mantiene sin resolver las referencias ambiguas.
+
 ## 0.19.206 — firmas SQL con tipos compuestos de PostgreSQL
 
 - La ayuda de firmas reconoce campos de tipos compuestos, incluidos campos anidados, nombres entrecomillados y valores devueltos por funciones. Usa el tipo exacto del campo al identificar la sobrecarga.

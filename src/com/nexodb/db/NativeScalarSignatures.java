@@ -97,8 +97,14 @@ final class NativeScalarSignatures {
         String qualifier = call.schema();
         try (var query = session.connection().prepareStatement("""
                 SELECT OWNER, PACKAGE_NAME, OBJECT_NAME, OBJECT_ID, SUBPROGRAM_ID,
-                       POSITION, ARGUMENT_NAME, DATA_TYPE, DEFAULTED, IN_OUT, TYPE_OWNER, TYPE_NAME
-                FROM ALL_ARGUMENTS
+                       POSITION, ARGUMENT_NAME, DATA_TYPE, DEFAULTED, IN_OUT,
+                       TYPE_OWNER, TYPE_NAME, TYPE_SUBNAME, TYPE_LINK,
+                       CASE WHEN TYPE_LINK IS NULL AND (TYPE_SUBNAME IS NULL OR TYPE_SUBNAME = TYPE_NAME)
+                           AND EXISTS (SELECT 1 FROM SYS.ALL_TYPES t
+                               WHERE t.OWNER = a.TYPE_OWNER AND t.TYPE_NAME = a.TYPE_NAME
+                                 AND t.TYPECODE IN ('OBJECT', 'COLLECTION'))
+                           THEN 1 ELSE 0 END AS SCHEMA_TYPE
+                FROM SYS.ALL_ARGUMENTS a
                 WHERE OBJECT_NAME = ? AND DATA_LEVEL = 0 AND (
                 """ + (!call.catalog().isBlank() ? "OWNER = ? AND PACKAGE_NAME = ?"
                 : qualifier.isBlank() ? "OWNER = ? AND PACKAGE_NAME IS NULL"
@@ -128,13 +134,21 @@ final class NativeScalarSignatures {
                     var entry = entries.computeIfAbsent(key, ignored -> new Draft());
                     int position = rows.getInt(6);
                     String type = text(rows.getString(8));
-                    String customOwner = text(rows.getString(11)), customType = text(rows.getString(12));
-                    String display = customType.isEmpty() ? type : customOwner + "." + customType;
+                    String customOwner = java.util.Objects.toString(rows.getString("TYPE_OWNER"), "");
+                    String customType = java.util.Objects.toString(rows.getString("TYPE_NAME"), "");
+                    String subtype = java.util.Objects.toString(rows.getString("TYPE_SUBNAME"), "");
+                    String link = text(rows.getString("TYPE_LINK"));
+                    boolean schemaType = rows.getInt("SCHEMA_TYPE") == 1;
+                    List<String> typeIdentity = schemaType && !customOwner.isEmpty() && !customType.isEmpty()
+                            && link.isEmpty() ? List.of(customOwner, customType) : List.of();
+                    String display = customType.isEmpty() ? type : oracleTypeName(schemaType || subtype.isEmpty()
+                            ? List.of(customOwner, customType) : List.of(customOwner, customType, subtype));
+                    if (!link.isEmpty()) display += "@" + JdbcDatabaseContext.quote(link, DatabaseType.ORACLE);
                     if (position == 0) entry.result = display;
                     else if ("IN".equals(rows.getString(10))) {
                         int jdbc = customType.isEmpty() ? nativeType(type, DatabaseType.ORACLE) : Types.OTHER;
                         entry.input.add(new Parameter(position, text(rows.getString(7)), display, jdbc,
-                                "Y".equals(rows.getString(9)), false));
+                                "Y".equals(rows.getString(9)), false, typeIdentity));
                     } else {
                         entry.outputArgument = true;
                     }
@@ -142,6 +156,10 @@ final class NativeScalarSignatures {
             }
         }
         return collect(entries);
+    }
+
+    static String oracleTypeName(List<String> identity) {
+        return String.join(".", identity.stream().map(part -> JdbcDatabaseContext.quote(part, DatabaseType.ORACLE)).toList());
     }
 
     private static List<Signature> collect(LinkedHashMap<Routine, Draft> entries) {
