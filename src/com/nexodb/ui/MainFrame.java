@@ -32,6 +32,7 @@ import com.nexodb.util.BackgroundOperations;
 import com.nexodb.util.AppSettings;
 import com.nexodb.util.WorkspaceLayoutStore;
 import com.nexodb.util.SqlDraftStore;
+import com.nexodb.util.SqlFiles;
 import com.nexodb.tools.SqlProjectService;
 import java.util.function.Consumer;
 
@@ -219,6 +220,7 @@ public final class MainFrame extends JFrame {
             if(panel!=null)panel.requestColumnAction(column,delete);
         });
         queryPanel.setToolHandler(this::openQueryTool);
+        queryPanel.setLargeSqlFileHandler(this::openLargeSqlFile);
         scheduledTasks.setLicenseCheck(LicenseGate::licensed);
         setJMenuBar(buildMenu());
         setContentPane(buildContent());
@@ -5137,7 +5139,22 @@ public final class MainFrame extends JFrame {
         insertTemplate(target, "SELECT *\nFROM " + qualifiedName(target, item) + ";\n");
     }
 
+    private void openLargeSqlFile(SqlFiles.Large file) {
+        for (Component component : workspaceTabs.getComponents()) {
+            if (component instanceof LargeSqlFilePanel panel && panel.file().equals(file)) {
+                workspaceTabs.setSelectedComponent(panel);
+                return;
+            }
+        }
+        var panel = new LargeSqlFilePanel(file, path -> transferSql(true, session, null, path));
+        addToolTab(file.path().getFileName().toString(), panel);
+    }
+
     private void transferSql(boolean importing,JdbcSession target,SchemaItem item){
+        transferSql(importing, target, item, null);
+    }
+
+    private void transferSql(boolean importing, JdbcSession target, SchemaItem item, Path sourceFile) {
         if(target==null||!target.isOpen()){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Conecta primero una base de datos."));return;}
         ConnectionProfile profile=target.profile();
         if(!com.nexodb.db.SqlBackupService.supported(profile.type())&&!com.nexodb.db.PortableBackupService.supported(profile.type())){JOptionPane.showMessageDialog(DialogPosition.owner(this),tr("Este motor todavía no admite respaldo o restauración SQL desde AdisDB."));return;}
@@ -5153,6 +5170,7 @@ public final class MainFrame extends JFrame {
             SqlTransferDialog dialog = profile.type() == DatabaseType.H2
                     ? new SqlTransferDialog(this, target, importing, selected, table)
                     : new SqlTransferDialog(this, profile, password, importing, selected, table);
+            if (sourceFile != null) dialog.selectImportFile(sourceFile);
             dialog.setVisible(true);
             if(dialog.restored())refreshConnectionObjects(target);
             if (dialog.rehearsalBackup() != null) {

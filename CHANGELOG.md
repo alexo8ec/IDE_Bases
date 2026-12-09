@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.209 — apertura y restauración de archivos SQL grandes
+
+- Abre respaldos SQL de más de 16 MiB en una pestaña de solo lectura. Puedes avanzar, retroceder o ir a una página específica mientras AdisDB lee el archivo por bloques en segundo plano.
+- Desde esa pestaña puedes enviar el mismo archivo al asistente de restauración, elegir la base de destino, revisar el respaldo y confirmar la importación.
+- La apertura y la restauración admiten archivos UTF-8 y UTF-16 con BOM. La restauración muestra progreso sin saturar la interfaz con una actualización por sentencia.
+
 ## 0.19.208 — calidad de las propuestas de IA y revisión de catálogos
 
 - El asistente adapta la sintaxis de límite de filas al motor y pide precisiones o explica permisos faltantes. El perfil de solo lectura impide cargar borradores de escritura o cambios de sesión. Vicky deja fuera del editor los bloques SQL truncados o ambiguos.

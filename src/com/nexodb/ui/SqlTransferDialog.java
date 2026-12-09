@@ -44,6 +44,7 @@ public final class SqlTransferDialog extends CenteredDialog {
     private SqlImportService.Analysis analysis;
     private Path rehearsalBackup;
     private boolean loading,restored,closed;
+    private boolean openedFromFile;
     private String baselineMode,baselineZone;
     private int baselineForeignKeys;
 
@@ -77,7 +78,7 @@ public final class SqlTransferDialog extends CenteredDialog {
         JPanel body=new JPanel(new BorderLayout(8,10));content.add(body,BorderLayout.CENTER);
         JPanel fields=new JPanel(new GridBagLayout());GridBagConstraints g=new GridBagConstraints();g.insets=new Insets(4,0,4,10);g.fill=GridBagConstraints.HORIZONTAL;
         addField(fields,g,0,label(importing?"Base de destino:":"Base de origen:"),database);
-        JPanel fileRow=new JPanel(new BorderLayout(6,0));fileRow.add(file);fileRow.add(browse,BorderLayout.EAST);addField(fields,g,1,label(importing?"Archivo SQL (UTF-8):":"Guardar como:"),fileRow);
+        JPanel fileRow=new JPanel(new BorderLayout(6,0));fileRow.add(file);fileRow.add(browse,BorderLayout.EAST);addField(fields,g,1,label(importing?"Archivo SQL:":"Guardar como:"),fileRow);
         body.add(fields,BorderLayout.NORTH);database.setEditable(importing);inputs.add(database);inputs.add(file);inputs.add(browse);inputs.add(omit);
         if(importing)buildImport(body);else buildBackup(body);
         JPanel footer=new JPanel(new BorderLayout(8,8));JPanel info=new JPanel(new BorderLayout(8,4));info.add(status,BorderLayout.NORTH);info.add(progress,BorderLayout.SOUTH);footer.add(info,BorderLayout.CENTER);
@@ -92,6 +93,10 @@ public final class SqlTransferDialog extends CenteredDialog {
         SwingUtilities.invokeLater(this::connect);
     }
     public boolean restored(){return restored;}
+    void selectImportFile(Path path) {
+        openedFromFile = true;
+        file.setText(path.toString());
+    }
     Path rehearsalBackup() { return rehearsalBackup; }
     private static JButton button(String text){return UiLanguage.text(new JButton(tr(text)),UiLanguage.key(text));}
     private static JCheckBox check(String text,boolean selected){return UiLanguage.text(new JCheckBox(tr(text),selected),UiLanguage.key(text));}
@@ -139,7 +144,18 @@ public final class SqlTransferDialog extends CenteredDialog {
             if (profile.type() == DatabaseType.POSTGRESQL) return PostgresSupport.databases(dedicated.connection());
             if (profile.type() == DatabaseType.SQLITE) return List.of("main");
             List<String> names=new ArrayList<>();try(var r=dedicated.connection().getMetaData().getCatalogs()){while(r.next())names.add(r.getString("TABLE_CAT"));}names.sort(String.CASE_INSENSITIVE_ORDER);return names;
-        },names->{loading=true;database.removeAllItems();for(String name:names)database.addItem(name);String preferred=profile.type()==DatabaseType.SQLITE?"main":initialDatabase.isBlank()?profile.database():initialDatabase;if(!preferred.isBlank()&&!names.contains(preferred))database.addItem(preferred);database.setSelectedItem(preferred.isBlank()?(names.isEmpty()?"":names.get(0)):preferred);loading=false;if(!importing)loadObjects();});
+        }, names -> {
+            loading = true;
+            database.removeAllItems();
+            names.forEach(database::addItem);
+            String preferred = profile.type() == DatabaseType.SQLITE ? "main"
+                    : initialDatabase.isBlank() ? profile.database() : initialDatabase;
+            if (!preferred.isBlank() && !names.contains(preferred)) database.addItem(preferred);
+            if (preferred.isBlank() && !openedFromFile && !names.isEmpty()) preferred = names.get(0);
+            database.setSelectedItem(preferred);
+            loading = false;
+            if (!importing) loadObjects();
+        });
     }
     private void loadObjects(){
         String selected=selectedDatabase();if(selected.isBlank())return;
@@ -231,7 +247,25 @@ public final class SqlTransferDialog extends CenteredDialog {
         JTextArea confirmation=new JTextArea(profile.name()+" · "+profile.host()+":"+profile.port()+"\n"+scope+"\n"+analysis.file()+"\n\n"+tr("%s sentencias · %s modifican o eliminan objetos/datos",analysis.statements(),analysis.destructive())+"\n\n"+tr("¿Importar este archivo ahora? Los cambios de estructura pueden permanecer si hay un error."));confirmation.setEditable(false);confirmation.setLineWrap(true);confirmation.setWrapStyleWord(true);confirmation.setColumns(55);confirmation.setRows(9);confirmation.setOpaque(false);
         if(!Confirmations.ask(this,"Confirmar importación SQL",confirmation.getText()))return;
         var options=new SqlImportService.Options(target,createTarget.isSelected(),preserve.isSelected(),omit.isSelected());SqlImportService.Analysis reviewed=analysis;
-        run("Importando SQL…",()->SqlBackupService.supported(profile.type())?SqlImportService.restore(dedicated.connection(),reviewed,options,control,p->updateProgress(tr("%s de %s sentencias · línea %s",p.completed(),p.total(),p.line()))):PortableBackupService.restore(transferConnection(target).connection(),profile.type(),reviewed,control,p->updateProgress(tr("%s de %s sentencias · línea %s",p.completed(),p.total(),p.line()))),report->{restored=true;status.setText(tr("Importación completa: %s sentencias ejecutadas",report.executed()));JOptionPane.showMessageDialog(DialogPosition.owner(this),status.getText(),tr("Importar / restaurar SQL"),JOptionPane.INFORMATION_MESSAGE);});
+        run("Importando SQL…", () -> {
+            Consumer<SqlImportService.Progress> reportProgress = new Consumer<>() {
+                private long lastUpdate;
+
+                @Override public void accept(SqlImportService.Progress item) {
+                    long now = System.nanoTime();
+                    if (lastUpdate != 0 && now - lastUpdate < 100_000_000L && item.completed() < item.total()) return;
+                    lastUpdate = now;
+                    updateProgress(tr("%s de %s sentencias · línea %s", item.completed(), item.total(), item.line()));
+                }
+            };
+            return SqlBackupService.supported(profile.type())
+                    ? SqlImportService.restore(dedicated.connection(), reviewed, options, control, reportProgress)
+                    : PortableBackupService.restore(transferConnection(target).connection(), profile.type(), reviewed, control, reportProgress);
+        }, report -> {
+            restored = true;
+            status.setText(tr("Importación completa: %s sentencias ejecutadas", report.executed()));
+            JOptionPane.showMessageDialog(DialogPosition.owner(this), status.getText(), tr("Importar / restaurar SQL"), JOptionPane.INFORMATION_MESSAGE);
+        });
     }
     private JdbcSession transferConnection(String target) throws Exception {
         if (profile.type() == DatabaseType.POSTGRESQL && !target.equals(dedicated.connection().getCatalog())) {

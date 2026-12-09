@@ -1,5 +1,10 @@
 # AdisDB — estado de implementación
 
+## 0.19.209 · Apertura y restauración de archivos SQL grandes
+
+- **Abrir archivo SQL** y arrastrar un `.sql` al área de trabajo abren los archivos mayores de 16 MiB en una pestaña de solo lectura. Se puede avanzar, retroceder o saltar a cualquier página. Los bloques se leen en segundo plano y conservan los caracteres UTF-8 y UTF-16 con BOM aunque crucen el límite de una página.
+- **Importar / restaurar SQL…** lleva el archivo de la pestaña al asistente. Después de elegir el destino, el usuario revisa el archivo y confirma la escritura. La ejecución usa una copia temporal en disco de los bytes revisados. El analizador limita el tamaño de cada sentencia. Se validó un respaldo generado por AdisDB de 35.410.066 bytes en MariaDB con permisos limitados. [Matriz de pruebas](docs/TEST_MATRIX.md#019209--archivos-sql-grandes)
+
 ## 0.19.208 · Propuestas de IA y paquetes
 
 - En la generación de SQL, el asistente indica la sintaxis de límite del motor, pide la información faltante y explica las denegaciones. Vicky aprobó los 42 casos sintéticos en siete dialectos. El perfil de solo lectura bloquea borradores de escritura o cambios de sesión antes de cargarlos. [Resultados de IA](docs/AI_SQL_QUALITY.md#019208)

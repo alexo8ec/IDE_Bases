@@ -3,6 +3,8 @@ package com.nexodb.db;
 import com.nexodb.model.DatabaseType;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.Channels;
+import com.nexodb.util.SqlFiles;
 import java.nio.file.*;
 import java.sql.*;
 import java.time.Instant;
@@ -175,7 +177,7 @@ public final class PortableBackupService {
                 if (type == DatabaseType.SQLITE) {
                     try (var statement = connection.createStatement()) { statement.execute("PRAGMA defer_foreign_keys=ON"); }
                 }
-                try (var reader = new SqlScriptReader(java.nio.channels.Channels.newReader(channel, StandardCharsets.UTF_8), type)) {
+                try (var reader = new SqlScriptReader(SqlFiles.decodedReader(Channels.newInputStream(channel)), type)) {
                     for (var item = reader.next(); item != null; item = reader.next()) {
                         control.check();
                         line = item.line();

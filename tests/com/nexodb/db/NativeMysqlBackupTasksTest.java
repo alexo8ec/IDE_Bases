@@ -4,6 +4,7 @@ import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.AtomicProperties;
 import com.nexodb.util.Json;
+import com.nexodb.util.SqlFiles;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -110,8 +111,50 @@ public final class NativeMysqlBackupTasksTest {
                         file.toString(), "", "jdbc:sqlite:" + file, DatabaseType.SQLITE.driverClass(), sqlite, false);
                 verifyUnsignedTransfer(session, sql, target, "main");
             }
+            verifyLargeBackup(session, sql, folder, reader, writer, readSecret, writeSecret);
             System.out.println(type + " " + session.connection().getMetaData().getDatabaseProductVersion()
                     + " scheduled backups and restore: OK (restricted roles, retention, view, FK, checksum, receipt and drift)");
+        }
+    }
+
+    private static void verifyLargeBackup(JdbcSession admin, Statement sql, Path folder, ConnectionProfile reader,
+                                          ConnectionProfile writer, String readSecret, String writeSecret) throws Exception {
+        int rowCount = 270;
+        String payload = "x".repeat(65536) + "Canción 😀";
+        sql.execute("CREATE TABLE " + SOURCE + ".large_sample (id INT PRIMARY KEY, payload LONGTEXT NOT NULL)");
+        try (var insert = admin.connection().prepareStatement("INSERT INTO " + SOURCE + ".large_sample VALUES (?, ?)")) {
+            for (int id = 1; id <= rowCount; id++) {
+                insert.setInt(1, id);
+                insert.setString(2, payload);
+                insert.executeUpdate();
+            }
+        }
+        Path file = folder.resolve("large-backup.sql");
+        try (var origin = JdbcSession.open(reader, readSecret.toCharArray());
+             var target = JdbcSession.open(writer, writeSecret.toCharArray())) {
+            var type = origin.profile().type();
+            var objects = SqlBackupService.objects(origin.connection(), SOURCE).stream()
+                    .filter(item -> item.name().equals("large_sample")).toList();
+            var options = new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA, false, false, true, true, true);
+            var backup = SqlBackupService.write(origin.connection(), type, SOURCE, objects, options, file,
+                    new SqlTransferControl(), item -> {});
+            require(backup.rows() == rowCount && Files.size(file) > SqlFiles.MAX_BYTES, "Expected a large SQL backup");
+            if (!(SqlFiles.open(file) instanceof SqlFiles.Large large)) throw new AssertionError("Large backup did not open for paging");
+            require(large.readPage(0).text().startsWith("-- AdisDB SQL backup")
+                    && large.readPage(large.pages() - 1).text().endsWith("-- Backup complete\n"),
+                    "Could not read both ends of the SQL backup");
+            var analysis = SqlImportService.analyze(file, type, new SqlTransferControl());
+            var restore = SqlImportService.restore(target.connection(), analysis,
+                    new SqlImportService.Options(TARGET, false, false, true), new SqlTransferControl(), item -> {});
+            require(restore.executed() + restore.skipped() == analysis.statements(), "Incomplete large SQL restore");
+            try (var rows = sql.executeQuery("SELECT id, payload FROM " + TARGET + ".large_sample ORDER BY id")) {
+                for (int id = 1; id <= rowCount; id++) {
+                    require(rows.next() && rows.getInt(1) == id && payload.equals(rows.getString(2)),
+                            "Changed or missing row in the large SQL restore");
+                }
+                require(!rows.next(), "Unexpected rows in the large SQL restore");
+            }
+            System.out.printf("Large SQL backup and restore: %,d bytes, %d verified rows%n", Files.size(file), rowCount);
         }
     }
 

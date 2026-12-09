@@ -117,6 +117,7 @@ public final class QueryPanel extends JPanel {
     }
     private final java.util.Map<SqlEditorPane,DocumentState> documents=new java.util.IdentityHashMap<>();
     private Consumer<String> toolHandler=name->{};
+    private Consumer<SqlFiles.Large> largeSqlFileHandler = file -> {};
     private final JButton newQueryButton=new JButton(IconFactory.of(IconFactory.Kind.NEW_TAB,17));
     private final JButton openSqlButton=new JButton(IconFactory.of(IconFactory.Kind.FOLDER,17));
     private final JButton saveSqlButton=new JButton(IconFactory.of(IconFactory.Kind.SAVE,17));
@@ -563,6 +564,7 @@ public final class QueryPanel extends JPanel {
     }
 
     public void setToolHandler(Consumer<String> handler){toolHandler=handler;}
+    void setLargeSqlFileHandler(Consumer<SqlFiles.Large> handler) { largeSqlFileHandler = handler; }
     public String currentSql(){return editor==null?"":editor.getText();}
     public String analysisSql(){return editor==null?"":SqlText.selectedOrAll(editor);}
     public void setExternalBusy(boolean busy){externalBusy=Math.max(0,externalBusy+(busy?1:-1));updateActions();}
@@ -930,8 +932,12 @@ public final class QueryPanel extends JPanel {
     private void openNextSqlFile(java.util.Iterator<Path> paths) {
         if (disposed || !paths.hasNext()) return;
         Path path = paths.next();
-        fileOperation(() -> SqlFiles.read(path), loaded -> {
-            if (openSqlLoaded(loaded)) statusConsumer.accept(tr("Archivo SQL abierto: ") + loaded.path());
+        fileOperation(() -> SqlFiles.open(path), opened -> {
+            if (opened instanceof SqlFiles.Large large) {
+                largeSqlFileHandler.accept(large);
+            } else if (opened instanceof SqlFiles.Loaded loaded && openSqlLoaded(loaded)) {
+                statusConsumer.accept(tr("Archivo SQL abierto: ") + loaded.path());
+            }
         }, () -> openNextSqlFile(paths));
     }
     boolean openSqlLoaded(SqlFiles.Loaded loaded){

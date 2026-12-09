@@ -1,6 +1,8 @@
 package com.nexodb.db;
 
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.SqlFiles;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.DriverManager;
 
@@ -23,8 +25,49 @@ public final class PortableBackupServiceTest {
         verifySchemaScope();
         verifyReviewedSnapshot(false);
         verifyReviewedSnapshot(true);
+        verifyLargeRestore(false);
+        verifyLargeRestore(true);
         if (!System.getProperty("adisdb.sqlite.driver", "").isBlank()) verifySqlite();
-        System.out.println("PortableBackupServiceTest: OK (streamed structure, data, binary, restore and immutable reviewed snapshots)");
+        System.out.println("PortableBackupServiceTest: OK (streamed structure, data, binary, restore, immutable reviewed snapshots and scripts >16 MiB)");
+    }
+
+    private static void verifyLargeRestore(boolean portable) throws Exception {
+        var file = Files.createTempFile("adisdb-backup-large-", ".sql");
+        int rowCount = 270;
+        String payload = "x".repeat(portable ? 32768 : 65536) + "Canción 😀";
+        var charset = portable ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_8;
+        try (var destination = DriverManager.getConnection("jdbc:h2:mem:large_restore")) {
+            try (var output = Files.newBufferedWriter(file, charset)) {
+                output.write("\ufeffCREATE TABLE sample_data(id INT PRIMARY KEY, payload VARCHAR(70000));\n");
+                for (int i = 1; i <= rowCount; i++) {
+                    output.write("INSERT INTO sample_data VALUES(" + i + ",'" + payload + "');\n");
+                }
+            }
+            equal(true, Files.size(file) > SqlFiles.MAX_BYTES);
+            var analysis = SqlImportService.analyze(file, DatabaseType.H2, new SqlTransferControl());
+            equal((long) rowCount + 1, analysis.statements());
+            equal(SqlFiles.diskHash(file), analysis.sha256());
+            var progress = new java.util.concurrent.atomic.AtomicLong();
+            var control = new SqlTransferControl();
+            var report = portable
+                    ? PortableBackupService.restore(destination, DatabaseType.H2, analysis, control, item -> progress.set(item.completed()))
+                    : SqlImportService.restore(destination, analysis, new SqlImportService.Options("", false, true, false),
+                            control, item -> progress.set(item.completed()));
+            equal(analysis.statements(), report.executed());
+            equal(report.executed(), progress.get());
+            try (var statement = destination.createStatement();
+                 var rows = statement.executeQuery("SELECT id, payload FROM sample_data ORDER BY id")) {
+                for (int i = 1; i <= rowCount; i++) {
+                    equal(true, rows.next());
+                    equal(i, rows.getInt(1));
+                    equal(payload, rows.getString(2));
+                }
+                equal(false, rows.next());
+            }
+            System.out.printf("Large SQL restore %s: %,d bytes, %d verified rows%n", charset, Files.size(file), rowCount);
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
     private static void verifyReviewedSnapshot(boolean portable) throws Exception {
         var file = Files.createTempFile("adisdb-backup-race-", ".sql");

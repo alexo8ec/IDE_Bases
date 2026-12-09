@@ -2,6 +2,8 @@ package com.nexodb.db;
 
 import java.io.*;
 import com.nexodb.model.DatabaseType;
+import com.nexodb.util.SqlFiles;
+import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
@@ -34,7 +36,7 @@ public final class SqlImportService {
         file=file.toAbsolutePath();long statements=0,destructive=0;Set<String> databases=new LinkedHashSet<>();
         StringBuilder preview=new StringBuilder();MessageDigest digest=MessageDigest.getInstance("SHA-256");
         try (var input = new DigestInputStream(Files.newInputStream(file), digest);
-             var decoded = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
+             var decoded = SqlFiles.decodedReader(input)) {
             boolean checkBackupTables = readSourceHeader(decoded, databases)
                     && (type == null || SqlBackupService.supported(type));
             BackupTables backupTables = checkBackupTables ? new BackupTables() : null;
@@ -168,7 +170,7 @@ public final class SqlImportService {
         try(var channel = openReviewedFile(analysis, control)){
             prepare.run();
             connection.setAutoCommit(false);
-            try(SqlScriptReader reader=new SqlScriptReader(java.nio.channels.Channels.newReader(channel,StandardCharsets.UTF_8), type)){
+            try (var reader = new SqlScriptReader(SqlFiles.decodedReader(Channels.newInputStream(channel)), type)) {
                 SqlScriptReader.Statement statement;while((statement=reader.next())!=null){
                     control.check();line=statement.line();String sql=statement.sql();
                     if(!options.preserveDatabaseNames()&&SqlScriptTools.databaseDirective(sql)!=null){skipped++;continue;}
