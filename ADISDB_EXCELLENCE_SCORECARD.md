@@ -1,5 +1,7 @@
 # AdisDB — evaluación de excelencia
 
+**0.19.204.** Madurez global de **7,32/10**, con experiencia visual en **8/10** y distribución en **6/10**. La matriz nativa de la 0.19.203 detectó dos recortes al 200 % en la revisión de IA. La 0.19.204 ajusta el diálogo y reserva espacio para la pestaña de revisión. Para subir la nota, quedan confirmar el arreglo en Intel y Apple Silicon y ensayar la instalación y actualización con cuentas estándar. La firma pública y la notarización quedan aplazadas. [Evidencia del candidato](docs/TEST_MATRIX.md#019204--ventana-y-paquetes-de-escritorio)
+
 **0.19.203.** La madurez global documentada se mantiene en **7,32/10**. Se amplió el ámbito de columnas de operaciones de conjunto, se corrigió el espacio del editor de IA con escalado alto y se reforzó la coherencia entre los manifiestos publicados. Quedan la cobertura nativa más amplia del editor y la instalación gráfica y firma en macOS. [Pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
 
 **Candidato local sobre 0.19.202.** La madurez ponderada conserva **7,32/10**. Se amplió la inspección de argumentos de funciones en siete dialectos y se verificaron puntos de falla adicionales con 50.002 filas en H2, SQLite y PostgreSQL. MySQL agrega evidencia de promoción TLS y auditoría de aplicaciones parciales. Los criterios permanecen parciales hasta completar los motores y escenarios de la rúbrica. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--argumentos-sql-y-recuperación-con-50002-filas)

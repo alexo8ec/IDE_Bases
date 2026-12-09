@@ -134,6 +134,7 @@ def graphical_regressions(build, packaged_app=None, packaged_java=None):
         ))
         tests = ROOT / "tests" / "com" / "nexodb"
         scenarios = (
+            ("WorkspaceWindowTest", "default"),
             ("DiagramToolbarTest", "1"),
             ("DiagramToolbarTest", "2"),
             ("DiagramCardSizingTest", "1.25"),

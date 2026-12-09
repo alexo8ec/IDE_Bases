@@ -62,7 +62,8 @@ public final class AiAssistantPanel extends JPanel {
         contextBar.add(configure, BorderLayout.EAST);
         JTabbedPane outputs=new JTabbedPane();
         outputs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-        UiLanguage.addTab(outputs,"Explicación y recomendaciones",null,new JScrollPane(answer));UiLanguage.addTab(outputs,"SQL propuesto",null,new JScrollPane(proposal));UiLanguage.addTab(outputs,"Revisión SQL",null,new JScrollPane(reviewNotes));UiLanguage.addTab(outputs,"Diagnóstico",null,new JScrollPane(diagnostics));
+        var reviewScroll = new JScrollPane(reviewNotes);
+        UiLanguage.addTab(outputs,"Explicación y recomendaciones",null,new JScrollPane(answer));UiLanguage.addTab(outputs,"SQL propuesto",null,new JScrollPane(proposal));UiLanguage.addTab(outputs,"Revisión SQL",null,reviewScroll);UiLanguage.addTab(outputs,"Diagnóstico",null,new JScrollPane(diagnostics));
         preview.setName("ai-request-preview");diagnostics.setName("ai-request-diagnostics");for(JTextArea area:java.util.List.of(preview,diagnostics)){area.setEditable(false);area.setLineWrap(true);area.setWrapStyleWord(true);area.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));}
         reviewNotes.setName("ai-proposal-review");
         reviewNotes.getAccessibleContext().setAccessibleName(tr("Revisión local del SQL"));
@@ -92,7 +93,15 @@ public final class AiAssistantPanel extends JPanel {
                     int editorRows = sql.getFontMetrics(sql.getFont()).getHeight() * 3;
                     int resultRows = reviewNotes.getFontMetrics(reviewNotes.getFont()).getHeight() * 5;
                     int min = Math.min(requestChrome + editorRows, available);
-                    int max = Math.max(min, available - tabHeight(outputs) - resultRows);
+                    var reviewInsets = reviewNotes.getInsets();
+                    int max = Math.max(0, available - tabHeight(outputs) - resultRows
+                            - reviewInsets.top - reviewInsets.bottom);
+                    if (outputs.getSelectedComponent() == reviewScroll) {
+                        // A compact window gives the active review the space it needs to be read.
+                        min = Math.min(min, max);
+                    } else {
+                        max = Math.max(min, max);
+                    }
                     int proportion = insets.top + (int) (available * .63);
                     int requested = positioned ? getDividerLocation() : proportion;
                     int location = Math.max(insets.top + min, Math.min(requested, insets.top + max));
@@ -102,6 +111,7 @@ public final class AiAssistantPanel extends JPanel {
                 super.doLayout();
             }
         };
+        outputs.addChangeListener(event -> split.revalidate());
         split.setResizeWeight(.63);
         split.getAccessibleContext().setAccessibleName(tr("Solicitud y resultado de IA"));
         add(split);
@@ -304,9 +314,22 @@ public final class AiAssistantPanel extends JPanel {
         message.add(new JLabel(tr("Revisa el contenido que se enviará al proveedor.")), BorderLayout.NORTH);
         message.add(new JScrollPane(payload), BorderLayout.CENTER);
         Object[] choices = {tr("Enviar solicitud"), tr("Cancelar")};
-        return JOptionPane.showOptionDialog(DialogPosition.owner(this), message, tr("Revisar solicitud de IA"),
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[1])
-                == JOptionPane.OK_OPTION;
+        var options = new JOptionPane(message, JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION,
+                null, choices, choices[1]);
+        Window owner = DialogPosition.owner(this);
+        JDialog dialog = options.createDialog(owner, tr("Revisar solicitud de IA"));
+        try {
+            dialog.setResizable(true);
+            dialog.pack();
+            dialog.setLocationRelativeTo(owner);
+            var configuration = owner == null ? dialog.getGraphicsConfiguration() : owner.getGraphicsConfiguration();
+            dialog.setBounds(DialogPosition.fitBounds(dialog.getBounds(), DialogPosition.usableBounds(configuration)));
+            options.selectInitialValue();
+            dialog.setVisible(true);
+            return choices[0].equals(options.getValue());
+        } finally {
+            dialog.dispose();
+        }
     }
 
     private record Request(AiConfig config, AiClient.Task task, String instruction, String sql, String schema,

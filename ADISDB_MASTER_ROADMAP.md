@@ -1,5 +1,7 @@
 # AdisDB — hoja maestra de ejecución
 
+**0.19.204.** En macOS, la restauración del espacio de trabajo elige el monitor con mayor área de intersección y usa el principal si la ventana quedó fuera de todos. La matriz de escritorio comprueba la ventana principal con el zoom predeterminado y el Java del paquete en macOS. Firma pública y notarización quedan aplazadas. [Pruebas](docs/TEST_MATRIX.md#019204--ventana-y-paquetes-de-escritorio)
+
 **0.19.203.** El editor usa la proyección de salida para ordenar operaciones de conjunto. La entrega prepara el instalador y los paquetes de cinco combinaciones de sistema y arquitectura, con un inventario verificado contra el manifiesto y los SHA-256. Quedan los ensayos gráficos nativos y la firma pública de macOS. [Pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
 
 **En desarrollo.** El inspector resuelve columnas usadas como argumentos simples de funciones según el dialecto. La reanudación con 50.002 filas verifica el cierre antes y después del quinto commit en H2 y SQLite y la pérdida de confirmación por red en PostgreSQL. La promoción MySQL con TLS informa y audita el resultado parcial. Quedan estas pruebas de volumen en más servidores y los ensayos de staging en MariaDB y SQL Server. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--argumentos-sql-y-recuperación-con-50002-filas)

@@ -145,8 +145,14 @@ public final class AiRequestReviewWindowTest {
             edt(() -> {
                 JDialog dialog = review();
                 checkedPreview(dialog);
-                var usable = dialog.getGraphicsConfiguration().getBounds();
-                if (!usable.contains(dialog.getBounds())) throw new AssertionError("The review dialog overflows");
+                var usable = DialogPosition.usableBounds(frame.getGraphicsConfiguration());
+                if (!usable.contains(dialog.getBounds()))
+                    throw new AssertionError("The review dialog " + dialog.getBounds() + " overflows " + usable);
+                for (String label : new String[]{"Enviar solicitud", "Cancelar"}) {
+                    var button = find(dialog, JButton.class, null, label);
+                    if (button == null || !button.isShowing() || button.getVisibleRect().isEmpty())
+                        throw new AssertionError("The review action is hidden: " + label);
+                }
                 if (preview != null) {
                     var image = new BufferedImage(dialog.getWidth(), dialog.getHeight(), BufferedImage.TYPE_INT_RGB);
                     var graphics = image.createGraphics();
@@ -194,6 +200,8 @@ public final class AiRequestReviewWindowTest {
                 var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, notes);
                 var output = (JTabbedPane) scroll.getParent();
                 output.setSelectedComponent(scroll);
+                var split = (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, output);
+                split.setDividerLocation(split.getHeight());
                 frame.validate();
                 if (!notes.isShowing() || notes.isEditable() || !notes.getText().contains("Línea 1")
                         || notes.getAccessibleContext().getAccessibleName().isBlank()

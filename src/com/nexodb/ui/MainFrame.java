@@ -498,28 +498,39 @@ public final class MainFrame extends JFrame {
 
     /** Returns the usable monitor area, excluding the taskbar/dock. */
     private Rectangle usableScreenBounds() {
-        GraphicsConfiguration configuration = getGraphicsConfiguration();
-        if (configuration == null) return new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-        Rectangle bounds = configuration.getBounds();
-        Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(configuration);
-        return new Rectangle(bounds.x + insets.left, bounds.y + insets.top,
-                bounds.width - insets.left - insets.right,
-                bounds.height - insets.top - insets.bottom);
+        return DialogPosition.usableBounds(getGraphicsConfiguration());
     }
 
     private void fitMacWindow() {
         if (!ThemeManager.isMac()) return;
-        Rectangle area = usableScreenBounds();
+        GraphicsEnvironment graphics = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        Rectangle primary = DialogPosition.usableBounds(graphics.getDefaultScreenDevice().getDefaultConfiguration());
+        List<Rectangle> screens = Arrays.stream(graphics.getScreenDevices())
+                .map(GraphicsDevice::getDefaultConfiguration)
+                .map(DialogPosition::usableBounds)
+                .toList();
+        Rectangle window = getBounds();
+        Rectangle area = screenForWindow(window, primary, screens);
         setMinimumSize(new Dimension(Math.min(900, area.width), Math.min(610, area.height)));
-        setBounds(fitWindowBounds(getBounds(), area));
+        setBounds(DialogPosition.fitBounds(window, area));
     }
 
-    static Rectangle fitWindowBounds(Rectangle window, Rectangle area) {
-        int width = Math.min(window.width, area.width);
-        int height = Math.min(window.height, area.height);
-        int x = Math.max(area.x, Math.min(window.x, area.x + area.width - width));
-        int y = Math.max(area.y, Math.min(window.y, area.y + area.height - height));
-        return new Rectangle(x, y, width, height);
+    static Rectangle screenForWindow(Rectangle window, Rectangle primary, List<Rectangle> screens) {
+        Rectangle best = primary;
+        long largest = overlapArea(window, primary);
+        for (Rectangle screen : screens) {
+            long overlap = overlapArea(window, screen);
+            if (overlap > largest) {
+                largest = overlap;
+                best = screen;
+            }
+        }
+        return best;
+    }
+
+    private static long overlapArea(Rectangle window, Rectangle screen) {
+        Rectangle overlap = window.intersection(screen);
+        return overlap.isEmpty() ? 0 : (long) overlap.width * overlap.height;
     }
 
     private void showUpdateDetails(UpdateService.UpdateInfo update) {
@@ -1655,7 +1666,10 @@ public final class MainFrame extends JFrame {
         if (mainSplit != null && explorerVisible) mainSplit.setDividerLocation(explorerWidth);
         queryPanel.setEditorSplit(layout.editorSplit());
         if (layout.windowWidth() > 0 && layout.windowHeight() > 0) setSize(layout.windowWidth(), layout.windowHeight());
-        if (layout.windowX() >= 0 && layout.windowY() >= 0) setLocation(layout.windowX(), layout.windowY()); else setLocationRelativeTo(null);
+        boolean savedPosition = ThemeManager.isMac()
+                ? layout.windowX() != -1 || layout.windowY() != -1
+                : layout.windowX() >= 0 && layout.windowY() >= 0;
+        if (savedPosition) setLocation(layout.windowX(), layout.windowY()); else setLocationRelativeTo(null);
         fitMacWindow();
         setExtendedState(layout.maximized() ? Frame.MAXIMIZED_BOTH : Frame.NORMAL);
         if (normalized) SwingUtilities.invokeLater(() -> { if (mainSplit != null && explorerVisible && floatingExplorer == null) { explorerWidth = defaultExplorerWidth(); mainSplit.setDividerLocation(explorerWidth); } });
