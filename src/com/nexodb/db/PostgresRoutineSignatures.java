@@ -156,6 +156,8 @@ final class PostgresRoutineSignatures {
             int subscript = firstSubscript(tokens);
             if (subscript > 0) return subscriptType(tokens, subscript, depth);
 
+            if (tokens.get(0).keyword("(")) return memberType(tokens, depth);
+
             int open = 0;
             while (open < size && !tokens.get(open).keyword("(")) open++;
             if (open > 0 && open < size - 1 && !identifierParts(tokens.subList(0, open)).isEmpty()
@@ -172,6 +174,33 @@ final class PostgresRoutineSignatures {
                 }
             }
             return postgresColumn(session, null, tokens, blocks);
+        }
+
+        private Argument memberType(List<Token> tokens, int depth) throws SQLException {
+            int close = SqlCompletionScope.closing(tokens, 0, tokens.size());
+            if (close <= 1 || close + 2 >= tokens.size() || !tokens.get(close + 1).keyword("."))
+                return Argument.unknown();
+            var fields = identifierParts(tokens.subList(close + 2, tokens.size()));
+            if (fields.isEmpty() || fields.size() > 8 - depth) return Argument.unknown();
+            var member = type(tokens.subList(1, close), depth + 1);
+            try (var query = session.connection().prepareStatement(BASE_TYPE + """
+                    SELECT a.atttypid::bigint, pg_catalog.format_type(a.atttypid, NULL)
+                    FROM base_type b JOIN pg_catalog.pg_attribute a ON a.attrelid = b.typrelid
+                    WHERE a.attname = ? AND a.attnum > 0 AND NOT a.attisdropped
+                    """)) {
+                query.setQueryTimeout(5);
+                for (var field : fields) {
+                    if (member.oid() == 0 || budget-- <= 0 || Thread.currentThread().isInterrupted())
+                        return Argument.unknown();
+                    query.setLong(1, member.oid());
+                    query.setString(2, spelling(field, DatabaseType.POSTGRESQL));
+                    try (var rows = query.executeQuery()) {
+                        if (!rows.next()) return Argument.unknown();
+                        member = new Argument(null, rows.getString(2), rows.getLong(1));
+                    }
+                }
+            }
+            return member;
         }
 
         private Argument subscriptType(List<Token> tokens, int start, int depth) throws SQLException {
@@ -201,17 +230,20 @@ final class PostgresRoutineSignatures {
             }
             var array = type(tokens.subList(0, start), depth + 1);
             if (array.oid() == 0) return Argument.unknown();
-            try (var query = session.connection().prepareStatement("""
-                    SELECT element.oid::bigint, pg_catalog.format_type(element.oid, NULL)
-                    FROM pg_catalog.pg_type array_type
+            try (var query = session.connection().prepareStatement(BASE_TYPE + """
+                    SELECT element.oid::bigint, pg_catalog.format_type(element.oid, NULL),
+                           array_type.oid::bigint, pg_catalog.format_type(array_type.oid, NULL)
+                    FROM base_type array_type
                     JOIN pg_catalog.pg_type element ON element.oid = array_type.typelem
                       AND element.typarray = array_type.oid
-                    WHERE array_type.oid = ?::oid
                     """)) {
                 query.setQueryTimeout(5);
                 query.setLong(1, array.oid());
                 try (var result = query.executeQuery()) {
-                    if (result.next()) return slice ? array : new Argument(null, result.getString(2), result.getLong(1));
+                    if (result.next()) {
+                        int oidColumn = slice ? 3 : 1;
+                        return new Argument(null, result.getString(oidColumn + 1), result.getLong(oidColumn));
+                    }
                 }
             }
             return Argument.unknown();
@@ -283,6 +315,17 @@ final class PostgresRoutineSignatures {
         }
     }
 
+    private static final String BASE_TYPE = """
+            WITH RECURSIVE base_type(oid, typrelid, typelem, typbasetype, hops) AS (
+                SELECT t.oid, t.typrelid, t.typelem, t.typbasetype, 0
+                FROM pg_catalog.pg_type t WHERE t.oid = ?::oid
+                UNION ALL
+                SELECT t.oid, t.typrelid, t.typelem, t.typbasetype, b.hops + 1
+                FROM base_type b JOIN pg_catalog.pg_type t ON t.oid = b.typbasetype
+                WHERE b.hops < 8
+            )
+            """;
+
     private static int numericOperator(List<Token> tokens) {
         int sum = -1, product = -1;
         var permitted = java.util.Set.of("+", "-", "*", "/", "%");
@@ -337,11 +380,13 @@ final class PostgresRoutineSignatures {
         String leaf = spelling(parts.get(parts.size() - 1), DatabaseType.POSTGRESQL);
         var qualifier = parts.subList(0, parts.size() - 1);
         try (var query = session.connection().prepareStatement("""
-                SELECT a.atttypid::bigint, pg_catalog.format_type(a.atttypid, NULL)
+                SELECT a.atttypid::bigint, pg_catalog.format_type(a.atttypid, NULL),
+                       pg_catalog.has_column_privilege(a.attrelid, a.attnum, 'SELECT')
                 FROM pg_catalog.pg_attribute a
                 WHERE a.attrelid = pg_catalog.to_regclass(?) AND a.attname = ?
                   AND a.attnum > 0 AND NOT a.attisdropped
                 """)) {
+            query.setQueryTimeout(5);
             query.setString(2, leaf);
             for (var block : blocks) {
                 boolean matching = false;
@@ -355,7 +400,7 @@ final class PostgresRoutineSignatures {
                     query.setString(1, table);
                     try (var rows = query.executeQuery()) {
                         if (!rows.next()) continue;
-                        if (result != null) return unknown;
+                        if (result != null || !rows.getBoolean(3)) return unknown;
                         result = new Argument(name, rows.getString(2), rows.getLong(1));
                     }
                 }
