@@ -170,11 +170,16 @@ public final class SqlProjectPanel extends JPanel {
         new SwingWorker<SqlProjectSymbols.Index, Void>() {
             private CatalogScope scope;
             private List<SchemaItem> relations = List.of();
+            private List<SqlProjectSymbols.Hit> routineUses;
             private boolean catalogError;
 
             @Override protected SqlProjectSymbols.Index doInBackground() throws Exception {
                 var index = SqlProjectSymbols.index(project, dialect);
                 var hit = index.at(path, caret);
+                if (action != SymbolAction.RENAME && hit != null && postgresFunction(active, hit)) {
+                    routineUses = index.routineUses(hit, active);
+                    return index;
+                }
                 if (action != SymbolAction.DEFINITION || hit == null || hit.kind() != SqlProjectSymbols.Kind.RELATION
                         || active == null || !active.supportsReadOnlySibling()
                         || index.uses(hit).stream().anyMatch(SqlProjectSymbols.Hit::declaration)) return index;
@@ -202,7 +207,11 @@ public final class SqlProjectPanel extends JPanel {
                         status.setText(tr("No se pudo resolver el símbolo en el cursor."));
                         return;
                     }
-                    var uses = index.uses(selected);
+                    if (routineUses != null && catalogSession.get() != active) {
+                        status.setText(tr("Cambió la conexión activa. Vuelve a buscar el símbolo."));
+                        return;
+                    }
+                    var uses = routineUses == null ? index.uses(selected) : routineUses;
                     switch (action) {
                         case DEFINITION -> {
                             var definitions = uses.stream().filter(SqlProjectSymbols.Hit::declaration).toList();
@@ -214,13 +223,15 @@ public final class SqlProjectPanel extends JPanel {
                                 else if (relations.size() == 1) openCatalog(scope, relations.get(0));
                                 else if (relations.size() > 1) chooseSymbol(relations.stream()
                                         .map(item -> new SymbolMatch(null, item)).toList(), index, dialect, scope, null);
-                                else status.setText(tr("Definición sin resolver. Califica la tabla o vista y verifica el acceso al catálogo activo."));
+                                else status.setText(tr(routineUses == null
+                                        ? "Definición sin resolver. Califica la tabla o vista y verifica el acceso al catálogo activo."
+                                        : "La firma existe en el catálogo. Agrega su declaración al proyecto para navegar al archivo."));
                             } else chooseSymbol(definitions.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
                                     index, dialect, null, null);
                         }
                         case USES -> chooseSymbol(uses.stream().map(hit -> new SymbolMatch(hit, null)).toList(),
                                 index, dialect, null, null);
-                        case RENAME -> askRename(index, selected, dialect);
+                        case RENAME -> askRename(index, selected, dialect, active);
                     }
                 } catch (Exception failure) {
                     showError(rootCause(failure));
@@ -348,14 +359,20 @@ public final class SqlProjectPanel extends JPanel {
         editor.requestFocusInWindow();
     }
 
-    private void askRename(SqlProjectSymbols.Index index, SqlProjectSymbols.Hit hit, DatabaseType dialect) {
+    private static boolean postgresFunction(JdbcSession session, SqlProjectSymbols.Hit hit) {
+        return session != null && session.profile().type() == DatabaseType.POSTGRESQL
+                && hit.kind() == SqlProjectSymbols.Kind.FUNCTION && hit.identifiers().size() == 2;
+    }
+
+    private void askRename(SqlProjectSymbols.Index index, SqlProjectSymbols.Hit hit, DatabaseType dialect, JdbcSession active) {
         if (busy || dirty) return;
         String name = JOptionPane.showInputDialog(this, tr("Nuevo nombre del objeto SQL"));
         if (name == null || name.isBlank()) return;
         setBusy(true, tr("Preparando la vista previa del renombrado…"));
         new SwingWorker<SqlProjectSymbols.RenamePlan, Void>() {
             @Override protected SqlProjectSymbols.RenamePlan doInBackground() throws Exception {
-                return index.prepareRename(hit, name.trim(), dialect);
+                return postgresFunction(active, hit) ? index.prepareRoutineRename(hit, name.trim(), active)
+                        : index.prepareRename(hit, name.trim(), dialect);
             }
 
             @Override protected void done() {
@@ -394,12 +411,22 @@ public final class SqlProjectPanel extends JPanel {
         header.add(selected, BorderLayout.SOUTH);
         preview.add(header, BorderLayout.NORTH);
         preview.add(new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(before), new JScrollPane(after)));
+        if (!plan.catalogSql().isBlank()) {
+            var catalog = new JPanel(new BorderLayout(0, 3));
+            var sql = new JTextArea(plan.catalogSql(), 3, 60);
+            sql.setEditable(false);
+            sql.setFont(before.getFont());
+            catalog.add(new JLabel(tr("SQL para revisar en el servidor. Aplicar guarda los archivos del proyecto.")), BorderLayout.NORTH);
+            catalog.add(new JScrollPane(sql));
+            preview.add(catalog, BorderLayout.SOUTH);
+        }
         if (JOptionPane.showConfirmDialog(this, preview, tr("Revisar original a la izquierda y cambio a la derecha"),
                 JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
         Path displayed = current;
+        var active = catalogSession.get();
         setBusy(true, tr("Guardando el renombrado…"));
         new SwingWorker<Void, Void>() {
-            @Override protected Void doInBackground() throws Exception { SqlProjectSymbols.apply(project, plan); return null; }
+            @Override protected Void doInBackground() throws Exception { SqlProjectSymbols.apply(project, plan, active); return null; }
             @Override protected void done() {
                 setBusy(false, null);
                 try {

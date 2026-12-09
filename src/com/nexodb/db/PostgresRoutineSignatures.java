@@ -500,7 +500,7 @@ final class PostgresRoutineSignatures {
         return true;
     }
 
-    private static String postgresLiteralType(List<Token> argument, String sql) {
+    static String postgresLiteralType(List<Token> argument, String sql) {
         if (argument.isEmpty()) return null;
         String source = sql.substring(argument.get(0).start(), argument.get(argument.size() - 1).end());
         if (source.matches("(?i:true|false)")) return "boolean";
@@ -527,7 +527,7 @@ final class PostgresRoutineSignatures {
             "+", "-", "*", "/", "%", "^", "=", "<", ">", "!", "|", "&", "#", "~",
             "?", "@", "IS", "AT", "LIKE", "ILIKE", "AND", "OR", "BETWEEN", "COLLATE");
 
-    private static String postgresCast(List<Token> tokens, String sql) {
+    static String postgresCast(List<Token> tokens, String sql) {
         int size = tokens.size();
         int depth = 0;
         int brackets = 0;

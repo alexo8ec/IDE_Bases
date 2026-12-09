@@ -107,6 +107,7 @@ public final class NativePostgresRoutineSignatureTest {
                     throw new AssertionError("The inspected overloads did not agree with PostgreSQL");
             }
             verifyCompositeArguments(session);
+            verifyProjectRename(session, fixture.resolve("routine-project"));
             var constructed = require(session, "SELECT pick(ARRAY['A'::primary_app.\"CaseCode\", 'B'::primary_app.\"CaseCode\"])",
                     "primary_app", "text", false);
             if (!constructed.parameters().get(0).type().endsWith("[]")) throw new AssertionError("Lost exact domain array from constructor");
@@ -173,6 +174,74 @@ public final class NativePostgresRoutineSignatureTest {
         System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, composite fields, domain and array subscripts, "
                 + "column grants, editor search_path, mismatched role, named/default input, numeric types and variadic arguments)");
     }
+
+    private static void verifyProjectRename(JdbcSession session, Path root) throws Exception {
+        var project = com.nexodb.tools.SqlProjectService.create(root, "Disposable routine project");
+        var definition = Path.of("routines.sql");
+        var references = Path.of("queries.sql");
+        String declarations = """
+                CREATE FUNCTION primary_app.refactor_probe(value primary_app.contact) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;
+                CREATE FUNCTION primary_app.refactor_probe(value int) RETURNS int LANGUAGE sql AS $$ SELECT 2 $$;
+                """;
+        String calls = """
+                SELECT primary_app.refactor_probe(NULL::primary_app.contact);
+                SELECT primary_app.refactor_probe(42);
+                SELECT 'primary_app.refactor_probe' AS literal;
+                """;
+        try (var sql = session.connection().createStatement()) {
+            sql.execute(declarations);
+            project.write(definition, declarations);
+            project.write(references, calls);
+            var index = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            var hit = index.at(references, calls.indexOf("refactor_probe"));
+            var uses = index.routineUses(hit, session);
+            if (uses.size() != 2 || !uses.get(0).declaration() || !uses.get(0).file().equals(definition))
+                throw new AssertionError("The selected signature did not navigate to exactly one declaration: " + uses);
+
+            var proposed = index.prepareRoutineRename(hit, "refactor_contact", session);
+            if (proposed.edits().size() != 2 || proposed.catalogSql().isBlank())
+                throw new AssertionError("Missing the catalog statement or affected files");
+            if (!project.read(definition).text().equals(declarations) || !project.read(references).text().equals(calls))
+                throw new AssertionError("Preview changed the project");
+            rejectProjectRename(() -> index.prepareRoutineRename(hit, "pick", session));
+            project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(NULL);");
+            var ambiguous = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            rejectProjectRename(() -> ambiguous.prepareRoutineRename(ambiguous.at(references, hit.start()), "refactor_contact", session));
+            rejectProjectRename(() -> SqlProjectSymbols.apply(project, proposed, session));
+            Files.delete(root.resolve("ambiguous.sql"));
+            sql.execute("CREATE OR REPLACE FUNCTION primary_app.refactor_probe(value primary_app.contact) "
+                    + "RETURNS int LANGUAGE sql AS $$ SELECT 3 $$");
+            rejectProjectRename(() -> SqlProjectSymbols.apply(project, proposed, session));
+            proposed = index.prepareRoutineRename(hit, "refactor_contact", session);
+            SqlProjectSymbols.apply(project, proposed, session);
+            var renamed = project.read(references).text();
+            if (!renamed.contains("primary_app.\"refactor_contact\"(NULL::primary_app.contact)")
+                    || !renamed.contains("primary_app.refactor_probe(42)")
+                    || !renamed.contains("'primary_app.refactor_probe'"))
+                throw new AssertionError("Rename edited a different overload or a string: " + renamed);
+            try (var row = sql.executeQuery("SELECT primary_app.refactor_probe(NULL::primary_app.contact)")) {
+                if (!row.next() || row.getInt(1) != 3) throw new AssertionError("File changes wrote to the database");
+            }
+            sql.execute(proposed.catalogSql());
+            try (var row = sql.executeQuery("SELECT primary_app.refactor_contact(NULL::primary_app.contact), primary_app.refactor_probe(42)")) {
+                if (!row.next() || row.getInt(1) != 3 || row.getInt(2) != 2)
+                    throw new AssertionError("Catalog SQL renamed the wrong overload");
+            }
+        }
+        System.out.println("PostgreSQL project rename: OK (composite overload, precise uses, catalog DDL, ambiguous calls and drift)");
+    }
+
+    private static void rejectProjectRename(ProjectAction action) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError("Expected project rename to stop");
+        } catch (java.io.IOException expected) {
+            // No file change is authorized by an ambiguous or stale preview.
+        }
+    }
+
+    @FunctionalInterface
+    private interface ProjectAction { void run() throws Exception; }
 
     private static void verifyCompositeArguments(JdbcSession session) throws Exception {
         try (var sql = session.connection().createStatement()) {

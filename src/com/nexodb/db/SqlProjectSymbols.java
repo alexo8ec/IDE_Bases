@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -38,14 +39,20 @@ public final class SqlProjectSymbols {
     public static final class RenamePlan {
         private final List<Edit> edits;
         private final Map<Path, String> hashes;
+        private final CatalogReview catalog;
 
-        private RenamePlan(List<Edit> edits, Map<Path, String> hashes) {
+        private RenamePlan(List<Edit> edits, Map<Path, String> hashes, CatalogReview catalog) {
             this.edits = List.copyOf(edits);
             this.hashes = Map.copyOf(hashes);
+            this.catalog = catalog;
         }
 
         public List<Edit> edits() { return edits; }
+        public String catalogSql() { return catalog == null ? "" : catalog.preview().sql(); }
     }
+
+    private record CatalogReview(JdbcSession session, Index index, Hit hit, String name,
+                                 PostgresProjectRoutines.Preview preview) {}
 
     public static final class Index {
         private final List<Hit> hits;
@@ -76,15 +83,38 @@ public final class SqlProjectSymbols {
         }
 
         public RenamePlan prepareRename(Hit selection, String name, DatabaseType dialect) throws IOException {
-            var hashes = new LinkedHashMap<Path, String>();
-            documents.forEach((path, document) -> hashes.put(path, document.diskHash()));
-            return new RenamePlan(rename(selection, name, dialect), hashes);
+            return new RenamePlan(rename(selection, name, dialect), hashes(), null);
         }
 
-        public List<Edit> rename(Hit selection, String name, DatabaseType dialect) throws IOException {
+        public List<Hit> routineUses(Hit selection, JdbcSession session) throws IOException, SQLException {
+            checkUnindexedUses(selection, null, DatabaseType.POSTGRESQL, true);
+            return PostgresProjectRoutines.preview(this, selection, null, session).hits();
+        }
+
+        public RenamePlan prepareRoutineRename(Hit selection, String name, JdbcSession session) throws IOException, SQLException {
+            checkName(selection, name);
+            var dialect = DatabaseType.POSTGRESQL;
+            String replacement = JdbcDatabaseContext.quote(name, dialect);
+            checkUnindexedUses(selection, name, dialect, true);
+            var preview = PostgresProjectRoutines.preview(this, selection, name, session);
+            var edits = editFiles(preview.hits(), replacement);
+            return new RenamePlan(edits, hashes(), new CatalogReview(session, this, selection, name, preview));
+        }
+
+        private Map<Path, String> hashes() {
+            var hashes = new LinkedHashMap<Path, String>();
+            documents.forEach((path, document) -> hashes.put(path, document.diskHash()));
+            return hashes;
+        }
+
+        private void checkName(Hit selection, String name) throws IOException {
             if (!name.matches("[\\p{L}_][\\p{L}\\p{N}_]*"))
                 throw new IOException("Indica un identificador simple como nombre nuevo.");
             if (!hits.contains(selection)) throw new IOException("Actualiza el índice antes de preparar el cambio.");
+        }
+
+        public List<Edit> rename(Hit selection, String name, DatabaseType dialect) throws IOException {
+            checkName(selection, name);
             String key = selection.key();
             long qualifiers = key.chars().filter(ch -> ch == 1).count();
             if (qualifiers < (selection.kind() == Kind.COLUMN ? 2 : 1))
@@ -101,9 +131,13 @@ public final class SqlProjectSymbols {
             String renamed = key.substring(0, key.lastIndexOf((char) 1) + 1) + spelling;
             if (!renamed.equals(key) && byIdentity.containsKey(new Identity(selection.kind(), renamed)))
                 throw new IOException("El nuevo nombre ya aparece en ese ámbito.");
+            checkUnindexedUses(selection, spelling, dialect, false);
+            return editFiles(related, replacement);
+        }
+
+        private List<Edit> editFiles(List<Hit> related, String replacement) {
             var groups = new LinkedHashMap<Path, List<Hit>>();
             for (var hit : related) groups.computeIfAbsent(hit.file(), ignored -> new ArrayList<>()).add(hit);
-            checkUnindexedUses(selection, spelling, dialect);
             List<Edit> edits = new ArrayList<>();
             for (var entry : groups.entrySet()) {
                 SqlFiles.Loaded file = documents.get(entry.getKey());
@@ -116,7 +150,7 @@ public final class SqlProjectSymbols {
             return List.copyOf(edits);
         }
 
-        private void checkUnindexedUses(Hit selected, String spelling, DatabaseType dialect) throws IOException {
+        private void checkUnindexedUses(Hit selected, String spelling, DatabaseType dialect, boolean nativeRoutine) throws IOException {
             String leaf = selected.key().substring(selected.key().lastIndexOf((char) 1) + 1);
             var byFile = new LinkedHashMap<Path, Map<Integer, Hit>>();
             for (var hit : hits) byFile.computeIfAbsent(hit.file(), ignored -> new LinkedHashMap<>()).put(hit.start(), hit);
@@ -146,6 +180,15 @@ public final class SqlProjectSymbols {
                                         || SqlProjectSymbols.at(tokens, i - 1, "DISTINCT") || SqlProjectSymbols.at(tokens, i - 1, ",")))
                                 throw unclear(document.getKey());
                             if (!token.name()) continue;
+                            if (nativeRoutine && SqlProjectSymbols.at(tokens, i + 1, "(")) {
+                                boolean qualified = i > 0 && SqlProjectSymbols.at(tokens, i - 1, ".");
+                                if (spelling != null && token.value().equalsIgnoreCase(spelling)
+                                        && (!qualified || indexed == null || indexed.identifiers().size() != 2
+                                            || indexed.identifiers().get(0).equals(selected.identifiers().get(0))))
+                                    throw unclear(document.getKey());
+                                if (token.value().equalsIgnoreCase(leaf) && (indexed == null || indexed.kind() != Kind.FUNCTION))
+                                    throw unclear(document.getKey());
+                            }
                             if (selected.kind() == Kind.COLUMN && token.value().equalsIgnoreCase(spelling)
                                     && !spelling.equals(leaf) && (indexed == null || indexed.identity().equals(selected.identity())))
                                 throw unclear(document.getKey());
@@ -407,6 +450,20 @@ public final class SqlProjectSymbols {
     private record Installed(Edit edit, byte[] original, String hash) {}
 
     public static void apply(SqlProjectService project, RenamePlan plan) throws IOException {
+        if (plan.catalog != null) throw new IOException("El renombrado requiere volver a verificar el catálogo activo.");
+        verifyProject(project, plan.hashes);
+        apply(project, plan.edits, plan.hashes);
+    }
+
+    public static void apply(SqlProjectService project, RenamePlan plan, JdbcSession active) throws IOException, SQLException {
+        if (plan.catalog == null) {
+            apply(project, plan);
+            return;
+        }
+        var review = plan.catalog;
+        if (review.session() != active || !review.preview().equals(
+                PostgresProjectRoutines.preview(review.index(), review.hit(), review.name(), active)))
+            throw new IOException("Cambió la firma o el contexto del catálogo desde la vista previa. Vuelve a revisar.");
         verifyProject(project, plan.hashes);
         apply(project, plan.edits, plan.hashes);
     }
