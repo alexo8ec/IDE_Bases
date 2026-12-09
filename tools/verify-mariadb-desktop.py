@@ -25,6 +25,7 @@ SCENARIOS = {
     "performance": "NativeMysqlWorkbenchFlowsTest",
     "maintenance": "NativeMysqlMaintenanceTest",
     "crash": "SandboxProvidersTest",
+    "promotion": "NativeMysqlPromotionTest",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
@@ -49,7 +50,8 @@ def backup_accounts(engine, secrets_by_role):
     return "".join(statements)
 
 
-def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False):
+def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False,
+                    promotion_secret=None):
     init = folder / "init.sql"
     backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
@@ -57,12 +59,28 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
         metrics = f"GRANT SELECT ON performance_schema.events_statements_summary_by_digest TO {account};\n" if performance else ""
         checkpoint_grants = (f"GRANT CREATE USER ON *.* TO {account};\n"
                              f"GRANT ALL ON adisdb_crash_qa.* TO {account} WITH GRANT OPTION;\n") if checkpoint else ""
+        promotion_sql = ""
+        if promotion_secret:
+            stage_account = "'adisdb_stage_writer'@'127.0.0.1'"
+            promotion_sql = f"CREATE USER {stage_account} IDENTIFIED BY '{promotion_secret}';\n"
+            for environment in ("denied", "partial", "approved"):
+                database = f"adisdb_stage_{environment}"
+                promotion_sql += f"CREATE DATABASE {database};\nGRANT CREATE, SELECT, INSERT ON {database}.* TO {stage_account};\n"
+            promotion_sql += ("CREATE DATABASE adisdb_stage_approval;\n"
+                              f"GRANT ALL ON adisdb_stage_approval.* TO {account};\n"
+                              "CREATE DATABASE adisdb_stage_cli;\n"
+                              f"GRANT CREATE, SELECT, INSERT ON adisdb_stage_cli.* TO {stage_account};\n"
+                              "CREATE TABLE adisdb_stage_approval.environment_marker(allowed BOOLEAN NOT NULL);\n"
+                              "INSERT INTO adisdb_stage_approval.environment_marker VALUES(TRUE);\n"
+                              "CREATE TABLE adisdb_stage_cli.environment_marker(allowed BOOLEAN NOT NULL);\n"
+                              "INSERT INTO adisdb_stage_cli.environment_marker VALUES(FALSE);\n")
         init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
                         "CREATE ROLE adisdb_sync_review_role;\n"
                         f"GRANT adisdb_sync_review_role TO {account};\n"
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
-                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants, encoding="ascii")
+                        f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants
+                        + promotion_sql, encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
@@ -77,14 +95,16 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
 
 
 def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None,
-             cut_network=False):
+             cut_network=False, openssl="openssl"):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
+    promotion_secret = secrets.token_hex(24) if scenario == "promotion" else None
     backup_secrets = {role: secrets.token_hex(24) for role in ("reader", "writer")} if scenario in {"backup-tasks", "cross-sync"} else {}
 
     def redact(text):
-        for secret in (password, *backup_secrets.values()):
-            text = text.replace(secret, "[REDACTED]")
+        for secret in (password, promotion_secret, *backup_secrets.values()):
+            if secret:
+                text = text.replace(secret, "[REDACTED]")
         return text
 
     with tempfile.TemporaryDirectory(prefix="adisdb-maria-editor-") as tmp:
@@ -105,7 +125,19 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
         initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine,
-                                                       backup_secrets, scenario == "performance", scenario == "crash")
+                                                       backup_secrets, scenario == "performance", scenario == "crash", promotion_secret)
+        if promotion_secret:
+            certificate = folder / "staging-cert.pem"
+            key = folder / "staging-key.pem"
+            subprocess.run([openssl, "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2",
+                            "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-keyout", key, "-out", certificate], check=True, capture_output=True, timeout=25,
+                           creationflags=WINDOWLESS)
+            subprocess.run([java_compiler.with_name("keytool.exe"), "-importcert", "-noprompt", "-alias", "fixture",
+                            "-file", certificate, "-keystore", folder / "staging-trust.p12", "-storetype", "PKCS12",
+                            "-storepass", "fixture-truststore"], check=True, capture_output=True, timeout=25,
+                           creationflags=WINDOWLESS)
+            start.extend((f"--ssl-ca={certificate}", f"--ssl-cert={certificate}", f"--ssl-key={key}"))
         if scenario == "performance":
             start.append("--performance-schema=ON")
         bootstrap = subprocess.run(initialize, capture_output=True, timeout=90, creationflags=WINDOWLESS)
@@ -145,6 +177,8 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                     raise RuntimeError(redact(seed.stderr.decode("utf-8", errors="replace")))
             env = dict(os.environ, ADISDB_MARIA_EDITOR_PASSWORD=password, APPDATA=str(folder), LOCALAPPDATA=str(folder))
             env.update({f"ADISDB_NATIVE_BACKUP_{role.upper()}_PASSWORD": secret for role, secret in backup_secrets.items()})
+            if promotion_secret:
+                env["ADISDB_NATIVE_PROMOTION_PASSWORD"] = promotion_secret
             headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
             package = "ui" if scenario in {"editor", "diagram"} else "db"
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
@@ -202,6 +236,7 @@ if __name__ == "__main__":
     parser.add_argument("--jdbc-driver", type=Path, required=True)
     parser.add_argument("--sqlite-driver", type=Path, help="Pinned SQLite JDBC driver for the commit recovery fixture")
     parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local recovery fixture")
+    parser.add_argument("--openssl", default="openssl", help="OpenSSL executable for the disposable staging certificate")
     parser.add_argument("--h2-driver", type=Path, help="Pinned H2 JDBC driver for the transfer fixture")
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
     parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
@@ -213,6 +248,8 @@ if __name__ == "__main__":
         parser.error("Windows database binaries and the Java compiler are required")
     if args.engine == "mysql" and args.scenario in {"editor", "diagram"}:
         parser.error("The desktop editor and diagram fixtures require MariaDB")
+    if args.scenario == "promotion" and args.engine != "mysql":
+        parser.error("The staging fixture requires the MySQL server binaries")
     if args.scenario == "performance" and not args.h2_driver:
         parser.error("The performance and structure scenario requires --h2-driver for the cross-engine copy")
     if args.scenario == "crash" and not args.sqlite_driver:
@@ -224,4 +261,4 @@ if __name__ == "__main__":
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,
              args.sqlite_driver.resolve(strict=True) if args.sqlite_driver else None,
-             args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network)
+             args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network, args.openssl)

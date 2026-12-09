@@ -200,7 +200,9 @@ public final class UpdateServiceTest {
             Path installation = Files.createDirectory(root.resolve("instalación anterior"));
             Path stage = Files.createDirectory(root.resolve("working"));
             Path expand = Files.writeString(root.resolve("extract.ps1"),
-                    "param($zip,$install)\n$ErrorActionPreference='Stop'\nExpand-Archive -LiteralPath $zip -DestinationPath $install -Force\n");
+                    "param($zip,$install)\n$ErrorActionPreference='Stop'\n"
+                    + "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
+                    + "[IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)\n");
             runWindowsFixture(stage, "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", expand.toString(),
                     previous.toString(), installation.toString());
             Path marker = installation.resolve("app/adisdb-version.txt");

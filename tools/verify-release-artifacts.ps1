@@ -29,6 +29,7 @@ $desktopManifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist
 if ($desktopManifest.version -ne $Version) { throw 'La versión del manifiesto de escritorio no coincide con VERSION.' }
 if ($desktopManifest.channel -ne $Channel) { throw "El manifiesto no corresponde al canal $Channel." }
 $files = @()
+$publishedHashes = @{}
 if (-not $desktopManifest.platforms) { throw 'El manifiesto debe incluir todos los paquetes de escritorio.' }
 
 $packages = [ordered]@{
@@ -48,6 +49,7 @@ foreach ($platform in $packages.Keys) {
     $file = Join-Path $dist $name
     Assert-PackageHash $asset $file
     $files += $file
+    $publishedHashes[$name] = $asset.sha256
 }
 $windows = $desktopManifest.platforms.'windows-x64'
 if ($desktopManifest.downloadUrl -cne $windows.downloadUrl -or $desktopManifest.sha256 -cne $windows.sha256 -or
@@ -62,6 +64,7 @@ if (-not $DesktopOnly) {
     $apk = Join-Path $dist ([IO.Path]::GetFileName($androidManifest.downloadUrl))
     Assert-PackageHash $androidManifest $apk
     $files += $apk
+    $publishedHashes['AdisDB-android.apk'] = $androidManifest.sha256
 }
 $release = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist 'release-manifest.json') | ConvertFrom-Json
 $installer = Join-Path $dist 'installer/AdisDB-setup.exe'
@@ -71,6 +74,45 @@ if ($release.version -ne $Version -or $release.installer.file -cne 'AdisDB-setup
 }
 Assert-PackageHash ([pscustomobject]@{ sha256 = $release.installer.sha256; downloadUrl = $release.installer.url }) $installer
 $files += $installer
+$publishedHashes['installer/AdisDB-setup.exe'] = $release.installer.sha256
+if ($release.portable.file -cne 'AdisDB-win64.zip' -or $release.portable.url -cne $windows.downloadUrl -or
+        $release.portable.sha256 -cne $windows.sha256) {
+    throw 'El inventario de publicación discrepa del paquete portable del actualizador.'
+}
+foreach ($platform in $packages.Keys) {
+    $updateAsset = $desktopManifest.platforms.$platform
+    $releaseAsset = $release.platforms.$platform
+    if ($releaseAsset.downloadUrl -cne $updateAsset.downloadUrl -or $releaseAsset.sha256 -cne $updateAsset.sha256 -or
+            $releaseAsset.sizeBytes -ne $updateAsset.sizeBytes) {
+        throw "El inventario de publicación discrepa del manifiesto de actualización para $platform."
+    }
+}
+$nativePackages = @(Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $dist 'platform-packages.json') | ConvertFrom-Json)
+$seenPlatforms = @{}
+foreach ($package in $nativePackages) {
+    $platform = [string]$package.platform
+    if ($platform -eq 'windows-x64' -or !$packages.Contains($platform) -or $seenPlatforms.ContainsKey($platform) -or
+            $package.file -cne "AdisDB-$($packages[$platform])" -or
+            $package.sha256 -cne $desktopManifest.platforms.$platform.sha256) {
+        throw "Inventario nativo inválido o duplicado para $platform."
+    }
+    $seenPlatforms[$platform] = $true
+}
+if ($seenPlatforms.Count -ne ($packages.Count - 1)) { throw 'El inventario nativo está incompleto.' }
+$sumIndex = @{}
+foreach ($line in (Get-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt'))) {
+    if ($line -cnotmatch '^([a-f0-9]{64})  ([A-Za-z0-9./_-]+)$' -or $sumIndex.ContainsKey($Matches[2])) {
+        throw 'SHA256SUMS.txt contiene una entrada inválida o duplicada.'
+    }
+    $sumIndex[$Matches[2]] = $Matches[1]
+}
+foreach ($name in $publishedHashes.Keys) {
+    $sidecar = (Get-Content -Raw -LiteralPath (Join-Path $dist "$name.sha256")).Trim()
+    $expected = "$($publishedHashes[$name])  $([IO.Path]::GetFileName($name))"
+    if ($sidecar -cne $expected -or $sumIndex[$name] -cne $publishedHashes[$name]) {
+        throw "Los archivos SHA-256 publicados discrepan para $name."
+    }
+}
 $zip = $files[0]
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -82,6 +124,9 @@ try {
     if (-not $marker -or -not $jar) { throw 'El ZIP no contiene el marcador de versión y el JAR principal.' }
     $reader = New-Object IO.StreamReader($marker.Open())
     try { if ($reader.ReadToEnd().Trim() -ne $Version) { throw 'El marcador interno del ZIP no coincide con VERSION.' } } finally { $reader.Dispose() }
+    $jarStream = $jar.Open()
+    try { $appJarSha256 = (Get-FileHash -InputStream $jarStream -Algorithm SHA256).Hash.ToLowerInvariant() }
+    finally { $jarStream.Dispose() }
     if ($RequireWindowsSigning) {
         . (Join-Path $PSScriptRoot 'CodeSigning.ps1')
         $installSignature = Get-NexoSignatureMetadata -Path $installer
@@ -124,7 +169,9 @@ $report = [ordered]@{
     product = 'AdisDB'
     desktopVersion = $Version
     generatedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
-    reproducibleBuild = $true
+    channel = $Channel
+    applicationJarSha256 = $appJarSha256
+    verifiedChecks = @('package-sha256', 'update-and-release-manifests', 'native-package-inventory', 'checksum-sidecars', 'windows-embedded-version')
     signaturesRequired = [bool]$RequireWindowsSigning
     artifacts = $checks
 }

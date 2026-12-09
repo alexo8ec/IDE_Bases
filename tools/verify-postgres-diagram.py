@@ -127,7 +127,12 @@ def run_fixture(args, folder):
                     test_args = ["postgres", *test_args, args.h2_driver.resolve(strict=True)]
                 if args.scenario == "checkpoint-crash":
                     test_args = ["--postgres-crash-fixture", *test_args, folder / "crash-result"]
-                    options.append(f"-Dadisdb.test.sqlite.driver={args.sqlite_driver.resolve(strict=True)}")
+                    options.extend((
+                        f"-Dadisdb.test.sqlite.driver={args.sqlite_driver.resolve(strict=True)}",
+                        f"-Dadisdb.test.checkpoint.rows={args.checkpoint_rows}",
+                        f"-Dadisdb.test.checkpoint.batch={args.checkpoint_batch}",
+                        f"-Dadisdb.test.checkpoint.beforeCommit={str(args.before_commit).lower()}",
+                    ))
                 route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
                          if args.cut_network else nullcontext((None, None)))
                 with route as (relay_port, _):
@@ -137,7 +142,7 @@ def run_fixture(args, folder):
                                 *options,
                                 *(["-Dnexodb.test.databaseCreationWindow=true"] if args.scenario == "create-database" else []),
                                 f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
-                                *test_args], capture_output=True, timeout=120,
+                                *test_args], capture_output=True, timeout=300 if args.checkpoint_rows > 301 else 120,
                                creationflags=NO_WINDOW, env=dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password,
                                                                  ADISDB_QA_PG_BIN=str(pg)))
                     sys.stdout.buffer.write(result.stdout)
@@ -163,6 +168,9 @@ def main():
     parser.add_argument("--h2-driver", type=Path)
     parser.add_argument("--sqlite-driver", type=Path)
     parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local checkpoint fixture")
+    parser.add_argument("--checkpoint-rows", type=int, default=301, help="Synthetic rows per table")
+    parser.add_argument("--checkpoint-batch", type=int, default=1, help="Full batch whose commit is interrupted")
+    parser.add_argument("--before-commit", action="store_true", help="Terminate the writer before confirming the selected batch")
     parser.add_argument("--mysql-bin", type=Path)
     parser.add_argument("--mysql-driver", type=Path)
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
@@ -179,6 +187,13 @@ def main():
         parser.error("--sqlite-driver is required for the commit recovery fixture")
     if args.cut_network and args.scenario != "checkpoint-crash":
         parser.error("--cut-network requires --scenario checkpoint-crash")
+    if (args.checkpoint_rows, args.checkpoint_batch, args.before_commit) != (301, 1, False):
+        if args.scenario != "checkpoint-crash":
+            parser.error("Checkpoint volume and failure point require --scenario checkpoint-crash")
+        if not 301 <= args.checkpoint_rows <= 50_000 or not 1 <= args.checkpoint_batch <= args.checkpoint_rows // 250:
+            parser.error("Use 301–50000 rows and an existing full batch of 250 rows")
+        if args.cut_network and args.before_commit:
+            parser.error("--before-commit requires a process interruption")
     if args.scenario == "cross-sync" and (not WINDOWS or args.mysql_bin is None or args.mysql_driver is None):
         parser.error("The cross-sync fixture requires Windows, --mysql-bin and --mysql-driver")
     with tempfile.TemporaryDirectory(prefix="adisdb-pg128-") as folder:

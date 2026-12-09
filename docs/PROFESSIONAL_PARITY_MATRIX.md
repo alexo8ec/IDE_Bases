@@ -1,5 +1,17 @@
 # Matriz de paridad profesional
 
+## 0.19.203 · Ordenación de operaciones de conjunto
+
+La mejora del editor frente a DataGrip cubre el nombre de las columnas disponibles en el ORDER BY global de consultas combinadas. PostgreSQL comprobó el comportamiento con resultados reales. La evaluación ampliada conserva **7,32/10** hasta completar los recorridos de catálogo, refactorización y distribución pendientes. [Pruebas](TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
+
+## En desarrollo · Argumentos de funciones y recuperación a escala
+
+Frente a DataGrip, AdisDB ahora inspecciona referencias de columnas usadas como argumentos simples y mantiene el ámbito correcto en CTE y uniones. Frente a Navicat, DBeaver, SQLyog y dbForge, amplía la evidencia de recuperación con interrupciones a partir de 50.002 filas. La nota global documentada del candidato sigue en **7,32/10**. [Pruebas](TEST_MATRIX.md#en-desarrollo--argumentos-sql-y-recuperación-con-50002-filas)
+
+## En desarrollo · Madurez del candidato
+
+El candidato local sobre 0.19.202 obtiene **7,32/10** en la evaluación global. Incorpora una evaluación inicial de IA con Vicky y recupera transferencias después de un corte TCP en Oracle Free y SQL Server Developer. Los cinco recorridos históricos de cada herramienta mantienen el alcance y la evidencia registrados en sus entregas. [Madurez](../ADISDB_EXCELLENCE_SCORECARD.md) · [Pruebas](TEST_MATRIX.md#en-desarrollo--calidad-de-ia-y-recuperación-tras-un-corte)
+
 ## En desarrollo · Sobrecargas en PostgreSQL
 
 AdisDB amplía su cobertura frente a DataGrip con arreglos de enteros y dominios, parámetros variádicos y conversiones de precisión en PostgreSQL. Queda ampliar la inferencia de expresiones complejas a más dialectos y la navegación y refactorización por firma. [Evidencia](TEST_MATRIX.md#en-desarrollo--firmas-sql-red-y-macos)

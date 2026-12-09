@@ -6,6 +6,8 @@ import java.io.InterruptedIOException;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /** Reviews the exact draft locally, without a database connection or a model call. */
 public final class AiProposalReview {
@@ -45,14 +47,28 @@ public final class AiProposalReview {
         }
         if (SqlExecutionPolicy.sessionVariableAssignment(sql, dialect)) return Effect.SESSION;
         if (!SqlExecutionPolicy.readOnly(sql, dialect)) return Effect.REVIEW;
+        Set<String> sensitiveFunctions = switch (dialect) {
+            case POSTGRESQL -> Set.of("set_config", "pg_notify", "pg_read_file", "pg_read_binary_file",
+                    "pg_ls_dir", "lo_import", "lo_export", "dblink", "dblink_exec", "pg_cancel_backend", "pg_terminate_backend");
+            case MYSQL, MARIADB -> Set.of("get_lock", "release_lock", "release_all_locks", "load_file");
+            case SQLITE -> Set.of("load_extension", "readfile", "writefile", "edit");
+            case H2 -> Set.of("file_read", "file_write", "csvread", "csvwrite", "link_schema");
+            default -> Set.of();
+        };
         for (int index = 0; index + 1 < tokens.size(); index++) {
             var first = tokens.get(index);
             var next = tokens.get(index + 1);
             if (first.keyword("FOR") && (next.keyword("SHARE") || next.keyword("KEY") || next.keyword("NO"))) {
                 return Effect.REVIEW;
             }
-            if (first.name() && next.keyword("(") && index > 0 && tokens.get(index - 1).keyword(".")) {
-                return Effect.REVIEW;
+            if (mysql && first.keyword(":") && next.keyword("=")) return Effect.REVIEW;
+            if (first.name() && next.keyword("(")) {
+                if (index > 0 && tokens.get(index - 1).keyword(".")) return Effect.REVIEW;
+                String function = first.value().toLowerCase(Locale.ROOT);
+                if (sensitiveFunctions.contains(function) || (dialect == DatabaseType.POSTGRESQL
+                        && (function.startsWith("pg_advisory_") || function.startsWith("pg_try_advisory_")))) {
+                    return Effect.REVIEW;
+                }
             }
         }
         return Effect.READ;

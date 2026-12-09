@@ -73,11 +73,13 @@ final class MigrationPromotion {
         } catch (SQLException error) {
             String state = Objects.toString(error.getSQLState(), "");
             boolean uncertain = phase.equals("aplicación") && (state.startsWith("08") || error.getSuppressed().length > 0);
+            boolean partial = error instanceof MigrationService.PartialPromotionException;
             audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(),
-                    uncertain ? "RESULTADO_INCIERTO" : "ERROR", attempt);
+                    partial ? "RESULTADO_PARCIAL" : uncertain ? "RESULTADO_INCIERTO" : "ERROR", attempt);
             throw new IllegalStateException("Promoción interrumpida durante " + phase + " (SQLSTATE "
                     + Objects.toString(error.getSQLState(), "sin código") + ", código " + error.getErrorCode() + ")."
-                    + (uncertain ? " Verifica la base y el historial antes de reintentar." : ""));
+                    + (partial ? " La promoción ejecutó sentencias que pueden seguir aplicadas." : "")
+                    + (partial || uncertain ? " Verifica la base y el historial antes de reintentar." : ""));
         } catch (Exception error) {
             audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "ERROR", attempt);
             if (phase.equals("validación de artefactos")) throw error;

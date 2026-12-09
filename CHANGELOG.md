@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.203 — editor SQL, recuperación y actualización
+
+- El editor sugiere las columnas del primer SELECT al ordenar un UNION, INTERSECT o EXCEPT en PostgreSQL, SQL Server, MySQL y MariaDB. También detecta argumentos de funciones ausentes o ambiguos.
+- Se verificó la reanudación de 50.002 filas y 25.001 relaciones en PostgreSQL, H2 y SQLite. MySQL avisa y registra una promoción parcial.
+- La IA bloquea borradores truncados o ambiguos y mantiene visible el editor al ampliar la escala. Con clic derecho en Mensajes puedes copiar, seleccionar o limpiar la salida.
+- La entrega comprueba los manifiestos y las sumas SHA-256 para Windows, Linux y macOS.
+
 ## 0.19.202 — primeros pasos y revisión de migraciones
 
 - **Primeros pasos** incorpora un ejemplo con dos bases SQLite temporales para ver una diferencia, ensayar la migración y revisar el informe.

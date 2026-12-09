@@ -44,11 +44,26 @@ public final class AiProposalReviewTest {
                 .equals(List.of(AiProposalReview.Effect.SESSION, AiProposalReview.Effect.REVIEW, AiProposalReview.Effect.READ))) {
             throw new AssertionError("SQL Server batches or sequence effects were classified incorrectly: " + mssql);
         }
+        verifySensitiveRead(DatabaseType.POSTGRESQL, "SELECT pg_try_advisory_lock(27)", "SELECT count(*) FROM invoices");
+        verifySensitiveRead(DatabaseType.POSTGRESQL, "SELECT set_config('name','value',false)", "SELECT lower('PG_NOTIFY')");
+        verifySensitiveRead(DatabaseType.MYSQL, "SELECT @review_value := 7", "SELECT @review_value");
+        verifySensitiveRead(DatabaseType.MARIADB, "SELECT GET_LOCK('fixture', 1)", "SELECT concat('Get_lock', 'text')");
+        verifySensitiveRead(DatabaseType.SQLITE, "SELECT load_extension('fixture')", "SELECT json_extract('{}', '$.name')");
+        verifySensitiveRead(DatabaseType.H2, "SELECT CSVWRITE('fixture', 'SELECT 1')", "SELECT 'CSVWRITE()'");
 
         var oversized = AiProposalReview.inspect("SELECT 1;\n".repeat(151), DatabaseType.H2);
         if (oversized.complete() || oversized.statements().size() != 150) {
             throw new AssertionError("An oversized batch was presented as reviewed");
         }
-        System.out.println("AiProposalReviewTest: OK (session effects, sequences, CTEs, locks, calls, executable comments and limits)");
+        System.out.println("AiProposalReviewTest: OK (session effects, sequences, CTEs, locks, calls, executable comments, sensitive SELECTs and limits)");
+    }
+
+    private static void verifySensitiveRead(DatabaseType dialect, String sensitive, String ordinary) throws Exception {
+        var report = AiProposalReview.inspect(sensitive + ";\n" + ordinary + ";", dialect);
+        if (!report.complete() || !report.statements().equals(List.of(
+                new AiProposalReview.Statement(1, AiProposalReview.Effect.REVIEW),
+                new AiProposalReview.Statement(2, AiProposalReview.Effect.READ)))) {
+            throw new AssertionError("Incorrect review for " + dialect + ": " + report);
+        }
     }
 }

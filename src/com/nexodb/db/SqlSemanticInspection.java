@@ -7,6 +7,7 @@ import com.nexodb.model.DatabaseType;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.StringReader;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.sql.SQLException;
@@ -117,6 +118,8 @@ public final class SqlSemanticInspection {
     private static final Set<String> PREDICATE_START = Set.of("WHERE", "ON", "HAVING", "QUALIFY", "AND", "OR", "NOT", "WHEN", "(");
     private static final Set<String> EXPRESSION_END = Set.of("AND", "OR", ")", "JOIN", "LEFT", "RIGHT",
             "INNER", "OUTER", "CROSS", "FULL", "THEN");
+    private static final Set<String> VALUE_FUNCTIONS = Set.of("ABS", "AVG", "CEIL", "COALESCE", "COUNT", "FLOOR",
+            "LOWER", "MAX", "MIN", "NULLIF", "ROUND", "SUM", "UPPER");
     private static final int MAX_COLUMN_REFERENCES = 2_048;
 
     private enum Clause { SELECT, FILTER, GROUP, HAVING, ORDER, OTHER }
@@ -174,27 +177,42 @@ public final class SqlSemanticInspection {
             Set<String> outputNames = new HashSet<>();
             for (Token name : projection.names())
                 outputNames.add(folded(name, type));
+            var setOutput = block.setOutput();
+            Map<String, Integer> setAliases = new HashMap<>();
+            if (setOutput != null) {
+                for (Token name : setOutput.names()) setAliases.merge(folded(name, type), 1, Integer::sum);
+            }
 
             Clause clause = Clause.SELECT;
-            int depth = 0;
+            var parentheses = new ArrayDeque<Boolean>();
             int start = SqlCompletionScope.selectListStart(tokens, block.start() + 1, block.end(), type);
             for (int i = start; i < block.end() && references < MAX_COLUMN_REFERENCES; i++) {
                 Token token = tokens.get(i);
                 if (token.keyword("(")) {
                     if (i + 1 < block.end() && SqlCompletionScope.startsQuery(tokens.get(i + 1))) {
                         i = SqlCompletionScope.closing(tokens, i, block.end());
-                    } else depth++;
+                    } else {
+                        parentheses.push(i > start && valueFunction(tokens.get(i - 1), type));
+                    }
                     continue;
                 }
                 if (token.keyword(")")) {
-                    depth--;
+                    if (!parentheses.isEmpty()) parentheses.pop();
                     continue;
                 }
-                if (depth == 0 && !token.identifier()) clause = clauseAt(clause, token);
+                if (parentheses.isEmpty() && !token.identifier()) clause = clauseAt(clause, token);
                 if (clause == Clause.OTHER || !token.name() || constant(token)) continue;
                 Token previous = i > start ? tokens.get(i - 1) : null;
                 if (previous != null && (previous.keyword(".") || previous.keyword(":") || previous.keyword("@")
                         || previous.keyword("AS") || previous.keyword("COLLATE"))) continue;
+                if (clause == Clause.ORDER && setOutput != null) {
+                    if (bareCandidate(i, start, block.end(), clause, parentheses.size())) {
+                        int occurrences = setAliases.getOrDefault(folded(token, type), 0);
+                        if (occurrences > 1) found.add(token, "AMBIGUOUS", token.value());
+                        if (occurrences == 0 && setOutput.complete()) found.add(token, "PROJECTION", token.value());
+                    }
+                    continue;
+                }
                 int last = i;
                 while (last + 2 < block.end() && tokens.get(last + 1).keyword(".") && tokens.get(last + 2).name()) last += 2;
                 if (last > i) {
@@ -207,7 +225,8 @@ public final class SqlSemanticInspection {
                     continue;
                 }
                 if (at(i + 1, block.end(), "(") || at(i + 1, block.end(), ".")) continue;
-                if (!bareCandidate(i, start, block.end(), clause, depth)) continue;
+                boolean argument = Boolean.TRUE.equals(parentheses.peek()) && standaloneArgument(i, start, block.end());
+                if (!argument && !bareCandidate(i, start, block.end(), clause, parentheses.size())) continue;
                 String name = folded(token, type);
                 boolean outputAlias = outputNames.contains(name);
                 if (clause == Clause.ORDER && (outputAlias || block.setOperation())) continue;
@@ -217,6 +236,14 @@ public final class SqlSemanticInspection {
                 references++;
                 unqualified(token, visible, i, block.end(), aliasFallback);
             }
+        }
+
+        private boolean standaloneArgument(int index, int start, int end) {
+            if (index <= start || !(at(index + 1, end, ",") || at(index + 1, end, ")"))) return false;
+            Token before = tokens.get(index - 1);
+            if ((before.keyword("DISTINCT") || before.keyword("ALL") || (type == DatabaseType.ORACLE && before.keyword("UNIQUE")))
+                    && index - 2 >= start && tokens.get(index - 2).keyword("(")) return true;
+            return before.keyword("(") || before.keyword(",");
         }
 
         private boolean bareCandidate(int index, int start, int end, Clause clause, int depth) {
@@ -348,6 +375,20 @@ public final class SqlSemanticInspection {
         private boolean at(int index, int end, String word) {
             return index < end && tokens.get(index).keyword(word);
         }
+    }
+
+    private static boolean valueFunction(Token token, DatabaseType type) {
+        if (token.identifier()) return false;
+        String name = keyword(token);
+        if (VALUE_FUNCTIONS.contains(name)) return true;
+        return switch (type) {
+            case MYSQL, MARIADB -> name.equals("IFNULL") || name.equals("ISNULL");
+            case SQLITE -> name.equals("IFNULL");
+            case SQLSERVER -> name.equals("LEN") || name.equals("ISNULL");
+            case ORACLE -> name.equals("LENGTH") || name.equals("NVL");
+            case POSTGRESQL, H2 -> name.equals("LENGTH") || name.equals("CHAR_LENGTH");
+            default -> false;
+        };
     }
 
     private static Clause clauseAt(Clause previous, Token token) {

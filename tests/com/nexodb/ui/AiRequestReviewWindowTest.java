@@ -1,5 +1,6 @@
 package com.nexodb.ui;
 
+import com.nexodb.ai.AiConfig;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -31,6 +33,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 
 public final class AiRequestReviewWindowTest {
@@ -59,6 +62,14 @@ public final class AiRequestReviewWindowTest {
             exchange.sendResponseHeaders(200, response.length);
             try (var output = exchange.getResponseBody()) { output.write(response); }
         });
+        provider.createContext("/chat", exchange -> {
+            exchange.getRequestBody().readNBytes(300_001);
+            byte[] response = """
+                    {"choices":[{"finish_reason":"length","message":{"content":"```sql\\nSELECT 99;\\n```"}}]}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            try (var output = exchange.getResponseBody()) { output.write(response); }
+        });
         provider.start();
         try {
             AppSettings.put("ai.provider", "VICKY");
@@ -69,17 +80,18 @@ public final class AiRequestReviewWindowTest {
             try (var session = JdbcSession.open(profile, new char[0])) {
                 session.execute("CREATE TABLE Customers(id INT PRIMARY KEY, label VARCHAR(80))", 1);
                 session.execute("INSERT INTO Customers VALUES(1,'" + ROW + "')", 1);
-                verify(session, sent, body, root, args.length == 0 ? null : Path.of(args[0]));
+                verify(session, sent, body, root, args.length == 0 ? null : Path.of(args[0]),
+                        "http://127.0.0.1:" + provider.getAddress().getPort() + "/chat");
             }
         } finally {
             provider.stop(0);
         }
-        System.out.println("AiRequestReviewWindowTest: OK (preview, drift rejection, exact body, bound draft and private audit)");
+        System.out.println("AiRequestReviewWindowTest: OK (preview, drift rejection, exact body, bound draft, private audit and truncated reply)");
         System.exit(0);
     }
 
-    private static void verify(JdbcSession session, AtomicInteger sent, AtomicReference<String> body, Path root, Path preview)
-            throws Exception {
+    private static void verify(JdbcSession session, AtomicInteger sent, AtomicReference<String> body, Path root,
+                               Path preview, String compatibleEndpoint) throws Exception {
         var selection = new AtomicReference<>(new AiAssistantPanel.ContextSelection(session, ""));
         var draft = new AtomicReference<String>();
         var draftScope = new AtomicReference<AiAssistantPanel.ContextSelection>();
@@ -221,6 +233,26 @@ public final class AiRequestReviewWindowTest {
                     || audit.contains(ROW) || audit.contains("SELECT 42")) {
                 throw new AssertionError("Request content leaked into the audit trail");
             }
+            selection.set(new AiAssistantPanel.ContextSelection(session, ""));
+            draft.set(null);
+            edt(() -> {
+                field(panel, "provider", JComboBox.class).setSelectedItem(AiConfig.Provider.COMPATIBLE);
+                field(panel, "endpoint", JTextField.class).setText(compatibleEndpoint);
+                field(panel, "model", JTextField.class).setText("fixture-model");
+                field(panel, "key", JPasswordField.class).setText(SECRET);
+                return null;
+            });
+            SwingUtilities.invokeLater(() -> generate.doClick(0));
+            await(() -> edt(AiRequestReviewWindowTest::review) != null, null, "reviewing the compatible provider request");
+            edt(() -> { press(review(), "Enviar solicitud"); return null; });
+            await(() -> edt(() -> field(panel, "diagnostics", JTextArea.class).getText().contains("El SQL no se cargó")),
+                    null, "reporting the truncated reply");
+            edt(() -> {
+                equal("", field(panel, "proposal", SqlEditorPane.class).getText());
+                equal(false, field(panel, "open", JButton.class).isEnabled());
+                equal(null, draft.get());
+                return null;
+            });
         } finally {
             edt(() -> {
                 if (review() != null) review().dispose();

@@ -95,15 +95,19 @@ def interrupted_route(port, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture-port", type=int, required=True)
+    parser.add_argument("--cut-marker", type=Path, help="New coordination file inside the disposable laboratory")
     options = parser.parse_args()
     if not 1024 < options.fixture_port < 65536 or options.fixture_port in (1433, 1521):
         parser.error("Use the nonstandard port of the disposable fixture")
+    if options.cut_marker and (options.cut_marker.name != "drop-commit-reply" or options.cut_marker.exists()
+                               or options.cut_marker.is_symlink() or not options.cut_marker.parent.is_dir()):
+        parser.error("Use a fresh drop-commit-reply file in the laboratory directory")
 
     def stop(_signum, _frame):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
-    with Relay(options.fixture_port) as server:
+    with Relay(options.fixture_port, options.cut_marker) as server:
         print(f"TCP relay listening on {server.server_address[1]}", flush=True)
         try:
             server.serve_forever()
@@ -111,6 +115,10 @@ def main():
             pass
         print(f"TCP relay forwarded {server.delay.chunks} chunks with {server.delay.total_ms} ms cumulative delay",
               flush=True)
+        if options.cut_marker:
+            print(f"TCP relay dropped {server.cut_replies} server replies", flush=True)
+            if server.cut_replies != 1:
+                raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -61,7 +61,8 @@ final class SqlCompletionScope {
 
     /** Nearest block first. A derived table has its own namespace. */
     record Block(int start, int end, int previousStart, int setOperator, List<Source> sources, Set<Integer> derivedTables,
-                 Map<Integer, Block> lateralParents, Map<Integer, JoinMerge> merges, boolean complete, boolean setOperation) {}
+                 Map<Integer, Block> lateralParents, Map<Integer, JoinMerge> merges, boolean complete, boolean setOperation,
+                 Projection setOutput) {}
 
     record JoinMerge(boolean natural, Set<String> columns) {
         boolean includes(String name) { return natural || columns.contains(name); }
@@ -82,7 +83,7 @@ final class SqlCompletionScope {
             start += local.start();
 
             boolean setOperation = false;
-            int previousStart = -1, setOperator = -1;
+            int previousStart = -1, setOperator = -1, firstStart = start, firstSetOperator = -1;
             for (int i = start; caret >= 0 && i < end; i++) {
                 Token token = tokens.get(i);
                 if (token.keyword("(")) {
@@ -93,6 +94,7 @@ final class SqlCompletionScope {
                         end = i;
                         break;
                     }
+                    if (firstSetOperator < 0) firstSetOperator = i;
                     previousStart = start;
                     setOperator = i;
                     start = i + 1;
@@ -100,7 +102,11 @@ final class SqlCompletionScope {
                 }
             }
 
-            Block block = readBlock(tokens, start, end, previousStart, setOperator, type, entries, setOperation);
+            boolean firstBranchNames = type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER
+                    || type == DatabaseType.MYSQL || type == DatabaseType.MARIADB;
+            Projection setOutput = firstSetOperator >= 0 && firstBranchNames
+                    ? projection(tokens, firstStart, firstSetOperator, type) : null;
+            Block block = readBlock(tokens, start, end, previousStart, setOperator, type, entries, setOperation, setOutput);
             int child = subqueryAt(tokens, start, end, caret);
             if (child < 0) {
                 var visible = new ArrayList<Block>();
@@ -133,7 +139,7 @@ final class SqlCompletionScope {
 
     private static Block readBlock(List<Token> tokens, int start, int end, int previousStart, int setOperator,
                                    DatabaseType type,
-                                   Map<String, Source> entries, boolean setOperation) {
+                                   Map<String, Source> entries, boolean setOperation, Projection setOutput) {
         List<Source> sources = new ArrayList<>();
         Set<Integer> derived = new HashSet<>();
         Map<Integer, Block> lateralParents = new LinkedHashMap<>();
@@ -172,7 +178,7 @@ final class SqlCompletionScope {
             if (tokens.get(next).keyword("(")) {
                 derived.add(next);
                 if (lateral) lateralParents.put(next, new Block(start, next, previousStart, setOperator, List.copyOf(sources), Set.of(), Map.of(),
-                        Map.copyOf(merges), complete, setOperation));
+                        Map.copyOf(merges), complete, setOperation, setOutput));
                 int close = closing(tokens, next, end);
                 if (close == end) {
                     complete = false;
@@ -222,7 +228,7 @@ final class SqlCompletionScope {
             i = next - 1;
         }
         return new Block(start, end, previousStart, setOperator, List.copyOf(sources), Set.copyOf(derived), Map.copyOf(lateralParents),
-                Map.copyOf(merges), complete, setOperation);
+                Map.copyOf(merges), complete, setOperation, setOutput);
     }
 
     static List<Token> cteDeclarations(List<Token> tokens) {
@@ -351,14 +357,14 @@ final class SqlCompletionScope {
         return token.identifier() ? token.value() : token.value().toUpperCase(Locale.ROOT);
     }
 
-    static List<Token> orderColumns(List<Token> tokens, Block block, int caret, DatabaseType type) {
-        if (caret < 0 || block.setOperation()) return List.of();
+    static boolean inOrderBy(List<Token> tokens, Block block, int caret) {
+        if (caret < 0) return false;
         boolean ordering = false;
         for (int i = block.start(); i < block.end() && tokens.get(i).start() < caret; i++) {
             Token token = tokens.get(i);
             if (token.keyword("(")) {
                 int close = closing(tokens, i, block.end());
-                if (close == block.end() || tokens.get(close).start() >= caret) return List.of();
+                if (close == block.end() || tokens.get(close).start() >= caret) return false;
                 i = close;
             } else if (token.keyword("ORDER") && i + 1 < block.end() && tokens.get(i + 1).keyword("BY")
                     && tokens.get(i + 1).end() <= caret) {
@@ -368,7 +374,7 @@ final class SqlCompletionScope {
                 ordering = false;
             }
         }
-        return ordering ? projection(tokens, block.start(), block.end(), type).names() : List.of();
+        return ordering;
     }
 
     static String outputName(Token token, DatabaseType type) {

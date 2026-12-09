@@ -1,11 +1,11 @@
 {
   "product": "AdisDB",
-  "version": "0.19.202",
-  "generatedAtUtc": "2026-12-08T20:12:29.9584565-05:00",
+  "version": "0.19.203",
+  "generatedAtUtc": "2026-12-09T03:19:39.5059403-05:00",
   "windows": {
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "329d34642c47c682c5eacb60335744c073f56baf518fc04873237dbf1cee8a2e",
+      "sha256": "2ee735b3408084f529349c2bf70220d5ae69f9b547a783acf72d1133105a262e",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -14,7 +14,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "0416be23a4af049164376083c7c5b98a46d5f3ae1c907698480af7ba7d9f116f",
+      "sha256": "b80a18c2e96066f4f2f7f0a04d6137ba26abd5e15ae35a22368a5288bda77866",
       "signed": false,
       "status": "NotSigned",
       "signer": "",

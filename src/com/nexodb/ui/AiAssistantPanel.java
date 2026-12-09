@@ -118,7 +118,14 @@ public final class AiAssistantPanel extends JPanel {
     }
 
     private static int tabHeight(JTabbedPane pane) {
-        return pane.getFontMetrics(pane.getFont()).getHeight() + com.formdev.flatlaf.util.UIScale.scale(16);
+        int estimate = pane.getFontMetrics(pane.getFont()).getHeight() + com.formdev.flatlaf.util.UIScale.scale(24);
+        if (pane.getSelectedComponent() instanceof JScrollPane scroll) {
+            int visibleHeight = scroll.getViewport().getHeight();
+            if (visibleHeight > 0 && visibleHeight <= pane.getHeight()) {
+                return Math.max(estimate, pane.getHeight() - visibleHeight);
+            }
+        }
+        return estimate;
     }
 
     private JPanel providerSettings() {

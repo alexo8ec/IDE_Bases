@@ -232,6 +232,18 @@ public final class NativePostgresRestoreTest {
         equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "c.missing"),
                 new SqlSemanticInspection.Issue(1, "TYPE", "c.qty")), type);
         equal(List.of(), SqlSemanticInspection.inspect("SELECT c.qty FROM inventory.child c WHERE c.qty='42';", ENGINE, 1, source, SOURCE));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "UNRESOLVED", "missing_qty"),
+                        new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "id")),
+                SqlSemanticInspection.inspect("SELECT COALESCE(missing_qty, 0), COUNT(DISTINCT id) FROM inventory.child c"
+                        + " CROSS JOIN inventory.parent p", ENGINE, 1, source, SOURCE));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT SUM(COALESCE(qty, 0)), COUNT(DISTINCT id) FROM inventory.child c JOIN inventory.parent p USING (id)",
+                ENGINE, 1, source, SOURCE));
+        String setQuery = "SELECT 2 AS first_name UNION ALL SELECT 1 AS later_name ORDER BY ";
+        equal("1", scalar(source.connection(), setQuery + "first_name"));
+        reject(source.connection(), setQuery + "later_name", "42703");
+        equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "later_name")),
+                SqlSemanticInspection.inspect(setQuery + "later_name", ENGINE, 1, source, SOURCE));
         equal(List.of(new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "id"),
                         new SqlSemanticInspection.Issue(1, "UNRESOLVED", "absent")),
                 SqlSemanticInspection.inspect("SELECT id, absent FROM inventory.child c "

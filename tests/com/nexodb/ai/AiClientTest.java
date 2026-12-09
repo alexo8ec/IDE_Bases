@@ -32,7 +32,7 @@ public final class AiClientTest {
             String preview=AiClient.preview(vickyConfig,AiClient.Task.OPTIMIZE_QUERY,"",join,schema,plan);contains(preview,"JSON enviado");contains(preview,schema);if(preview.contains("vicky-private-token"))throw new AssertionError("Preview leaked API key");contains(vicky.diagnostics(),"HTTP 200");
             new AiClient().request(new AiConfig(AiConfig.Provider.OLLAMA,URI.create(base+"/chat"),"local-test"),new char[0],AiClient.Task.GENERATE,"Generate a SELECT","","H2","");equal(null,auth.get());
             var openai=new AiConfig(AiConfig.Provider.OPENAI,URI.create(AiConfig.Provider.OPENAI.defaultEndpoint()),"user-selected-model");var body=AiClient.requestBody(openai,AiClient.Task.OPTIMIZE_PROCEDURE,"Preserve parameters","CREATE PROCEDURE x AS SELECT 1","SQL Server","");equal(false,body.get("store"));equal("user-selected-model",body.get("model"));if(body.containsKey("tools"))throw new AssertionError("Unexpected tools");var generated=AiClient.requestBody(openai,AiClient.Task.GENERATE,"Agrega una columna ice con contenido 1","","Motor: MySQL\nTABLE bm_productos","");contains(generated.get("instructions").toString(),"1 AS ice");contains(generated.get("instructions").toString(),"'ice' AS 1");
-            String text=AiClient.extract(AiConfig.Provider.OPENAI,Map.of("output",List.of(Map.of("type","message","content",List.of(Map.of("type","output_text","text","SQL answer"))))));equal("SQL answer",text);
+            verifySqlResponses();
             for(String path:List.of("/redirect","/error"))try{new AiClient().request(new AiConfig(AiConfig.Provider.COMPATIBLE,URI.create(base+path),"model"),"secret-test-key".toCharArray(),AiClient.Task.GENERATE,"SQL","","","");throw new AssertionError("Expected HTTP error");}catch(java.io.IOException error){if(error.getMessage().contains("secret-test-key"))throw new AssertionError("Error leaked credential");}
             equal(0,redirected.get());
             for(String url:List.of("http://external.example/chat","https://user:password@example.com/chat","https://example.com/chat?key=secret"))try{new AiConfig(AiConfig.Provider.COMPATIBLE,URI.create(url),"model");throw new AssertionError("Unsafe endpoint accepted");}catch(IllegalArgumentException expected){}
@@ -40,7 +40,60 @@ public final class AiClientTest {
             String naturalPrompt=AiClient.prompt(AiClient.Task.GENERATE,"Obtén los usuarios activos","","Motor: MySQL\nBase seleccionada: aitrol_db\nTABLE users\n  estado TINYINT","");contains(naturalPrompt,"lenguaje natural");contains(naturalPrompt,"Base seleccionada: aitrol_db");contains(naturalPrompt,"sin ejecutarlo");
             try{AiClient.prompt(AiClient.Task.GENERATE,"x".repeat(200001),"","","");throw new AssertionError("Unbounded context accepted");}catch(IllegalArgumentException expected){}
         }finally{server.stop(0);}
-        System.out.println("AiClientTest: OK (local HTTP contract, Unicode, SQL extraction, Responses/store=false, selected model, no tools, endpoint validation, no redirects or credential disclosure)");
+        System.out.println("AiClientTest: OK (HTTP contract, response completion, refusal, one unambiguous SQL block, Unicode, no tools, no redirects or credential disclosure)");
+    }
+
+    private static void verifySqlResponses() throws Exception {
+        String sql = "SELECT 'mañana\u2028tarde'\r\nAS label;";
+        String reply = "```PostgreSQL\r\n" + sql + "\r\n```\r\nExplain the result.";
+        var block = Map.of("type", "output_text", "text", reply);
+        var complete = AiClient.decode(AiConfig.Provider.OPENAI, responses("completed", "completed", List.of(block)), "HTTP 200");
+        equal(sql, complete.sql());
+        for (String status : List.of("incomplete", "failed", "in_progress", "cancelled")) {
+            var answer = AiClient.decode(AiConfig.Provider.OPENAI, responses(status, "completed", List.of(block)), "HTTP 200");
+            equal("", answer.sql());
+            contains(answer.text(), sql);
+        }
+        equal("", AiClient.decode(AiConfig.Provider.OPENAI,
+                responses("completed", "incomplete", List.of(block)), "HTTP 200").sql());
+        var refused = AiClient.decode(AiConfig.Provider.OPENAI, responses("completed", "completed",
+                List.of(block, Map.of("type", "refusal", "refusal", "No hay autorización."))), "HTTP 200");
+        equal("", refused.sql());
+        contains(refused.text(), "No hay autorización.");
+
+        for (String reason : List.of("length", "content_filter", "tool_calls", "function_call")) {
+            var answer = AiClient.decode(AiConfig.Provider.COMPATIBLE, completion(reason, reply), "HTTP 200");
+            equal("", answer.sql());
+            contains(answer.text(), sql);
+            contains(answer.diagnostics(), "El SQL no se cargó");
+        }
+        var unknown = new LinkedHashMap<String, Object>();
+        unknown.put("finish_reason", null);
+        unknown.put("message", Map.of("content", reply));
+        equal("", AiClient.decode(AiConfig.Provider.OLLAMA, Map.of("choices", List.of(unknown)), "HTTP 200").sql());
+        equal(sql, AiClient.decode(AiConfig.Provider.COMPATIBLE, completion("stop", reply), "HTTP 200").sql());
+        equal("SELECT TOP (1) id FROM dbo.invoice;", AiClient.decode(AiConfig.Provider.OLLAMA,
+                completion("stop", "~~~TSQL\nSELECT TOP (1) id FROM dbo.invoice;\n~~~"), "HTTP 200").sql());
+        var alternatives = AiClient.decode(AiConfig.Provider.COMPATIBLE,
+                completion("stop", reply + "\n\n```sql\nSELECT 2;\n```"), "HTTP 200");
+        equal("", alternatives.sql());
+        contains(alternatives.diagnostics(), "varios bloques SQL");
+        var unfinished = AiClient.decode(AiConfig.Provider.OLLAMA,
+                completion("stop", "```sql\nSELECT 2;"), "HTTP 200");
+        equal("", unfinished.sql());
+        contains(unfinished.diagnostics(), "bloque SQL quedó abierto");
+        equal("", AiClient.decode(AiConfig.Provider.COMPATIBLE,
+                completion("stop", "````text\n```sql\nSELECT 3;\n```\n````"), "HTTP 200").sql());
+        equal("SELECT 4;", AiClient.decode(AiConfig.Provider.COMPATIBLE,
+                completion("stop", "```text\nNotes\n```\n```sql\nSELECT 4;\n```"), "HTTP 200").sql());
+    }
+
+    private static Map<String, Object> responses(String status, String messageStatus, List<Map<String, String>> content) {
+        return Map.of("status", status, "output", List.of(Map.of("type", "message", "status", messageStatus, "content", content)));
+    }
+
+    private static Map<String, Object> completion(String finish, String text) {
+        return Map.of("choices", List.of(Map.of("finish_reason", finish, "message", Map.of("content", text))));
     }
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError(expected+" != "+actual);}
     private static void contains(String value,String text){if(!value.contains(text))throw new AssertionError("Missing "+text+" in "+value);}

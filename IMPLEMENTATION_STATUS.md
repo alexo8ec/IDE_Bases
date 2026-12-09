@@ -1,5 +1,27 @@
 # AdisDB — estado de implementación
 
+## 0.19.203 · Editor SQL y actualización de escritorio
+
+- El `ORDER BY` global de `UNION`, `INTERSECT` y `EXCEPT` sugiere las columnas de salida del primer SELECT en PostgreSQL, SQL Server, MySQL y MariaDB. Las inspecciones señalan nombres ausentes o repetidos cuando la proyección es conocida. El recorrido nativo de PostgreSQL verificó la misma regla en el servidor.
+- El divisor del asistente calcula el espacio del editor a partir del contenido visible de las pestañas. Conserva sitio para el SQL al usar escalado alto.
+- La verificación de publicación exige que el manifiesto del actualizador, el inventario de entrega, las sumas por archivo y `SHA256SUMS.txt` coincidan. El informe también registra la huella del JAR del portable. [Pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
+- El instalador y el ZIP de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon están preparados con sus nombres fijos en `dist`. Los seis paquetes y el manifiesto estable 0.19.203 están rastreados por Git. El canal público servirá la actualización cuando se publique esta entrega. [Manifiesto](dist/update-manifest.json) · [Informe](dist/publication-report.json)
+- Se comprobó el reemplazo del portable de Windows y la instalación de los DEB sobre la 0.19.202. Linux x64 y Windows pasaron la prueba gráfica de IA al 200 %. En macOS queda pendiente instalar y actualizar el candidato en ambos procesadores. [Matriz de pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)
+
+## En desarrollo · Argumentos SQL y recuperación con 50.002 filas
+
+- El inspector comprueba columnas simples dentro de funciones como `COALESCE`, `COUNT(DISTINCT ...)` y `SUM`, además de variantes como `LEN`, `NVL` e `IFNULL`. Resuelve el ámbito visible, el catálogo y las columnas unificadas con `USING`. Las regresiones cubren conversiones, parámetros y metadatos incompletos.
+- H2 y SQLite recuperaron 50.002 filas de origen al terminar el escritor antes y después del quinto commit. PostgreSQL pasó el corte de la respuesta de ese commit con una escritura concurrente. Los tres motores verificaron 25.001 relaciones compuestas y una repetición sin inserciones. [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--argumentos-sql-y-recuperación-con-50002-filas)
+- MySQL 8.4.13 diferenció una denegación antes de aplicar SQL de un fallo de verificación posterior a sentencias confirmadas. En el segundo caso la CLI avisa que pueden quedar cambios aplicados, conserva el código SQLSTATE y registra `RESULTADO_PARCIAL` sin guardar el SQL ni la clave. Se verificaron el rechazo de un certificado TLS sin confianza y el historial que bloquea un reintento automático. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--argumentos-sql-y-recuperación-con-50002-filas)
+- La evaluación real de Vicky en SQL Server obtuvo tres coincidencias con la referencia y tres casos para revisión humana. [Registro](build/qa-excellence-sql-expressions/vicky-sqlserver-quality.log)
+
+## En desarrollo · Calidad de IA y recuperación tras un corte
+
+- El asistente conserva la explicación y muestra un diagnóstico cuando OpenAI o una API compatible informa una respuesta incompleta, o cuando el texto contiene varios bloques SQL o un bloque sin cerrar. La pestaña de SQL propuesto queda vacía. La revisión identifica operaciones sensibles adicionales que se presentan como `SELECT`, incluidos bloqueos, acceso a archivos y llamadas con efectos de sesión.
+- El conjunto de evaluación incluye seis casos para cada uno de siete dialectos. Las consultas de referencia se ejecutaron exclusivamente en H2 y SQLite en memoria. El ejecutor puede medir un proveedor configurado con solicitudes sintéticas. [Procedimiento](docs/AI_SQL_QUALITY.md)
+- SQL Server 2022 CU15 Developer y Oracle Free 23.26.4 aprobaron el corte TCP al confirmar. Se conservaron 250 filas ya confirmadas, se recuperaron 352 y se verificaron 301 relaciones compuestas. El reintento conservó y reportó la fila de otra sesión. Repetir insertó cero filas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--calidad-de-ia-y-recuperación-tras-un-corte)
+- H2 y SQLite verificaron la recuperación después de terminar el proceso justo tras el mismo commit en archivos temporales. Vicky completó un primer ensayo real de PostgreSQL con tres coincidencias y tres respuestas pendientes de revisión humana. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--calidad-de-ia-y-recuperación-tras-un-corte)
+
 ## En desarrollo · Firma de actualizaciones y limpieza de mensajes
 
 - El firmante Ed25519 genera una prueba para los bytes del manifiesto final, el canal canónico, una secuencia y una vigencia. El laboratorio verificó la aceptación del manifiesto 0.19.202 y el rechazo de una modificación. La opción de publicar con Authenticode obligatorio comprueba el certificado antes de compilar y exige un sello de tiempo también en los dos ejecutables distribuidos. Quedan pendientes instalar la identidad pública de Windows, disponer de Developer ID en macOS y aprovisionar la clave de confianza para el canal público. [Firma](docs/signing.md) · [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firma-y-mensajes)

@@ -60,7 +60,58 @@ public final class SqlColumnCompletionTest {
                 DatabaseType.POSTGRESQL, 1));
         verifyInspection(session);
         verifyScopes(provider);
-        System.out.println("SqlColumnCompletionTest: OK (scoped columns, correlated queries, join merges, aliases, catalog cache)");
+        verifyFunctionArguments();
+        verifySetOrdering(provider);
+        System.out.println("SqlColumnCompletionTest: OK (scoped columns, function arguments by dialect, correlated queries, join merges, aliases, catalog cache)");
+    }
+
+    private static void verifySetOrdering(SqlColumnCompletion provider) throws Exception {
+        String choices = "WITH c AS (SELECT 1 AS x) SELECT x AS first_name FROM c UNION ALL SELECT 2 AS second_name "
+                + "UNION ALL SELECT 3 AS third_name ORDER BY ";
+        for (var dialect : List.of(DatabaseType.POSTGRESQL, DatabaseType.SQLSERVER, DatabaseType.MYSQL, DatabaseType.MARIADB)) {
+            var issues = SqlSemanticInspection.findings(choices + "third_name, first_name;", dialect, 1, null, "");
+            equal(List.of(new SqlSemanticInspection.Issue(1, "PROJECTION", "third_name")),
+                    issues.stream().map(SqlSemanticInspection.Finding::issue).toList());
+            equal(List.of(), SqlSemanticInspection.inspect(choices + "first_name DESC, 1;", dialect, 1));
+        }
+        equal(List.of(), SqlSemanticInspection.inspect(choices + "third_name;", DatabaseType.SQLITE, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT * FROM d UNION ALL SELECT 3 AS z ORDER BY unknown_name;", DatabaseType.POSTGRESQL, 1));
+        equal(List.of("first_name"), provider.suggestions(choices, choices.length(), "", "db1", List.of()).stream()
+                .map(SqlColumnCompletion.Suggestion::insertion).toList());
+        equal(List.of(), provider.suggestions(choices, choices.length(), "people", "db1", List.of("people")));
+        String quoted = "SELECT 1 AS `sort value` UNION ALL SELECT 2 AS ignored ORDER BY ";
+        equal("`sort value`", provider.suggestions(quoted, quoted.length(), "", "db1", List.of()).get(0).insertion());
+    }
+
+    private static void verifyFunctionArguments() throws Exception {
+        var calls = Map.of(DatabaseType.POSTGRESQL, "CHAR_LENGTH(unlisted)", DatabaseType.SQLSERVER, "LEN(unlisted)",
+                DatabaseType.ORACLE, "NVL(unlisted, 0)", DatabaseType.MYSQL, "IFNULL(unlisted, 0)",
+                DatabaseType.MARIADB, "IFNULL(unlisted, 0)", DatabaseType.SQLITE, "IFNULL(unlisted, 0)",
+                DatabaseType.H2, "LENGTH(unlisted)");
+        for (var entry : calls.entrySet()) {
+            var dialect = entry.getKey();
+            String sql = "WITH d AS (SELECT 1 AS id)\nSELECT COALESCE(ABS(missing), 0), COUNT(DISTINCT id), "
+                    + entry.getValue() + " FROM d;";
+            var findings = SqlSemanticInspection.findings(sql, dialect, 3, null, "");
+            equal(List.of(new SqlSemanticInspection.Issue(4, "UNRESOLVED", "missing"),
+                    new SqlSemanticInspection.Issue(4, "UNRESOLVED", "unlisted")),
+                    findings.stream().map(SqlSemanticInspection.Finding::issue).toList());
+            equal(List.of("missing", "unlisted"), findings.stream().map(f -> sql.substring(f.start(), f.end())).toList());
+        }
+        equal(List.of(new SqlSemanticInspection.Issue(1, "AMBIGUOUS", "id")), SqlSemanticInspection.inspect(
+                "WITH a AS (SELECT 1 id), b AS (SELECT 2 id) SELECT SUM(id) FROM a CROSS JOIN b;",
+                DatabaseType.POSTGRESQL, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "WITH a AS (SELECT 1 id), b AS (SELECT 2 id) SELECT COUNT(DISTINCT id) FROM a JOIN b USING(id);",
+                DatabaseType.POSTGRESQL, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "WITH d AS (SELECT 1 AS id) SELECT COALESCE(id::int, 0), CAST(id AS INTEGER), "
+                        + "EXTRACT(YEAR FROM CURRENT_DATE), vendor(named => id), COALESCE(:arg, 0) FROM d",
+                DatabaseType.POSTGRESQL, 1));
+        equal(List.of(), SqlSemanticInspection.inspect(
+                "SELECT COALESCE(hidden, 0) FROM v JOIN (SELECT 1 AS id) AS d ON v.id = d.id;",
+                DatabaseType.POSTGRESQL, 1));
     }
 
     private static void verifyScopes(SqlColumnCompletion provider) throws Exception {

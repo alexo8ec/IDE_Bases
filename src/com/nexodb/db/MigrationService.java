@@ -37,6 +37,13 @@ public final class MigrationService {
     public record Validation(List<ValidationIssue> issues,boolean executable,String summary) {}
     public record RollbackResult(String version,long executionMs,String script) {}
 
+    public static final class PartialPromotionException extends SQLException {
+        private PartialPromotionException(Exception cause) {
+            super(cause.getMessage(), cause instanceof SQLException sql ? sql.getSQLState() : null,
+                    cause instanceof SQLException sql ? sql.getErrorCode() : 0, cause);
+        }
+    }
+
     private MigrationService() {}
 
     public static boolean supported(DatabaseType type) {
@@ -174,6 +181,7 @@ public final class MigrationService {
         for(Migration migration:pending){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada antes de "+migration.script());long start=System.nanoTime();boolean transactional=transactionalDdl(type);boolean original=connection.getAutoCommit();
             if (transactional) connection.setAutoCommit(false);
             boolean resolved = !transactional;
+            boolean executed = false;
             Exception failure = null;
             try (Reader input = Files.newBufferedReader(migration.file(), StandardCharsets.UTF_8);
                  SqlScriptReader reader = new SqlScriptReader(input, type)) {
@@ -182,6 +190,7 @@ public final class MigrationService {
                     if (cancelled.getAsBoolean()) throw new CancellationException("Migración cancelada en la línea " + item.line());
                     try (Statement statement = connection.createStatement()) {
                         statement.execute(item.sql());
+                        executed = true;
                         consume(statement, cancelled);
                     }
                 }
@@ -206,6 +215,7 @@ public final class MigrationService {
                     try { insertHistory(connection, type, ++rank, migration, millis(start), false); }
                     catch (SQLException record) { error.addSuppressed(record); }
                 }
+                if (verify && !transactional && executed) throw new PartialPromotionException(error);
                 throw error;
             } finally {
                 if (transactional && resolved) {

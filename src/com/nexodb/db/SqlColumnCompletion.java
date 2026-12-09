@@ -47,19 +47,24 @@ public final class SqlColumnCompletion {
         DatabaseType type = session.profile().type();
         var tokens = QueryEditSupport.tokenize(sql, type);
         var blocks = SqlCompletionScope.visibleBlocks(tokens, caret, type);
+        var block = blocks.get(0);
         boolean explicit = !qualifier.isBlank();
-        List<Source> sources = explicit ? qualifiedSources(blocks, qualifier, type, knownTables) : visibleSources(blocks, type);
-        Set<Source> local = new HashSet<>(blocks.get(0).sources());
+        boolean ordering = SqlCompletionScope.inOrderBy(tokens, block, caret);
+        boolean orderBySetOutput = ordering && block.setOutput() != null;
+        List<Source> sources = orderBySetOutput ? List.of()
+                : explicit ? qualifiedSources(blocks, qualifier, type, knownTables) : visibleSources(blocks, type);
+        Set<Source> local = new HashSet<>(block.sources());
         List<Suggestion> result = new ArrayList<>();
         Set<String> labels = new LinkedHashSet<>();
-        if (!explicit) {
-            var ordering = SqlCompletionScope.orderColumns(tokens, blocks.get(0), caret, type);
+        if (!explicit && ordering && (!block.setOperation() || orderBySetOutput)) {
+            var columns = orderBySetOutput ? block.setOutput().names()
+                    : SqlCompletionScope.projection(tokens, block.start(), block.end(), type).names();
             Map<String, Integer> appearances = new HashMap<>();
-            for (Token column : ordering) appearances.merge(SqlCompletionScope.identifierKey(column, type), 1, Integer::sum);
-            for (Token column : ordering) {
+            for (Token column : columns) appearances.merge(SqlCompletionScope.identifierKey(column, type), 1, Integer::sum);
+            for (Token column : columns) {
                 String output = SqlCompletionScope.outputName(column, type);
                 if (appearances.get(SqlCompletionScope.identifierKey(column, type)) == 1 && labels.add(output))
-                    result.add(new Suggestion(output, output, output, "", ""));
+                    result.add(new Suggestion(output, column.identifier() ? identifier(output) : output, output, "", ""));
             }
         }
         for (Source source : sources) {
