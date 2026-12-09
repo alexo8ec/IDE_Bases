@@ -50,6 +50,9 @@ public final class NativePostgresRoutineSignatureTest {
                 sql.execute("CREATE FUNCTION secondary_app.overlapping(arg int) RETURNS int LANGUAGE sql AS $$ SELECT 2 $$");
                 sql.execute("CREATE TABLE primary_app.codes(code primary_app.\"CaseCode\")");
                 sql.execute("CREATE TABLE secondary_app.codes(code secondary_app.\"CaseCode\")");
+                sql.execute("CREATE TABLE primary_app.vectors(codes primary_app.\"CaseCode\"[], matrix int[][], doc jsonb)");
+                sql.execute("INSERT INTO primary_app.vectors VALUES (ARRAY['A'::primary_app.\"CaseCode\", 'B'::primary_app.\"CaseCode\"], "
+                        + "ARRAY[[1, 2],[3, 4]], '{\"a\":1}')");
                 sql.execute("CREATE FUNCTION primary_app.mix(int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$");
                 sql.execute("CREATE FUNCTION primary_app.mix(bigint) RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$");
                 sql.execute("CREATE FUNCTION primary_app.mix(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
@@ -84,6 +87,25 @@ public final class NativePostgresRoutineSignatureTest {
             require(session, "SELECT mix(ARRAY[1, 2147483648])", null, null, true);
             require(session, "SELECT mix(ARRAY[])", null, null, true);
             require(session, "SELECT mix(ARRAY[1, ])", null, null, true);
+            var element = require(session, "SELECT pick(v.codes[1 + 0]) FROM primary_app.vectors v", "primary_app", "text", false);
+            if (!"\"CaseCode\"".equals(element.parameters().get(0).type()))
+                throw new AssertionError("Lost exact domain identity when reading an array element");
+            var slice = require(session, "SELECT pick(v.codes[:2]) FROM primary_app.vectors v", "primary_app", "text", false);
+            if (!"\"CaseCode\"[]".equals(slice.parameters().get(0).type()))
+                throw new AssertionError("The slice must retain its array identity");
+            require(session, "SELECT mix(v.matrix[1][2]) FROM primary_app.vectors v", "primary_app", "integer", false);
+            require(session, "SELECT mix(v.matrix[1][2:]) FROM primary_app.vectors v", "primary_app", "integer[]", false);
+            require(session, "SELECT mix((ARRAY[2, 3])[1] + 1)", "primary_app", "integer", false);
+            require(session, "SELECT mix(v.matrix['bad']) FROM primary_app.vectors v", null, null, true);
+            require(session, "SELECT mix(v.doc['a']) FROM primary_app.vectors v", null, null, true);
+            try (var sql = connection.createStatement(); var row = sql.executeQuery("""
+                    SELECT pick(codes[1 + 0]), pick(codes[:2]), pg_typeof(matrix[1][2])::text,
+                           pg_typeof(matrix[1][2:])::text FROM primary_app.vectors
+                    """)) {
+                if (!row.next() || !"one".equals(row.getString(1)) || !"array".equals(row.getString(2))
+                        || !"integer".equals(row.getString(3)) || !"integer[]".equals(row.getString(4)))
+                    throw new AssertionError("The inspected overloads did not agree with PostgreSQL");
+            }
             var constructed = require(session, "SELECT pick(ARRAY['A'::primary_app.\"CaseCode\", 'B'::primary_app.\"CaseCode\"])",
                     "primary_app", "text", false);
             if (!constructed.parameters().get(0).type().endsWith("[]")) throw new AssertionError("Lost exact domain array from constructor");
@@ -147,7 +169,7 @@ public final class NativePostgresRoutineSignatureTest {
                 if (!rows.next() || rows.getInt(1) != 0) throw new AssertionError("A routine under inspection executed");
             }
         }
-        System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, quoted domains and arrays, editor search_path on the auxiliary connection, mismatched role rejected, named/default input, exact column OIDs, numeric types, conservative complex expressions, zero args and conservative unknown/variadic)");
+        System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, domain and array subscripts, editor search_path on the auxiliary connection, mismatched role rejected, named/default input, exact column OIDs, numeric types, conservative complex expressions, zero args and conservative unknown/variadic)");
     }
 
     private static SqlRoutineSignatures.Signature require(JdbcSession session, String sql, String schema,

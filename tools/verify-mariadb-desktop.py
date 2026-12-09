@@ -95,7 +95,8 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
 
 
 def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None,
-             cut_network=False, openssl="openssl"):
+             cut_network=False, openssl="openssl", checkpoint_rows=301, checkpoint_batch=1, checkpoint_point="after",
+             require_grouped=False, mysql_rewrite_batches=False):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
     promotion_secret = secrets.token_hex(24) if scenario == "promotion" else None
@@ -187,6 +188,14 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             test_args = [str(port), folder, driver, engine]
             if scenario == "crash":
                 test_args = [f"--{engine}-crash-fixture", str(port), folder, driver, folder / "crash-result"]
+                options.extend([f"-Dadisdb.test.checkpoint.rows={checkpoint_rows}",
+                                f"-Dadisdb.test.checkpoint.batch={checkpoint_batch}",
+                                f"-Dadisdb.test.checkpoint.requireGrouped={str(require_grouped).lower()}",
+                                f"-Dadisdb.test.checkpoint.mysqlRewrite={str(mysql_rewrite_batches).lower()}"])
+                if checkpoint_point == "before":
+                    options.append("-Dadisdb.test.checkpoint.beforeCommit=true")
+                elif checkpoint_point == "written":
+                    options.append("-Dadisdb.test.checkpoint.batchWritten=true")
             route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
                      if cut_network else nullcontext((None, None)))
             with route as (relay_port, _):
@@ -198,7 +207,9 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                                           "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
                                           f"com.nexodb.{package}." + SCENARIOS[scenario],
                                           *test_args], capture_output=True,
-                                         timeout=170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync", "crash"} else 75, cwd=folder,
+                                         timeout=480 if scenario == "crash" else
+                                         170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync"} else 75,
+                                         cwd=folder,
                                          env=env, creationflags=WINDOWLESS)
                 except subprocess.TimeoutExpired as error:
                     if error.stdout:
@@ -236,6 +247,11 @@ if __name__ == "__main__":
     parser.add_argument("--jdbc-driver", type=Path, required=True)
     parser.add_argument("--sqlite-driver", type=Path, help="Pinned SQLite JDBC driver for the commit recovery fixture")
     parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local recovery fixture")
+    parser.add_argument("--checkpoint-rows", type=int, default=301, help="Synthetic rows per table")
+    parser.add_argument("--checkpoint-batch", type=int, default=1, help="Batch at which the writer is interrupted")
+    parser.add_argument("--checkpoint-point", choices=("written", "before", "after"), default="after")
+    parser.add_argument("--require-grouped", action="store_true", help="Fail if the crash recovery uses individual key lookups")
+    parser.add_argument("--mysql-rewrite-batches", action="store_true", help="Exercise Connector/J batch rewriting for the restricted fixture writer")
     parser.add_argument("--openssl", default="openssl", help="OpenSSL executable for the disposable staging certificate")
     parser.add_argument("--h2-driver", type=Path, help="Pinned H2 JDBC driver for the transfer fixture")
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
@@ -256,9 +272,18 @@ if __name__ == "__main__":
         parser.error("The crash recovery scenario requires --sqlite-driver")
     if args.cut_network and args.scenario != "crash":
         parser.error("--cut-network requires --scenario crash")
+    if args.scenario != "crash" and (args.checkpoint_rows, args.checkpoint_batch, args.checkpoint_point, args.require_grouped) != (301, 1, "after", False):
+        parser.error("Checkpoint options require --scenario crash")
+    if not 301 <= args.checkpoint_rows <= 50_000 or not 1 <= args.checkpoint_batch <= args.checkpoint_rows // 250:
+        parser.error("Expected 301–50,000 rows and an interruption within a complete batch")
+    if args.cut_network and args.checkpoint_point != "after":
+        parser.error("--cut-network drops a COMMIT reply and requires --checkpoint-point after")
+    if args.mysql_rewrite_batches and (args.engine != "mysql" or args.scenario != "crash"):
+        parser.error("--mysql-rewrite-batches requires --engine mysql --scenario crash")
     package = "ui" if args.scenario in {"editor", "diagram"} else "db"
     source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,
              args.sqlite_driver.resolve(strict=True) if args.sqlite_driver else None,
-             args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network, args.openssl)
+             args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network, args.openssl,
+             args.checkpoint_rows, args.checkpoint_batch, args.checkpoint_point, args.require_grouped, args.mysql_rewrite_batches)

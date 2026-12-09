@@ -556,8 +556,10 @@ public final class RelatedRowTransfer {
 
     private static int lookupBatchSize(JdbcSession target, Mapping mapping) {
         DatabaseType engine = target.profile().type();
-        if (engine != DatabaseType.POSTGRESQL && engine != DatabaseType.H2 && engine != DatabaseType.SQLSERVER
-                && engine != DatabaseType.ORACLE) return 1;
+        switch (engine) {
+            case MYSQL, MARIADB, POSTGRESQL, H2, SQLSERVER, ORACLE -> { }
+            default -> { return 1; }
+        }
         int width = 0;
         for (Pair pair : mapping.columns()) {
             int sourceWidth = lookupWidth(pair.source());

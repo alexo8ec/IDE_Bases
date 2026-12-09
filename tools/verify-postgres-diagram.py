@@ -132,6 +132,7 @@ def run_fixture(args, folder):
                         f"-Dadisdb.test.checkpoint.rows={args.checkpoint_rows}",
                         f"-Dadisdb.test.checkpoint.batch={args.checkpoint_batch}",
                         f"-Dadisdb.test.checkpoint.beforeCommit={str(args.before_commit).lower()}",
+                        f"-Dadisdb.test.checkpoint.batchWritten={str(args.batch_written).lower()}",
                     ))
                 route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
                          if args.cut_network else nullcontext((None, None)))
@@ -170,7 +171,9 @@ def main():
     parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local checkpoint fixture")
     parser.add_argument("--checkpoint-rows", type=int, default=301, help="Synthetic rows per table")
     parser.add_argument("--checkpoint-batch", type=int, default=1, help="Full batch whose commit is interrupted")
-    parser.add_argument("--before-commit", action="store_true", help="Terminate the writer before confirming the selected batch")
+    failure_point = parser.add_mutually_exclusive_group()
+    failure_point.add_argument("--before-commit", action="store_true", help="Terminate the writer before confirming the selected batch")
+    failure_point.add_argument("--batch-written", action="store_true", help="Terminate after writing the batch, before recording commit intent")
     parser.add_argument("--mysql-bin", type=Path)
     parser.add_argument("--mysql-driver", type=Path)
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
@@ -187,13 +190,13 @@ def main():
         parser.error("--sqlite-driver is required for the commit recovery fixture")
     if args.cut_network and args.scenario != "checkpoint-crash":
         parser.error("--cut-network requires --scenario checkpoint-crash")
-    if (args.checkpoint_rows, args.checkpoint_batch, args.before_commit) != (301, 1, False):
+    if (args.checkpoint_rows, args.checkpoint_batch, args.before_commit, args.batch_written) != (301, 1, False, False):
         if args.scenario != "checkpoint-crash":
             parser.error("Checkpoint volume and failure point require --scenario checkpoint-crash")
         if not 301 <= args.checkpoint_rows <= 50_000 or not 1 <= args.checkpoint_batch <= args.checkpoint_rows // 250:
             parser.error("Use 301–50000 rows and an existing full batch of 250 rows")
-        if args.cut_network and args.before_commit:
-            parser.error("--before-commit requires a process interruption")
+        if args.cut_network and (args.before_commit or args.batch_written):
+            parser.error("--cut-network drops a COMMIT reply and cannot be combined with a pre-commit failure")
     if args.scenario == "cross-sync" and (not WINDOWS or args.mysql_bin is None or args.mysql_driver is None):
         parser.error("The cross-sync fixture requires Windows, --mysql-bin and --mysql-driver")
     with tempfile.TemporaryDirectory(prefix="adisdb-pg128-") as folder:

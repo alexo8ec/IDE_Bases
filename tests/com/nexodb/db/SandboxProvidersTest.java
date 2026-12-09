@@ -12,18 +12,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Verifies provider selection without starting containers. */
 public final class SandboxProvidersTest {
     private static final int CRASH_BATCH_SIZE = 250;
-    private record CrashScenario(int rows, int batch, boolean beforeCommit) {
+    private enum FailurePoint { BATCH_WRITTEN, BEFORE_COMMIT, AFTER_COMMIT }
+
+    private record CrashScenario(int rows, int batch, FailurePoint point) {
         static CrashScenario configured(boolean network) {
             int rows = Integer.getInteger("adisdb.test.checkpoint.rows", 301);
             int batch = Integer.getInteger("adisdb.test.checkpoint.batch", 1);
             boolean beforeCommit = Boolean.getBoolean("adisdb.test.checkpoint.beforeCommit");
+            boolean batchWritten = Boolean.getBoolean("adisdb.test.checkpoint.batchWritten");
             require(rows >= 301 && rows <= 50_000 && batch >= 1 && batch <= rows / CRASH_BATCH_SIZE
-                            && !(beforeCommit && network), "Invalid checkpoint volume or failure point");
-            return new CrashScenario(rows, batch, beforeCommit);
+                            && !(beforeCommit && batchWritten) && !(network && (beforeCommit || batchWritten)),
+                    "Invalid checkpoint volume or failure point");
+            return new CrashScenario(rows, batch, batchWritten ? FailurePoint.BATCH_WRITTEN
+                    : beforeCommit ? FailurePoint.BEFORE_COMMIT : FailurePoint.AFTER_COMMIT);
         }
 
         int acknowledged() { return (batch - 1) * CRASH_BATCH_SIZE; }
-        int committed() { return acknowledged() + (beforeCommit ? 0 : CRASH_BATCH_SIZE); }
+        int committed() { return acknowledged() + (point == FailurePoint.AFTER_COMMIT ? CRASH_BATCH_SIZE : 0); }
+        int pending() { return point == FailurePoint.BATCH_WRITTEN ? 0 : CRASH_BATCH_SIZE; }
     }
 
     public static void main(String[] args) throws Exception {
@@ -318,9 +324,10 @@ public final class SandboxProvidersTest {
         boolean restrictedMysql = type == DatabaseType.MARIADB || Boolean.parseBoolean(data.getProperty("restrictedMysql"));
         boolean postgres = type == DatabaseType.POSTGRESQL;
         boolean network = data.containsKey("cutMarker");
+        boolean concurrentWrite = type != DatabaseType.H2 && type != DatabaseType.SQLITE;
         var scenario = CrashScenario.configured(network);
         data.setProperty("crashBatch", Integer.toString(scenario.batch()));
-        data.setProperty("crashBeforeCommit", Boolean.toString(scenario.beforeCommit()));
+        data.setProperty("failurePoint", scenario.point().name());
         String database = data.getProperty("database");
         String sessionDatabase = data.getProperty("sessionDatabase", database);
         data.setProperty("marker", java.util.UUID.randomUUID().toString());
@@ -343,7 +350,8 @@ public final class SandboxProvidersTest {
                 String schema = target == sql ? prefix : "";
                 target.execute("CREATE TABLE " + schema + parentTable + " (TENANT INT, ID INT, PRIMARY KEY(TENANT,ID))");
                 target.execute("CREATE TABLE " + schema + childTable + " (TENANT INT, ID INT, PID INT, PRIMARY KEY(TENANT,ID), "
-                        + "FOREIGN KEY(TENANT,PID) REFERENCES " + schema + parentTable + "(TENANT,ID))");
+                        + "CHECK (ID > 0), FOREIGN KEY(TENANT,PID) REFERENCES " + schema + parentTable + "(TENANT,ID))");
+                target.execute("CREATE INDEX ix_crash_child_parent ON " + schema + childTable + "(TENANT,PID)");
             }
             String rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<" + scenario.rows() + ") ";
             origin.execute(rows + "INSERT INTO " + parentTable + " SELECT i%3,i FROM n");
@@ -447,7 +455,7 @@ public final class SandboxProvidersTest {
         command.environment().put("ADISDB_LAB_CRASH_PASSWORD", writerPassword);
         Process child = command.start();
         try {
-            require(child.waitFor(60, java.util.concurrent.TimeUnit.SECONDS), "The interrupted writer did not exit");
+            require(child.waitFor(120, java.util.concurrent.TimeUnit.SECONDS), "The interrupted writer did not exit");
             require(child.exitValue() == (network ? 0 : 73), "Unexpected child exit code " + child.exitValue());
         } finally {
             if (child.isAlive()) child.destroyForcibly();
@@ -458,10 +466,12 @@ public final class SandboxProvidersTest {
         }
         var pending = com.nexodb.util.AtomicProperties.read(checkpoint);
         require((network ? "FAILED" : "RUNNING").equals(pending.getProperty("result"))
-                        && Integer.toString(CRASH_BATCH_SIZE).equals(pending.getProperty("0.pendingCommit"))
+                        && Integer.toString(scenario.pending()).equals(pending.getProperty("0.pendingCommit", "0"))
                         && Integer.toString(scenario.acknowledged()).equals(pending.getProperty("0.confirmed"))
                         && (!network || pending.getProperty("sqlState", "").startsWith("08")),
                 "The commit did not leave the expected pending checkpoint");
+        long recoveryStarted = System.nanoTime();
+        var lookups = new LookupSamples();
         try (var reader = JdbcSession.open(source, new char[0]); var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
             JdbcDatabaseContext.selectTaskTarget(writer, sessionDatabase);
             require(Integer.toString(scenario.committed()).equals(
@@ -471,9 +481,10 @@ public final class SandboxProvidersTest {
                     "Child rows were written before the process exited");
             var plan = RelatedTablePlan.read(reader, crashSeed(data), false);
             var otherWriter = new AtomicBoolean();
-            var result = RelatedRowTransfer.runCheckpointed(reader, writer, database, plan, List.of(),
+            var destination = lookups.measure(writer);
+            var result = RelatedRowTransfer.runCheckpointed(reader, destination, database, plan, List.of(),
                     directory.resolve("journal"), () -> false, message -> {
-                        if (network && message.startsWith(com.nexodb.util.I18n.tr("Lote confirmado"))
+                        if (concurrentWrite && message.startsWith(com.nexodb.util.I18n.tr("Lote confirmado"))
                                 && otherWriter.compareAndSet(false, true)) {
                             try (var concurrent = connection.createStatement()) {
                                 concurrent.executeUpdate("INSERT INTO crash_parent(TENANT,ID) VALUES(99,900)");
@@ -484,7 +495,7 @@ public final class SandboxProvidersTest {
             require(!result.incomplete() && result.tables().stream().mapToLong(RelatedRowTransfer.Comparison::inserted).sum()
                             == scenario.rows() * 2L - scenario.committed(),
                     "The reopened transfer recovered the wrong number of rows");
-            if (network) {
+            if (concurrentWrite) {
                 require(otherWriter.get() && result.tables().stream().mapToLong(RelatedRowTransfer.Comparison::extra).sum() == 1
                                 && "1".equals(StoredObjectService.scalar(writer.connection(),
                                         "SELECT COUNT(*) FROM crash_parent WHERE TENANT=99 AND ID=900")),
@@ -496,21 +507,94 @@ public final class SandboxProvidersTest {
         }
         var recovered = com.nexodb.util.AtomicProperties.read(checkpoint);
         require("COMPLETE".equals(recovered.getProperty("result"))
-                        && Integer.toString(CRASH_BATCH_SIZE).equals(recovered.getProperty("0.unacknowledged")),
+                        && Integer.toString(scenario.pending()).equals(recovered.getProperty("0.unacknowledged")),
                 "The reopened transfer did not reconcile the unacknowledged commit");
         try (var reader = JdbcSession.open(source, new char[0]); var writer = JdbcSession.open(target, writerPassword.toCharArray())) {
             JdbcDatabaseContext.selectTaskTarget(writer, sessionDatabase);
-            var replay = RelatedRowTransfer.runCheckpointed(reader, writer, database,
+            var replay = RelatedRowTransfer.runCheckpointed(reader, lookups.measure(writer), database,
                     RelatedTablePlan.read(reader, crashSeed(data), false), List.of(),
                     directory.resolve("journal"), () -> false, ignored -> {});
             require(!replay.incomplete()
                             && replay.tables().stream().allMatch(table -> table.inserted() == 0 && table.matching() == scenario.rows()),
                     "Repeating reconciliation did not preserve every row exactly once");
+            verifyCrashConstraints(writer.connection());
         }
-        System.out.println((network ? "Native TCP recovery with concurrent write: " : "Native process recovery: ")
-                + data.getProperty("type") + " · batch " + scenario.batch() + (scenario.beforeCommit() ? " before" : " after")
-                + " commit · " + scenario.committed() + " committed, " + (scenario.rows() * 2L - scenario.committed())
-                + " resumed, " + scenario.rows() + " relations, zero duplicate inserts on replay");
+        if (Boolean.getBoolean("adisdb.test.checkpoint.requireGrouped")) {
+            require(lookups.grouped > 0 && lookups.times.size() <= scenario.rows() * 2L / 5,
+                    "The recovery fell back to looking up each key separately");
+        }
+        System.out.printf(java.util.Locale.ROOT,
+                "%s %s · batch %d %s · %d committed, %d resumed, %d relations, zero duplicate inserts on replay"
+                        + " · %.2f s recovery and replay · heap pool peaks %d MiB · %d key lookups, %d grouped, lookup p95 %.2f ms%n",
+                network ? "Native TCP recovery with concurrent write:" : "Native process recovery:",
+                type, scenario.batch(), scenario.point(), scenario.committed(), scenario.rows() * 2L - scenario.committed(),
+                scenario.rows(), (System.nanoTime() - recoveryStarted) / 1_000_000_000.0,
+                java.lang.management.ManagementFactory.getMemoryPoolMXBeans().stream()
+                        .filter(pool -> pool.getType() == java.lang.management.MemoryType.HEAP)
+                        .mapToLong(pool -> pool.getPeakUsage().getUsed()).sum() / (1024 * 1024),
+                lookups.times.size(), lookups.grouped, lookups.p95Millis());
+    }
+
+    private static final class LookupSamples {
+        private final java.util.ArrayList<Long> times = new java.util.ArrayList<>();
+        private int grouped;
+
+        JdbcSession measure(JdbcSession original) throws Exception {
+            var connection = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{java.sql.Connection.class}, (proxy, method, arguments) -> {
+                        Object result = invoke(original.connection(), method, arguments);
+                        if (result instanceof java.sql.PreparedStatement statement && method.getName().equals("prepareStatement")
+                                && arguments[0] instanceof String sql && sql.startsWith("SELECT ")
+                                && sql.toUpperCase(java.util.Locale.ROOT).contains("CRASH_") && sql.contains("=?")) {
+                            return measure(statement, sql.contains(" UNION ALL "));
+                        }
+                        return result;
+                    });
+            var constructor = JdbcSession.class.getDeclaredConstructor(ConnectionProfile.class, java.sql.Connection.class,
+                    java.net.URLClassLoader.class);
+            constructor.setAccessible(true);
+            return constructor.newInstance(original.endpointProfile(), connection, null);
+        }
+
+        private java.sql.PreparedStatement measure(java.sql.PreparedStatement statement, boolean batch) {
+            return (java.sql.PreparedStatement) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{java.sql.PreparedStatement.class}, (proxy, method, arguments) -> {
+                        if (!method.getName().equals("executeQuery")) return invoke(statement, method, arguments);
+                        long start = System.nanoTime();
+                        Object result = invoke(statement, method, arguments);
+                        times.add(System.nanoTime() - start);
+                        if (batch) grouped++;
+                        return result;
+                    });
+        }
+
+        private double p95Millis() {
+            if (times.isEmpty()) return 0;
+            times.sort(Long::compareTo);
+            return times.get((int) Math.ceil(times.size() * .95) - 1) / 1_000_000.0;
+        }
+
+        private static Object invoke(Object receiver, java.lang.reflect.Method method, Object[] arguments) throws Throwable {
+            try { return method.invoke(receiver, arguments); }
+            catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+        }
+    }
+
+    private static void verifyCrashConstraints(java.sql.Connection connection) throws java.sql.SQLException {
+        connection.setAutoCommit(true);
+        try (var sql = connection.createStatement()) {
+            for (String values : List.of("(0,-1,3)", "(0,50001,50001)")) {
+                try {
+                    sql.executeUpdate("INSERT INTO crash_child(TENANT, ID, PID) VALUES " + values);
+                    throw new AssertionError("The recovered table accepted an invalid CHECK or foreign key");
+                } catch (java.sql.SQLException expected) {
+                    String state = expected.getSQLState();
+                    require((state != null && state.startsWith("23")) || expected.getErrorCode() == 19
+                                    || expected.getErrorCode() == 3819 || expected.getErrorCode() == 4025,
+                            "Expected a data integrity error, got " + state + " / " + expected.getErrorCode());
+                }
+            }
+        }
     }
 
     private static void verifyPostgresColumnCase(java.sql.Connection admin, ConnectionProfile source,
@@ -552,7 +636,7 @@ public final class SandboxProvidersTest {
         var target = crashTarget(data);
         Path cutMarker = data.containsKey("cutMarker") ? Path.of(data.getProperty("cutMarker")) : null;
         int interruptedBatch = Integer.parseInt(data.getProperty("crashBatch", "1"));
-        boolean beforeCommit = Boolean.parseBoolean(data.getProperty("crashBeforeCommit"));
+        var point = FailurePoint.valueOf(data.getProperty("failurePoint"));
         var commits = new java.util.concurrent.atomic.AtomicInteger();
         try (var reader = JdbcSession.open(source, new char[0]);
              var owner = JdbcSession.open(target, System.getenv("ADISDB_LAB_CRASH_PASSWORD").toCharArray());
@@ -565,10 +649,15 @@ public final class SandboxProvidersTest {
                     new Class<?>[]{java.sql.Connection.class}, (instance, method, arguments) -> {
                         try {
                             boolean interrupt = method.getName().equals("commit") && commits.incrementAndGet() == interruptedBatch;
-                            if (interrupt && beforeCommit) Runtime.getRuntime().halt(73);
+                            if (interrupt && point == FailurePoint.BEFORE_COMMIT) Runtime.getRuntime().halt(73);
                             if (interrupt && cutMarker != null) Files.createFile(cutMarker);
                             Object result = method.invoke(owner.connection(), arguments);
                             if (interrupt && cutMarker == null) Runtime.getRuntime().halt(73);
+                            if (point == FailurePoint.BATCH_WRITTEN
+                                    && result instanceof java.sql.PreparedStatement statement
+                                    && method.getName().equals("prepareStatement") && ((String) arguments[0]).startsWith("INSERT ")) {
+                                return haltAfterBatch(statement, () -> commits.get() == interruptedBatch - 1);
+                            }
                             return result;
                         } catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
                     });
@@ -579,13 +668,26 @@ public final class SandboxProvidersTest {
                 RelatedRowTransfer.runCheckpointed(reader, destination, data.getProperty("database"),
                         RelatedTablePlan.read(reader, crashSeed(data), false), List.of(), directory.resolve("journal"),
                         () -> false, ignored -> {});
-                throw new AssertionError("The writer did not stop after the first commit");
+                throw new AssertionError("The writer did not stop at the requested boundary");
             } catch (java.sql.SQLException interrupted) {
                 if (cutMarker == null || Files.exists(cutMarker) || interrupted.getSQLState() == null
                         || !interrupted.getSQLState().startsWith("08")) throw interrupted;
                 System.out.println("JDBC confirmed a broken connection · " + interrupted.getSQLState());
             }
         }
+    }
+
+    private static java.sql.PreparedStatement haltAfterBatch(java.sql.PreparedStatement statement,
+                                                              java.util.function.BooleanSupplier interrupt) {
+        return (java.sql.PreparedStatement) java.lang.reflect.Proxy.newProxyInstance(SandboxProvidersTest.class.getClassLoader(),
+                new Class<?>[]{java.sql.PreparedStatement.class}, (instance, method, arguments) -> {
+                    try {
+                        Object result = method.invoke(statement, arguments);
+                        if (method.getName().equals("executeBatch") && interrupt.getAsBoolean())
+                            Runtime.getRuntime().halt(73);
+                        return result;
+                    } catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                });
     }
 
     private static ConnectionProfile crashSource(Path directory, java.util.Properties data, boolean readOnly) {
@@ -635,12 +737,15 @@ public final class SandboxProvidersTest {
             int writerPort = writerPort(port, lab, data);
             data.setProperty("port", Integer.toString(writerPort));
             data.setProperty("database", "adisdb_crash_qa");
-            data.setProperty("jdbcUrl", protocol + "127.0.0.1:" + writerPort + "/adisdb_crash_qa" + tls);
+            boolean rewrite = mysql && Boolean.getBoolean("adisdb.test.checkpoint.mysqlRewrite");
+            data.setProperty("jdbcUrl", protocol + "127.0.0.1:" + writerPort + "/adisdb_crash_qa" + tls
+                    + (rewrite ? "&rewriteBatchedStatements=true" : ""));
             data.setProperty("restrictedMysql", "true");
             data.setProperty("driver", driver.toString());
             data.setProperty("sqliteDriver", crashDriver(DatabaseType.SQLITE));
             System.out.println("Verified " + type + " fixture · " + connection.getMetaData().getDatabaseProductVersion()
-                    + " · JDBC " + connection.getMetaData().getDriverVersion());
+                    + " · JDBC " + connection.getMetaData().getDriverVersion()
+                    + (rewrite ? " · rewriteBatchedStatements=true" : ""));
             verifyAbruptExit(connection, Files.createDirectory(directory), data, "", true);
         }
     }

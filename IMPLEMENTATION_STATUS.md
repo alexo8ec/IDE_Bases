@@ -1,5 +1,12 @@
 # AdisDB — estado de implementación
 
+## 0.19.205 · Recuperación de transferencias por lotes
+
+- El escenario nativo de 50.002 filas interrumpe al escritor en el quinto lote, después de escribir y antes de registrar el COMMIT, antes de confirmar, después de confirmar o al perder el acuse por TCP. Verifica el mismo diario, las 25.001 relaciones compuestas, las restricciones activas, una fila concurrente y una repetición sin inserciones. Registra tiempos, consultas por clave y picos de memoria por área del heap. [Matriz de pruebas](docs/TEST_MATRIX.md#019205--recuperación-de-50002-filas)
+- MySQL y MariaDB aprovechan las búsquedas agrupadas para claves y columnas de ancho acotado. Cada lote conserva su transacción y la verificación final vuelve a comparar las filas. [Implementación](src/com/nexodb/db/RelatedRowTransfer.java)
+- El editor de PostgreSQL consulta el catálogo para distinguir el elemento, el corte y el dominio de un arreglo. El laboratorio comparó las firmas del editor con las que eligió PostgreSQL 16.9 para las mismas expresiones. [Pruebas de firmas](build/release-019205/postgresql-signatures.log)
+- El instalador y el portable Windows x64, los DEB Linux x64 y ARM64 y los ZIP macOS Intel y Apple Silicon están preparados con nombre fijo y manifiesto estable. La firma pública queda aplazada. [Manifiesto](dist/update-manifest.json) · [Informe](dist/publication-report.json)
+
 ## 0.19.204 · Ventana de trabajo en macOS
 
 - La ventana guardada se ajusta al monitor donde ocupa más espacio, incluso si sus coordenadas son negativas. Si el monitor ya no está disponible, el IDE mueve la ventana al área útil del principal.

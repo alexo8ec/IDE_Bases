@@ -1,5 +1,7 @@
 # AdisDB — hoja maestra de ejecución
 
+**0.19.205.** La recuperación por lotes cubre cuatro puntos de fallo y comprueba las relaciones, las restricciones y la repetición. MySQL y MariaDB agrupan búsquedas por clave en transferencias elegibles. PostgreSQL distingue elementos y cortes de arreglo al resolver la firma. Las siguientes mejoras de editor son tipos compuestos y refactorización por firma. [Pruebas](docs/TEST_MATRIX.md#019205--recuperación-de-50002-filas)
+
 **0.19.204.** En macOS, la restauración del espacio de trabajo elige el monitor con mayor área de intersección y usa el principal si la ventana quedó fuera de todos. Intel y Apple Silicon aprobaron la ventana principal al 80 % y la revisión de IA al 200 % con el Java de los paquetes. El siguiente paso de distribución es verificar la instalación y la actualización gráfica entre versiones completas con cuentas estándar. Firma pública y notarización quedan aplazadas. [Pruebas](docs/TEST_MATRIX.md#019204--ventana-y-paquetes-de-escritorio)
 
 **0.19.203.** El editor usa la proyección de salida para ordenar operaciones de conjunto. La entrega prepara el instalador y los paquetes de cinco combinaciones de sistema y arquitectura, con un inventario verificado contra el manifiesto y los SHA-256. Quedan los ensayos gráficos nativos y la firma pública de macOS. [Pruebas](docs/TEST_MATRIX.md#019203--editor-sql-y-actualización-de-escritorio)

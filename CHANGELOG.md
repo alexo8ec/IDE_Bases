@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.205 — recuperación de transferencias y firmas de PostgreSQL
+
+- La validación de reanudación cubre la escritura del lote, el momento anterior al COMMIT, el cierre tras confirmar y la pérdida del acuse por red. Comprueba claves compuestas, restricciones CHECK y repetición sin duplicados.
+- Las transferencias a MySQL y MariaDB agrupan las búsquedas de claves cuando el tamaño y los tipos de las columnas lo permiten.
+- En PostgreSQL, la ayuda de firmas distingue el tipo de un elemento del tipo de un corte de arreglo. Conserva la identidad de un dominio y mantiene la selección abierta cuando no puede determinar el tipo.
+
 ## 0.19.204 — espacio de trabajo y pruebas gráficas de macOS
 
 - En macOS, el espacio de trabajo vuelve al monitor que ocupa, incluso si está a la izquierda o encima del principal. Si se desconecta el monitor, la ventana se ajusta al área disponible del principal.

@@ -1,35 +1,35 @@
 {
-  "version": "0.19.204",
+  "version": "0.19.205",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "dcb3f31ecb840f3d78f4260270c5ca47e1af592f4aa7a78a3278bfc156dc38e9",
-  "notes": "AdisDB 0.19.204: En macOS, el espacio de trabajo vuelve al monitor que ocupa, incluso si está a la izquierda o encima del principal. Si se desconecta el monitor, la ventana se ajusta al área disponible del principal. La confirmación de IA se ajusta al área visible y la pestaña Revisión SQL recibe más espacio en ventanas compactas al usar escala alta. La validación del paquete de macOS comprueba la ventana principal con el zoom predeterminado del 80 % y un espacio de trabajo guardado fuera de pantalla.",
+  "sha256": "7baafa63c95b532f46d93f49f45ddc0055eb5d8db2a3960ca3a02054207e07ca",
+  "notes": "AdisDB 0.19.205: La validación de reanudación cubre la escritura del lote, el momento anterior al COMMIT, el cierre tras confirmar y la pérdida del acuse por red. Comprueba claves compuestas, restricciones CHECK y repetición sin duplicados. Las transferencias a MySQL y MariaDB agrupan las búsquedas de claves cuando el tamaño y los tipos de las columnas lo permiten. En PostgreSQL, la ayuda de firmas distingue el tipo de un elemento del tipo de un corte de arreglo. Conserva la identidad de un dominio y mantiene la selección abierta cuando no puede determinar el tipo.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "dcb3f31ecb840f3d78f4260270c5ca47e1af592f4aa7a78a3278bfc156dc38e9",
-      "sizeBytes": 40939753
+      "sha256": "7baafa63c95b532f46d93f49f45ddc0055eb5d8db2a3960ca3a02054207e07ca",
+      "sizeBytes": 40940882
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "07a337c357e33af39908cf98f0f970be853ab0c8684862f5a2cbd0285bc5cc8f",
-      "sizeBytes": 62395226
+      "sha256": "33504bdf6e1883eb53374b2efa33de3dc27c94a5ae7ec73daa9c07b67b0a7e5d",
+      "sizeBytes": 62396312
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "882cd009e4374ebde61a30dc2fa435e4b7990efc5378430cf44ef2c5a0ee684c",
-      "sizeBytes": 61776180
+      "sha256": "c93e1cc9c8c4e44be361d3c19684a2ef7c8afd820b383797207d2cf4259c74bb",
+      "sizeBytes": 61777966
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "cc7e2dcdf8184edb174f900d76295d96237951c4565bcd903df9282fc17b99bd",
-      "sizeBytes": 53917054
+      "sha256": "0c1fbbb82faa7276cf154506bed9552dfcb2f490d8d667c29fa5363b9b6829f5",
+      "sizeBytes": 53918219
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "2d5321713737ece4eedbe792e63e00ee2d51bb8dbb9bf4f997302e9c52efde4e",
-      "sizeBytes": 59075364
+      "sha256": "e9975b32b65648b4ea90be965f6447cac6b707ee0855725d6822d1e313c90337",
+      "sizeBytes": 59076528
     }
   },
-  "sizeBytes": 40939753
+  "sizeBytes": 40940882
 }

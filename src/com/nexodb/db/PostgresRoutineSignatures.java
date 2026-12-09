@@ -153,6 +153,8 @@ final class PostgresRoutineSignatures {
                     return numericResult(tokens.get(operator).value(), left.oid(), right.oid());
                 return Argument.unknown();
             }
+            int subscript = firstSubscript(tokens);
+            if (subscript > 0) return subscriptType(tokens, subscript, depth);
 
             int open = 0;
             while (open < size && !tokens.get(open).keyword("(")) open++;
@@ -170,6 +172,55 @@ final class PostgresRoutineSignatures {
                 }
             }
             return postgresColumn(session, null, tokens, blocks);
+        }
+
+        private Argument subscriptType(List<Token> tokens, int start, int depth) throws SQLException {
+            boolean slice = false;
+            for (int open = start; open < tokens.size();) {
+                if (!tokens.get(open).keyword("[")) return Argument.unknown();
+                int close = closingBracket(tokens, open);
+                if (close >= tokens.size() || close == open + 1) return Argument.unknown();
+                int colon = -1;
+                for (int i = open + 1; i < close; i++) {
+                    if (tokens.get(i).keyword("(")) i = SqlCompletionScope.closing(tokens, i, close);
+                    else if (tokens.get(i).keyword("[")) i = closingBracket(tokens, i);
+                    else if (tokens.get(i).keyword(":")) {
+                        if (colon != -1) return Argument.unknown();
+                        colon = i;
+                    }
+                    if (i >= close) return Argument.unknown();
+                }
+                if (colon == -1) {
+                    if (!integralIndex(tokens.subList(open + 1, close), depth)) return Argument.unknown();
+                } else {
+                    if (!integralIndex(tokens.subList(open + 1, colon), depth)
+                            || !integralIndex(tokens.subList(colon + 1, close), depth)) return Argument.unknown();
+                    slice = true;
+                }
+                open = close + 1;
+            }
+            var array = type(tokens.subList(0, start), depth + 1);
+            if (array.oid() == 0) return Argument.unknown();
+            try (var query = session.connection().prepareStatement("""
+                    SELECT element.oid::bigint, pg_catalog.format_type(element.oid, NULL)
+                    FROM pg_catalog.pg_type array_type
+                    JOIN pg_catalog.pg_type element ON element.oid = array_type.typelem
+                      AND element.typarray = array_type.oid
+                    WHERE array_type.oid = ?::oid
+                    """)) {
+                query.setQueryTimeout(5);
+                query.setLong(1, array.oid());
+                try (var result = query.executeQuery()) {
+                    if (result.next()) return slice ? array : new Argument(null, result.getString(2), result.getLong(1));
+                }
+            }
+            return Argument.unknown();
+        }
+
+        private boolean integralIndex(List<Token> expression, int depth) throws SQLException {
+            if (expression.isEmpty()) return true; // PostgreSQL permits an omitted slice bound.
+            long oid = type(expression, depth + 1).oid();
+            return oid == 21L || oid == 23L; // smallint or integer
         }
 
         private Argument arrayType(List<Token> tokens, int depth) throws SQLException {
@@ -241,6 +292,10 @@ final class PostgresRoutineSignatures {
                 i = SqlCompletionScope.closing(tokens, i, tokens.size());
                 continue;
             }
+            if (token.keyword("[")) {
+                i = closingBracket(tokens, i);
+                continue;
+            }
             if (token.identifier() || !TOP_LEVEL_OPERATORS.contains(token.value().toUpperCase(Locale.ROOT))) continue;
             String op = token.value();
             if (!permitted.contains(op)) return -1;
@@ -254,6 +309,24 @@ final class PostgresRoutineSignatures {
             else product = i;
         }
         return sum >= 0 ? sum : product;
+    }
+
+    private static int firstSubscript(List<Token> tokens) {
+        if (!tokens.get(tokens.size() - 1).keyword("]")) return -1;
+        for (int i = 0; i < tokens.size(); i++) {
+            if (tokens.get(i).keyword("(")) i = SqlCompletionScope.closing(tokens, i, tokens.size());
+            else if (tokens.get(i).keyword("[")) return i;
+        }
+        return -1;
+    }
+
+    private static int closingBracket(List<Token> tokens, int open) {
+        int depth = 1;
+        for (int i = open + 1; i < tokens.size(); i++) {
+            if (tokens.get(i).keyword("[")) depth++;
+            else if (tokens.get(i).keyword("]") && --depth == 0) return i;
+        }
+        return tokens.size();
     }
 
     private static Argument postgresColumn(JdbcSession session, String name, List<Token> argument,
