@@ -1,12 +1,13 @@
 param(
     [switch]$RequireWindowsSigning,
-    [switch]$DesktopOnly
+    [switch]$DesktopOnly,
+    [string]$DistRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'VERSION')).Trim()
-$dist = Join-Path $root 'dist'
+$dist = if ($DistRoot) { [IO.Path]::GetFullPath($DistRoot) } else { Join-Path $root 'dist' }
 $installer = Join-Path $dist "installer\AdisDB-$version.exe"
 $launcher = Join-Path $dist "$version\AdisDB\AdisDB.exe"
 

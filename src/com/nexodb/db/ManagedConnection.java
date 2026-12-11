@@ -4,6 +4,7 @@ import java.lang.reflect.*;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Pattern;
 
 /** Idle validation and session recovery. SQL statements are never replayed. */
 public final class ManagedConnection implements InvocationHandler {
@@ -12,6 +13,11 @@ public final class ManagedConnection implements InvocationHandler {
     /** Android's java.sql.Connection omits schema methods; expose them to the compatibility adapter. */
     public interface SchemaAccess { String getSchema() throws SQLException; void setSchema(String schema) throws SQLException; }
     private static final long IDLE_NANOS=TimeUnit.SECONDS.toNanos(15);
+    private static final Pattern SQL_PREFIX = Pattern.compile("(?s)\\A(?:\\s+|--[^\\r\\n]*(?:\\r?\\n|$)|#[^\\r\\n]*(?:\\r?\\n|$)|/\\*.*?\\*/)*");
+    private static final Pattern TRANSACTION_BEGIN = Pattern.compile("(?is)^(BEGIN\\b|START\\s+TRANSACTION\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*0\\b).*");
+    private static final Pattern TRANSACTION_END = Pattern.compile("(?is)^(COMMIT\\b|ROLLBACK\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*1\\b).*");
+    private static final Pattern ROLLBACK_TO_SAVEPOINT = Pattern.compile("(?is)^ROLLBACK\\b.*\\bTO\\b.*");
+    private static final Pattern SQL_CONTEXT = Pattern.compile("(?is)^(SET|USE|RESET)\\b.*");
     private static final ScheduledThreadPoolExecutor TIMER=new ScheduledThreadPoolExecutor(2,r->{Thread t=new Thread(r,"nexodb-connection-keepalive");t.setDaemon(true);return t;});
     private static volatile RecoveryListener RECOVERY_LISTENER=new RecoveryListener(){public void recovering(Connection c){}public void recovered(Connection c){}public void failed(Connection c){}};
     static { TIMER.setRemoveOnCancelPolicy(true); }
@@ -255,18 +261,25 @@ public final class ManagedConnection implements InvocationHandler {
                 if(name.equals("close")&&closed)return null;
                 if(closed)throw new SQLException("El resultado o la sentencia ya se cerró.");
                 if(!resource)ready();
-                if(name.startsWith("execute"))checkReconnectRequired();
+                boolean executing = name.startsWith("execute");
+                if (executing) checkReconnectRequired();
                 try{
-                    String sql=name.startsWith("execute")?(args!=null&&args.length>0&&args[0] instanceof String text?text:preparedSql):null;
-                    String control=sql==null?"":sql.replaceFirst("(?s)\\A(?:\\s+|--[^\\r\\n]*(?:\\r?\\n|$)|#[^\\r\\n]*(?:\\r?\\n|$)|/\\*.*?\\*/)*","");
-                    boolean begins = control.matches("(?is)^(BEGIN\\b|START\\s+TRANSACTION\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*0\\b).*");
+                    String sql = executing ? (args != null && args.length > 0 && args[0] instanceof String text ? text : preparedSql) : null;
+                    String control = sql == null ? null : SQL_PREFIX.matcher(sql).replaceFirst("");
+                    boolean begins = control != null && TRANSACTION_BEGIN.matcher(control).matches();
                     if (begins) sqlTransaction = true;
                     Object result=method.invoke(resource?target:physical.getMetaData(),args);
-                    boolean finishes = control.matches("(?is)^(COMMIT\\b|ROLLBACK\\b|SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*=\\s*1\\b).*")
-                            && !control.matches("(?is)^ROLLBACK\\b.*\\bTO\\b.*");
-                    if (finishes) sqlTransaction = false;
-                    if (begins || finishes) transactionVersion++;
-                    if(control.matches("(?is)^(SET|USE|RESET)\\b.*")){try{catalog=physical.getCatalog();schema=readSchema(physical);}catch(SQLException stateUnavailable){}}
+                    if (control != null) {
+                        boolean finishes = TRANSACTION_END.matcher(control).matches() && !ROLLBACK_TO_SAVEPOINT.matcher(control).matches();
+                        if (finishes) sqlTransaction = false;
+                        if (begins || finishes) transactionVersion++;
+                        if (SQL_CONTEXT.matcher(control).matches()) {
+                            try {
+                                catalog = physical.getCatalog();
+                                schema = readSchema(physical);
+                            } catch (SQLException stateUnavailable) {}
+                        }
+                    }
                     lastActivity=System.nanoTime();return wrapValue(result,this,method.getReturnType());
                 }catch(InvocationTargetException e){throw failure(e.getCause());}
                 finally{if(name.equals("close")){closed=true;handles.remove(target);for(Handle handle:new ArrayList<>(handles.values()))if(handle.parent==this){handle.closed=true;handles.remove(handle.target);}}}

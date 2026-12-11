@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.211 — catálogos, exportación y transferencias
+
+- La lectura de catálogos evita analizar SQL por cada campo de metadatos. Se verificaron catálogos de 5.000 tablas y copias de 10.002 filas en PostgreSQL, MySQL y MariaDB.
+- PostgreSQL y MySQL leen las exportaciones por lotes para acotar el uso de memoria. Se verificaron paginación, exportación de 100.003 filas y cancelación en siete motores.
+- MySQL y MariaDB agrupan las inserciones de transferencias reanudables. Cancelar una transferencia bloqueada conserva los lotes confirmados y permite recuperar las filas pendientes.
+- SQL Server resuelve el esquema del historial de migraciones de forma consistente. El editor PostgreSQL distingue sobrecargas de funciones a partir de columnas calificadas.
+
 ## 0.19.210 — edición de celdas y ventana de resultados
 
 - La cuadrícula conserva la posición de la fila, la celda seleccionada y el desplazamiento al guardar un cambio. También se aplica al guardado automático, incluso si se modifica la columna que ordena el resultado.

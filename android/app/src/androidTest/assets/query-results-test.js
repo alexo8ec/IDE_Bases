@@ -5,12 +5,26 @@
     let response = window.NexoResultFixtures.single;
     let updateRequested = 0;
     let resumeRequested = 0,pendingUpdate=false;
+    let reviewedFile, releasedFile;
     rpc = async function (method, payload, quiet) {
         if (method === 'update.check') return { available: true, version: 'test-next' };
         if (method === 'update.status') return { pending:pendingUpdate,state:pendingUpdate?'permission':'idle',installedVersion:S.version };
         if (method === 'update.download') { updateRequested++; pendingUpdate=true; return 'permission'; }
         if (method === 'update.resume') { resumeRequested++; return 'installer'; }
         if (method === 'draft.save') { check(Array.isArray(payload.draft.tabs),'Update must preserve the query tabs before installing'); return true; }
+        if (method === 'file.open') {
+            check(payload.previewSql, 'Opening SQL must request preview support');
+            return {handle:'preview-fixture',name:'respaldo.sql',pages:3,bytes:16777217};
+        }
+        if (method === 'file.page') {
+            check(payload.handle==='preview-fixture' && payload.page>=0 && payload.page<3,'Invalid preview request');
+            return {text:'SELECT '+(payload.page+1)+';',start:payload.page*32768,end:(payload.page+1)*32768};
+        }
+        if (method === 'restore.review') {
+            reviewedFile=payload.handle;
+            return {statements:1,destructive:0,preview:'SELECT 1;'};
+        }
+        if (method === 'file.release') { releasedFile=payload.handle; return true; }
         if (method === 'references.search') return {result:{columns:['id','nombre'],rows:[['1','Cliente original'],['3','Cliente nuevo']],truncated:false},exact:true};
         if (method === 'query') {
             check(/^SELECT\b/i.test(payload.sql.trim()), 'The UI test must execute only SELECT fixtures');
@@ -23,6 +37,7 @@
         S.page = 'sql';
         S.catalogs = ['ui_fixture'];
         S.database = 'ui_fixture';
+        S.profile = {type:'MARIADB'};
         S.tabs = [{ id: 'ui-result-test', title: 'SELECT test', sql: 'SELECT id, nombre, nota FROM ui_fixture;', undo: [], redo: [], changes: {}, selectedRows: [], visible: 100 }];
         S.selected = 0;
         renderSql();
@@ -43,6 +58,24 @@
         $('#all-rows').checked = true;
         $('#all-rows').dispatchEvent(new Event('change'));
         check($('#result-body tr').classList.contains('marked'), 'Checked rows must be highlighted');
+        $('#view-result').click();
+        check($$('.sheet tbody tr').length===1 && $('.sheet tbody').textContent.includes('Segundo'),
+            'The read-only result must use the rows visible in the grid');
+        check(!$('.sheet [data-cell]'), 'The snapshot must provide no edit controls');
+        closeSheet();
+        check($('#result-body tr').classList.contains('marked'), 'Viewing a snapshot must preserve the grid');
+
+        await openSqlDocument();
+        check($('#file-preview').textContent==='SELECT 1;' && $('#file-prev').disabled, 'Large SQL must open at the first page');
+        $('#file-page').value=3;
+        $('#file-go').click();
+        await new Promise(resolve=>setTimeout(resolve,0));
+        check($('#file-preview').textContent==='SELECT 3;' && $('#file-next').disabled, 'Page jump must show the last block');
+        $('#file-restore').click();
+        await new Promise(resolve=>setTimeout(resolve,0));
+        check(reviewedFile==='preview-fixture' && !releasedFile && !!$('#restore-start'), 'Restore must use the same cached file');
+        closeSheet();
+        check(releasedFile==='preview-fixture', 'The cached file must be released after closing the restore sheet');
 
         response = window.NexoResultFixtures.empty;
         current().filter = '';

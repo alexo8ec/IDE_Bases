@@ -248,15 +248,24 @@ public final class MigrationService {
     }
 
     private static void ensureHistory(Connection connection,DatabaseType type)throws SQLException{
-        if(tableExists(connection))return;
+        if(tableExists(connection,type))return;
         String booleanType=type==DatabaseType.ORACLE?"NUMBER(1)":type==DatabaseType.SQLSERVER?"BIT":"BOOLEAN";
-        String timestampDefault=type==DatabaseType.ORACLE?"DEFAULT CURRENT_TIMESTAMP":"DEFAULT CURRENT_TIMESTAMP";
-        String sql="CREATE TABLE "+quote(type,HISTORY_TABLE)+" (installed_rank INTEGER NOT NULL PRIMARY KEY, version VARCHAR(100) NOT NULL, description VARCHAR(500) NOT NULL, script VARCHAR(1000) NOT NULL, checksum VARCHAR(64) NOT NULL, installed_by VARCHAR(200), installed_on TIMESTAMP "+timestampDefault+", execution_ms BIGINT NOT NULL, success "+booleanType+" NOT NULL)";
+        String installedOn = type == DatabaseType.SQLSERVER ? "DATETIME2(3)" : "TIMESTAMP";
+        String sql="CREATE TABLE "+quote(type,HISTORY_TABLE)+" (installed_rank INTEGER NOT NULL PRIMARY KEY, version VARCHAR(100) NOT NULL, description VARCHAR(500) NOT NULL, script VARCHAR(1000) NOT NULL, checksum VARCHAR(64) NOT NULL, installed_by VARCHAR(200), installed_on "+installedOn+" DEFAULT CURRENT_TIMESTAMP, execution_ms BIGINT NOT NULL, success "+booleanType+" NOT NULL)";
         if(type==DatabaseType.ORACLE)sql=sql.replace("execution_ms BIGINT","execution_ms NUMBER(19)");
-        try(Statement statement=connection.createStatement()){statement.execute(sql);}catch(SQLException error){if(!tableExists(connection))throw error;}
+        try(Statement statement=connection.createStatement()){statement.execute(sql);}catch(SQLException error){if(!tableExists(connection,type))throw error;}
     }
 
-    private static boolean tableExists(Connection connection)throws SQLException{
+    private static boolean tableExists(Connection connection, DatabaseType type)throws SQLException{
+        if (type == DatabaseType.SQLSERVER) {
+            // Resolve the same unqualified identifier used when reading and writing the history.
+            try (var statement = connection.prepareStatement("SELECT OBJECT_ID(?, 'U')")) {
+                statement.setString(1, quote(type, HISTORY_TABLE));
+                try (var rows = statement.executeQuery()) {
+                    return rows.next() && rows.getObject(1) != null;
+                }
+            }
+        }
         DatabaseMetaData meta=connection.getMetaData();for(String name:List.of(HISTORY_TABLE,HISTORY_TABLE.toUpperCase(Locale.ROOT))){try(ResultSet tables=meta.getTables(connection.getCatalog(),null,name,new String[]{"TABLE"})){if(tables.next())return true;}}return false;
     }
 

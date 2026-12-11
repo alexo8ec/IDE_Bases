@@ -168,7 +168,16 @@ public final class SqlProjectSymbols {
                         int offset = Math.toIntExact(script.statementOffset());
                         var tokens = QueryEditSupport.tokenize(sql, dialect);
                         if (tokens.isEmpty()) continue;
-                        boolean opaque = routineHeader(tokens) != null || tokens.stream()
+                        boolean routine = routineHeader(tokens) != null;
+                        if (dialect == DatabaseType.POSTGRESQL) {
+                            int lineOffset = PostgresProjectDynamicSql.blockingLine(sql, tokens, routine, leaf, opaqueName);
+                            if (lineOffset >= 0) {
+                                long line = 1 + text.substring(0, offset).chars().filter(c -> c == '\n').count() + lineOffset;
+                                throw new IOException(com.nexodb.util.I18n.tr("Revisa el SQL dinámico antes de renombrar en")
+                                        + " " + document.getKey() + ":" + line);
+                            }
+                        }
+                        boolean opaque = routine || tokens.stream()
                                 .anyMatch(t -> t.keyword("EXECUTE") || t.keyword("EXEC") || t.keyword("PREPARE"));
                         if (opaque && tokens.stream().anyMatch(t -> t.value().equals("<string>")
                                 && opaqueName.matcher(sql.substring(t.start(), t.end())).find()))

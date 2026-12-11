@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.HashSet;
@@ -615,10 +616,16 @@ public final class JdbcSession implements AutoCloseable {
     public long streamResult(String sql,List<?> parameters,long maxRows,ResultStream stream,LongConsumer progress)throws Exception{
       if(!QueryPaging.supported(sql))throw new SQLException("La sentencia no es un SELECT exportable de forma segura.");
       synchronized(connection){
-        try(PreparedStatement statement=connection.prepareStatement(sql,ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY)){
+        try(var pin=ManagedConnection.pin(connection);
+            var cursor=beginExportCursor();
+            PreparedStatement statement=connection.prepareStatement(sql,ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY)){
             activeStatement=statement;statement.setMaxRows(maxRows<=0||maxRows==Long.MAX_VALUE?0:(int)Math.min(Integer.MAX_VALUE,maxRows));
             try{statement.setFetchDirection(ResultSet.FETCH_FORWARD);}catch(SQLFeatureNotSupportedException|AbstractMethodError ignored){}
-            statement.setFetchSize(500);for(int i=0;i<parameters.size();i++)statement.setObject(i+1,parameters.get(i));
+            // Connector/J streams forward-only results with this sentinel.
+            boolean mysqlDriver=profile.type()==DatabaseType.MYSQL
+                    && connection.getMetaData().getDriverName().toLowerCase(Locale.ROOT).contains("mysql");
+            statement.setFetchSize(mysqlDriver?Integer.MIN_VALUE:500);
+            for(int i=0;i<parameters.size();i++)statement.setObject(i+1,parameters.get(i));
             if(!statement.execute())throw new SQLException("La consulta no devolvió filas exportables.");
             try(ResultSet result=statement.getResultSet()){
                 ResultSetMetaData metadata=result.getMetaData();int count=metadata.getColumnCount();List<String> columns=new ArrayList<>(count);List<Integer> types=new ArrayList<>(count);
@@ -633,6 +640,21 @@ public final class JdbcSession implements AutoCloseable {
             }
         }finally{activeStatement=null;}
       }
+    }
+
+    /** PgJDBC can fetch in batches only within a transaction. Preserve any transaction owned by the caller. */
+    private AutoCloseable beginExportCursor() throws SQLException {
+        if (profile.type() != DatabaseType.POSTGRESQL || ManagedConnection.hasActiveTransaction(connection)) return null;
+        connection.setAutoCommit(false);
+        return () -> {
+            try {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            } catch (SQLException error) {
+                ManagedConnection.requireReconnect(connection);
+                throw error;
+            }
+        };
     }
 
     private QueryResult executeEnrichedPage(Statement owner,QueryEditSupport.Enrichment enrichment,int pageSize,long offset,long started,long baseServerMillis,long baseMetadataMillis)throws SQLException{

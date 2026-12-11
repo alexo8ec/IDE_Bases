@@ -20,7 +20,7 @@ final class MobileTools {
         case "foreign.sql"->{List<ForeignKeyDefinition.ColumnPair> pairs=new ArrayList<>();JSONArray values=p.getJSONArray("columns");for(int i=0;i<values.length();i++)pairs.add(new ForeignKeyDefinition.ColumnPair(values.getJSONObject(i).getString("local"),values.getJSONObject(i).getString("referenced")));var key=new ForeignKeyDefinition(p.getString("database"),p.getString("table"),p.getString("name"),p.getString("parentDatabase"),p.getString("parentTable"),pairs,p.optString("onDelete","RESTRICT"),p.optString("onUpdate","RESTRICT"));yield key.createSql(app.session().connection().getMetaData().getIdentifierQuoteString());}
         case "backup.objects"->SqlBackupService.objects(app.session().connection(),p.getString("database"));
         case "backup"->backup(p);
-        case "restore.review"->SqlImportService.analyze(app.documents.file(p.getString("handle")),new SqlTransferControl());
+        case "restore.review"->reviewRestore(p);
         case "restore"->restore(p);
         case "csv.review"->{var preview=CsvImportService.preview(app.documents.file(p.getString("handle")),p.optString("delimiter",",").charAt(0),p.optBoolean("header",true));String id=UUID.randomUUID().toString();csv.put(id,preview);yield new JSONObject().put("id",id).put("preview",MobileJson.value(preview));}
         case "csv.import"->importCsv(p);
@@ -46,9 +46,42 @@ final class MobileTools {
         Path file=Files.createTempFile(app.activity.getCacheDir().toPath(),"backup-",".sql");SqlTransferControl control=new SqlTransferControl();app.transfer=control;
         try{var options=new SqlBackupService.Options(SqlBackupService.Mode.valueOf(p.optString("mode","STRUCTURE_AND_DATA")),p.optBoolean("createDatabase",true),p.optBoolean("drop"),p.optBoolean("foreignKeys",true),p.optBoolean("consistent",true),p.optBoolean("omitDefiner",true));var report=SqlBackupService.write(s.connection(),s.profile().type(),database,selected,options,file,control,v->app.activity.progress(v.object()+" · "+v.rows()+" filas"));app.documents.export(file,database+"-"+java.time.LocalDate.now()+".sql");return report;}finally{app.transfer=null;Files.deleteIfExists(file);}
     }
+    private void requireRestoreEngine() throws SQLException {
+        if (!SqlBackupService.supported(app.session().profile().type())) {
+            throw new SQLException(com.nexodb.util.I18n.tr("La restauración de este archivo requiere una conexión MySQL o MariaDB."));
+        }
+    }
+    private Object reviewRestore(JSONObject p) throws Exception {
+        requireRestoreEngine();
+        var control = new SqlTransferControl();
+        app.transfer = control;
+        try {
+            return SqlImportService.analyze(app.documents.file(p.getString("handle")), control);
+        } finally {
+            app.transfer = null;
+        }
+    }
     private Object restore(JSONObject p)throws Exception{
-        var reviewed=SqlImportService.analyze(app.documents.file(p.getString("handle")),new SqlTransferControl());app.authorize("Importar SQL",reviewed.statements()+" sentencias · "+reviewed.destructive()+" operaciones destructivas\nDestino: "+p.getString("database")+"\n\n"+reviewed.preview());SqlTransferControl control=new SqlTransferControl();app.transfer=control;
-        try{return SqlImportService.restore(app.session().connection(),reviewed,new SqlImportService.Options(p.getString("database"),p.optBoolean("create"),p.optBoolean("preserve"),p.optBoolean("omitDefiner",true)),control,v->app.activity.progress(v.completed()+" / "+v.total()+" sentencias"));}finally{app.transfer=null;}
+        requireRestoreEngine();
+        var control = new SqlTransferControl();
+        app.transfer = control;
+        try {
+            var reviewed = SqlImportService.analyze(app.documents.file(p.getString("handle")), control);
+            app.authorize("Importar SQL", reviewed.statements()+" sentencias · "+reviewed.destructive()+
+                    " operaciones destructivas\nDestino: "+p.getString("database")+"\n\n"+reviewed.preview());
+            var options = new SqlImportService.Options(p.getString("database"),p.optBoolean("create"),
+                    p.optBoolean("preserve"),p.optBoolean("omitDefiner",true));
+            long[] lastUpdate = {0L};
+            return SqlImportService.restore(app.session().connection(), reviewed, options, control, progress -> {
+                long now = System.nanoTime();
+                if (progress.completed() == progress.total() || now - lastUpdate[0] >= 200_000_000L) {
+                    lastUpdate[0] = now;
+                    app.activity.progress(progress.completed()+" / "+progress.total()+" sentencias");
+                }
+            });
+        } finally {
+            app.transfer = null;
+        }
     }
     private Object importCsv(JSONObject p)throws Exception{
         var preview=csv.get(p.getString("id"));if(preview==null)throw new IllegalArgumentException("Vuelve a revisar el CSV.");String database=p.getString("database"),table=p.getString("table"),quote=app.session().connection().getMetaData().getIdentifierQuoteString();Map<String,Integer> types=new HashMap<>();boolean catalogs=SchemaMetadataReader.catalogNamespace(app.session().profile().type());try(ResultSet r=app.session().connection().getMetaData().getColumns(catalogs?database:null,catalogs?null:database,table,"%")){while(r.next())types.put(r.getString("COLUMN_NAME"),r.getInt("DATA_TYPE"));}

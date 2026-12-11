@@ -1,9 +1,9 @@
 {
-  "version": "0.18.33",
-  "versionCode": 1833,
+  "version": "0.18.34",
+  "versionCode": 1834,
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-android.apk",
-  "sha256": "f0c3d9e5aba55b201aa2cc513c8afc4d681859ac41f18edf78847f10665a8113",
-  "size": 7110587,
-  "notes": "AdisDB Android 0.18.33: compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion.",
+  "sha256": "d8e3c8c763987a0e27bd512ab1ea71c3aebeb60b1e0e5f358a3ae89d0549ed99",
+  "size": 7174984,
+  "notes": "Android 0.18.34 abre SQL grandes por páginas, permite revisar el mismo archivo para restaurarlo en MySQL o MariaDB y muestra los resultados visibles en una vista de solo lectura. Incluye la optimización de catálogos del motor compartido.",
   "channel": "STABLE"
 }

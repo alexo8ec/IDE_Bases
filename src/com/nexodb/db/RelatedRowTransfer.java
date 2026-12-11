@@ -131,14 +131,21 @@ public final class RelatedRowTransfer {
         return run(source, target, namespace, plan, requested, insertMissing, cancelled, progress, null);
     }
 
+    public static List<Comparison> run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+                                       List<ColumnMapping> requested, boolean insertMissing,
+                                       SqlTransferControl control, Consumer<String> progress) throws SQLException {
+        return run(source, target, namespace, plan, requested, insertMissing, control::cancelled, progress, control);
+    }
+
     static List<Comparison> run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                                 List<ColumnMapping> requested, boolean insertMissing,
                                 BooleanSupplier cancelled, Consumer<String> progress, SqlTransferControl control) throws SQLException {
+        var destination = target.connection();
+        if (ManagedConnection.hasActiveTransaction(destination))
+            throw new SQLException(tr("Se necesita una conexión de destino independiente."));
         List<Mapping> mappings = mappings(source, target, namespace, plan, requested);
         if (insertMissing && (target.profile().readOnly() || target.getReadOnly()))
             throw new SQLException(tr("La conexión de destino es de solo lectura."));
-        var destination = target.connection();
-        if (!destination.getAutoCommit()) throw new SQLException(tr("Se necesita una conexión de destino independiente."));
         DatabaseType engine = target.profile().type();
         if (engine == DatabaseType.SQLSERVER) destination.setCatalog(namespace);
         if (insertMissing && engine == DatabaseType.SQLITE) execute(destination, "PRAGMA foreign_keys = ON");
@@ -171,6 +178,12 @@ public final class RelatedRowTransfer {
         return runCheckpointed(source, target, namespace, plan, requested, folder, cancelled, progress, null, report -> {});
     }
 
+    public static CheckpointReport runCheckpointed(JdbcSession source, JdbcSession target, String namespace,
+                                                   RelatedTablePlan plan, List<ColumnMapping> requested, Path folder,
+                                                   SqlTransferControl control, Consumer<String> progress) throws SQLException {
+        return runCheckpointed(source, target, namespace, plan, requested, folder, control::cancelled, progress, control, report -> {});
+    }
+
     @FunctionalInterface
     interface CheckpointStart {
         void ready(Path report) throws java.io.IOException;
@@ -183,10 +196,11 @@ public final class RelatedRowTransfer {
         Connection destination = target.connection();
         if (target.profile().readOnly() || target.getReadOnly())
             throw new SQLException(tr("La conexión de destino es de solo lectura."));
-        if (!destination.getAutoCommit()) throw new SQLException(tr("Se necesita una conexión de destino independiente."));
+        if (ManagedConnection.hasActiveTransaction(destination))
+            throw new SQLException(tr("Se necesita una conexión de destino independiente."));
         try (var sourcePin = ManagedConnection.pin(source.connection()); var targetPin = ManagedConnection.pin(destination)) {
             if (target.profile().type() == DatabaseType.SQLSERVER) JdbcDatabaseContext.selectTaskTarget(target, namespace);
-            if (source.connection().getAutoCommit()) RelatedTableMigration.startSourceSnapshot(source);
+            if (!ManagedConnection.hasActiveTransaction(source.connection())) RelatedTableMigration.startSourceSnapshot(source);
             List<Object> dependencies = batchDependencies(source, target, namespace, plan);
             List<Mapping> mappings = mappings(source, target, namespace, plan, requested);
             verifyCheckpointIdentities(target, namespace, mappings);
@@ -457,7 +471,10 @@ public final class RelatedRowTransfer {
         String predicate = String.join(" AND ", map.keyColumns().stream()
                 .map(index -> quote(map.columns().get(index).target().name(), targetQuote) + "=?").toList());
         String lookupFrom = " FROM " + destination + " WHERE " + predicate;
-        String parameters = String.join(",", java.util.Collections.nCopies(map.columns().size(), "?"));
+        String insert = "INSERT INTO " + destination + " (" + to + ") VALUES ";
+        String tuple = "(" + String.join(",", java.util.Collections.nCopies(map.columns().size(), "?")) + ")";
+        var compact = insertMissing && batchCommit != null && compactInsertFits(target, map, insert, control)
+                ? new CompactInsert(target, map, insert, tuple) : null;
         boolean lockBatches = batchCommit != null && target.profile().type() == DatabaseType.ORACLE;
         if (lockBatches) lockOracleTable(target.connection(), destination, control);
         long originalCount;
@@ -479,15 +496,15 @@ public final class RelatedRowTransfer {
              var lookup = target.connection().prepareStatement("SELECT " + to + lookupFrom);
              var groupedLookup = lookupBatchSize > 1
                     ? target.connection().prepareStatement(groupedLookupSql(lookupBatchSize, to, lookupFrom)) : null;
-             var write = insertMissing
-                    ? target.connection().prepareStatement("INSERT INTO " + destination + " (" + to + ") VALUES (" + parameters + ")")
+             var write = insertMissing && compact == null
+                    ? target.connection().prepareStatement(insert + tuple)
                     : null;
              var scan = rowReader(source);
              var rows = scan(control, scan, "SELECT " + from + " FROM " + sourceQualified(source, map.table().item()))) {
             boolean hasRow = scanNext(control, scan, rows);
             while (hasRow) {
                 // Keep lookup observations in the same transaction until this entire group is processed.
-                int limit = write == null ? lookupBatchSize : Math.min(lookupBatchSize, WRITE_BATCH_SIZE - pending);
+                int limit = insertMissing ? Math.min(lookupBatchSize, WRITE_BATCH_SIZE - pending) : lookupBatchSize;
                 var window = new ArrayList<Object[]>(limit);
                 do {
                     check(cancelled);
@@ -505,12 +522,15 @@ public final class RelatedRowTransfer {
                     Match match = matches[slot];
                     if (match == Match.MISSING) {
                         missing++;
-                        if (write != null) {
-                            for (int i = 0; i < values.length; i++) bind(write, i + 1, values[i], map.columns().get(i), target);
-                            write.addBatch();
+                        if (insertMissing) {
+                            if (compact == null) {
+                                bindRow(write, 0, values, map, target);
+                                write.addBatch();
+                            } else {
+                                compact.rows.add(values);
+                            }
                             if (++pending == WRITE_BATCH_SIZE) {
-                                active(control, write);
-                                flush(write, pending, cancelled, batchCommit);
+                                flush(write, compact, pending, cancelled, batchCommit, control);
                                 pending = 0;
                                 committedBatch = true;
                             }
@@ -529,8 +549,7 @@ public final class RelatedRowTransfer {
                 }
             }
             if (pending > 0) {
-                active(control, write);
-                flush(write, pending, cancelled, batchCommit);
+                flush(write, compact, pending, cancelled, batchCommit, control);
             }
         } finally {
             active(control, null);
@@ -633,16 +652,76 @@ public final class RelatedRowTransfer {
         return match;
     }
 
-    private static void flush(PreparedStatement write, int pending, BooleanSupplier cancelled,
-                              BatchCommit batchCommit) throws SQLException {
+    private static boolean compactInsertFits(JdbcSession target, Mapping map, String insert, SqlTransferControl control)
+            throws SQLException {
+        if (!SqlBackupService.supported(target.profile().type()) || lookupBatchSize(target, map) <= 1
+                || target.profile().jdbcUrl().toLowerCase(Locale.ROOT).contains("maxallowedpacket=")
+                || (long) map.columns().size() * WRITE_BATCH_SIZE > 60_000) return false;
+        // Count UTF-8 and escaping at their worst case. Leave room for the statement and protocol framing.
+        long bytesPerRow = 8;
+        for (Pair column : map.columns()) bytesPerRow += Math.max(lookupWidth(column.source()), lookupWidth(column.target())) * 8L + 12;
+        long required = insert.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + bytesPerRow * WRITE_BATCH_SIZE + 4096;
+        try (var statement = target.connection().createStatement()) {
+            active(control, statement);
+            try (var result = statement.executeQuery("SELECT @@session.max_allowed_packet")) {
+                return result.next() && required <= result.getLong(1);
+            }
+        } finally {
+            active(control, null);
+        }
+    }
+
+    private static final class CompactInsert {
+        private final JdbcSession target;
+        private final Mapping map;
+        private final String prefix;
+        private final String tuple;
+        private final List<Object[]> rows = new ArrayList<>(WRITE_BATCH_SIZE);
+
+        private CompactInsert(JdbcSession target, Mapping map, String prefix, String tuple) {
+            this.target = target;
+            this.map = map;
+            this.prefix = prefix;
+            this.tuple = tuple;
+        }
+
+        private void write(SqlTransferControl control) throws SQLException {
+            String values = String.join(", ", java.util.Collections.nCopies(rows.size(), tuple));
+            try (var statement = target.connection().prepareStatement(prefix + values)) {
+                for (int row = 0; row < rows.size(); row++)
+                    bindRow(statement, row * map.columns().size(), rows.get(row), map, target);
+                active(control, statement);
+                if (statement.executeUpdate() != rows.size())
+                    throw new SQLException(tr("El destino no confirmó todas las filas del lote."));
+            } finally {
+                active(control, null);
+            }
+            rows.clear();
+        }
+    }
+
+    private static void bindRow(PreparedStatement statement, int offset, Object[] row, Mapping map, JdbcSession target)
+            throws SQLException {
+        for (int column = 0; column < row.length; column++)
+            bind(statement, offset + column + 1, row[column], map.columns().get(column), target);
+    }
+
+    private static void flush(PreparedStatement write, CompactInsert compact, int pending, BooleanSupplier cancelled,
+                              BatchCommit batchCommit, SqlTransferControl control) throws SQLException {
         if (batchCommit == null) {
+            active(control, write);
             write.executeBatch();
             return;
         }
         check(cancelled);
-        int[] counts = write.executeBatch();
-        if (counts.length != pending || Arrays.stream(counts).anyMatch(count -> count != 1 && count != java.sql.Statement.SUCCESS_NO_INFO))
-            throw new SQLException(tr("El destino no confirmó todas las filas del lote."));
+        if (compact != null) {
+            compact.write(control);
+        } else {
+            active(control, write);
+            int[] counts = write.executeBatch();
+            if (counts.length != pending || Arrays.stream(counts).anyMatch(count -> count != 1 && count != java.sql.Statement.SUCCESS_NO_INFO))
+                throw new SQLException(tr("El destino no confirmó todas las filas del lote."));
+        }
         batchCommit.commit(pending);
     }
 

@@ -21,6 +21,10 @@ public final class JdbcSession implements AutoCloseable {
         catch(Exception error){Arrays.fill(retained,'\0');try{connection.close();}catch(Exception ignored){}throw error;}
     }
     public ConnectionProfile profile(){return profile;}public Connection connection(){return connection;}
+    public JdbcSession openAuxiliary(boolean readOnly) throws SQLException {
+        return new JdbcSession(profile, ManagedConnection.openSibling(connection, readOnly));
+    }
+    public boolean queryInProgress(){return active!=null;}
     public QueryResult execute(String sql,int maxRows)throws SQLException{
         long start=System.nanoTime();try(Statement statement=connection.createStatement()){
             active=statement;statement.setMaxRows(maxRows==Integer.MAX_VALUE?0:maxRows+1);statement.setFetchSize(Math.min(maxRows,500));

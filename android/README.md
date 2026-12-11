@@ -2,13 +2,13 @@
 
 ## Descargar e instalar
 
-La versión Android actual es **0.18.25**. El APK firmado se genera en
-[`dist/AdisDB-0.18.25-android.apk`](../dist/AdisDB-0.18.25-android.apk).
+La versión Android actual es **0.18.34**. El APK firmado se distribuye con el nombre fijo
+[`dist/AdisDB-android.apk`](../dist/AdisDB-android.apk).
 No se necesita Java ni un ordenador encendido para utilizarla.
 
 Después de publicar los archivos en la rama `main`, la descarga es:
 
-https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.18.25-android.apk
+https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-android.apk
 
 1. Descarga el APK en el teléfono y ábrelo desde Descargas.
 2. Si Android lo solicita, permite instalar aplicaciones desde ese navegador o gestor de archivos.
@@ -16,6 +16,13 @@ https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-0.18.25-an
 4. Crea una conexión con un servidor accesible desde el teléfono. La dirección `localhost` corresponde al teléfono, no al ordenador.
 
 Requiere Android 8.0 o posterior y Android System WebView actualizado. El APK es universal para las arquitecturas del dispositivo, sin bibliotecas nativas específicas de CPU.
+
+## 0.18.34 · archivos SQL y resultados
+
+- **Abrir SQL** mantiene el editor para archivos de hasta 2 MB. Los archivos más grandes se abren en un visor paginado de solo lectura. Se acepta UTF-8 y UTF-16 con BOM. El selector admite archivos de hasta 512 MiB.
+- **Importar / restaurar SQL** reutiliza el archivo del visor. Muestra el SQL de revisión y pide confirmar el destino en una conexión MySQL o MariaDB.
+- **Resultado visible** muestra las filas visibles de la cuadrícula, respeta el filtro y el orden y deja la consulta abierta.
+- El motor compartido incorpora el autocompletado por contexto y reduce el trabajo de la lectura de metadatos.
 
 ## Compilación sincronizada — 0.18.25
 

@@ -26,6 +26,10 @@ SCENARIOS = {
     "maintenance": "NativeMysqlMaintenanceTest",
     "crash": "SandboxProvidersTest",
     "promotion": "NativeMysqlFamilyPromotionTest",
+    "paging": "NativeQueryStreamingTest",
+    "performance-baseline": "NativePerformanceBaseline",
+    "performance-cancel": "NativePerformanceBaseline",
+    "performance-catalog": "NativePerformanceBaseline",
 }
 
 SYNC_SUPPORT = ["SandboxProvidersTest.java", "NativeCheckpointLoadTest.java", "NativePostgresDiagramForeignKeysTest.java"]
@@ -50,6 +54,13 @@ def backup_accounts(engine, secrets_by_role):
     return "".join(statements)
 
 
+def performance_account(password):
+    if not password:
+        return ""
+    return (f"CREATE USER 'adisdb_bench'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
+            "GRANT SELECT, INSERT ON adisdb_sync.* TO 'adisdb_bench'@'127.0.0.1';\n")
+
+
 def promotion_accounts(secret, authority):
     if not secret:
         return ""
@@ -70,7 +81,7 @@ def promotion_accounts(secret, authority):
 
 
 def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False,
-                    promotion_secret=None):
+                    promotion_secret=None, performance_secret=None):
     init = folder / "init.sql"
     backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
@@ -84,7 +95,7 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
                         f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants
-                        + promotion_accounts(promotion_secret, account), encoding="ascii")
+                        + promotion_accounts(promotion_secret, account) + performance_account(performance_secret), encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
@@ -104,14 +115,18 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
 
 def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None,
              cut_network=False, openssl="openssl", checkpoint_rows=301, checkpoint_batch=1, checkpoint_point="after",
-             require_grouped=False, mysql_rewrite_batches=False):
+             require_grouped=False, mysql_rewrite_batches=False, require_compact=False, concurrent_stress=False,
+             reference=None):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
     promotion_secret = secrets.token_hex(24) if scenario == "promotion" else None
-    backup_secrets = {role: secrets.token_hex(24) for role in ("reader", "writer")} if scenario in {"backup-tasks", "cross-sync"} else {}
+    performance_secret = secrets.token_hex(24) if scenario in {
+        "performance-baseline", "performance-cancel", "performance-catalog"
+    } else None
+    backup_secrets = {role: secrets.token_hex(24) for role in ("reader", "writer")} if scenario in {"backup-tasks", "cross-sync", "paging"} else {}
 
     def redact(text):
-        for secret in (password, promotion_secret, *backup_secrets.values()):
+        for secret in (password, promotion_secret, performance_secret, *backup_secrets.values()):
             if secret:
                 text = text.replace(secret, "[REDACTED]")
         return text
@@ -134,7 +149,8 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
         initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine,
-                                                       backup_secrets, scenario == "performance", scenario == "crash", promotion_secret)
+                                                       backup_secrets, scenario == "performance", scenario == "crash",
+                                                       promotion_secret, performance_secret)
         if promotion_secret:
             certificate = folder / "staging-cert.pem"
             key = folder / "staging-key.pem"
@@ -179,13 +195,14 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                 time.sleep(0.2)
             else:
                 raise TimeoutError("The disposable MariaDB process did not start")
-            if backup_secrets and engine == "mariadb":
+            if (backup_secrets or performance_secret) and engine == "mariadb":
                 mysql = [bin_dir / "mysql.exe", f"--defaults-file={client}", "--batch", "--raw", "--skip-column-names"]
                 location = subprocess.check_output(mysql + ["--execute", "SELECT @@datadir"], timeout=15,
                                                    creationflags=WINDOWLESS).decode().strip()
                 if not Path(location).samefile(data):
                     raise RuntimeError("Refusing to provision a server outside the fixture")
-                seed = subprocess.run(mysql, input=backup_accounts(engine, backup_secrets).encode("ascii"),
+                account_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
+                seed = subprocess.run(mysql, input=(account_sql + performance_account(performance_secret)).encode("ascii"),
                                       capture_output=True, timeout=15, creationflags=WINDOWLESS)
                 if seed.returncode:
                     raise RuntimeError(redact(seed.stderr.decode("utf-8", errors="replace")))
@@ -193,17 +210,28 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             env.update({f"ADISDB_NATIVE_BACKUP_{role.upper()}_PASSWORD": secret for role, secret in backup_secrets.items()})
             if promotion_secret:
                 env["ADISDB_NATIVE_PROMOTION_PASSWORD"] = promotion_secret
+            if performance_secret:
+                env["ADISDB_NATIVE_BENCH_PASSWORD"] = performance_secret
             headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
             package = "ui" if scenario in {"editor", "diagram"} else "db"
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
+            if scenario == "paging":
+                options.append("-Xmx96m")
             if scenario in {"backup-tasks", "performance"} and h2_driver:
                 options.append(f"-Dadisdb.test.h2.driver={h2_driver}")
             test_args = [str(port), folder, driver, engine]
+            if performance_secret:
+                options.append("-Xmx256m")
+                test_args.append(sqlite_driver or "-")
+                if scenario == "performance-cancel":
+                    test_args.append("cancel")
             if scenario == "crash":
                 test_args = [f"--{engine}-crash-fixture", str(port), folder, driver, folder / "crash-result"]
                 options.extend([f"-Dadisdb.test.checkpoint.rows={checkpoint_rows}",
                                 f"-Dadisdb.test.checkpoint.batch={checkpoint_batch}",
                                 f"-Dadisdb.test.checkpoint.requireGrouped={str(require_grouped).lower()}",
+                                f"-Dadisdb.test.checkpoint.requireCompact={str(require_compact).lower()}",
+                                f"-Dadisdb.test.checkpoint.concurrentStress={str(concurrent_stress).lower()}",
                                 f"-Dadisdb.test.checkpoint.mysqlRewrite={str(mysql_rewrite_batches).lower()}"])
                 if checkpoint_point == "before":
                     options.append("-Dadisdb.test.checkpoint.beforeCommit=true")
@@ -214,25 +242,33 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             with route as (relay_port, _):
                 if relay_port:
                     options.append(f"-Dadisdb.test.checkpoint.relayPort={relay_port}")
-                try:
-                    attempt = subprocess.run([java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
-                                          "-Dflatlaf.uiScale=2",
-                                          "-Dnexodb.disableDraftPersistence=true", "-cp", cp,
-                                          f"com.nexodb.{package}." + SCENARIOS[scenario],
-                                          *test_args], capture_output=True,
-                                         timeout=480 if scenario == "crash" else
-                                         170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync"} else 75,
-                                         cwd=folder,
-                                         env=env, creationflags=WINDOWLESS)
-                except subprocess.TimeoutExpired as error:
-                    if error.stdout:
-                        print(redact(error.stdout.decode("utf-8", errors="replace")), end="")
-                    if error.stderr:
-                        print(redact(error.stderr.decode("utf-8", errors="replace")), file=sys.stderr)
-                    raise TimeoutError("The isolated database scenario did not finish in time") from None
-                print(redact(attempt.stdout.decode("utf-8", errors="replace")), end="")
-                if attempt.returncode:
-                    raise RuntimeError(redact(attempt.stderr.decode("utf-8", errors="replace")))
+                attempts = [(None, app, None)]
+                if reference:
+                    attempts = [("candidate", app, "catalog-seed"), ("reference", reference, "catalog-read"),
+                                ("reference", reference, "catalog-read"), ("candidate", app, "catalog-read")]
+                for label, jar, mode in attempts:
+                    classpath = os.pathsep.join(map(str, (classes, jar, libraries / "*")))
+                    arguments = test_args if mode is None else [*test_args, mode]
+                    if label:
+                        print(f"Catalog repeat: {label} {mode}", flush=True)
+                    try:
+                        attempt = subprocess.run(
+                            [java_compiler.with_name("java.exe"), "-Dfile.encoding=UTF-8", headless, *options,
+                             "-Dflatlaf.uiScale=2", "-Dnexodb.disableDraftPersistence=true", "-cp", classpath,
+                             f"com.nexodb.{package}." + SCENARIOS[scenario], *arguments], capture_output=True,
+                            timeout=900 if scenario == "performance-baseline" else
+                            480 if scenario in {"crash", "performance-catalog"} else
+                            170 if scenario in {"sync", "sync-cli", "backup-tasks", "cross-sync"} else 75,
+                            cwd=folder, env=env, creationflags=WINDOWLESS)
+                    except subprocess.TimeoutExpired as error:
+                        if error.stdout:
+                            print(redact(error.stdout.decode("utf-8", errors="replace")), end="")
+                        if error.stderr:
+                            print(redact(error.stderr.decode("utf-8", errors="replace")), file=sys.stderr)
+                        raise TimeoutError("The isolated database scenario did not finish in time") from None
+                    print(redact(attempt.stdout.decode("utf-8", errors="replace")), end="", flush=True)
+                    if attempt.returncode:
+                        raise RuntimeError(redact(attempt.stderr.decode("utf-8", errors="replace")))
         except Exception:
             if log_path.is_file():
                 print(redact(log_path.read_text(encoding="utf-8", errors="replace"))[-2000:], file=sys.stderr)
@@ -264,10 +300,13 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint-batch", type=int, default=1, help="Batch at which the writer is interrupted")
     parser.add_argument("--checkpoint-point", choices=("written", "before", "after"), default="after")
     parser.add_argument("--require-grouped", action="store_true", help="Fail if the crash recovery uses individual key lookups")
+    parser.add_argument("--require-compact", action="store_true", help="Require multi-row INSERTs when recovering the fixture")
+    parser.add_argument("--concurrent-stress", action="store_true", help="Block and cancel two retries while reading the catalog")
     parser.add_argument("--mysql-rewrite-batches", action="store_true", help="Exercise Connector/J batch rewriting for the restricted fixture writer")
     parser.add_argument("--openssl", default="openssl", help="OpenSSL executable for the disposable staging certificate")
     parser.add_argument("--h2-driver", type=Path, help="Pinned H2 JDBC driver for the transfer fixture")
     parser.add_argument("--jar", type=Path, default=ROOT / "build" / "nexodb-studio.jar")
+    parser.add_argument("--reference-jar", type=Path, help="Second JAR for the paired catalog measurement")
     parser.add_argument("--libraries", type=Path, default=ROOT / "build" / "lib")
     parser.add_argument("--test-source", type=Path)
     parser.add_argument("--scenario", choices=SCENARIOS, default="editor")
@@ -281,8 +320,16 @@ if __name__ == "__main__":
         parser.error("The performance and structure scenario requires --h2-driver for the cross-engine copy")
     if args.scenario == "crash" and not args.sqlite_driver:
         parser.error("The crash recovery scenario requires --sqlite-driver")
+    if args.scenario in {"performance-baseline", "performance-cancel"} and not args.sqlite_driver:
+        parser.error("--sqlite-driver is required for the performance fixture")
+    if bool(args.reference_jar) != (args.scenario == "performance-catalog"):
+        parser.error("--reference-jar is required for, and only used by, performance-catalog")
     if args.cut_network and args.scenario != "crash":
         parser.error("--cut-network requires --scenario crash")
+    if args.require_compact and args.scenario != "crash":
+        parser.error("--require-compact requires --scenario crash")
+    if args.concurrent_stress and not args.cut_network:
+        parser.error("--concurrent-stress requires --cut-network")
     if args.scenario != "crash" and (args.checkpoint_rows, args.checkpoint_batch, args.checkpoint_point, args.require_grouped) != (301, 1, "after", False):
         parser.error("Checkpoint options require --scenario crash")
     if not 301 <= args.checkpoint_rows <= 50_000 or not 1 <= args.checkpoint_batch <= args.checkpoint_rows // 250:
@@ -297,4 +344,6 @@ if __name__ == "__main__":
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,
              args.sqlite_driver.resolve(strict=True) if args.sqlite_driver else None,
              args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network, args.openssl,
-             args.checkpoint_rows, args.checkpoint_batch, args.checkpoint_point, args.require_grouped, args.mysql_rewrite_batches)
+             args.checkpoint_rows, args.checkpoint_batch, args.checkpoint_point, args.require_grouped, args.mysql_rewrite_batches,
+             args.require_compact, args.concurrent_stress,
+             args.reference_jar.resolve(strict=True) if args.reference_jar else None)

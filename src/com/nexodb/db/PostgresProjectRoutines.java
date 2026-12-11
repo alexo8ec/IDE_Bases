@@ -43,7 +43,7 @@ final class PostgresProjectRoutines {
                 var call = SqlRoutineSignatures.call(tokens, slice.caret(), DIALECT);
                 if (call == null || !call.complete() || !hit.identifiers().equals(List.of(call.schema(), call.function())))
                     throw unresolved(hit);
-                var types = argumentTypes(reader, hit, call, slice.text());
+                var types = argumentTypes(reader, hit, call, slice.text(), tokens, slice.caret());
                 String lookup = quote(call.schema()) + "." + quote(call.function()) + "(" + String.join(", ", types) + ")";
                 var function = catalog.get(lookup);
                 if (function == null) {
@@ -74,7 +74,8 @@ final class PostgresProjectRoutines {
         }
     }
 
-    private static List<String> argumentTypes(JdbcSession reader, Hit hit, SqlRoutineSignatures.Call call, String sql)
+    private static List<String> argumentTypes(JdbcSession reader, Hit hit, SqlRoutineSignatures.Call call, String sql,
+                                              List<Token> tokens, int caret)
             throws SQLException, IOException {
         List<String> types = new ArrayList<>();
         for (var argument : call.arguments()) {
@@ -88,7 +89,8 @@ final class PostgresProjectRoutines {
             } else {
                 String explicit = PostgresRoutineSignatures.postgresCast(argument, sql);
                 if (explicit == null) explicit = PostgresRoutineSignatures.postgresLiteralType(argument, sql);
-                type = explicit == null ? null : canonicalType(reader, explicit);
+                type = explicit == null ? PostgresRoutineSignatures.projectColumnType(reader, argument, tokens, caret)
+                        : canonicalType(reader, explicit);
             }
             if (type == null) throw unresolved(hit);
             types.add(type);

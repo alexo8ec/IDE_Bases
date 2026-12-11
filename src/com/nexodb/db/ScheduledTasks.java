@@ -579,18 +579,15 @@ public final class ScheduledTasks implements AutoCloseable {
             SqlTransferControl control = new SqlTransferControl();
             synchronized (this) {
                 if (closed) {
-                    queued.remove(task.id());
                     return new RunResult(RunOutcome.BUSY, "");
                 }
                 try {
                     if (!stillScheduled(task.id(), task)) {
-                        queued.remove(task.id());
                         states.put(task.id(), new State(false, "La planificación cambió. Actualiza la lista de tareas.",
                                 "", state(task.id()).lastRun()));
                         return new RunResult(RunOutcome.STALE, "");
                     }
                 } catch (IOException | IllegalArgumentException error) {
-                    queued.remove(task.id());
                     states.put(task.id(), new State(false, "No se pudo comprobar la planificación.", "", state(task.id()).lastRun()));
                     return new RunResult(RunOutcome.FAILED, "");
                 }
@@ -768,7 +765,6 @@ public final class ScheduledTasks implements AutoCloseable {
             } finally {
                 synchronized (this) {
                     running.remove(task.id());
-                    queued.remove(task.id());
                     boolean writing = requiresReview(task.id());
                     if (writing && !success && status.isEmpty()) status = WRITE_REVIEW_REQUIRED;
                     Instant finished = Instant.now();
@@ -792,6 +788,9 @@ public final class ScheduledTasks implements AutoCloseable {
             return new RunResult(success ? RunOutcome.SUCCEEDED : RunOutcome.FAILED, output);
         } finally {
             lease.close();
+            synchronized (this) {
+                queued.remove(task.id());
+            }
         }
     }
 

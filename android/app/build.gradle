@@ -13,21 +13,42 @@ def sharedFiles = [
     'db/ForeignKeyDefinition.java','db/ForeignKeyLookup.java','db/MysqlTableDesign.java','db/SqlBackupService.java',
     'db/SqlImportService.java','db/SqlScriptReader.java','db/SqlTransferControl.java',
     'db/CsvReader.java','db/CsvImportService.java','db/SqlColumnCompletion.java','db/SqlJoinCompletion.java','db/SqlTableAliases.java',
+    'db/SqlCompletionScope.java','db/JdbcWriteContext.java','db/JdbcDatabaseContext.java',
+    'db/StoredObjectService.java',
     'licensing/LicenseCodec.java','util/DataExporter.java','util/XlsxExporter.java','util/SqlFiles.java'
 ]
 tasks.register('prepareSharedCore', Copy) {
-    inputs.property('androidJdbcCompatibility',4)
+    inputs.property('androidJdbcCompatibility',6)
     from(new File(rootRepo,'src/com/nexodb')) { sharedFiles.each { include it } }
     into generatedCore.map { it.dir('com/nexodb') }
+    // Desktop task dispatch depends on the desktop portable backup and scheduler adapters.
+    ['db/SqlBackupService.java': 'public static Report writeDatabase(',
+     'db/SqlImportService.java': 'static Report restoreScheduled(',
+     'db/CsvImportService.java': 'public static Preview previewXml('].each { file, signature ->
+        filesMatching(file) {
+            boolean desktopMethod = false
+            filter { line ->
+                if (line.trim().startsWith(signature)) desktopMethod = true
+                if (!desktopMethod) return line
+                if (line == '    }') desktopMethod = false
+                return null
+            }
+        }
+    }
     filter { line -> line.replace('HexFormat.of()', 'com.nexodb.android.HexCompat.of()')
+        .replace('reviewed.xml()?new XmlTableReader(reviewed.file(),reviewed.headers())','')
+        .replace(':new CsvReader(Files.newBufferedReader(reviewed.file(),StandardCharsets.UTF_8),reviewed.delimiter())','new CsvReader(Files.newBufferedReader(reviewed.file(),StandardCharsets.UTF_8),reviewed.delimiter())')
         .replace('java.sql.Types.TIME_WITH_TIMEZONE','2013').replace('java.sql.Types.TIMESTAMP_WITH_TIMEZONE','2014')
         .replace('Types.TIME_WITH_TIMEZONE','2013').replace('Types.TIMESTAMP_WITH_TIMEZONE','2014')
         .replace('session.connection().getSchema()','com.nexodb.android.JdbcCompat.schema(session.connection())')
         .replace('connection.getSchema()','com.nexodb.android.JdbcCompat.schema(connection)')
+        .replace('connection.setSchema(requested)','com.nexodb.android.JdbcCompat.setSchema(connection,requested)')
         .replace('KeyFactory.getInstance("Ed25519")','com.nexodb.android.Ed25519.keyFactory()')
         .replace('Signature.getInstance("Ed25519")','com.nexodb.android.Ed25519.signature()')
         .replace('Channels.newReader(channel,StandardCharsets.UTF_8)','Channels.newReader(channel,StandardCharsets.UTF_8.newDecoder(),-1)')
-        .replace('input.readNBytes(MAX_BYTES+1)','com.nexodb.android.StreamCompat.readNBytes(input,MAX_BYTES+1)') }
+        .replace('input.readNBytes(editableBytes + 1)','com.nexodb.android.StreamCompat.readNBytes(input,editableBytes + 1)')
+        .replace('input.readNBytes(3)','com.nexodb.android.StreamCompat.readNBytes(input,3)')
+        .replace('bytes.readNBytes(3)','com.nexodb.android.StreamCompat.readNBytes(bytes,3)') }
 }
 android {
     namespace 'com.nexodb.android'

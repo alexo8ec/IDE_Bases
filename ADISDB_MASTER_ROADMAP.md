@@ -1,5 +1,17 @@
 # AdisDB — hoja maestra de ejecución
 
+**En desarrollo sobre 0.19.210.** La lectura de metadatos deja de analizar SQL. La línea base reproducible pasa a **2/2** con PostgreSQL, MySQL y MariaDB y lleva Rendimiento y estabilidad a **10/10** y la nota global a **7,80/10**. [Mediciones](docs/PERFORMANCE_BENCHMARKS.md#línea-base-de-catálogo-y-transferencia)
+
+**Ensayo anterior sobre 0.19.210.** Las inserciones de varias filas estabilizaron la copia por lotes de MySQL y MariaDB bajo latencia. Concurrencia y estrés pasó a **2/2** tras un ensayo combinado en tres motores con cancelación, pérdida de conexión y consultas simultáneas. Este cambio llevó la nota global a **7,70/10**. [Mediciones](docs/PERFORMANCE_BENCHMARKS.md#transferencias-por-lotes-con-latencia)
+
+**En desarrollo sobre 0.19.210.** La cancelación detiene una escritura JDBC bloqueada en la copia relacionada. PostgreSQL confirmó que conserva el avance por lotes y permite reintentar sin duplicados. También se protege el destino si el usuario abrió una transacción con `BEGIN`. [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--cancelación-de-transferencias-bloqueadas)
+
+**En desarrollo sobre 0.19.210.** Paginación y exportación pasan a **2/2** tras verificar resultados grandes, memoria acotada y cancelación en los siete motores con paginación nativa. Este cambio llevó la madurez global a **7,60/10**. [Mediciones](docs/PERFORMANCE_BENCHMARKS.md#paginación-y-exportación-de-resultados-grandes)
+
+**En desarrollo sobre 0.19.210.** SQL Server registra la fecha de instalación de migraciones con `DATETIME2(3)` y resuelve el historial con las mismas reglas de esquema que usa para escribirlo. La promoción aprobada y su reversión pasaron con un usuario limitado en LocalDB. Queda repetir la promoción CLI con TLS en SQL Server Developer y en staging externo. [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--historial-de-migraciones-en-sql-server)
+
+**En desarrollo sobre 0.19.210.** El renombrado de PostgreSQL ya identifica la firma a partir de columnas calificadas. El análisis de PL/pgSQL detiene ediciones cuando encuentra SQL dinámico que requiere revisión. El siguiente tramo del editor es soportar más expresiones y repetir navegación y refactorización por firma en otros motores. [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--renombrado-validado-con-columnas-postgresql)
+
 **Aceptación sobre 0.19.207.** Pasó la actualización con paquetes completos en macOS Intel y Apple Silicon en CI. La promoción por TLS se verificó con roles limitados en PostgreSQL, MySQL y MariaDB. Siguen pendientes el escenario de staging externo, la edición licenciada de Oracle y las pruebas de calidad de IA que quedaron para revisión. [Aceptación pendiente](docs/CRITERIOS_PENDIENTES.md)
 
 **En desarrollo sobre 0.19.207.** MCP local alcanza 2/2 tras verificar introspección PostgreSQL con alcance explícito y dos clientes. La nota ponderada sube a 7,50/10. La siguiente brecha local prioritaria sigue siendo la resolución y refactorización de símbolos SQL en más motores. [Brecha hasta 10](docs/CRITERIOS_PENDIENTES.md#cuánto-falta-para-1010)

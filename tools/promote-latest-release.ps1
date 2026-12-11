@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$DesktopVersion,
     [Parameter(Mandatory)][string]$AndroidVersion,
     [string]$DownloadBaseUrl = 'https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist',
+    [string]$DistRoot = '',
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$DesktopOnly
 )
@@ -23,7 +24,7 @@ function Write-StableMetadata([string]$Path, [string]$Content) {
 }
 
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$dist = Join-Path $root 'dist'
+$dist = if ($DistRoot) { [IO.Path]::GetFullPath($DistRoot) } else { Join-Path $root 'dist' }
 $publishDist = if ($Channel -eq 'STABLE') { $dist } else {
     $channelDir = Join-Path $dist ('channels\' + $Channel.ToLowerInvariant())
     New-Item -ItemType Directory -Path $channelDir -Force | Out-Null

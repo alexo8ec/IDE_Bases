@@ -198,7 +198,8 @@ public final class RelatedTableMigration {
         boolean sqlite = type == DatabaseType.SQLITE;
         boolean transactionalDdl = sqlite || type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER;
         boolean merging = !scope.existing().isEmpty();
-        if (!target.connection().getAutoCommit()) throw new SQLException(tr("La migración necesita una conexión de destino independiente."));
+        if (ManagedConnection.hasActiveTransaction(target.connection()))
+            throw new SQLException(tr("La migración necesita una conexión de destino independiente."));
         if (type == DatabaseType.SQLSERVER) target.connection().setCatalog(namespace);
         List<Constraint> constraints = constraints(target, namespace, scope.missingKeys());
         Map<Table, List<ColumnDef>> definitions = new LinkedHashMap<>();

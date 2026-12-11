@@ -185,17 +185,22 @@ public final class NativePostgresRoutineSignatureTest {
                 """;
         String calls = """
                 SELECT primary_app.refactor_probe(NULL::primary_app.contact);
+                SELECT primary_app.refactor_probe(src.contact) FROM primary_app.rename_inputs src;
                 SELECT primary_app.refactor_probe(42);
+                SELECT primary_app.refactor_probe(src.number) FROM primary_app.rename_inputs src;
                 SELECT 'primary_app.refactor_probe' AS literal;
                 """;
         try (var sql = session.connection().createStatement()) {
             sql.execute(declarations);
+            sql.execute("CREATE TABLE primary_app.rename_inputs(contact primary_app.contact, number int)");
+            sql.execute("INSERT INTO primary_app.rename_inputs VALUES (NULL, 42)");
+            sql.execute("GRANT SELECT (contact) ON primary_app.rename_inputs TO signature_reader");
             project.write(definition, declarations);
             project.write(references, calls);
             var index = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
-            var hit = index.at(references, calls.indexOf("refactor_probe"));
+            var hit = index.at(references, calls.indexOf("refactor_probe(src.contact)"));
             var uses = index.routineUses(hit, session);
-            if (uses.size() != 2 || !uses.get(0).declaration() || !uses.get(0).file().equals(definition))
+            if (uses.size() != 3 || !uses.get(0).declaration() || !uses.get(0).file().equals(definition))
                 throw new AssertionError("The selected signature did not navigate to exactly one declaration: " + uses);
 
             var initial = index.prepareRoutineRename(hit, "refactor_contact", session);
@@ -204,6 +209,23 @@ public final class NativePostgresRoutineSignatureTest {
             if (!project.read(definition).text().equals(declarations) || !project.read(references).text().equals(calls))
                 throw new AssertionError("Preview changed the project");
             rejectProjectRename(() -> index.prepareRoutineRename(hit, "pick", session));
+            String password = java.util.UUID.randomUUID().toString();
+            sql.execute("ALTER ROLE signature_reader LOGIN PASSWORD '" + password + "'");
+            var source = session.profile();
+            var restrictedProfile = new ConnectionProfile("rename-limited", "Disposable restricted profile", source.type(),
+                    source.host(), source.port(), source.database(), "signature_reader", source.jdbcUrl(),
+                    source.driverClass(), source.driverJar(), true);
+            try (var restricted = JdbcSession.open(restrictedProfile, password.toCharArray())) {
+                rejectProjectRename(() -> index.prepareRoutineRename(hit, "refactor_contact", restricted));
+                String allowedCall = "SELECT primary_app.refactor_probe(src.contact) FROM primary_app.rename_inputs src;";
+                project.write(references, allowedCall);
+                var allowed = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+                if (allowed.routineUses(allowed.at(references, allowedCall.indexOf("refactor_probe")), restricted).size() != 2)
+                    throw new AssertionError("The restricted role lost access to its granted column");
+                project.write(references, calls);
+            }
+            verifyDynamicProjectRename(project, root, session, references, hit.start());
+
             project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(NULL);");
             var ambiguous = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             rejectProjectRename(() -> ambiguous.prepareRoutineRename(ambiguous.at(references, hit.start()), "refactor_contact", session));
@@ -211,7 +233,13 @@ public final class NativePostgresRoutineSignatureTest {
             project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(NULL::contact);");
             var unqualified = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             rejectProjectRename(() -> unqualified.prepareRoutineRename(unqualified.at(references, hit.start()), "refactor_contact", session));
+            project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(src.contact) FROM rename_inputs src;");
+            var unqualifiedSource = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            rejectProjectRename(() -> unqualifiedSource.prepareRoutineRename(unqualifiedSource.at(references, hit.start()), "refactor_contact", session));
             Files.delete(root.resolve("ambiguous.sql"));
+            sql.execute("ALTER TABLE primary_app.rename_inputs ALTER COLUMN contact TYPE int USING NULL::int");
+            rejectProjectRename(() -> SqlProjectSymbols.apply(project, initial, session));
+            sql.execute("ALTER TABLE primary_app.rename_inputs ALTER COLUMN contact TYPE primary_app.contact USING NULL::primary_app.contact");
             sql.execute("CREATE OR REPLACE FUNCTION primary_app.refactor_probe(value primary_app.contact) "
                     + "RETURNS int LANGUAGE sql AS $$ SELECT 3 $$");
             rejectProjectRename(() -> SqlProjectSymbols.apply(project, initial, session));
@@ -219,6 +247,8 @@ public final class NativePostgresRoutineSignatureTest {
             SqlProjectSymbols.apply(project, proposed, session);
             var renamed = project.read(references).text();
             if (!renamed.contains("primary_app.\"refactor_contact\"(NULL::primary_app.contact)")
+                    || !renamed.contains("primary_app.\"refactor_contact\"(src.contact)")
+                    || !renamed.contains("primary_app.refactor_probe(src.number)")
                     || !renamed.contains("primary_app.refactor_probe(42)")
                     || !renamed.contains("'primary_app.refactor_probe'"))
                 throw new AssertionError("Rename edited a different overload or a string: " + renamed);
@@ -235,8 +265,46 @@ public final class NativePostgresRoutineSignatureTest {
                 if (!row.next() || row.getInt(1) != 3 || row.getInt(2) != 2)
                     throw new AssertionError("Catalog SQL renamed the wrong overload");
             }
+            try (var row = sql.executeQuery("SELECT primary_app.refactor_contact(src.contact), primary_app.refactor_probe(src.number) FROM primary_app.rename_inputs src")) {
+                if (!row.next() || row.getInt(1) != 3 || row.getInt(2) != 2)
+                    throw new AssertionError("Renamed column calls selected the wrong overload");
+            }
         }
-        System.out.println("PostgreSQL project rename: OK (composite overload, precise uses, catalog DDL, ambiguous calls and drift)");
+        System.out.println("PostgreSQL project rename: OK (qualified column types, permissions, source and definition drift, dynamic SQL and catalog DDL)");
+    }
+
+    private static void verifyDynamicProjectRename(com.nexodb.tools.SqlProjectService project, Path root,
+                                                  JdbcSession session, Path references, int caret) throws Exception {
+        Path file = Path.of("dynamic.sql");
+        try {
+            project.write(file, """
+                    -- The identifier is assembled at runtime.
+                    DO $body$
+                    BEGIN
+                        EXECUTE format('SELECT %I.%I(42)', 'primary_app', 'refactor_' || 'probe');
+                    END
+                    $body$;
+                    """);
+            var index = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            try {
+                index.prepareRoutineRename(index.at(references, caret), "refactor_contact", session);
+                throw new AssertionError("A computed dynamic command was accepted");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("dynamic.sql:4")) throw expected;
+            }
+
+            project.write(file, "DO $body$ BEGIN EXECUTE $$SELECT primary_app.refactor_probe(42)$$; END $body$;");
+            var literalReference = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            rejectProjectRename(() -> literalReference.prepareRoutineRename(literalReference.at(references, caret), "refactor_contact", session));
+
+            project.write(file, "DO $body$ BEGIN EXECUTE 'SELECT 1'; END $body$;");
+            var unrelated = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            var plan = unrelated.prepareRoutineRename(unrelated.at(references, caret), "refactor_contact", session);
+            if (plan.edits().stream().anyMatch(edit -> edit.file().equals(file)))
+                throw new AssertionError("An independent constant command was changed");
+        } finally {
+            Files.deleteIfExists(root.resolve(file));
+        }
     }
 
     private static void rejectProjectRename(ProjectAction action) throws Exception {

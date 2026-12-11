@@ -5,6 +5,7 @@ import static com.nexodb.util.I18n.tr;
 import com.nexodb.db.JdbcSession;
 import com.nexodb.db.RelatedTablePlan;
 import com.nexodb.db.SchemaItem;
+import com.nexodb.db.SqlTransferControl;
 import com.nexodb.db.TransferCompatibilityPolicy;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.db.RelatedMigrationRecipe;
@@ -41,6 +42,7 @@ public final class TableCopyDialog extends CenteredDialog {
     private final JButton loadRecipe = new JButton(tr("Abrir tarea…"));
     private final JButton cancel = new JButton(tr("Cancelar migración"));
     private final AtomicBoolean migrationCancelled = new AtomicBoolean();
+    private SqlTransferControl rowTransfer;
     private final JButton copy = UiLanguage.text(new JButton(tr("Copiar tabla")), UiLanguage.key("Copiar tabla"));
     private final JButton verify = UiLanguage.text(new JButton(tr("Verificar copia")), UiLanguage.key("Verificar copia"));
     private final JButton close = UiLanguage.text(new JButton(tr("Cerrar")), UiLanguage.key("Cerrar"));
@@ -202,6 +204,8 @@ public final class TableCopyDialog extends CenteredDialog {
             migrationCancelled.set(true);
             cancel.setEnabled(false);
             state.setText(tr("Cancelando y limpiando los cambios…"));
+            var transfer = rowTransfer;
+            if (transfer != null) transfer.cancelInBackground();
         });
         getRootPane().setDefaultButton(copy);
     }
@@ -466,6 +470,8 @@ public final class TableCopyDialog extends CenteredDialog {
         boolean write = recipe.mode() != Mode.COMPARE;
         if (checkpointed) activeRecipe = recipe;
         migrationCancelled.set(false);
+        var control = new SqlTransferControl();
+        rowTransfer = control;
         cancel.setVisible(true);
         cancel.setEnabled(true);
         setRunning(true, tr("Comprobando las claves de las tablas…"));
@@ -479,12 +485,12 @@ public final class TableCopyDialog extends CenteredDialog {
                     if (!reviewed.equals(plan)) throw new SQLException(tr("Las relaciones de origen cambiaron. Vuelve a revisar el plan."));
                     if (checkpointed) {
                         var result = RelatedRowTransfer.runCheckpointed(reader, destination, recipe.namespace(), plan, recipe.mappings(),
-                                AppSettings.file().resolveSibling("migration-checkpoints"), migrationCancelled::get, this::publish);
+                                AppSettings.file().resolveSibling("migration-checkpoints"), control, this::publish);
                         report = result.file();
                         return result.tables();
                     }
                     return RelatedRowTransfer.run(reader, destination, recipe.namespace(), plan,
-                            recipe.mappings(), write, migrationCancelled::get, message -> publish(message));
+                            recipe.mappings(), write, control, this::publish);
                 }
             }
 
@@ -493,6 +499,7 @@ public final class TableCopyDialog extends CenteredDialog {
             }
 
             @Override protected void done() {
+                rowTransfer = null;
                 cancel.setVisible(false);
                 setRunning(false, "");
                 try {

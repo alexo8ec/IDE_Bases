@@ -21,12 +21,15 @@ SCENARIOS = {
     "diagram": "ui.NativePostgresVisualToolsWindowTest",
     "guard": "db.NativePostgresDiagramForeignKeysTest",
     "benchmark": "db.NativePostgresReferenceCatalogBench",
+    "performance-baseline": "db.NativePerformanceBaseline",
     "routine": "db.NativePostgresRoutineSignatureTest",
     "schema-compare": "ui.NativePostgresSchemaComparisonTest",
     "devops": "ui.NativePostgresDevOpsConcurrencyTest",
+    "transfer-cancel": "ui.NativePostgresTransferCancellationTest",
     "backup": "db.NativePostgresBackupRehearsalTest",
     "backup-tasks": "db.NativePortableBackupTasksTest",
     "staging": "db.NativePostgresRestoreTest",
+    "paging": "db.NativeQueryStreamingTest",
     "locks": "db.NativePostgresLockMonitorTest",
     "activity": "db.ServerActivityTest",
     "create-database": "db.DatabaseCreationReviewTest",
@@ -121,9 +124,12 @@ def run_fixture(args, folder):
                                     "--jdbc-driver", args.mysql_driver, "--jar", jar, "--libraries", libraries],
                                    check=True, env=env, timeout=240)
                     return
-                heap = "-Xmx128m" if args.scenario == "devops" else "-Xmx512m"
+                heap = {"devops": "-Xmx128m", "transfer-cancel": "-Xmx128m", "paging": "-Xmx96m"}.get(args.scenario, "-Xmx512m")
                 test_args = [str(port), folder, driver]
                 options = []
+                if args.scenario == "performance-baseline":
+                    heap = "-Xmx256m"
+                    test_args.extend(("postgresql", args.sqlite_driver.resolve(strict=True)))
                 if args.scenario == "backup-tasks":
                     test_args = ["postgres", *test_args, args.h2_driver.resolve(strict=True)]
                 if args.scenario == "checkpoint-crash":
@@ -134,6 +140,7 @@ def run_fixture(args, folder):
                         f"-Dadisdb.test.checkpoint.batch={args.checkpoint_batch}",
                         f"-Dadisdb.test.checkpoint.beforeCommit={str(args.before_commit).lower()}",
                         f"-Dadisdb.test.checkpoint.batchWritten={str(args.batch_written).lower()}",
+                        f"-Dadisdb.test.checkpoint.concurrentStress={str(args.concurrent_stress).lower()}",
                     ))
                 route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
                          if args.cut_network else nullcontext((None, None)))
@@ -149,7 +156,8 @@ def run_fixture(args, folder):
                                 f"-Dsun.java2d.uiScale={args.scale}", "-cp", classpath, "com.nexodb." + scenario,
                                 *test_args]
                     result = subprocess.run(test_command, capture_output=True,
-                                            timeout=300 if args.checkpoint_rows > 301 else 120,
+                                            timeout=900 if args.scenario == "performance-baseline" else
+                                            300 if args.checkpoint_rows > 301 else 120,
                                             creationflags=NO_WINDOW, env=fixture_env)
                     sys.stdout.buffer.write(result.stdout)
                     sys.stderr.buffer.write(result.stderr)
@@ -180,6 +188,7 @@ def main():
     parser.add_argument("--h2-driver", type=Path)
     parser.add_argument("--sqlite-driver", type=Path)
     parser.add_argument("--cut-network", action="store_true", help="Drop the reply to COMMIT in the local checkpoint fixture")
+    parser.add_argument("--concurrent-stress", action="store_true", help="Block and cancel two retries while reading the catalog")
     parser.add_argument("--checkpoint-rows", type=int, default=301, help="Synthetic rows per table")
     parser.add_argument("--checkpoint-batch", type=int, default=1, help="Full batch whose commit is interrupted")
     failure_point = parser.add_mutually_exclusive_group()
@@ -202,8 +211,12 @@ def main():
         parser.error("--h2-driver is required for the cross-engine fixture")
     if args.scenario == "checkpoint-crash" and args.sqlite_driver is None:
         parser.error("--sqlite-driver is required for the commit recovery fixture")
+    if args.scenario == "performance-baseline" and args.sqlite_driver is None:
+        parser.error("--sqlite-driver is required for the performance baseline")
     if args.cut_network and args.scenario != "checkpoint-crash":
         parser.error("--cut-network requires --scenario checkpoint-crash")
+    if args.concurrent_stress and not args.cut_network:
+        parser.error("--concurrent-stress requires --cut-network")
     if (args.checkpoint_rows, args.checkpoint_batch, args.before_commit, args.batch_written) != (301, 1, False, False):
         if args.scenario != "checkpoint-crash":
             parser.error("Checkpoint volume and failure point require --scenario checkpoint-crash")

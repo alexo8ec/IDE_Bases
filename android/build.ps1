@@ -1,7 +1,11 @@
-param([string]$SdkPath=$env:ANDROID_HOME,[string]$GradlePath='', [switch]$Debug)
+param([string]$SdkPath=$env:ANDROID_HOME,[string]$GradlePath='', [switch]$Debug,
+      [string]$DistRoot='', [string]$Notes='', [switch]$Offline)
 $ErrorActionPreference='Stop'
 $androidRoot=$PSScriptRoot
 $repository=Split-Path -Parent $androidRoot
+if (-not $DistRoot) { $DistRoot=Join-Path $repository 'dist' }
+$DistRoot=[IO.Path]::GetFullPath($DistRoot)
+New-Item -ItemType Directory -Path $DistRoot -Force | Out-Null
 if(-not $SdkPath){
     $candidates=@((Join-Path $env:LOCALAPPDATA 'Android/Sdk'),(Join-Path $env:LOCALAPPDATA 'NoemaAndroidToolchain/sdk'))
     foreach($package in @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'OpenAI.Codex_*' -ErrorAction SilentlyContinue)){$candidates+=Join-Path $package.FullName 'LocalCache/Local/NoemaAndroidToolchain/sdk'}
@@ -34,13 +38,16 @@ if(-not $Debug -and -not (Test-Path -LiteralPath $settings)){
 # Keep generated output out of OneDrive: its read-only directory attributes break Gradle cleanup.
 $buildRoot=Join-Path ([IO.Path]::GetTempPath()) ('nexodb-android-build-'+[Math]::Abs($repository.GetHashCode()))
 $variant=if($Debug){'Debug'}else{'Release'}
-& $GradlePath -p $androidRoot "-PnexodbBuildRoot=$buildRoot" --project-cache-dir (Join-Path $buildRoot 'project-cache') ":app:assemble$variant" --no-daemon --console=plain
+$gradleArgs=@('-p',$androidRoot,"-PnexodbBuildRoot=$buildRoot",'--project-cache-dir',
+    (Join-Path $buildRoot 'project-cache'),":app:assemble$variant",'--no-daemon','--console=plain')
+if($Offline){$gradleArgs+='--offline'}
+& $GradlePath @gradleArgs
 if($LASTEXITCODE -ne 0){throw 'La compilación Android falló.'}
 $source=Join-Path $buildRoot ("app/outputs/apk/$($variant.ToLower())/app-$($variant.ToLower()).apk")
 $version=(Get-Content -LiteralPath (Join-Path $androidRoot 'VERSION') -Raw).Trim()
 $parts=$version.Split('.')
 $versionCode=([int]$parts[0]*10000)+([int]$parts[1]*100)+[int]$parts[2]
-$target=Join-Path $repository ("dist/AdisDB-$version-android"+$(if($Debug){'-debug'}else{''})+'.apk')
+$target=Join-Path $DistRoot ("AdisDB-$version-android"+$(if($Debug){'-debug'}else{''})+'.apk')
 Copy-Item -LiteralPath $source -Destination $target -Force
 if(-not $Debug){
     & (Join-Path $SdkPath 'build-tools/35.0.0/apksigner.bat') verify --verbose $target
@@ -49,7 +56,8 @@ if(-not $Debug){
 $hash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $([IO.Path]::GetFileName($target))" | Set-Content -LiteralPath ($target+'.sha256') -Encoding ASCII
 if(-not $Debug){
-    $manifest=[ordered]@{version=$version;versionCode=$versionCode;downloadUrl='https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/'+[IO.Path]::GetFileName($target);sha256=$hash;size=(Get-Item -LiteralPath $target).Length;notes='AdisDB Android '+$version+': compilacion firmada y sincronizada con la entrega empresarial. Conserva conexiones, consultas, licencia, firma e identificador de la aplicacion.'} | ConvertTo-Json
-    [IO.File]::WriteAllText((Join-Path $repository 'dist/android-update-manifest.json'),$manifest+"`n",[Text.UTF8Encoding]::new($false))
+    if(-not $Notes){$Notes="AdisDB Android $version. Consulta el historial de cambios de Android."}
+    $manifest=[ordered]@{version=$version;versionCode=$versionCode;downloadUrl='https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/'+[IO.Path]::GetFileName($target);sha256=$hash;size=(Get-Item -LiteralPath $target).Length;notes=$Notes} | ConvertTo-Json
+    [IO.File]::WriteAllText((Join-Path $DistRoot 'android-update-manifest.json'),$manifest+"`n",[Text.UTF8Encoding]::new($false))
 }
 Write-Output "APK lista: $target"

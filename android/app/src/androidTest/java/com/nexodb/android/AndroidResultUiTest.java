@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Exercises the actual JS execution/rendering path without accessing a license or user database. */
 final class AndroidResultUiTest {
     static void run(Instrumentation test) throws Exception {
+        verifyPagedSql(test);
         MobileStore originalStore=new MobileStore(test.getTargetContext());String originalDraft=originalStore.get("draft","{}");
         Activity activity = test.startActivitySync(new Intent(test.getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
         try {
@@ -46,6 +47,20 @@ final class AndroidResultUiTest {
                 for(String bad:new String[]{new JSONObject(manifest.toString()).put("downloadUrl","http://example.test/update.apk").toString(),new JSONObject(manifest.toString()).put("sha256","invalid").toString(),new JSONObject(manifest.toString()).put("versionCode",1).toString(),new JSONObject(manifest.toString()).put("size",999999999L).toString()}){try{MobileUpdate.validate(bad);throw new AssertionError("Invalid update manifest accepted");}catch(java.io.IOException expected){}}
             }finally{java.nio.file.Files.deleteIfExists(apk.toPath());}
         } finally { test.runOnMainSync(activity::finish);originalStore.put("draft",originalDraft); }
+    }
+    private static void verifyPagedSql(Instrumentation test) throws Exception {
+        var file = java.nio.file.Files.createTempFile(test.getTargetContext().getCacheDir().toPath(), "large-sql-", ".sql");
+        try {
+            String line = "-- Prueba UTF-16 🧪\n";
+            String content = line.repeat(65_000) + "SELECT 42;\n";
+            java.nio.file.Files.write(file, content.getBytes(StandardCharsets.UTF_16));
+            var document = (com.nexodb.util.SqlFiles.Large) com.nexodb.util.SqlFiles.open(file, 2_000_000);
+            if (!document.readPage(0).text().startsWith(line)
+                    || !document.readPage(document.pages() - 1).text().endsWith("SELECT 42;\n"))
+                throw new AssertionError("Large UTF-16 SQL lost characters at page boundaries");
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
     }
     private static Object await(Instrumentation test,WebView web,String expression,boolean ready)throws Exception {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);

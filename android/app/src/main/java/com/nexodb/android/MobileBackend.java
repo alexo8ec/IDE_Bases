@@ -22,7 +22,12 @@ final class MobileBackend {
         if(method.equals("bootstrap")){JSONObject out=new JSONObject().put("version",BuildConfig.VERSION_NAME).put("systemDark",(activity.getResources().getConfiguration().uiMode&48)==32).put("settings",store.settings()).put("profiles",store.publicProfiles()).put("draft",new JSONObject(store.get("draft","{}"))).put("engines",new JSONArray(List.of("MYSQL","MARIADB","POSTGRESQL")));try{out.put("license",MobileJson.value(license.current()));}catch(Exception e){out.put("license",JSONObject.NULL).put("licenseError",e.getMessage());}return out;}
         if(method.equals("settings")){String lang=p.optString("language","es"),theme=p.optString("theme","system");if(!Set.of("es","en").contains(lang)||!Set.of("light","dark","system").contains(theme))throw new IllegalArgumentException("Preferencia no válida.");store.put("settings",new JSONObject().put("language",lang).put("theme",theme).toString());I18n.initialize(lang);return store.settings();}
         if(method.equals("draft.save")){String value=p.getJSONObject("draft").toString();if(value.length()>2_000_000)throw new IllegalArgumentException("Guarda el SQL grande como archivo.");store.put("draft",value);return true;}
-        if(method.equals("file.open"))return documents.open();
+        if(method.equals("file.open")){
+            var control=new SqlTransferControl();
+            transfer=control;
+            try{return documents.open(p.optBoolean("previewSql"),control);}finally{transfer=null;}
+        }
+        if(method.equals("file.release")){documents.release(p.getString("handle"));return true;}
         if(method.equals("activate")){String token=p.optString("token");if(p.has("handle"))token=new String(java.nio.file.Files.readAllBytes(documents.file(p.getString("handle"))),StandardCharsets.UTF_8);var checked=license.verify(token);if(!activity.ask("Activar licencia",checked.customer()+"\n"+(checked.unlimited()?"Ilimitada":checked.expires())+"\nLicencia transferible. ¿Activar en este teléfono?"))throw cancelled();return license.activate(token);}
         license.current();
         return switch(method){
@@ -38,6 +43,7 @@ final class MobileBackend {
             case "write.mode"->{boolean enabled=p.optBoolean("enabled");if(enabled&&(session().profile().readOnly()||!activity.ask("Habilitar cambios","Se habilitarán instrucciones de escritura y edición de resultados. Cada escritura solicitará confirmación. ¿Continuar?")))throw cancelled();if(session().getReadOnly()==enabled)session().setReadOnly(!enabled);writing=enabled;yield writing;}
             case "transaction"->{String action=p.getString("action");authorize("Transacción",action);switch(action){case "commit"->session().commit();case "rollback"->session().rollback();case "auto"->session().setAutoCommit(p.getBoolean("value"));default->throw new IllegalArgumentException("Acción no válida.");}yield session().getAutoCommit();}
             case "rows.save"->saveRows(p);
+            case "file.page"->documents.page(p.getString("handle"),p.getLong("page"));
             case "references.search"->referenceSearch(p);
             case "history"->new JSONArray(store.get("history","[]"));
             case "completion"->{String database=p.optString("database");List<String> tables=SchemaMetadataReader.listObjects(session(),database).stream().map(SchemaMetadataReader.DbObject::name).toList();Set<String> values=new LinkedHashSet<>(tables);values.addAll(new SqlColumnCompletion(session()).columns(p.optString("sql"),p.optString("qualifier"),database,tables));yield values;}

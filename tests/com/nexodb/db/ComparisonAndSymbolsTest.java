@@ -19,6 +19,7 @@ public final class ComparisonAndSymbolsTest {
         try {
             verifyIndex(Files.createDirectory(directory.resolve("project")));
             verifySemanticProject(Files.createDirectory(directory.resolve("semantic")));
+            verifyDynamicRename(Files.createDirectory(directory.resolve("dynamic")));
             verifyComparison(directory);
             System.out.println("ComparisonAndSymbolsTest: OK (table/query mapping, columns, scheduling, redaction, guarded rename)");
         } finally {
@@ -26,6 +27,45 @@ public final class ComparisonAndSymbolsTest {
                 for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
             }
         }
+    }
+
+    private static void verifyDynamicRename(Path directory) throws Exception {
+        var project = SqlProjectService.create(directory, "Dynamic reference checks");
+        Path definition = Path.of("definition.sql");
+        Path body = Path.of("body.sql");
+        String table = "CREATE TABLE sales.invoice (id int);";
+        project.write(definition, table);
+        var type = DatabaseType.POSTGRESQL;
+        project.write(body, """
+                CREATE PROCEDURE sales.maintenance() LANGUAGE plpgsql AS $proc$
+                BEGIN
+                    EXECUTE $sql$SELECT * FROM sales.invoice$sql$;
+                END
+                $proc$;
+                """);
+        var literal = SqlProjectSymbols.index(project, type);
+        expectRenameRejected(() -> literal.prepareRename(literal.at(definition, table.indexOf("invoice")), "bill", type));
+        project.write(body, """
+                DO LANGUAGE plpgsql $proc$
+                BEGIN
+                    EXECUTE format('SELECT * FROM %I.%I', 'sales', 'in' || 'voice');
+                END
+                $proc$;
+                """);
+        var computed = SqlProjectSymbols.index(project, type);
+        expectRenameRejected(() -> computed.prepareRename(computed.at(definition, table.indexOf("invoice")), "bill", type));
+        project.write(body, """
+                DO $proc$
+                BEGIN
+                    -- EXECUTE is a comment here.
+                    EXECUTE 'SELECT 1' INTO v;
+                END
+                $proc$;
+                """);
+        var independent = SqlProjectSymbols.index(project, type);
+        var plan = independent.prepareRename(independent.at(definition, table.indexOf("invoice")), "bill", type);
+        equal(List.of(definition), plan.edits().stream().map(SqlProjectSymbols.Edit::file).toList());
+        equal(table, project.read(definition).text());
     }
 
     private static void verifyComparison(Path directory) throws Exception {

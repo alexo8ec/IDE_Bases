@@ -47,7 +47,26 @@ public final class ManagedConnectionTest {
         equal(false,managed.isClosed());managed.close();
         verifySlowSiblingRejectsChangedContext();
         verifyExplicitReconnect();
+        verifyStatementControl();
         System.out.println("ManagedConnectionTest: OK (idle heartbeat, recovery, independent read-only siblings, transaction exclusion, state restoration, no SQL replay and cleanup)");
+    }
+
+    private static void verifyStatementControl() throws Exception {
+        var wire = new Wire();
+        try (var connection = ManagedConnection.wrap(wire.connection(), wire::connection, () -> {});
+             var statement = connection.createStatement();
+             var begin = connection.prepareStatement("/* control */ START TRANSACTION")) {
+            begin.execute();
+            equal(true, ManagedConnection.hasActiveTransaction(connection));
+            statement.execute("ROLLBACK TO SAVEPOINT checkpoint");
+            equal(true, ManagedConnection.hasActiveTransaction(connection));
+            statement.execute("COMMIT");
+            equal(false, ManagedConnection.hasActiveTransaction(connection));
+            statement.execute("SET SESSION AUTOCOMMIT = 0");
+            equal(true, ManagedConnection.hasActiveTransaction(connection));
+            statement.execute("SET SESSION AUTOCOMMIT = 1");
+            equal(false, ManagedConnection.hasActiveTransaction(connection));
+        }
     }
 
     private static void verifySlowSiblingRejectsChangedContext() throws Exception {
@@ -128,7 +147,7 @@ public final class ManagedConnectionTest {
             case "getSchema"->schema;case "setSchema"->{schema=(String)args[0];yield null;}
             case "getTransactionIsolation"->isolation;case "setTransactionIsolation"->{isolation=(Integer)args[0];yield null;}
             case "isValid"->{validations++;yield valid&&!closed;}case "isClosed"->closed;case "close"->{closed=true;yield null;}
-            case "createStatement"->Proxy.newProxyInstance(Statement.class.getClassLoader(),new Class<?>[]{Statement.class},(p,m,a)->{if(m.getName().equals("execute")){executions++;if(failAfterExecute){closed=true;throw new SQLException("Connection reset","08006");}return false;}return null;});
+            case "createStatement","prepareStatement"->Proxy.newProxyInstance(Statement.class.getClassLoader(),new Class<?>[]{method.getReturnType()},(p,m,a)->{if(m.getName().equals("execute")){executions++;if(failAfterExecute){closed=true;throw new SQLException("Connection reset","08006");}return false;}return null;});
             default->null;
         });}
     }

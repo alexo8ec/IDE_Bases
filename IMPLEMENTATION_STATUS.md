@@ -1,5 +1,40 @@
 # AdisDB — estado de implementación
 
+## 0.19.211 · Paquetes de escritorio y Android 0.18.34
+
+- Windows x64, Linux x64/ARM64 y macOS Intel/Apple Silicon llevan las mejoras del catálogo, la exportación por lotes y la recuperación de transferencias. Los manifiestos conservan los nombres fijos del canal estable.
+- Android comparte la optimización del catálogo y añade la vista paginada de SQL, el acceso al asistente de restauración MySQL/MariaDB y la vista de solo lectura de resultados visibles. Su versión de actualización es **0.18.34**. [Guía móvil](android/README.md#01834--archivos-sql-y-resultados)
+
+## En desarrollo · Lectura del catálogo a escala
+
+- La capa de conexión analiza el SQL de las sentencias directas y preparadas con patrones precalculados. Las lecturas de resultados y metadatos omiten ese análisis. Se mantienen el control de transacciones explícitas, los puntos de guardado y el seguimiento de los cambios de base y esquema.
+- El escenario de rendimiento verifica catálogos de hasta 5.000 tablas y una copia reanudable de 10.002 filas en PostgreSQL, MySQL y MariaDB. La comparación con el JAR anterior y las repeticiones dirigidas cierran el criterio de línea base reproducible. [Protocolo y resultados](docs/PERFORMANCE_BENCHMARKS.md#línea-base-de-catálogo-y-transferencia)
+
+## En desarrollo · Transferencias por lotes con latencia
+
+- La copia con registro de avance usa inserciones parametrizadas de varias filas en MySQL y MariaDB cuando el tamaño del lote cabe en los límites del servidor. Conserva el envío JDBC anterior para columnas de tamaño incierto, lotes grandes o un límite de paquete indicado en la URL. Verifica cuántas filas aceptó el motor antes de confirmar y mantiene el registro de avance.
+- Los laboratorios combinan catálogo, consultas, un bloqueo real, cancelación y pérdida del acuse de un `COMMIT`. El reintento reconcilia las claves con el destino y conserva las escrituras de otras sesiones. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--transferencias-por-lotes-con-latencia)
+
+## En desarrollo · Cancelación de transferencias bloqueadas
+
+- **Cancelar migración** interrumpe la sentencia JDBC activa en segundo plano durante la comparación y la copia de filas relacionadas. En la copia por lotes se revierten las operaciones pendientes y se conserva el avance confirmado en el diario.
+- Las transferencias rechazan un destino con una transacción abierta mediante SQL `BEGIN`, igual que uno con auto-commit desactivado. La copia por lotes conserva la transacción que ya exista en el origen. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cancelación-de-transferencias-bloqueadas)
+
+## En desarrollo · Paginación y exportación de resultados grandes
+
+- La exportación de PostgreSQL usa un cursor por lotes. AdisDB cierra la transacción que abre para exportar y respeta una transacción abierta por el usuario. Connector/J lee el resultado en flujo sin requerir un cursor configurado en la URL.
+- Los siete motores con paginación nativa de AdisDB verificaron páginas de 251 filas, navegación avanzada, inserción desde otra sesión y exportación de 100.003 filas con un máximo de 96 MiB de heap. La cancelación conservó el archivo anterior y permitió reutilizar la conexión de lectura. [Matriz de pruebas](docs/TEST_MATRIX.md#en-desarrollo--paginación-y-exportación-de-resultados-grandes)
+
+## En desarrollo · Historial de migraciones en SQL Server
+
+- El historial usa `DATETIME2(3)` para la fecha de instalación y resuelve la tabla según el esquema efectivo del usuario. SQL Server puede crear el historial al preparar una base nueva aunque otro esquema contenga una tabla con el mismo nombre. LocalDB verificó la aprobación en otra base desechable, la aplicación con un usuario limitado, la repetición sin duplicar cambios y la reversión al fallar una aserción. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--historial-de-migraciones-en-sql-server)
+
+## En desarrollo · Renombrado validado con columnas PostgreSQL
+
+- **Proyecto SQL → Símbolos SQL** distingue funciones sobrecargadas al recibir una columna de una tabla calificada con su esquema. La vista previa usa el tipo real que puede leer el usuario. Si cambia el tipo, la firma o la definición, el proyecto exige una nueva revisión antes de modificar los archivos.
+- El índice señala el archivo y la línea cuando un bloque PL/pgSQL o `DO` ejecuta SQL calculado o contiene una referencia dinámica al símbolo. Una consulta dinámica literal sin relación con el símbolo permite continuar. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-validado-con-columnas-postgresql)
+- El programador espera a liberar el bloqueo del archivo de tareas antes de informar que está inactivo. La regresión cubre dos ejecutores sobre una planificación temporal y la revalidación del estado persistido entre ambos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-validado-con-columnas-postgresql)
+
 ## 0.19.210 · Guardado y ventana de resultados
 
 - El guardado de ediciones bloquea nuevas escrituras sin retirar la fila vacía de inserción. Así la cuadrícula conserva la posición de la fila editada, la selección y el desplazamiento durante el guardado manual y automático.

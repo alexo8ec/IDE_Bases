@@ -173,7 +173,7 @@ final class PostgresRoutineSignatures {
                     }
                 }
             }
-            return postgresColumn(session, null, tokens, blocks);
+            return postgresColumn(session, tokens, blocks, false);
         }
 
         private Argument memberType(List<Token> tokens, int depth) throws SQLException {
@@ -372,11 +372,18 @@ final class PostgresRoutineSignatures {
         return tokens.size();
     }
 
-    private static Argument postgresColumn(JdbcSession session, String name, List<Token> argument,
-                                                    List<SqlCompletionScope.Block> blocks) throws SQLException {
+    static String projectColumnType(JdbcSession session, List<Token> argument, List<Token> statement, int caret)
+            throws SQLException {
+        var column = postgresColumn(session, argument,
+                SqlCompletionScope.visibleBlocks(statement, caret, DatabaseType.POSTGRESQL), true);
+        return column.oid() == 0 ? null : column.type();
+    }
+
+    private static Argument postgresColumn(JdbcSession session, List<Token> argument,
+                                          List<SqlCompletionScope.Block> blocks, boolean requireQualifiedSource) throws SQLException {
         var parts = identifierParts(argument);
-        var unknown = new Argument(name, "?", 0);
-        if (parts.isEmpty()) return unknown;
+        var unknown = Argument.unknown();
+        if (parts.isEmpty() || requireQualifiedSource && parts.size() < 2) return unknown;
         String leaf = spelling(parts.get(parts.size() - 1), DatabaseType.POSTGRESQL);
         var qualifier = parts.subList(0, parts.size() - 1);
         try (var query = session.connection().prepareStatement("""
@@ -394,14 +401,15 @@ final class PostgresRoutineSignatures {
                 for (var source : block.sources()) {
                     if (!qualifier.isEmpty() && !SqlCompletionScope.matches(source, qualifier, DatabaseType.POSTGRESQL)) continue;
                     matching = true;
-                    if (source.parts().isEmpty() || source.parts().size() > 2 || source.projection() != null) return unknown;
+                    if (source.parts().isEmpty() || source.parts().size() > 2 || source.projection() != null
+                            || requireQualifiedSource && source.parts().size() != 2) return unknown;
                     String table = String.join(".", source.parts().stream()
                             .map(part -> VisualQuery.quote(spelling(part, DatabaseType.POSTGRESQL), "\"")).toList());
                     query.setString(1, table);
                     try (var rows = query.executeQuery()) {
                         if (!rows.next()) continue;
                         if (result != null || !rows.getBoolean(3)) return unknown;
-                        result = new Argument(name, rows.getString(2), rows.getLong(1));
+                        result = new Argument(null, rows.getString(2), rows.getLong(1));
                     }
                 }
                 if (result != null) return result;

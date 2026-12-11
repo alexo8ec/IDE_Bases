@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public final class ScheduledMigrationTest {
     public static void main(String[] args) throws Exception {
@@ -59,9 +61,25 @@ public final class ScheduledMigrationTest {
                     require(expected.getMessage().contains("una sola vez"), expected.getMessage());
                 }
             }
-            try (var first = new ScheduledTasks(schedule, byId::get, id -> cloned(secrets.get(id)), value -> {}, false);
+            var notifying = new CountDownLatch(1);
+            var finishNotification = new CountDownLatch(1);
+            try (var first = new ScheduledTasks(schedule, byId::get, id -> cloned(secrets.get(id)), value -> {
+                     notifying.countDown();
+                     try {
+                         finishNotification.await();
+                     } catch (InterruptedException error) {
+                         Thread.currentThread().interrupt();
+                     }
+                 }, false);
                  var stale = new ScheduledTasks(schedule, byId::get, id -> cloned(secrets.get(id)), value -> {}, false)) {
-                require(first.runDue() == 1 && first.awaitIdle(Duration.ofSeconds(15)), "Scheduled CREATE did not finish");
+                require(first.runDue() == 1, "Scheduled CREATE did not start");
+                try {
+                    require(notifying.await(15, TimeUnit.SECONDS), "Scheduled CREATE did not report completion");
+                    require(!first.awaitIdle(Duration.ofMillis(250)), "Scheduler reported idle while holding the store lock");
+                } finally {
+                    finishNotification.countDown();
+                }
+                require(first.awaitIdle(Duration.ofSeconds(15)), "Scheduled CREATE did not finish");
                 require(first.state("create").status().contains("2 filas"), first.state("create").status());
                 require(!first.list().get(0).enabled(), "CREATE should complete once");
                 require(stale.runNow("create") && stale.awaitIdle(Duration.ofSeconds(15)), "Stale runner timeout");

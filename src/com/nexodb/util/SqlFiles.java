@@ -71,13 +71,18 @@ public final class SqlFiles {
     }
 
     public static Opened open(Path source) throws IOException {
+        return open(source, MAX_BYTES);
+    }
+
+    public static Opened open(Path source, int editableBytes) throws IOException {
+        if (editableBytes < 1 || editableBytes > MAX_BYTES) throw new IllegalArgumentException("Invalid SQL editor size");
         Path path = source.toRealPath();
         var attributes = Files.readAttributes(path, BasicFileAttributes.class);
         if (!attributes.isRegularFile()) throw new IOException(I18n.tr("Selecciona un archivo SQL."));
         try (InputStream input = Files.newInputStream(path)) {
-            if (attributes.size() > MAX_BYTES) return large(path, attributes, input.readNBytes(3));
-            byte[] bytes = input.readNBytes(MAX_BYTES + 1);
-            if (bytes.length > MAX_BYTES) return large(path, Files.readAttributes(path, BasicFileAttributes.class), bytes);
+            if (attributes.size() > editableBytes) return large(path, attributes, input.readNBytes(3));
+            byte[] bytes = input.readNBytes(editableBytes + 1);
+            if (bytes.length > editableBytes) return large(path, Files.readAttributes(path, BasicFileAttributes.class), bytes);
             var encoding = encoding(bytes);
             int offset = encoding.bomBytes();
             String text = encoding.charset().newDecoder().decode(ByteBuffer.wrap(bytes, offset, bytes.length - offset)).toString();

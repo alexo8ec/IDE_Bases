@@ -1,6 +1,7 @@
 param(
     [string]$Version = '',
     [string]$AndroidVersion = '',
+    [string]$DistRoot = '',
     [ValidateSet('NIGHTLY','BETA','STABLE')][string]$Channel = 'STABLE',
     [switch]$DesktopOnly,
     [switch]$CheckOnly,
@@ -11,7 +12,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 if (-not $Version) { $Version = (Get-Content -Raw -LiteralPath (Join-Path $root 'VERSION')).Trim() }
 if (-not $AndroidVersion) { $AndroidVersion = (Get-Content -Raw -LiteralPath (Join-Path $root 'android\VERSION')).Trim() }
-$dist = if ($Channel -eq 'STABLE') { Join-Path $root 'dist' } else { Join-Path $root ('dist\channels\' + $Channel.ToLowerInvariant()) }
+$baseDist = if ($DistRoot) { [IO.Path]::GetFullPath($DistRoot) } else { Join-Path $root 'dist' }
+$dist = if ($Channel -eq 'STABLE') { $baseDist } else { Join-Path $baseDist ('channels\' + $Channel.ToLowerInvariant()) }
 
 function Assert-PackageHash($asset, [string]$file) {
     if ($asset.sha256 -notmatch '^[0-9a-f]{64}$') { throw "SHA-256 inválido para $file." }

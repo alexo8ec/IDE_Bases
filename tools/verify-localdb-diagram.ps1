@@ -4,7 +4,7 @@ param(
     [Parameter(ParameterSetName = "test")][string]$Jar = 'build/nexodb-studio.jar',
     [Parameter(ParameterSetName = "test")][string]$Libraries = 'build/lib',
     [Parameter(ParameterSetName = "test")][switch]$Dark,
-    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor','Backup')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor','Backup','Promotion','Paging')][string]$Scenario = 'Diagram',
     [Parameter(ParameterSetName = "test")][string]$H2Driver = 'build/h2-test.jar',
     [Parameter(ParameterSetName = "test")][ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [Parameter(ParameterSetName = "test")][string]$ReportRoot = 'build/qa-sqlserver-diagram',
@@ -83,6 +83,8 @@ $testName = switch ($Scenario) {
     'Checkpoint' { 'NativeCheckpointLoadTest' }
     'Monitor' { 'ServerActivityTest' }
     'Backup' { 'NativePortableBackupTasksTest' }
+    'Promotion' { 'NativeSqlServerMigrationTest' }
+    'Paging' { 'NativeQueryStreamingTest' }
     default { 'NativeSqlServerDiagramCatalogTest' }
 }
 $sources = @((Join-Path $repo "tests/com/nexodb/db/$testName.java"))
@@ -122,6 +124,9 @@ try {
     if ($Scenario -eq 'Backup') {
         Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_restore ON (NAME='restore',FILENAME='$sqlPath\restore.mdf') LOG ON (NAME='restore_log',FILENAME='$sqlPath\restore.ldf');"
     }
+    if ($Scenario -eq 'Promotion') {
+        Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_approval ON (NAME='approval',FILENAME='$sqlPath\approval.mdf') LOG ON (NAME='approval_log',FILENAME='$sqlPath\approval.ldf');"
+    }
 
     $pwsh = (Get-Process -Id $PID).Path
     $arguments = @('-NoProfile', '-File', ('"' + $PSCommandPath + '"'), '-Pipe', $pipeName, '-Ready', ('"' + $readyFile + '"'))
@@ -137,13 +142,22 @@ try {
     if ($Scenario -eq 'Checkpoint') { $testArgs += (Join-Path $fixture 'checkpoint-journal') }
     if ($Scenario -eq 'Monitor') { $testArgs = @('--localdb', $port, $token, $driver) }
     if ($Scenario -eq 'Backup') { $testArgs = @('sqlserver', $port, $token, $driver, $fixture, (Resolve-Path -LiteralPath $H2Driver).Path) }
-    & "$jdk/java.exe" "-Djava.library.path=$authDirectory" '-Djava.awt.headless=false' '-Dfile.encoding=UTF-8' '-Dnexodb.disableDraftPersistence=true' "-Dnexodb.settingsFile=$fixture/settings.properties" "-Dadisdb.test.darkDiagram=$($Dark.IsPresent.ToString().ToLowerInvariant())" "-Dflatlaf.uiScale=$Scale" -cp $testCp $entry @testArgs
+    if ($Scenario -eq 'Promotion') { $testArgs += $fixture }
+    $testJvm = @('-Djava.awt.headless=false')
+    if ($Scenario -eq 'Paging') {
+        $testArgs += @('sqlserver', $fixture)
+        $testJvm = @('-Djava.awt.headless=true', '-Xmx96m')
+    }
+    & "$jdk/java.exe" "-Djava.library.path=$authDirectory" @testJvm '-Dfile.encoding=UTF-8' '-Dnexodb.disableDraftPersistence=true' "-Dnexodb.settingsFile=$fixture/settings.properties" "-Dadisdb.test.darkDiagram=$($Dark.IsPresent.ToString().ToLowerInvariant())" "-Dflatlaf.uiScale=$Scale" -cp $testCp $entry @testArgs
     if ($LASTEXITCODE) { throw 'Falló la prueba de SQL Server.' }
 } finally {
     if ($relayProcess -and !$relayProcess.HasExited) { Stop-Process -Id $relayProcess.Id }
     if ($created) {
         if ($Scenario -eq 'Backup') {
             & sqlcmd -S $route -E -C -b -d master -l 5 -Q 'DROP DATABASE IF EXISTS adisdb_restore;'
+        }
+        if ($Scenario -eq 'Promotion') {
+            & sqlcmd -S $route -E -C -b -d master -l 5 -Q 'DROP DATABASE IF EXISTS adisdb_approval;'
         }
         if ($Scenario -ne 'Monitor') {
             $fixtureDatabase = if ($Scenario -eq 'Checkpoint') { 'adisdb_checkpoint_load' } else { 'adisdb_diagram' }

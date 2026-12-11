@@ -1,5 +1,17 @@
 # Matriz de paridad profesional
 
+## En desarrollo · Rendimiento de catálogos grandes
+
+AdisDB verificó la lectura de 5.000 tablas y transferencias de 10.002 filas con PostgreSQL, MySQL y MariaDB. El análisis de transacciones deja de ejecutarse durante la lectura de metadatos. En PostgreSQL, el p95 de la instantánea completa bajó de 7,47 s a 1,97 s frente al JAR anterior. [Mediciones](PERFORMANCE_BENCHMARKS.md#línea-base-de-catálogo-y-transferencia)
+
+## En desarrollo · Recuperación de transferencias bajo carga
+
+Para los recorridos de transferencia frente a Navicat, DBeaver, SQLyog y dbForge, AdisDB comprobó la recuperación de 50.002 filas por motor en PostgreSQL, MySQL y MariaDB. Los ensayos combinaron cuentas limitadas, un corte de red, cancelación bajo bloqueo y lecturas simultáneas. Cada repetición insertó cero filas y verificó 25.001 relaciones. MySQL y MariaDB redujeron los viajes de red con inserciones de varias filas. La mejora eleva la rúbrica global a **7,70/10**. Quedan pendientes mediciones comparables entre productos. [Mediciones](PERFORMANCE_BENCHMARKS.md#transferencias-por-lotes-con-latencia) · [Evaluación](../ADISDB_EXCELLENCE_SCORECARD.md)
+
+## En desarrollo · Refactorización de funciones desde columnas
+
+El flujo de editor frente a DataGrip amplía la navegación y el renombrado por firma en PostgreSQL. Distingue sobrecargas cuando el argumento es una columna calificada y señala las referencias dinámicas que requieren revisión. Siguen pendientes más expresiones y otros motores. [Pruebas](TEST_MATRIX.md#en-desarrollo--renombrado-validado-con-columnas-postgresql)
+
 ## 0.19.207 · Firmas SQL en tres catálogos
 
 Frente al editor de DataGrip, se amplía la evidencia con tipos de alias en SQL Server y colecciones en Oracle, además de la navegación y el renombrado por firma en PostgreSQL. La refactorización de rutinas en otros motores y el SQL dinámico conservan cobertura pendiente. [Pruebas](TEST_MATRIX.md#019207--firmas-sql-y-distribución)
