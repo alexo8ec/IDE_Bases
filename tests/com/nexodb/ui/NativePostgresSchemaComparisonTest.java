@@ -102,7 +102,9 @@ public final class NativePostgresSchemaComparisonTest {
                 sql.execute("DROP TABLE public.adisdb_schema_history");
                 Path success = Files.createDirectory(folder.resolve("approved-migration"));
                 Files.writeString(success.resolve("V2__schema_draft.sql"), saved);
-                if (MigrationService.migrate(session.connection(), DatabaseType.POSTGRESQL, success, () -> false).applied() != 1)
+                var reviewed = MigrationService.reviewTarget(session.connection(), DatabaseType.POSTGRESQL, success, "staging");
+                if (MigrationService.migrate(session.connection(), DatabaseType.POSTGRESQL, success, () -> false,
+                        "staging", reviewed.fingerprint()).applied() != 1)
                     throw new AssertionError("The generated migration was not applied.");
                 try (var rows = sql.executeQuery("""
                         SELECT column_name, character_maximum_length, numeric_precision, column_default, is_nullable

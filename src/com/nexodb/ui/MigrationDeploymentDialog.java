@@ -18,12 +18,14 @@ import static com.nexodb.util.I18n.tr;
 
 /** Final review gate shown immediately before applying pending migrations. */
 final class MigrationDeploymentDialog extends CenteredDialog {
-    record Decision(boolean accepted, String environment, JdbcSession targetSession) {}
+    record Decision(boolean accepted, String environment, JdbcSession targetSession, String review) {}
     private boolean accepted;
     private String environment = "staging";
     private JdbcSession selectedTarget;
     private boolean bindingMissing;
     private JLabel bindingLabel;
+    private MigrationService.TargetReview targetReview;
+    private SwingWorker<MigrationService.TargetReview, Void> reviewWorker;
     private final MigrationEnvironmentStore environmentStore = MigrationEnvironmentStore.configured();
 
     private MigrationDeploymentDialog(Component owner, JdbcSession session, Path root,
@@ -88,6 +90,7 @@ final class MigrationDeploymentDialog extends CenteredDialog {
         productionRow.add(productionConfirmation);
         JLabel policyLabel = new JLabel(" ");
         policyLabel.setFont(policyLabel.getFont().deriveFont(policyLabel.getFont().getSize2D() - 1f));
+        JLabel reviewLabel = new JLabel(tr("Revisa el esquema del destino antes de aplicar."));
         JLabel targetLabel = new JLabel("<html><b>" + tr("Conexión destino") + ":</b> " + escape(targetText(session))
                 + "<br><b>" + tr("Migraciones") + ":</b> " + pending.size()
                 + " &nbsp; <b>" + tr("Aprobaciones verificadas") + ":</b> " + verifiedApprovals + "</html>");
@@ -111,6 +114,7 @@ final class MigrationDeploymentDialog extends CenteredDialog {
         JPanel policyDetails = new JPanel();
         policyDetails.setLayout(new BoxLayout(policyDetails, BoxLayout.Y_AXIS));
         policyDetails.add(bindingRow);
+        policyDetails.add(reviewLabel);
         policyDetails.add(policyLabel);
         policyDetails.add(productionRow);
         confirmation.add(policyDetails, BorderLayout.NORTH);
@@ -120,10 +124,30 @@ final class MigrationDeploymentDialog extends CenteredDialog {
         add(content, BorderLayout.CENTER);
 
         JButton cancel = UiLanguage.button("Cancelar"), apply = UiLanguage.button("Aplicar migraciones");
+        JButton inspectTarget = UiLanguage.button("Revisar destino");
         apply.setIcon(IconFactory.of(IconFactory.Kind.COMMIT, 16));
         cancel.setIcon(IconFactory.of(IconFactory.Kind.CLOSE, 16));
         apply.setEnabled(false);
+        Runnable invalidateReview = () -> {
+            if (reviewWorker != null) reviewWorker.cancel(true);
+            reviewWorker = null;
+            targetReview = null;
+            confirm.setSelected(false);
+            reviewLabel.setText(tr("Revisa el esquema del destino antes de aplicar."));
+            reviewLabel.setToolTipText(null);
+        };
         Runnable refreshBinding = () -> {
+            boolean reviewing = reviewWorker != null;
+            targetChoice.setEnabled(!reviewing);
+            environmentChoice.setEnabled(!reviewing);
+            confirm.setEnabled(!reviewing);
+            productionConfirmation.setEnabled(!reviewing);
+            clearBinding.setEnabled(!reviewing);
+            if (reviewing) {
+                inspectTarget.setEnabled(false);
+                apply.setEnabled(false);
+                return;
+            }
             String bound = environmentStore.profileId(environment);
             bindingMissing = false;
             if (bound.isBlank()) {
@@ -140,7 +164,7 @@ final class MigrationDeploymentDialog extends CenteredDialog {
                     bindingLabel.setText(tr("El perfil vinculado no está abierto. Conéctalo antes de promover: ") + bound);
                     bindingLabel.setForeground(new Color(190, 75, 25));
                 } else {
-                    targetChoice.setSelectedItem(linked);
+                    if (targetChoice.getSelectedItem() != linked) targetChoice.setSelectedItem(linked);
                     selectedTarget = linked;
                     bindingLabel.setText(tr("Perfil vinculado verificado para este ambiente."));
                     bindingLabel.setForeground(new Color(35, 125, 85));
@@ -153,13 +177,16 @@ final class MigrationDeploymentDialog extends CenteredDialog {
                     : tr("Bloqueado: ") + policy.blockers().get(0));
             policyLabel.setForeground(policy.allowed() ? new Color(35, 125, 85) : new Color(190, 75, 25));
             productionRow.setVisible(MigrationEnvironmentPolicy.PRODUCCION.equals(environment));
-            apply.setEnabled(policy.allowed() && !bindingMissing);
+            inspectTarget.setEnabled(!bindingMissing && reviewWorker == null && selectedTarget != null && selectedTarget.isOpen());
+            apply.setEnabled(policy.allowed() && !bindingMissing && targetReview != null && reviewWorker == null);
         };
         clearBinding.addActionListener(event -> {
+            invalidateReview.run();
             environmentStore.clear(environment);
             refreshBinding.run();
         });
         environmentChoice.addActionListener(event -> {
+            invalidateReview.run();
             int index = environmentChoice.getSelectedIndex();
             environment = index == 0 ? "laboratorio" : index == 2 ? "produccion" : "staging";
             if ("produccion".equals(environment)) {
@@ -170,6 +197,7 @@ final class MigrationDeploymentDialog extends CenteredDialog {
         targetChoice.addActionListener(event -> {
             Object selected = targetChoice.getSelectedItem();
             if (selected instanceof JdbcSession targetSession) {
+                if (selectedTarget != targetSession) invalidateReview.run();
                 targetLabel.setText("<html><b>" + tr("Conexión destino") + ":</b> " + escape(targetText(targetSession))
                         + "<br><b>" + tr("Migraciones") + ":</b> " + pending.size()
                         + " &nbsp; <b>" + tr("Aprobaciones verificadas") + ":</b> " + verifiedApprovals + "</html>");
@@ -185,14 +213,48 @@ final class MigrationDeploymentDialog extends CenteredDialog {
         };
         productionConfirmation.getDocument().addDocumentListener(policyInput);
         confirm.addActionListener(event -> refreshBinding.run());
+        List<String> expectedVersions = pending.stream().map(item -> item.migration().version()).toList();
+        inspectTarget.addActionListener(event -> {
+            invalidateReview.run();
+            JdbcSession target = selectedTarget;
+            String reviewedEnvironment = environment;
+            reviewLabel.setText(tr("Leyendo la estructura del destino…"));
+            reviewWorker = new SwingWorker<>() {
+                @Override protected MigrationService.TargetReview doInBackground() throws Exception {
+                    return MigrationService.reviewTarget(target.connection(), target.profile().type(), root, reviewedEnvironment);
+                }
+
+                @Override protected void done() {
+                    if (reviewWorker != this || !isDisplayable()) return;
+                    reviewWorker = null;
+                    try {
+                        var completed = get();
+                        if (!expectedVersions.equals(completed.versions())) {
+                            reviewLabel.setText(tr("Las migraciones pendientes difieren. Abre el plan en la conexión destino."));
+                        } else {
+                            targetReview = completed;
+                            reviewLabel.setText(tr("Huella del destino revisada") + " · " + completed.fingerprint().substring(0, 12));
+                            reviewLabel.setToolTipText(completed.fingerprint());
+                        }
+                    } catch (Exception failure) {
+                        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+                        reviewLabel.setText(tr("No se pudo revisar el destino."));
+                        reviewLabel.setToolTipText(cause.getMessage());
+                    }
+                    refreshBinding.run();
+                }
+            };
+            refreshBinding.run();
+            reviewWorker.execute();
+        });
         apply.addActionListener(event -> {
             MigrationEnvironmentPolicy.Evaluation policy = policy(environment, selectedTarget, pending.size(), verifiedApprovals,
                     confirm.isSelected(), productionConfirmation.getText());
-            if (policy.allowed() && !bindingMissing) { accepted = true; dispose(); }
+            if (policy.allowed() && !bindingMissing && targetReview != null) { accepted = true; dispose(); }
         });
         cancel.addActionListener(event -> dispose());
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
-        actions.add(cancel); actions.add(apply);
+        actions.add(cancel); actions.add(inspectTarget); actions.add(apply);
         add(actions, BorderLayout.SOUTH);
         getRootPane().setDefaultButton(apply);
         pack();
@@ -201,12 +263,14 @@ final class MigrationDeploymentDialog extends CenteredDialog {
 
     static Decision show(Component owner, JdbcSession session, Path root, List<MigrationService.Plan> pending,
                          List<JdbcSession> availableSessions) {
-        if (pending == null || pending.isEmpty()) return new Decision(false, "", session);
+        if (pending == null || pending.isEmpty()) return new Decision(false, "", session, null);
         MigrationDeploymentDialog dialog = new MigrationDeploymentDialog(owner, session, root, pending, availableSessions);
         dialog.setVisible(true);
         JdbcSession target = dialog.selectedTarget == null ? session : dialog.selectedTarget;
+        if (dialog.reviewWorker != null) dialog.reviewWorker.cancel(true);
         if (dialog.accepted) MigrationEnvironmentStore.configured().bind(dialog.environment, target.profile());
-        return new Decision(dialog.accepted, dialog.environment, target);
+        return new Decision(dialog.accepted, dialog.environment, target,
+                dialog.targetReview == null ? null : dialog.targetReview.fingerprint());
     }
 
     private static String targetText(JdbcSession session) {

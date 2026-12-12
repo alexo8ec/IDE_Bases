@@ -37,6 +37,16 @@ public final class SqlScriptReaderTest {
         equal(false, otherCreateFailure.explanation().contains("clave foránea"));
         var changed=SqlDiagnostic.analyze(new java.sql.SQLException("El objeto cambió en el servidor. Vuelve a abrirlo para evitar sobrescribir cambios ajenos."),"ALTER VIEW x AS SELECT 1","ALTER VIEW x AS SELECT 1",0);equal(false,changed.precise());if(!changed.friendly().contains("no sobrescribió")||!changed.friendly().contains("vuelve a abrir"))throw new AssertionError("Concurrent change needs a friendly action");
         String unicode="SELECT '😀';\nBAD";int codePointPosition=unicode.codePointCount(0,unicode.indexOf("BAD"))+1;equal(2,SqlDiagnostic.analyze(new java.sql.SQLException("Position: "+codePointPosition,"42601"),unicode,unicode,0).line());
+        String prefix = "SELECT 1;\n";
+        var invalidPosition = SqlDiagnostic.analyze(new java.sql.SQLException("Position: 32767", "42601"),
+                unicode, prefix + unicode, prefix.length());
+        equal(false, invalidPosition.precise());
+        equal(2, invalidPosition.line());
+        equal(1, invalidPosition.column());
+        var missingLine = SqlDiagnostic.analyze(new java.sql.SQLException("Error at line 8", "42000", 1064),
+                unicode, prefix + unicode, prefix.length());
+        equal(false, missingLine.precise());
+        equal(2, missingLine.line());
         verifyNativeBackupNames();
         String trigger = """
                 CREATE TRIGGER people BEFORE UPDATE ON users FOR EACH ROW

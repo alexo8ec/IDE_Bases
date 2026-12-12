@@ -17,6 +17,8 @@ import java.util.Set;
 
 /** Lightweight SQL editor with keyword casing and syntax colors. */
 public final class SqlEditorPane extends JTextPane {
+    private long textRevision;
+    long textRevision() { return textRevision; }
     private final java.util.Map<Integer,String> errors=new java.util.TreeMap<>();private final java.util.List<Object> errorHighlights=new java.util.ArrayList<>();
     public java.util.Map<Integer,String> errorLines(){return java.util.Map.copyOf(errors);}
     String documentText() {
@@ -40,6 +42,15 @@ public final class SqlEditorPane extends JTextPane {
         repaint();
     }
     public void goToError(int line,int column){var root=getDocument().getDefaultRootElement();var element=root.getElement(Math.max(0,Math.min(root.getElementCount()-1,line-1)));setCaretPosition(Math.max(element.getStartOffset(),Math.min(getDocument().getLength(),Math.min(element.getEndOffset()-1,element.getStartOffset()+Math.max(0,column-1)))));requestFocusInWindow();try{var rect=modelToView2D(getCaretPosition());if(rect!=null)scrollRectToVisible(rect.getBounds());}catch(BadLocationException ignored){}}
+    void goToRange(int start, int end) {
+        setCaretPosition(end);
+        moveCaretPosition(start);
+        requestFocusInWindow();
+        try {
+            var bounds = modelToView2D(start);
+            if (bounds != null) scrollRectToVisible(bounds.getBounds());
+        } catch (BadLocationException ignored) {}
+    }
     @Override public String getToolTipText(MouseEvent event){
         int at=viewToModel2D(event.getPoint());
         if(at<0)return null;
@@ -83,7 +94,12 @@ public final class SqlEditorPane extends JTextPane {
 
     public SqlEditorPane() {
         StyledDocument document = getStyledDocument();
-        ToolTipManager.sharedInstance().registerComponent(this);document.addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){clearErrors();}public void removeUpdate(DocumentEvent e){clearErrors();}public void changedUpdate(DocumentEvent e){}});
+        ToolTipManager.sharedInstance().registerComponent(this);
+        document.addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent event) { textChanged(); }
+            @Override public void removeUpdate(DocumentEvent event) { textChanged(); }
+            @Override public void changedUpdate(DocumentEvent event) {}
+        });
         defaultStyle = addStyle("default", null);
         StyleConstants.setFontFamily(defaultStyle,Font.MONOSPACED);
         int editorFontSize = Math.round(14 * UIScale.getZoomFactor());
@@ -116,6 +132,12 @@ public final class SqlEditorPane extends JTextPane {
         bindFormat(KeyEvent.CTRL_DOWN_MASK);
         if(!GraphicsEnvironment.isHeadless())bindFormat(Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
         refreshPalette();
+    }
+
+    private void textChanged() {
+        textRevision++;
+        clearErrors();
+        firePropertyChange("sqlTextRevision", textRevision - 1, textRevision);
     }
     private void bindUndo(int mask){
         getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z,mask),"sql-undo");

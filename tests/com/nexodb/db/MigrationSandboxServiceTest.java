@@ -3,6 +3,7 @@ package com.nexodb.db;
 import com.nexodb.MetadataFixture;
 import com.nexodb.model.DatabaseType;
 
+import java.io.StringReader;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +22,34 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Isolated H2 and optional native MariaDB tests for the migration sandbox. */
 public final class MigrationSandboxServiceTest {
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("--structure-h2")) {
+            verifyStructuralFixture(DatabaseType.H2,
+                    () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_structural_h2;DB_CLOSE_DELAY=-1"));
+            verifyH2TriggerPermissions();
+            return;
+        }
+        if (args.length == 1 && args[0].equals("--structure-sqlite")) {
+            Path file = Files.createTempFile("adisdb-structure-", ".sqlite");
+            try {
+                verifyStructuralFixture(DatabaseType.SQLITE,
+                        () -> DriverManager.getConnection("jdbc:sqlite:" + file + "?foreign_keys=on"));
+            } finally {
+                Files.deleteIfExists(file);
+            }
+            return;
+        }
+        if (args.length == 4 && args[0].equals("--structure")) {
+            verifyNativeStructure(DatabaseType.valueOf(args[1]), Integer.parseInt(args[2]), Path.of(args[3]));
+            return;
+        }
+        if (args.length == 3 && args[0].equals("--structure-localdb")) {
+            verifyLocalDbStructure(Integer.parseInt(args[1]), args[2]);
+            return;
+        }
+        if (args.length == 3 && args[0].equals("--structure-oracle")) {
+            verifyOracleStructure(Integer.parseInt(args[1]), args[2]);
+            return;
+        }
         if (args.length == 2 && args[0].equals("--mariadb-fixture")) {
             int port = Integer.parseInt(args[1]);
             if (port <= 1024 || port == 3306) throw new IllegalArgumentException("Use an isolated MariaDB fixture port");
@@ -46,6 +75,7 @@ public final class MigrationSandboxServiceTest {
         }
         verifyStreamingDefault();
         verifyOracleFingerprintScope();
+        verifyH2TriggerPermissions();
         Path artifact = Files.createTempDirectory("adisdb-sandbox-artifact-");
         try {
             Files.writeString(artifact.resolve("up.sql"),
@@ -163,7 +193,72 @@ public final class MigrationSandboxServiceTest {
                 () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_rollback_drift;DB_CLOSE_DELAY=-1"));
         verifyCancellationDuringUp(DatabaseType.H2,
                 () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_rollback_cancel;DB_CLOSE_DELAY=-1"));
-        System.out.println("MigrationSandboxServiceTest: OK (aislamiento H2, verify, limpieza y cancelación)");
+        verifyStructuralFixture(DatabaseType.H2,
+                () -> DriverManager.getConnection("jdbc:h2:mem:adisdb_structural_rollback;DB_CLOSE_DELAY=-1"));
+        System.out.println("MigrationSandboxServiceTest: OK (aislamiento H2, verify, limpieza, cancelación y huella estructural)");
+    }
+
+    private static void verifyNativeStructure(DatabaseType type, int port, Path fixture) throws Exception {
+        String prefix = type == DatabaseType.POSTGRESQL ? "adisdb-pg128-" : "adisdb-maria-editor-";
+        if (port <= 1024 || port == type.defaultPort() || !fixture.getFileName().toString().startsWith(prefix))
+            throw new IllegalArgumentException("A disposable structural fixture is required");
+        boolean postgres = type == DatabaseType.POSTGRESQL;
+        if (!postgres && type != DatabaseType.MYSQL && type != DatabaseType.MARIADB)
+            throw new IllegalArgumentException("This launcher supports PostgreSQL, MySQL and MariaDB");
+        String endpoint = switch (type) {
+            case POSTGRESQL -> "jdbc:postgresql://localhost:" + port + "/";
+            case MYSQL -> "jdbc:mysql://127.0.0.1:" + port + "/";
+            case MARIADB -> "jdbc:mariadb://127.0.0.1:" + port + "/";
+            default -> throw new AssertionError(type);
+        };
+        String tls = switch (type) {
+            case POSTGRESQL -> "?sslmode=verify-full&sslrootcert="
+                    + java.net.URLEncoder.encode(fixture.resolve("server.crt").toString(), java.nio.charset.StandardCharsets.UTF_8);
+            case MYSQL -> "?sslMode=REQUIRED";
+            case MARIADB -> "?sslMode=disable";
+            default -> throw new AssertionError(type);
+        };
+        String user = postgres ? "qa" : type == DatabaseType.MYSQL ? "adisdb_fixture" : "root";
+        String password = Objects.requireNonNull(System.getenv(postgres
+                ? "ADISDB_NATIVE_QA_PASSWORD" : "ADISDB_MARIA_EDITOR_PASSWORD"));
+        String database = "adisdb_sync";
+        try (var admin = DriverManager.getConnection(endpoint + (postgres ? "postgres" : "") + tls, user, password);
+             var sql = admin.createStatement()) {
+            try (var data = sql.executeQuery(postgres ? "SHOW data_directory" : "SELECT @@datadir")) {
+                if (!data.next() || !Files.isSameFile(fixture.resolve("data"), Path.of(data.getString(1))))
+                    throw new IllegalArgumentException("Refusing a server outside the structural fixture");
+            }
+            sql.execute("CREATE DATABASE " + database);
+            verifyStructuralFixture(type, () -> DriverManager.getConnection(endpoint + database + tls, user, password));
+        }
+    }
+
+    private static void verifyLocalDbStructure(int port, String marker) throws Exception {
+        if (port <= 1024 || port == 1433 || !marker.matches("[0-9a-f]{32}"))
+            throw new IllegalArgumentException("A disposable LocalDB fixture is required");
+        String connection = "jdbc:sqlserver://127.0.0.1:" + port + ";integratedSecurity=true;encrypt=false;databaseName=";
+        try (var admin = DriverManager.getConnection(connection + "master");
+             var sql = admin.createStatement();
+             var token = sql.executeQuery("SELECT token FROM dbo.adisdb_checkpoint_marker")) {
+            if (!token.next() || !marker.equals(token.getString(1)))
+                throw new IllegalArgumentException("Refusing a server outside the structural fixture");
+            verifyStructuralFixture(DatabaseType.SQLSERVER,
+                    () -> DriverManager.getConnection(connection + "adisdb_diagram"));
+        }
+    }
+
+    private static void verifyOracleStructure(int port, String marker) throws Exception {
+        if (port <= 1024 || port == 1521 || !marker.matches("[0-9a-f]{32}"))
+            throw new IllegalArgumentException("A disposable Oracle fixture is required");
+        String endpoint = "jdbc:oracle:thin:@//127.0.0.1:" + port + "/FREEPDB1";
+        String password = Objects.requireNonNull(System.getenv("ADISDB_QA_ORACLE_PASSWORD"));
+        ConnectionFactory factory = () -> DriverManager.getConnection(endpoint, "ADISDB_STRUCTURE", password);
+        try (var session = factory.open(); var sql = session.createStatement();
+             var token = sql.executeQuery("SELECT token FROM structure_fixture_marker")) {
+            if (!token.next() || !marker.equals(token.getString(1)))
+                throw new IllegalArgumentException("Refusing a server outside the structural fixture");
+            verifyStructuralFixture(DatabaseType.ORACLE, factory);
+        }
     }
 
     private static void verifyOracleFingerprintScope() throws Exception {
@@ -187,11 +282,31 @@ public final class MigrationSandboxServiceTest {
                     return MetadataFixture.rows(columns,
                             new Object[]{"db1", "ADISDB_LAB", "ADISDB_BASELINE", "ID", 2, "NUMBER", 10, 0, 0,
                                     defaultValue[0], 1});
+                case "getPrimaryKeys", "getImportedKeys", "getIndexInfo":
+                    equal("ADISDB_LAB", args[1]);
+                    equal("ADISDB_BASELINE", args[2]);
+                    return MetadataFixture.rows(new String[]{"TYPE"});
                 default:
                     throw new AssertionError("Unexpected metadata operation: " + method.getName());
             }
         }, (proxy, method, args) -> switch (method.getName()) {
             case "getSchema" -> null;
+            case "prepareStatement" -> {
+                String query = (String) args[0];
+                if (!query.contains("FROM all_source WHERE owner=?")
+                        && !query.contains("FROM all_triggers WHERE owner=?")) throw new AssertionError(query);
+                yield Proxy.newProxyInstance(MigrationSandboxServiceTest.class.getClassLoader(),
+                        new Class<?>[]{java.sql.PreparedStatement.class}, (stmt, operation, input) -> switch (operation.getName()) {
+                            case "setString" -> {
+                                equal(1, input[0]);
+                                equal("ADISDB_LAB", input[1]);
+                                yield null;
+                            }
+                            case "executeQuery" -> MetadataFixture.rows(new String[]{"NAME"});
+                            case "close" -> null;
+                            default -> throw new AssertionError(operation.getName());
+                        });
+            }
             case "createStatement" -> Proxy.newProxyInstance(MigrationSandboxServiceTest.class.getClassLoader(),
                     new Class<?>[]{java.sql.Statement.class}, (stmt, operation, input) -> switch (operation.getName()) {
                         case "setQueryTimeout" -> null;
@@ -209,7 +324,7 @@ public final class MigrationSandboxServiceTest {
             equal(null, connection.getSchema());
             String schema = JdbcDatabaseContext.oracleSchema(connection);
             equal("ADISDB_LAB", schema);
-            String initial = MigrationSandboxService.fingerprint(connection, schema, warnings, "Initial");
+            String initial = MigrationSandboxService.fingerprint(connection, DatabaseType.ORACLE, schema, warnings, "Initial");
             equal(List.of("ADISDB_BASELINE"), PortableBackupService.objects(connection, "")
                     .stream().map(SqlBackupService.ObjectInfo::name).toList());
             activeSchema[0] = "Mixed_Case";
@@ -224,12 +339,12 @@ public final class MigrationSandboxServiceTest {
             equal(8, closed.get());
             if (initial == null || !warnings.isEmpty()) throw new AssertionError(warnings);
             defaultValue[0] = "8";
-            String changed = MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Changed");
+            String changed = MigrationSandboxService.fingerprint(connection, DatabaseType.ORACLE, "ADISDB_LAB", warnings, "Changed");
             if (changed == null || initial.equals(changed)) throw new AssertionError("Schema drift was ignored");
             defaultValue[0] = "7";
-            equal(initial, MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Restored"));
+            equal(initial, MigrationSandboxService.fingerprint(connection, DatabaseType.ORACLE, "ADISDB_LAB", warnings, "Restored"));
             defaultValue[0] = null;
-            equal(null, MigrationSandboxService.fingerprint(connection, "ADISDB_LAB", warnings, "Unreadable"));
+            equal(null, MigrationSandboxService.fingerprint(connection, DatabaseType.ORACLE, "ADISDB_LAB", warnings, "Unreadable"));
             equal(1, warnings.size());
             if (!warnings.get(0).contains("ADISDB_BASELINE")) throw new AssertionError(warnings);
         }
@@ -266,6 +381,268 @@ public final class MigrationSandboxServiceTest {
 
     @FunctionalInterface
     private interface ConnectionFactory { Connection open() throws Exception; }
+
+    private record StructureChange(String label, String apply, String restore) {}
+
+    private static void verifyStructuralFixture(DatabaseType type, ConnectionFactory factory) throws Exception {
+        Path artifact = Files.createTempDirectory("adisdb-structural-rollback-");
+        Path up = artifact.resolve("up.sql"), down = artifact.resolve("down.sql");
+        Path verify = artifact.resolve("verify.sql"), metadata = artifact.resolve("metadata.json");
+        Path approval = artifact.resolve("approval.json");
+        try (var setup = factory.open(); var sql = setup.createStatement()) {
+            sql.execute("CREATE TABLE adis_base(id INTEGER PRIMARY KEY, measurement INTEGER)");
+            sql.execute("CREATE TABLE adis_alternate(id INTEGER PRIMARY KEY, measurement INTEGER)");
+            String foreignKey = "ALTER TABLE adis_child ADD CONSTRAINT adis_child_fk FOREIGN KEY(parent_id) REFERENCES ";
+            if (type == DatabaseType.SQLITE) {
+                for (String statement : sqliteChild("adis_base").split(";\\s*")) sql.execute(statement);
+            } else {
+                sql.execute("CREATE TABLE adis_child(id INTEGER PRIMARY KEY, parent_id INTEGER)");
+                sql.execute("CREATE INDEX adis_child_lookup ON adis_child(parent_id)");
+                sql.execute(foreignKey + "adis_base(id)");
+            }
+            sql.execute("CREATE VIEW adis_view AS SELECT measurement FROM adis_base");
+            sql.execute("INSERT INTO adis_base VALUES (1, 10)");
+            Files.writeString(verify, "SELECT measurement FROM adis_base;");
+            Files.writeString(metadata, "{\"requiresApproval\": true}");
+            boolean mysql = type == DatabaseType.MYSQL || type == DatabaseType.MARIADB;
+            String createIndex = "CREATE INDEX adis_drift_index ON adis_base";
+            String dropIndex = "DROP INDEX adis_drift_index" + (mysql || type == DatabaseType.SQLSERVER ? " ON adis_base" : "");
+            sql.execute(createIndex + "(measurement)");
+            String dropForeignKey = "ALTER TABLE adis_child DROP " + (mysql ? "FOREIGN KEY" : "CONSTRAINT") + " adis_child_fk";
+            var referenceChange = type == DatabaseType.SQLITE
+                    ? new StructureChange("foreign key target", "DROP TABLE adis_child;\n" + sqliteChild("adis_alternate"),
+                            "DROP TABLE adis_child;\n" + sqliteChild("adis_base"))
+                    : new StructureChange("foreign key target", dropForeignKey + ";\n" + foreignKey + "adis_alternate(id)",
+                            dropForeignKey + ";\n" + foreignKey + "adis_base(id)");
+            List<StructureChange> changes = new ArrayList<>(List.of(
+                    new StructureChange("column", "ALTER TABLE adis_base ADD changed_value INTEGER",
+                            "ALTER TABLE adis_base DROP COLUMN changed_value"),
+                    new StructureChange("same-name index", dropIndex + ";\n" + createIndex + "(measurement, id)",
+                            dropIndex + ";\n" + createIndex + "(measurement)"),
+                    new StructureChange("view dependency", "DROP VIEW adis_view;\nCREATE VIEW adis_view AS SELECT measurement FROM adis_alternate",
+                            "DROP VIEW adis_view;\nCREATE VIEW adis_view AS SELECT measurement FROM adis_base"),
+                    referenceChange));
+            addProgrammableChanges(type, sql, changes);
+            for (var change : changes) {
+                Files.writeString(up, change.apply() + ";");
+                Files.writeString(down, "DELETE FROM adis_base WHERE 1=0;");
+                var drift = runStructural(type, factory, artifact);
+                if (drift.initialFingerprint() == null || drift.finalFingerprint() == null)
+                    throw new AssertionError(drift.warnings());
+                if (!drift.verifyPassed()) throw new AssertionError(drift.errors());
+                equal(true, drift.cleanupSucceeded());
+                equal(false, drift.recovered());
+                equal(false, drift.success());
+                try {
+                    MigrationApprovalService.write(artifact, drift);
+                    throw new AssertionError("A structural mismatch allowed approval");
+                } catch (IllegalArgumentException expected) {
+                    equal(false, Files.exists(approval));
+                }
+                try (var restore = factory.open(); var command = restore.createStatement()) {
+                    executeStructure(type, command, change.restore());
+                }
+                Files.writeString(down, change.restore() + ";");
+                var recovered = runStructural(type, factory, artifact);
+                if (!recovered.success() || !recovered.recovered()) throw new AssertionError(recovered);
+                MigrationApprovalService.write(artifact, recovered);
+                equal(null, MigrationApprovalService.validateForDeployment(artifact, type));
+                Files.delete(approval);
+                System.out.println(type.name() + " " + setup.getMetaData().getDatabaseProductVersion().replaceAll("\\s+", " ")
+                        + " · " + setup.getMetaData().getDriverVersion() + " · " + change.label()
+                        + " drift rejected, rollback restored, approval verified");
+            }
+            if (type == DatabaseType.H2 || Boolean.getBoolean("adisdb.test.targetDrift")) {
+                try (var destination = factory.open()) {
+                    verifyTargetDrift(type, factory, destination, changes);
+                }
+            }
+        } finally {
+            for (Path file : List.of(up, verify, down, metadata, approval, artifact)) Files.deleteIfExists(file);
+        }
+    }
+
+    private static void addProgrammableChanges(DatabaseType type, java.sql.Statement setup,
+                                               List<StructureChange> changes) throws SQLException {
+        String routine = switch (type) {
+            case POSTGRESQL -> "CREATE FUNCTION adis_value(integer) RETURNS integer LANGUAGE sql AS $$SELECT %d$$";
+            case MYSQL, MARIADB -> "CREATE FUNCTION adis_value(input_value INTEGER) RETURNS INTEGER DETERMINISTIC RETURN %d";
+            case SQLSERVER -> "CREATE FUNCTION adis_value(@input_value INT) RETURNS INT AS BEGIN RETURN %d; END";
+            case ORACLE -> "CREATE FUNCTION adis_value(input_value NUMBER) RETURN NUMBER AS BEGIN RETURN %d; END;";
+            case H2 -> "CREATE ALIAS adis_value AS 'int value(int value) { return %d; }'";
+            default -> null;
+        };
+        if (routine != null) {
+            setup.execute(routine.formatted(10));
+            String drop = switch (type) {
+                case POSTGRESQL -> "DROP FUNCTION adis_value(integer)";
+                case H2 -> "DROP ALIAS adis_value";
+                default -> "DROP FUNCTION adis_value";
+            };
+            if (type == DatabaseType.POSTGRESQL) {
+                setup.execute("CREATE FUNCTION adis_value(text) RETURNS text LANGUAGE sql AS $$SELECT $1$$");
+                setup.execute("CREATE FUNCTION adis_trigger_fn() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.measurement := 10; RETURN NEW; END;$$");
+                setup.execute("CREATE FUNCTION adis_trigger_alternate() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.measurement := 20; RETURN NEW; END;$$");
+            }
+            changes.add(new StructureChange("same-signature routine body", definitionScript(drop, routine.formatted(20)),
+                    definitionScript(drop, routine.formatted(10))));
+        }
+        String trigger = switch (type) {
+            case POSTGRESQL -> "CREATE TRIGGER adis_trigger BEFORE INSERT ON adis_base FOR EACH ROW EXECUTE FUNCTION %s()";
+            case MYSQL, MARIADB -> "CREATE TRIGGER adis_trigger BEFORE INSERT ON adis_base FOR EACH ROW SET NEW.measurement = %d";
+            case SQLSERVER -> "CREATE TRIGGER adis_trigger ON adis_base AFTER INSERT AS SELECT %d";
+            case ORACLE -> "CREATE TRIGGER adis_trigger BEFORE INSERT ON adis_base FOR EACH ROW BEGIN :NEW.measurement := %d; END;";
+            case SQLITE -> "CREATE TRIGGER adis_trigger AFTER INSERT ON adis_base BEGIN UPDATE adis_base SET measurement = %d WHERE id=NEW.id; END";
+            case H2 -> """
+                    CREATE TRIGGER adis_trigger BEFORE INSERT ON adis_base FOR EACH ROW
+                    AS $$org.h2.api.Trigger create() {
+                        return (connection, oldRow, newRow) -> newRow[1] = %d;
+                    }$$
+                    """;
+            default -> throw new IllegalArgumentException(type.name());
+        };
+        String original = type == DatabaseType.POSTGRESQL ? trigger.formatted("adis_trigger_fn") : trigger.formatted(10);
+        String modified = type == DatabaseType.POSTGRESQL ? trigger.formatted("adis_trigger_alternate") : trigger.formatted(20);
+        String drop = "DROP TRIGGER adis_trigger" + (type == DatabaseType.POSTGRESQL ? " ON adis_base" : "");
+        setup.execute(original);
+        changes.add(new StructureChange(type == DatabaseType.POSTGRESQL ? "trigger function dependency" : "trigger body",
+                definitionScript(drop, modified), definitionScript(drop, original)));
+        if (type == DatabaseType.SQLSERVER || type == DatabaseType.ORACLE || type == DatabaseType.POSTGRESQL) {
+            String state = switch (type) {
+                case SQLSERVER -> "%s TRIGGER adis_trigger ON adis_base";
+                case ORACLE -> "ALTER TRIGGER adis_trigger %s";
+                default -> "ALTER TABLE adis_base %s TRIGGER adis_trigger";
+            };
+            changes.add(new StructureChange("trigger enabled state", state.formatted("DISABLE"), state.formatted("ENABLE")));
+        }
+        if (type == DatabaseType.MYSQL || type == DatabaseType.MARIADB) {
+            setup.execute("CREATE EVENT adis_event ON SCHEDULE EVERY 1 DAY DISABLE DO SET @adis_value = 10");
+            changes.add(new StructureChange("event body", "ALTER EVENT adis_event DO SET @adis_value = 20",
+                    "ALTER EVENT adis_event DO SET @adis_value = 10"));
+        }
+    }
+
+    private static void verifyH2TriggerPermissions() throws Exception {
+        String url = "jdbc:h2:mem:adisdb_inline_trigger_permissions";
+        try (var owner = DriverManager.getConnection(url); var setup = owner.createStatement()) {
+            setup.execute("CREATE TABLE adis_base(id INTEGER PRIMARY KEY, measurement INTEGER)");
+            addProgrammableChanges(DatabaseType.H2, setup, new ArrayList<>());
+            setup.execute("CREATE USER adis_writer PASSWORD ''");
+            setup.execute("GRANT SELECT, INSERT ON adis_base TO adis_writer");
+            try (var writer = DriverManager.getConnection(url, "adis_writer", "")) {
+                List<String> warnings = new ArrayList<>();
+                equal(null, MigrationSandboxService.fingerprint(writer, DatabaseType.H2, null, warnings, "Restricted"));
+                equal(1, warnings.size());
+                if (!warnings.get(0).contains("routine")) throw new AssertionError(warnings);
+                setup.execute("DROP ALIAS adis_value");
+                warnings.clear();
+                equal(null, MigrationSandboxService.fingerprint(writer, DatabaseType.H2, null, warnings, "Restricted"));
+                equal(1, warnings.size());
+                if (!warnings.get(0).contains("SCRIPT")) throw new AssertionError(warnings);
+                System.out.println("H2 denied routine and inline trigger source to the restricted writer; fingerprint unavailable");
+            }
+        }
+    }
+
+    private static String definitionScript(String drop, String create) {
+        return "DELIMITER @@@\n" + drop + "@@@\n" + create + "\n@@@\nDELIMITER ;\n";
+    }
+
+    private static void executeStructure(DatabaseType type, java.sql.Statement sql, String script) throws Exception {
+        try (var reader = new SqlScriptReader(new StringReader(script), type)) {
+            SqlScriptReader.Statement statement;
+            while ((statement = reader.next()) != null) sql.execute(statement.sql());
+        }
+    }
+
+    private static String sqliteChild(String parent) {
+        return "CREATE TABLE adis_child(id INTEGER PRIMARY KEY, parent_id INTEGER, "
+                + "CONSTRAINT adis_child_fk FOREIGN KEY(parent_id) REFERENCES " + parent + "(id));\n"
+                + "CREATE INDEX adis_child_lookup ON adis_child(parent_id)";
+    }
+
+    private static void verifyTargetDrift(DatabaseType type, ConnectionFactory factory, Connection destination,
+                                          List<StructureChange> changes) throws Exception {
+        Path root = Files.createTempDirectory("adisdb-target-drift-");
+        try {
+            var artifact = MigrationArtifactService.write(root, "1", "structure_probe",
+                    "CREATE TABLE adis_deploy_probe(id INTEGER PRIMARY KEY);", "DROP TABLE adis_deploy_probe;",
+                    type, "database-devops");
+            Path folder = artifact.up().getParent();
+            var evidence = runStructural(type, factory, folder);
+            if (!evidence.success()) throw new AssertionError(evidence);
+            var approval = MigrationApprovalService.write(folder, evidence);
+            var review = MigrationService.reviewTarget(destination, type, root, "staging");
+            equal(List.of("1"), review.versions());
+            requireNoDeployment(destination);
+            rejectTargetReview(() -> MigrationService.promote(destination, type, root, () -> false));
+            rejectTargetReview(() -> MigrationService.migrate(destination, type, root, () -> false, "produccion", review.fingerprint()));
+            for (StructureChange change : changes) {
+                try (var mutation = factory.open(); var sql = mutation.createStatement()) {
+                    executeStructure(type, sql, change.apply());
+                }
+                try (var current = factory.open()) {
+                    var changed = MigrationService.reviewTarget(current, type, root, "staging");
+                    equal(false, review.fingerprint().equals(changed.fingerprint()));
+                    equal(approval.artifactHash(), MigrationApprovalService.artifactHash(folder));
+                    rejectTargetReview(() -> MigrationService.promote(current, type, root, () -> false, "staging", review.fingerprint()));
+                    rejectTargetReview(() -> MigrationService.migrate(current, type, root, () -> false, "staging", review.fingerprint()));
+                    requireNoDeployment(current);
+                }
+                try (var repair = factory.open(); var sql = repair.createStatement()) {
+                    executeStructure(type, sql, change.restore());
+                }
+                System.out.println("DESTINATION_DRIFT " + type.name() + " BLOCKED · " + change.label() + " · no deployment or history");
+            }
+            try (var current = factory.open()) {
+                var fresh = MigrationService.reviewTarget(current, type, root, "staging");
+                equal(1, MigrationService.promote(current, type, root, () -> false, "staging", fresh.fingerprint()).applied());
+                equal(true, tableExistsIgnoreCase(current, "adis_deploy_probe"));
+                equal(1, MigrationService.history(current, type).size());
+                equal(0, MigrationService.promote(current, type, root, () -> false, "staging", fresh.fingerprint()).applied());
+            }
+            System.out.println("DESTINATION_REVIEW " + type.name() + " · fresh review allowed one deployment and an idempotent replay");
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface Deployment { MigrationService.Result apply() throws Exception; }
+
+    private static void rejectTargetReview(Deployment deployment) throws Exception {
+        try {
+            deployment.apply();
+        } catch (MigrationService.TargetReviewException expected) {
+            equal("55000", expected.getSQLState());
+            return;
+        }
+        throw new AssertionError("A missing, stale or out-of-scope review was accepted");
+    }
+
+    private static void requireNoDeployment(Connection destination) throws SQLException {
+        equal(false, tableExistsIgnoreCase(destination, "adis_deploy_probe"));
+        equal(false, tableExistsIgnoreCase(destination, MigrationService.HISTORY_TABLE));
+    }
+
+    private static boolean tableExistsIgnoreCase(Connection connection, String name) throws SQLException {
+        try (var tables = connection.getMetaData().getTables(connection.getCatalog(), null, "%", new String[]{"TABLE"})) {
+            while (tables.next()) {
+                if (name.equalsIgnoreCase(tables.getString("TABLE_NAME"))) return true;
+            }
+            return false;
+        }
+    }
+
+    private static MigrationSandboxService.Evidence runStructural(DatabaseType type, ConnectionFactory factory,
+                                                                   Path artifact) throws Exception {
+        String identity = "structural-rollback-fixture";
+        var proof = new MigrationSandboxService.IsolationEvidence("fixture", UUID.randomUUID().toString(), identity, true, true);
+        return MigrationSandboxService.run(type, () -> new MigrationSandboxService.SandboxTarget(type, "TESTING", identity,
+                true, factory.open(), proof), artifact, () -> false);
+    }
 
     private static void verifyCancellationDuringUp(DatabaseType type, ConnectionFactory factory) throws Exception {
         String table = type == DatabaseType.H2 ? "CANCEL_TARGET" : "cancel_target";

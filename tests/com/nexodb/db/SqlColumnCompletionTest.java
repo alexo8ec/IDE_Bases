@@ -62,7 +62,40 @@ public final class SqlColumnCompletionTest {
         verifyScopes(provider);
         verifyFunctionArguments();
         verifySetOrdering(provider);
-        System.out.println("SqlColumnCompletionTest: OK (scoped columns, function arguments by dialect, correlated queries, join merges, aliases, catalog cache)");
+        verifyInspectionCoverage(session);
+        System.out.println("SqlColumnCompletionTest: OK (scopes, function arguments, join merges, aliases, catalog cache and partial inspection coverage)");
+    }
+
+    private static void verifyInspectionCoverage(JdbcSession session) throws Exception {
+        var mysql = DatabaseType.MYSQL;
+        var clean = SqlSemanticInspection.report("SELECT p.id FROM people p;", mysql, 1, session, "db1");
+        equal(List.of(), clean.findings());
+        equal(List.of(), clean.gaps());
+
+        JdbcSession denied = MetadataFixture.session("denied", mysql, (proxy, method, arguments) -> switch (method.getName()) {
+            case "storesUpperCaseIdentifiers", "storesLowerCaseIdentifiers" -> false;
+            case "getColumns" -> throw new java.sql.SQLException("fixture denied", "42501");
+            default -> throw new AssertionError(method.getName());
+        });
+        String source = "SELECT p.id FROM people p;";
+        var catalog = SqlSemanticInspection.CoverageGap.CATALOG;
+        equal(List.of(catalog), SqlSemanticInspection.report(source, mysql, 1, denied, "db1").gaps());
+        equal(List.of(catalog), SqlSemanticInspection.report(source, mysql, 1, null, "").gaps());
+
+        String mixed = "WITH seed AS (SELECT 1) UPDATE people SET id = 1;\n"
+                + "SELECT 1 /*" + "x".repeat(128_000) + "*/;\n"
+                + "SELECT '🧪', d.absent FROM (SELECT 1 AS id) d;";
+        var partial = SqlSemanticInspection.report(mixed, mysql, 1, session, "db1");
+        equal(List.of(SqlSemanticInspection.CoverageGap.LIMIT, SqlSemanticInspection.CoverageGap.STATEMENT), partial.gaps());
+        equal(List.of(new SqlSemanticInspection.Issue(3, "PROJECTION", "d.absent")),
+                partial.findings().stream().map(SqlSemanticInspection.Finding::issue).toList());
+        var finding = partial.findings().get(0);
+        equal("absent", mixed.substring(finding.start(), finding.end()));
+        equal(partial.findings(), SqlSemanticInspection.findings(mixed, mysql, 1, session, "db1"));
+
+        String manyReferences = "SELECT " + "d.id, ".repeat(2_048) + "d.absent FROM (SELECT 1 AS id) d;";
+        equal(List.of(SqlSemanticInspection.CoverageGap.LIMIT),
+                SqlSemanticInspection.report(manyReferences, mysql, 1, null, "").gaps());
     }
 
     private static void verifySetOrdering(SqlColumnCompletion provider) throws Exception {

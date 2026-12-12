@@ -196,7 +196,7 @@ En MySQL y MariaDB, **Incluir tablas relacionadas por claves foráneas y dispara
 
 El formato lógico permite comprobar la restauración en una base separada. Los formatos físicos de SQL Server y los archivos de PostgreSQL que requieren comandos de cliente se restauran con sus herramientas nativas. Revisa la cobertura por motor en el [informe de implementación](IMPLEMENTATION_STATUS.md).
 
-## Promover migraciones aprobadas — 0.19.127
+## Promover migraciones aprobadas
 
 La CLI admite PostgreSQL, MySQL, MariaDB y SQL Server. SQLite se puede usar con un archivo desechable en el ambiente laboratorio. Cada carpeta versionada incluye `up.sql`, `down.sql`, `verify.sql`, `metadata.json` y `approval.json`. Revisa este conjunto con el sandbox antes de promoverlo.
 
@@ -204,10 +204,20 @@ El ambiente y el destino se obtienen de `ADISDB_PROMOTION_ENVIRONMENT`, `ADISDB_
 
 ```bash
 java -jar build/nexodb-studio.jar --cli migration plan POSTGRESQL migrations --require-approval
-java -jar build/nexodb-studio.jar --cli migration promote POSTGRESQL migrations staging db.example.com:5432/app APLICAR
+java -jar build/nexodb-studio.jar --cli migration review-target POSTGRESQL migrations staging db.example.com:5432/app
+# Usa el campo review que devolvió la revisión aceptada.
+java -jar build/nexodb-studio.jar --cli migration promote POSTGRESQL migrations staging db.example.com:5432/app APLICAR "$REVISION"
 ```
 
-La promoción a producción exige la confirmación `PRODUCCION`. El flujo manual **Promover migraciones de AdisDB** guarda el JSON con versiones aplicadas y huellas y conserva el informe de error si falla la CLI. La aprobación comprueba la integridad de los archivos revisados en sandbox. La ejecución aplica `up.sql`, comprueba `verify.sql` en el destino y usa el historial para omitir versiones ya instaladas. En PostgreSQL y MariaDB puedes indicar un certificado de confianza con `ADISDB_PROMOTION_TLS_CA`. En GitHub Actions puedes definir el PEM como secreto `ADISDB_PROMOTION_TLS_CA_PEM` del ambiente. En motores cuyo DDL se confirma de inmediato, un fallo puede dejar cambios parciales que requieren revisar el historial y el script de reversión.
+En el escritorio, selecciona la conexión y el ambiente en la revisión de despliegue. Pulsa **Revisar destino**, confirma el SQL y aplica. La revisión lee el catálogo y el historial sin escribir. Si cambia el esquema visible, la cuenta, el ambiente o el plan, AdisDB exige una revisión nueva antes de ejecutar la migración o crear el historial. En GitHub Actions, entrega la huella revisada en `target_review`.
+
+La huella incluye las definiciones programables que expone cada motor, como rutinas, disparadores y eventos. Si el catálogo informa un objeto cuya definición requerida no está disponible, la revisión se bloquea. Usa una cuenta de despliegue con visibilidad sobre los objetos que la migración afecta.
+
+La promoción a producción exige la confirmación `PRODUCCION`. El flujo manual **Promover migraciones de AdisDB** toma las migraciones aprobadas de `migrations/` en el commit que compila. Su recibo `promotion-result.json` registra el commit, el SHA-256 del JAR, las huellas de los artefactos y de sus aprobaciones, la revisión de destino y el resultado. `audit-log.properties` permite cotejar el identificador del intento. GitHub conserva esos dos archivos y el resultado usa campos que excluyen el SQL y las credenciales.
+
+En GitHub Actions, **review** obtiene la huella `targetReview` sin ejecutar SQL de migración. **apply** exige esa huella y vuelve a comprobar el destino. **rehearsal** se ejecuta en el ambiente `staging` y crea un PostgreSQL desechable con TLS dentro del runner. Comprueba el flujo con una cuenta restringida y guarda los recibos. La base temporal se elimina al terminar el ensayo. La revisión y aplicación de migraciones de un proyecto usan el destino configurado en su ambiente.
+
+La ejecución aplica `up.sql`, comprueba `verify.sql` en el destino y usa el historial para omitir versiones ya instaladas. En PostgreSQL y MariaDB puedes indicar un certificado de confianza con `ADISDB_PROMOTION_TLS_CA`. El flujo de GitHub admite el PEM como secreto `ADISDB_PROMOTION_TLS_CA_PEM` del ambiente para PostgreSQL, MariaDB, MySQL y SQL Server. Para MySQL y SQL Server, el ejecutor usa un almacén temporal de certificados exclusivo del proceso. Si el recibo indica `SIN_AUDITORIA`, `SIN_RECIBO`, `RESULTADO_PARCIAL` o `RESULTADO_INCIERTO`, comprueba la base y su historial antes de repetir la operación.
 
 ## Automatización Git por proyecto — 0.19.46
 

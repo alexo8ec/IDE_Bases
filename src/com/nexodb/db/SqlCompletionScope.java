@@ -237,6 +237,11 @@ final class SqlCompletionScope {
         return declarations;
     }
 
+    static boolean hasMainSelect(List<Token> tokens, DatabaseType type) {
+        int start = with(tokens, -1, type, null).start();
+        return start < tokens.size() && tokens.get(start).keyword("SELECT");
+    }
+
     private static With with(List<Token> tokens, int caret, DatabaseType type, List<Token> declarations) {
         Map<String, Source> entries = new LinkedHashMap<>();
         if (tokens.isEmpty() || !tokens.get(0).keyword("WITH")) return new With(0, tokens.size(), entries);

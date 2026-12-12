@@ -10,6 +10,7 @@ import java.io.StringReader;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.HashMap;
@@ -25,6 +26,21 @@ public final class SqlSemanticInspection {
     public record Issue(int line, String kind, String identifier) {}
     /** Zero-based half-open range in the supplied script. */
     public record Finding(Issue issue, int start, int end) {}
+    public enum CoverageGap {
+        CATALOG("Catálogo sin verificar"),
+        LIMIT("Límite de análisis alcanzado"),
+        STATEMENT("Sentencias fuera de alcance");
+
+        private final String label;
+        CoverageGap(String label) { this.label = label; }
+        public String label() { return label; }
+    }
+    public record Report(List<Finding> findings, List<CoverageGap> gaps) {
+        public Report {
+            findings = List.copyOf(findings);
+            gaps = List.copyOf(gaps);
+        }
+    }
     private static final int MAX_STATEMENT_LENGTH = 128_000;
     private static final int MAX_BLOCKS = 256;
 
@@ -53,8 +69,14 @@ public final class SqlSemanticInspection {
 
     public static List<Finding> findings(String sql, DatabaseType type, int firstLine, JdbcSession session,
                                          String database) throws IOException {
+        return report(sql, type, firstLine, session, database).findings();
+    }
+
+    public static Report report(String sql, DatabaseType type, int firstLine, JdbcSession session,
+                                String database) throws IOException {
         var catalog = session == null ? null : new SqlColumnCompletion(session);
         List<Finding> issues = new ArrayList<>();
+        var gaps = EnumSet.noneOf(CoverageGap.class);
         String contextDatabase = database;
         int scannedUntil = 0;
         int statementLine = firstLine;
@@ -62,25 +84,35 @@ public final class SqlSemanticInspection {
             for (var statement = reader.next(); statement != null; statement = reader.next()) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 String text = statement.sql();
-                if (text.length() > MAX_STATEMENT_LENGTH) continue;
+                if (text.length() > MAX_STATEMENT_LENGTH) {
+                    gaps.add(CoverageGap.LIMIT);
+                    continue;
+                }
                 if (JdbcDatabaseContext.supportsUse(type) && JdbcDatabaseContext.isUseStatement(text)) {
                     String selected = SqlScriptTools.databaseDirective(text);
                     if (selected != null) contextDatabase = selected;
                     continue;
                 }
                 var tokens = QueryEditSupport.tokenize(text, type);
-                if (tokens.isEmpty() || !(tokens.get(0).keyword("WITH") || tokens.get(0).keyword("SELECT"))) continue;
+                if (tokens.isEmpty()) continue;
+                if (!(tokens.get(0).keyword("WITH") || tokens.get(0).keyword("SELECT"))) {
+                    gaps.add(CoverageGap.STATEMENT);
+                    continue;
+                }
+                if (tokens.get(0).keyword("WITH") && !SqlCompletionScope.hasMainSelect(tokens, type)) {
+                    gaps.add(CoverageGap.STATEMENT);
+                }
                 int offset = Math.toIntExact(reader.statementOffset());
                 for (; scannedUntil < offset; scannedUntil++) {
                     if (sql.charAt(scannedUntil) == '\n') statementLine++;
                 }
                 var results = new StatementFindings(offset, statementLine, text);
                 reportDuplicates(SqlCompletionScope.cteDeclarations(tokens), type, "CTE", results);
-                new ColumnInspection(text, tokens, type, contextDatabase, catalog, results).inspect();
+                new ColumnInspection(text, tokens, type, contextDatabase, catalog, results, gaps).inspect();
                 issues.addAll(results.byOffset.values());
             }
         }
-        return List.copyOf(issues);
+        return new Report(issues, List.copyOf(gaps));
     }
 
     private static final class StatementFindings {
@@ -135,17 +167,19 @@ public final class SqlSemanticInspection {
         private final String database;
         private final SqlColumnCompletion catalog;
         private final StatementFindings found;
+        private final EnumSet<CoverageGap> gaps;
         private final Map<Source, Shape> shapes = new HashMap<>();
         private int references;
 
         ColumnInspection(String sql, List<Token> tokens, DatabaseType type, String database,
-                         SqlColumnCompletion catalog, StatementFindings found) {
+                         SqlColumnCompletion catalog, StatementFindings found, EnumSet<CoverageGap> gaps) {
             this.sql = sql;
             this.tokens = tokens;
             this.type = type;
             this.database = database;
             this.catalog = catalog;
             this.found = found;
+            this.gaps = gaps;
         }
 
         void inspect() throws InterruptedIOException {
@@ -153,7 +187,10 @@ public final class SqlSemanticInspection {
             int attempts = 0;
             for (Token token : tokens) {
                 if (!token.keyword("SELECT")) continue;
-                if (attempts++ >= MAX_BLOCKS || references >= MAX_COLUMN_REFERENCES) break;
+                if (attempts++ >= MAX_BLOCKS || references >= MAX_COLUMN_REFERENCES) {
+                    gaps.add(CoverageGap.LIMIT);
+                    break;
+                }
                 checkInterrupted();
                 List<Block> visible = SqlCompletionScope.visibleBlocks(tokens, token.end(), type);
                 Block block = visible.get(0);
@@ -186,7 +223,11 @@ public final class SqlSemanticInspection {
             Clause clause = Clause.SELECT;
             var parentheses = new ArrayDeque<Boolean>();
             int start = SqlCompletionScope.selectListStart(tokens, block.start() + 1, block.end(), type);
-            for (int i = start; i < block.end() && references < MAX_COLUMN_REFERENCES; i++) {
+            for (int i = start; i < block.end(); i++) {
+                if (references >= MAX_COLUMN_REFERENCES) {
+                    gaps.add(CoverageGap.LIMIT);
+                    break;
+                }
                 Token token = tokens.get(i);
                 if (token.keyword("(")) {
                     if (i + 1 < block.end() && SqlCompletionScope.startsQuery(tokens.get(i + 1))) {
@@ -324,7 +365,7 @@ public final class SqlSemanticInspection {
                         columns.computeIfAbsent(folded(column, type), name -> new ArrayList<>()).add(Types.OTHER);
                     return new Shape(columns, row.projection().complete());
                 }
-                if (catalog == null) return Shape.UNKNOWN;
+                if (catalog == null) return unknownCatalogShape();
                 try {
                     for (var column : catalog.catalogColumns(row, database)) {
                         String key = type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE
@@ -332,10 +373,15 @@ public final class SqlSemanticInspection {
                         columns.computeIfAbsent(key, name -> new ArrayList<>()).add(column.jdbcType());
                     }
                 } catch (SQLException unavailable) {
-                    return Shape.UNKNOWN;
+                    return unknownCatalogShape();
                 }
-                return columns.isEmpty() ? Shape.UNKNOWN : new Shape(columns, true);
+                return columns.isEmpty() ? unknownCatalogShape() : new Shape(columns, true);
             });
+        }
+
+        private Shape unknownCatalogShape() {
+            gaps.add(CoverageGap.CATALOG);
+            return Shape.UNKNOWN;
         }
 
         private void checkType(Token column, String identifier, int jdbcType, int start, int last, int end) {

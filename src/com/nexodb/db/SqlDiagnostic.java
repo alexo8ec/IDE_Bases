@@ -13,10 +13,14 @@ public record SqlDiagnostic(int line,int column,boolean precise,String explanati
         int localLine=0,column=1,position=0;Matcher linePattern=Pattern.compile("(?iu)\\b(?:at\\s+line|line|línea|linea)\\s*:?\\s*(\\d+)").matcher(original);while(linePattern.find())localLine=number(linePattern.group(1));Matcher posPattern=Pattern.compile("(?i)\\b(?:position|posición)\\s*:\\s*(\\d+)").matcher(original);if(posPattern.find())position=number(posPattern.group(1));
         // PostgreSQL exposes structured positions even when server messages are localized.
         if(sql!=null)try{Object server=sql.getClass().getMethod("getServerErrorMessage").invoke(sql);if(server!=null)position=((Number)server.getClass().getMethod("getPosition").invoke(server)).intValue();}catch(ReflectiveOperationException ignored){}
-        boolean precise=(localLine>0&&localLine<=1+submitted.chars().filter(c->c=='\n').count())||position>0;int localOffset=0;
-        if(position>0){int characters=Math.min(position-1,submitted.codePointCount(0,submitted.length()));localOffset=submitted.offsetByCodePoints(0,characters);}else if(localLine>0){for(int i=1;i<localLine;i++){int end=submitted.indexOf('\n',localOffset);if(end<0){localOffset=submitted.length();break;}localOffset=end+1;}}
+        boolean hasPosition=position>0&&position-1<=submitted.codePointCount(0,submitted.length());
+        boolean hasLine=localLine>0&&localLine<=1+submitted.chars().filter(c->c=='\n').count();
+        int localOffset=0;
+        if(hasPosition)localOffset=submitted.offsetByCodePoints(0,position-1);
+        else if(hasLine)localOffset=offsetAtLine(submitted,localLine);
         else if(fallbackLine>0){localOffset=offsetAtLine(submitted,fallbackLine);}
         int at=Math.max(0,Math.min(document.length(),baseOffset+localOffset));int line=1;for(int i=0;i<at;i++)if(document.charAt(i)=='\n')line++;column=at-document.lastIndexOf('\n',at-1);
+        boolean precise=(hasPosition||hasLine)&&baseOffset>=0&&localOffset<=document.length()-baseOffset;
         String explanation,suggestion;
         if(text.contains("objeto cambió en el servidor")||text.contains("object changed on the server")){explanation="La vista o rutina fue modificada después de que la abriste.";suggestion="AdisDB no sobrescribió esos cambios. Conserva una copia de tu texto si la necesitas, cierra esta pestaña, vuelve a abrir el objeto y aplica nuevamente tu modificación sobre la versión actual.";}
         else if(code==1064||state.equals("42601")||text.contains("syntax error")||text.contains("sql syntax")){explanation="La base de datos no entendió una parte del SQL.";suggestion=text.contains("near ''")||localLine>submitted.lines().count()?"El problema apareció al llegar al final. Comprueba que cada bloque END, END IF o END LOOP, comilla y paréntesis esté cerrado y que no falte un punto y coma.":"Revisa la palabra marcada y las comas, comillas o paréntesis cercanos. Si editas un procedimiento, verifica también que el bloque BEGIN … END esté completo.";}

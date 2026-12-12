@@ -27,27 +27,70 @@ final class MigrationPromotion {
     private static final String PREFIX = "ADISDB_PROMOTION_";
     private static final List<String> ARTIFACT_FILES = List.of("up.sql", "verify.sql", "down.sql", "metadata.json", "approval.json");
 
+    private record ApprovedArtifact(String version, String artifactHash, String approvalHash) {}
+
+    static final class Failure extends Exception {
+        private final Map<String, Object> receipt;
+
+        private Failure(String message, Map<String, Object> receipt) {
+            super(message);
+            this.receipt = Map.copyOf(receipt);
+        }
+
+        Map<String, Object> receipt() { return receipt; }
+    }
+
     private MigrationPromotion() {}
 
     static Map<String, Object> apply(DatabaseType engine, Path folder, String environment,
-                                     String expectedTarget, String confirmation, Map<String, String> variables) throws Exception {
+                                     String expectedTarget, String confirmation, String reviewedTarget,
+                                     Map<String, String> variables) throws Exception {
+        return run(engine, folder, environment, expectedTarget, confirmation, reviewedTarget, variables, false);
+    }
+
+    static Map<String, Object> review(DatabaseType engine, Path folder, String environment,
+                                      String expectedTarget, Map<String, String> variables) throws Exception {
+        return run(engine, folder, environment, expectedTarget, "", null, variables, true);
+    }
+
+    private static Map<String, Object> run(DatabaseType engine, Path folder, String environment,
+                                          String expectedTarget, String confirmation, String reviewedTarget,
+                                          Map<String, String> variables, boolean reviewOnly) throws Exception {
         var rule = MigrationEnvironmentPolicy.rule(environment);
-        if (!MigrationEnvironmentPolicy.isEnvironment(environment)
-                || !rule.environment().equals(variables.get(PREFIX + "ENVIRONMENT"))) {
-            throw new IllegalArgumentException("El ambiente solicitado debe coincidir con ADISDB_PROMOTION_ENVIRONMENT.");
-        }
-        String requiredConfirmation = rule.requiresTypedConfirmation() ? rule.confirmationPhrase() : "APLICAR";
-        if (!requiredConfirmation.equals(confirmation)) throw new IllegalArgumentException("Confirma con " + requiredConfirmation + ".");
-        ConnectionProfile profile = target(engine, rule.environment(), expectedTarget, variables);
-        Path snapshot = Files.createTempDirectory("adisdb-promotion-");
         var audit = AuditLog.configured();
         String fingerprint = AuditLog.fingerprint(expectedTarget);
         String attempt = java.util.UUID.randomUUID().toString();
-        String phase = "validación de artefactos";
+        String phase = "configuración";
+        Path snapshot = null;
+        Map<String, Object> receipt = new LinkedHashMap<>();
+        receipt.put("engine", engine.name());
+        receipt.put("environment", rule.environment());
+        receipt.put("targetFingerprint", fingerprint);
+        if (reviewedTarget != null && reviewedTarget.matches("[0-9a-f]{64}")) {
+            receipt.put("targetReview", reviewedTarget);
+        }
         try {
-            List<String> digests = snapshotApproved(folder, snapshot, engine);
-            attempt += ":" + AuditLog.fingerprint(String.join(",", digests));
-            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "INICIADA", attempt);
+            if (!MigrationEnvironmentPolicy.isEnvironment(environment)
+                    || !rule.environment().equals(variables.get(PREFIX + "ENVIRONMENT"))) {
+                throw new IllegalArgumentException("El ambiente solicitado debe coincidir con ADISDB_PROMOTION_ENVIRONMENT.");
+            }
+            String requiredConfirmation = rule.requiresTypedConfirmation() ? rule.confirmationPhrase() : "APLICAR";
+            if (!reviewOnly && !requiredConfirmation.equals(confirmation)) {
+                throw new IllegalArgumentException("Confirma con " + requiredConfirmation + ".");
+            }
+            ConnectionProfile profile = target(engine, rule.environment(), expectedTarget, variables);
+            phase = "validación de artefactos";
+            snapshot = Files.createTempDirectory("adisdb-promotion-");
+            List<ApprovedArtifact> approved = snapshotApproved(folder, snapshot, engine);
+            receipt.put("artifacts", approved.stream().map(item -> item.version() + "=" + item.artifactHash()).toList());
+            receipt.put("approvals", approved.stream().map(item -> Map.of("version", item.version(),
+                    "artifactHash", item.artifactHash(), "approvalHash", item.approvalHash())).toList());
+            attempt += ":" + AuditLog.fingerprint(approved.toString());
+            if (!reviewOnly) {
+                String reviewId = reviewedTarget == null ? "" : AuditLog.fingerprint(reviewedTarget);
+                attempt += ":" + reviewId;
+                audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "INICIADA", attempt);
+            }
             phase = "conexión y bloqueo de promoción";
             char[] password = Objects.toString(variables.get(PREFIX + "PASSWORD"), "").toCharArray();
             try (var session = JdbcSession.open(profile, password, new char[0], null);
@@ -59,41 +102,70 @@ final class MigrationPromotion {
                     throw new IllegalArgumentException("El catálogo de la sesión difiere del destino confirmado.");
                 }
                 if (profile.readOnly() || session.getReadOnly()) throw new IllegalArgumentException("El destino está en modo solo lectura.");
-                try (var lock = lock(session)) {
-                    phase = "aplicación";
-                    var result = MigrationService.promote(session.connection(), engine, snapshot, Thread.currentThread()::isInterrupted);
-                    audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "CORRECTA", attempt);
-                    return Map.of("success", true, "environment", rule.environment(), "engine", engine.name(),
-                            "targetFingerprint", fingerprint, "applied", result.applied(), "versions", result.versions(),
-                            "artifacts", digests, "completedAt", Instant.now().toString());
+                if (reviewOnly) {
+                    phase = "revisión del destino";
+                    var review = MigrationService.reviewTarget(session.connection(), engine, snapshot, rule.environment());
+                    receipt.put("review", review.fingerprint());
+                    receipt.put("pending", review.pending());
+                } else {
+                    try (var lock = lock(session)) {
+                        phase = "aplicación";
+                        var result = MigrationService.promote(session.connection(), engine, snapshot,
+                                Thread.currentThread()::isInterrupted, rule.environment(), reviewedTarget);
+                        receipt.put("applied", result.applied());
+                        receipt.put("versions", result.versions());
+                    }
                 }
             } finally {
                 Arrays.fill(password, '\0');
             }
+            String outcome = reviewOnly ? "REVISADA" : "CORRECTA";
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), outcome, attempt);
+            return finish(receipt, attempt, outcome, true);
+        } catch (MigrationService.TargetReviewException error) {
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "REVISION_DESTINO", attempt);
+            throw new Failure(error.getMessage(), finish(receipt, attempt, "REVISION_DESTINO", false));
         } catch (SQLException error) {
             String state = Objects.toString(error.getSQLState(), "");
             boolean uncertain = phase.equals("aplicación") && (state.startsWith("08") || error.getSuppressed().length > 0);
             boolean partial = error instanceof MigrationService.PartialPromotionException;
-            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(),
-                    partial ? "RESULTADO_PARCIAL" : uncertain ? "RESULTADO_INCIERTO" : "ERROR", attempt);
-            throw new IllegalStateException("Promoción interrumpida durante " + phase + " (SQLSTATE "
+            String outcome = partial ? "RESULTADO_PARCIAL" : uncertain ? "RESULTADO_INCIERTO" : "ERROR";
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), outcome, attempt);
+            throw new Failure("Promoción interrumpida durante " + phase + " (SQLSTATE "
                     + Objects.toString(error.getSQLState(), "sin código") + ", código " + error.getErrorCode() + ")."
                     + (partial ? " La promoción ejecutó sentencias que pueden seguir aplicadas." : "")
-                    + (partial || uncertain ? " Verifica la base y el historial antes de reintentar." : ""));
+                    + (partial || uncertain ? " Verifica la base y el historial antes de reintentar." : ""),
+                    finish(receipt, attempt, outcome, false));
         } catch (Exception error) {
-            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "ERROR", attempt);
-            if (phase.equals("validación de artefactos")) throw error;
-            throw new IllegalStateException("Promoción interrumpida durante " + phase + ".");
+            boolean artifactFailure = phase.equals("validación de artefactos");
+            boolean configurationFailure = phase.equals("configuración");
+            String outcome = artifactFailure ? "ARTEFACTO_RECHAZADO" : configurationFailure ? "CONFIGURACION_RECHAZADA" : "ERROR";
+            audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), outcome, attempt);
+            throw new Failure(artifactFailure || configurationFailure ? Objects.toString(error.getMessage(), "Promoción inválida.")
+                    : "Promoción interrumpida durante " + phase + ".", finish(receipt, attempt, outcome, false));
         } finally {
-            try (var paths = Files.walk(snapshot)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-            } catch (IOException cleanup) {
-                audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "LIMPIEZA_PENDIENTE", attempt);
+            if (snapshot != null) {
+                try (var paths = Files.walk(snapshot)) {
+                    for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+                } catch (IOException cleanup) {
+                    audit.record("MIGRATION_PROMOTION", fingerprint, rule.environment(), "LIMPIEZA_PENDIENTE", attempt);
+                }
             }
         }
     }
 
-    private static List<String> snapshotApproved(Path folder, Path snapshot, DatabaseType engine) throws Exception {
+    private static Map<String, Object> finish(Map<String, Object> receipt, String attempt, String outcome, boolean success) {
+        receipt.put("success", success);
+        receipt.put("outcome", outcome);
+        receipt.put("attemptFingerprint", AuditLog.fingerprint(attempt));
+        receipt.put("completedAt", Instant.now().toString());
+        return receipt;
+    }
+
+    private static List<ApprovedArtifact> snapshotApproved(Path folder, Path snapshot, DatabaseType engine) throws Exception {
+        if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Se requiere una carpeta local de migraciones aprobadas.");
+        }
         var versions = Files.list(folder);
         try (versions) {
             for (Path item : versions.toList()) {
@@ -118,7 +190,7 @@ final class MigrationPromotion {
             if (migrations.isEmpty() || migrations.size() != directories.count())
                 throw new IllegalArgumentException("La carpeta debe contener artefactos de migración versionados.");
         }
-        Map<String, String> digests = new LinkedHashMap<>();
+        List<ApprovedArtifact> approved = new java.util.ArrayList<>();
         var plan = new java.util.ArrayList<MigrationService.Plan>();
         for (var migration : migrations) {
             Path artifact = migration.file().getParent();
@@ -127,11 +199,13 @@ final class MigrationPromotion {
             String problem = MigrationApprovalService.validateForDeployment(artifact, engine);
             if (problem != null) throw new IllegalArgumentException("Migración " + migration.version() + " · " + problem);
             plan.add(new MigrationService.Plan(migration, MigrationService.Status.PENDING, null, "Pendiente"));
-            digests.put(migration.version(), MigrationApprovalService.artifactHash(artifact));
+            var approval = MigrationApprovalService.read(artifact);
+            approved.add(new ApprovedArtifact(migration.version(), approval.artifactHash().toLowerCase(java.util.Locale.ROOT),
+                    approval.approvalHash().toLowerCase(java.util.Locale.ROOT)));
         }
         var validation = MigrationService.validate(plan);
         if (!validation.executable()) throw new IllegalArgumentException(validation.issues().toString());
-        return digests.entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue()).toList();
+        return List.copyOf(approved);
     }
 
     private static ConnectionProfile target(DatabaseType engine, String environment, String expectedTarget,

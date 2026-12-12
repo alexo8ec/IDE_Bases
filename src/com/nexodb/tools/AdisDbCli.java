@@ -40,7 +40,8 @@ public final class AdisDbCli {
                       mcp catalog-review <profile.json>
                       migration <validate|sandbox> <ENGINE> <artifact> [--require-approval]
                       migration plan <ENGINE> <directory> [--require-approval]
-                      migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation>"""
+                      migration review-target <ENGINE> <directory> <environment> <expected-target>
+                      migration promote <ENGINE> <directory> <environment> <expected-target> <confirmation> <review>"""
                     .formatted(ComparisonCli.USAGE));
             return 0;
         }
@@ -48,16 +49,27 @@ public final class AdisDbCli {
         if (args[0].equals("backup")) return BackupCli.run(args, out, err);
         if (args[0].equals("task")) return TaskCli.run(args, out, err);
         if (args[0].equals("mcp")) return McpMigrationReview.run(args, System.in, out, err);
-        if (args.length >= 2 && args[0].equals("migration") && args[1].equals("promote")) {
-            if (args.length != 7) {
-                err.println("Uso: --cli migration promote <ENGINE> <directorio> <ambiente> <destino> <confirmación>");
+        if (args.length >= 2 && args[0].equals("migration") && (args[1].equals("promote") || args[1].equals("review-target"))) {
+            boolean review = args[1].equals("review-target");
+            if (review ? args.length != 6 : args.length < 7 || args.length > 8) {
+                err.println(review ? "Uso: --cli migration review-target <ENGINE> <directorio> <ambiente> <destino>"
+                        : "Uso: --cli migration promote <ENGINE> <directorio> <ambiente> <destino> <confirmación> <revisión>");
                 return 2;
             }
             try {
                 DatabaseType type = DatabaseType.valueOf(args[2].toUpperCase(Locale.ROOT));
-                out.println(Json.stringify(MigrationPromotion.apply(type, Path.of(args[3]).toRealPath(),
-                        args[4], args[5], args[6], System.getenv())));
+                Path folder = Path.of(args[3]);
+                var result = review
+                        ? MigrationPromotion.review(type, folder, args[4], args[5], System.getenv())
+                        : MigrationPromotion.apply(type, folder, args[4], args[5], args[6],
+                                args.length == 8 ? args[7] : null, System.getenv());
+                out.println(Json.stringify(result));
                 return 0;
+            } catch (MigrationPromotion.Failure error) {
+                var receipt = new LinkedHashMap<>(error.receipt());
+                receipt.put("error", error.getMessage());
+                err.println(Json.stringify(receipt));
+                return 1;
             } catch (Exception error) {
                 err.println(Json.stringify(Map.of("success", false, "error",
                         java.util.Objects.toString(error.getMessage(), error.getClass().getSimpleName()))));

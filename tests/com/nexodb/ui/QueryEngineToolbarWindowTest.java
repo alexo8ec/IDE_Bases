@@ -67,10 +67,11 @@ public final class QueryEngineToolbarWindowTest {
                 verify(frame, session, "H2", "Esquema:", "PUBLIC", true, null, "SELECT n FROM counters", 41);
                 verify(frame, session, "H2", "Esquema:", "Otro", true, "Otro", "SELECT n FROM counters", 96);
                 verify(frame, file, "SQLite", "Archivo:", "main", false, null, "SELECT n FROM counters", 74);
+                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
                 verify(frame, session, "H2", "Esquema:", "Otro", true, null, "SELECT n FROM counters", 96);
             } finally { close(frame); }
         }
-        System.out.println("QueryEngineToolbarWindowTest: OK (H2 schema switching, case-sensitive H2 names and fixed SQLite file)");
+        System.out.println("QueryEngineToolbarWindowTest: OK (H2 schema switching, case-sensitive H2 names, SQLite file and error navigation)");
     }
 
     private static void postgres(String port, Path fixture, String driver) throws Exception {
@@ -126,13 +127,42 @@ public final class QueryEngineToolbarWindowTest {
                             System.currentTimeMillis(), 0, bounds.x + 4, bounds.y + bounds.height/2, 1, false, 1));
                 });
                 await(() -> edt(() -> "OtherDB".equals(panel.activeDatabase()) && selector.isEnabled()));
+                verifyEngineDiagnostic(panel, true);
             } finally {
                 JdbcSession last = field(frame, "session", JdbcSession.class);
                 if (last != null && last != session) last.close();
                 close(frame);
             }
         } finally { Arrays.fill(password, '\0'); }
-        System.out.println("QueryEngineToolbarWindowTest: OK (real PostgreSQL TLS, case-sensitive dropdown, USE followed by SELECT, and explorer click)");
+        System.out.println("QueryEngineToolbarWindowTest: OK (real PostgreSQL TLS, database selection, USE, explorer click and Unicode error position)");
+    }
+
+    private static void verifyEngineDiagnostic(QueryPanel panel, boolean precise) throws Exception {
+        String script = "SELECT 1;\nSELECT '🧪' AS tag, missing_column;";
+        var pane = edt(() -> {
+            require(panel.openNewQuery(script), "Could not open the diagnostic query");
+            panel.executeCurrent();
+            return panel.currentProjectQuery().pane();
+        });
+        var output = field(panel, "outputTabs", JTabbedPane.class);
+        await(() -> edt(() -> find(output, SqlErrorPanel.class) != null));
+        edt(() -> {
+            var error = find(output, SqlErrorPanel.class);
+            var bar = ((java.awt.BorderLayout) error.getLayout()).getLayoutComponent(java.awt.BorderLayout.NORTH);
+            var go = find((JPanel) bar, JButton.class);
+            require(go != null && "sql-error-locate".equals(go.getName()), "The error has no locator");
+            String label = precise ? "Ir a la línea del error" : "Ir a la sentencia";
+            require(label.equals(go.getText()), "Unexpected precision in the error locator");
+            pane.setCaretPosition(0);
+            go.doClick(0);
+            int expected = precise ? script.indexOf("missing_column") : script.indexOf("SELECT", 1);
+            require(pane.getCaretPosition() == expected, "The locator lost the expected SQL position");
+            pane.getDocument().insertString(0, "-- Revisión\n", null);
+            pane.setCaretPosition(0);
+            go.doClick(0);
+            require(pane.getCaretPosition() == 0, "The diagnostic jumped to a stale position");
+            return null;
+        });
     }
 
     private static int databaseRow(JTree tree, String expected) {
@@ -216,9 +246,10 @@ public final class QueryEngineToolbarWindowTest {
             try {
                 verify(frame, session, "MariaDB", "Base:", "adisdb_toolbar_fixture", true, "adisdb_toolbar_fixture",
                         "SELECT CASE WHEN DATABASE()='adisdb_toolbar_fixture' THEN 82 ELSE -1 END", 82);
+                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
             } finally { close(frame); }
         } finally { Arrays.fill(password, '\0'); }
-        System.out.println("QueryEngineToolbarWindowTest: OK (real MariaDB, selected catalog and actual execution scope)");
+        System.out.println("QueryEngineToolbarWindowTest: OK (real MariaDB, selected catalog, execution scope and error navigation)");
     }
 
     private static void mysql(String port, String driver, Path fixture) throws Exception {
@@ -239,9 +270,10 @@ public final class QueryEngineToolbarWindowTest {
             try {
                 verify(frame, session, "MySQL", "Base:", "adisdb_lab", true, "adisdb_lab",
                         "SELECT CASE WHEN DATABASE()='adisdb_lab' THEN 88 ELSE -1 END", 88);
+                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
             } finally { close(frame); }
         } finally { Arrays.fill(password, '\0'); }
-        System.out.println("QueryEngineToolbarWindowTest: OK (real MySQL, restricted role, selected catalog and actual execution scope)");
+        System.out.println("QueryEngineToolbarWindowTest: OK (real MySQL, restricted role, selected catalog, execution scope and error navigation)");
     }
 
     private static void oracle(String port, String token, String driver, Path fixture) throws Exception {

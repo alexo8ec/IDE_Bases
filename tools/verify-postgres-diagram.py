@@ -38,6 +38,7 @@ SCENARIOS = {
     "cross-sync": "db.NativeCrossEngineComparisonTest",
     "search": "ui.NativePostgresDataSearchWindowTest",
     "toolbar": "ui.QueryEngineToolbarWindowTest",
+    "structure": "db.MigrationSandboxServiceTest",
     "project-catalog": "ui.SqlProjectPanelTest",
     "mcp-catalog": "db.NativePostgresMcpCatalogTest",
     "checkpoint-crash": "db.SandboxProvidersTest",
@@ -59,6 +60,8 @@ def run_fixture(args, folder):
         sources.append(TESTS / "db" / "ComparisonAndSymbolsTest.java")
     if args.scenario == "toolbar":
         sources.append(TESTS / "db" / "ComparisonAndSymbolsTest.java")
+    if args.scenario == "structure":
+        sources.append(TESTS / "MetadataFixture.java")
     if args.scenario == "routine":
         sources.append(TESTS / "ui" / "NativeRoutineSignatureWindowTest.java")
     if args.scenario == "backup":
@@ -127,6 +130,8 @@ def run_fixture(args, folder):
                 heap = {"devops": "-Xmx128m", "transfer-cancel": "-Xmx128m", "paging": "-Xmx96m"}.get(args.scenario, "-Xmx512m")
                 test_args = [str(port), folder, driver]
                 options = []
+                if args.scenario == "structure":
+                    test_args = ["--structure", "POSTGRESQL", str(port), folder]
                 if args.scenario == "performance-baseline":
                     heap = "-Xmx256m"
                     test_args.extend(("postgresql", args.sqlite_driver.resolve(strict=True)))
@@ -145,6 +150,18 @@ def run_fixture(args, folder):
                 route = (runpy.run_path(str(ROOT / "tools/checkpoint-delay-relay.py"))["interrupted_route"](port, folder)
                          if args.cut_network else nullcontext((None, None)))
                 fixture_env = dict(os.environ, ADISDB_NATIVE_QA_PASSWORD=password, ADISDB_QA_PG_BIN=str(pg))
+                if args.promotion_receipts:
+                    receipts = args.promotion_receipts.resolve()
+                    receipts.mkdir(parents=True)
+                    bundle = folder / "promotion-package"
+                    shutil.copytree(libraries, bundle / "lib")
+                    (bundle / "drivers").mkdir()
+                    shutil.copy2(driver, bundle / "drivers" / driver.name)
+                    app = shutil.copy2(jar, bundle / "nexodb-studio.jar")
+                    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+                    fixture_env.update(ADISDB_QA_CI_REPORTS=str(receipts), ADISDB_QA_CI_JAR=str(app),
+                                       ADISDB_QA_CI_REVISION=revision, ADISDB_QA_CI_PYTHON=sys.executable,
+                                       ADISDB_QA_CI_RUNNER=str(ROOT / "tools" / "run-migration-promotion.py"))
                 if args.scenario == "mcp-catalog":
                     fixture_env["ADISDB_MCP_POSTGRES_PASSWORD"] = uuid.uuid4().hex
                 with route as (relay_port, _):
@@ -201,6 +218,7 @@ def main():
     parser.add_argument("--openssl", default="openssl")
     parser.add_argument("--scale", choices=("1", "1.25", "1.5", "2"), default="1")
     parser.add_argument("--scenario", choices=SCENARIOS, default="diagram")
+    parser.add_argument("--promotion-receipts", type=Path, help="Save CI receipts from the staging fixture")
     parser.add_argument("--mcp-sdk-dir", type=Path, help="Optional local MCP Python SDK for the catalog fixture")
     args = parser.parse_args()
     if args.mcp_sdk_dir and args.scenario != "mcp-catalog":

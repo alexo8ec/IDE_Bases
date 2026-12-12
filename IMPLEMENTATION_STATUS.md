@@ -1,5 +1,43 @@
 # AdisDB — estado de implementación
 
+## En desarrollo sobre 0.19.211 · Revisión y ensayo de promoción con TLS
+
+- El workflow ofrece revisión del destino, aplicación y ensayo desechable. La revisión conserva la huella para el paso de aplicación. El ejecutor puede preparar un almacén temporal con el PEM del ambiente para los controladores de SQL Server y MySQL. [Guía](README.md#promover-migraciones-aprobadas)
+
+## En desarrollo sobre 0.19.211 · Recibo de promoción en CI
+
+- El flujo de GitHub coteja el commit solicitado con el checkout y ejecuta el compilado mediante el mismo comando de promoción usado en la prueba local. Conserva un recibo con el JAR, el destino revisado, las aprobaciones y la huella que identifica la fila de auditoría. La promoción queda sin confirmar en CI si falta el recibo o la auditoría correspondiente. [Guía](README.md#promover-migraciones-aprobadas)
+
+## En desarrollo sobre 0.19.211 · Validación de objetos programables
+
+- La huella del ensayo y la revisión de destino incluyen las rutinas, los disparadores y los eventos que expone cada motor. Cambiar el cuerpo conservando el nombre y la firma, reasignar la función de un disparador PostgreSQL o deshabilitar un disparador invalida la revisión en los laboratorios que cubren cada caso. La revisión falla si el catálogo conoce el objeto y oculta una definición necesaria. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--validación-de-objetos-programables)
+
+## En desarrollo sobre 0.19.211 · Revisión del destino antes del despliegue
+
+- El escritorio y la CLI requieren una revisión vigente del destino para desplegar un artefacto protegido. Se valida el esquema visible, la identidad de la conexión, el ambiente y las versiones pendientes antes de ejecutar una sentencia o crear el historial. El flujo manual de GitHub usa la huella obtenida con `migration review-target`. [Guía](README.md#promover-migraciones-aprobadas)
+
+## 0.19.211 · Aceptación del destino de una migración
+
+- Siete motores pasaron la comprobación de rollback tras cambiar una columna, la composición de un índice, la dependencia de una vista o el destino de una clave foránea. En los siete se reprodujo una promoción con DDL e historial después de modificar el esquema de destino. La comprobación pendiente debe ejecutarse antes de escribir la migración o su historial. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cambios-en-el-destino-de-una-migración-aprobada)
+
+## En desarrollo sobre 0.19.211 · Verificación del rollback
+
+- El laboratorio incluye en la huella estructural las claves primarias y foráneas, los índices que expone JDBC y las definiciones de vistas. Al terminar `down.sql`, el resultado requiere recuperar la huella anterior para que se pueda aprobar.
+- El ensayo dejó por separado una columna, un índice o una vista que apuntaba a otra tabla con las mismas columnas. En cada caso el laboratorio rechazó la aprobación hasta ensayar un rollback que restaurara la estructura. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--verificación-del-rollback)
+
+## En desarrollo sobre 0.19.211 · Cobertura de la inspección SQL
+
+- El informe muestra **Cobertura parcial** si quedan columnas sin verificar en el catálogo, se alcanza un límite de análisis o hay sentencias fuera del alcance de la inspección. Las incidencias con ubicación confirmada permanecen disponibles para navegar. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cobertura-de-la-inspección-sql)
+
+## En desarrollo sobre 0.19.211 · Inspecciones simultáneas
+
+- Cada consulta puede inspeccionar su SQL en segundo plano. Volver a inspeccionar o cerrar una pestaña cancela la tarea de esa consulta. Un error de análisis, como una comilla abierta, aparece en el informe de su propia pestaña y permite volver a intentar sin interrumpir la edición. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--inspecciones-simultáneas)
+
+## En desarrollo sobre 0.19.211 · Inspección SQL en la consulta
+
+- **Inspeccionar SQL** abre un informe en los resultados de la pestaña que inició el análisis. Se puede ordenar por línea, columna o identificador y pulsar **Intro** o hacer doble clic para seleccionar el texto exacto mientras el editor sigue disponible.
+- Si cambia el texto o el contexto de conexión, el informe desactiva el salto y permite volver a analizar la consulta completa. Los errores de ejecución con una ubicación imprecisa ofrecen ir a la sentencia vinculada. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--navegación-a-incidencias-sql)
+
 ## 0.19.211 · Paquetes de escritorio y Android 0.18.34
 
 - Windows x64, Linux x64/ARM64 y macOS Intel/Apple Silicon llevan las mejoras del catálogo, la exportación por lotes y la recuperación de transferencias. Los manifiestos conservan los nombres fijos del canal estable.

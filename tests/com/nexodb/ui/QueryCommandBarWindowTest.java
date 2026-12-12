@@ -59,6 +59,8 @@ public final class QueryCommandBarWindowTest {
             try {
                 verify(frame, args.length == 0 ? null : Path.of(args[0]));
                 verifyFileDrop(frame, session, settings);
+                verifyInspection(frame, session, settings);
+                verifyMigrationTargetReview(frame, session, settings);
             } finally {
                 edt(() -> {
                     field(frame, "scheduledTasks", com.nexodb.db.ScheduledTasks.class).close();
@@ -67,7 +69,7 @@ public final class QueryCommandBarWindowTest {
                 });
             }
         }
-        System.out.println("QueryCommandBarWindowTest: OK (global toolbar, flat SQL and tool tabs, retained results, independent close, file drops and compact actions)");
+        System.out.println("QueryCommandBarWindowTest: OK (global toolbar, flat SQL and tool tabs, retained results, independent close, file drops, compact actions and inspection navigation)");
         System.exit(0);
     }
 
@@ -200,6 +202,194 @@ public final class QueryCommandBarWindowTest {
         });
         require(session.execute("SELECT id FROM toolbar_rows WHERE id = 99", 10).rows().isEmpty(),
                 "The imported SQL was executed automatically");
+    }
+
+    private static void verifyInspection(MainFrame frame, JdbcSession session, Path folder) throws Exception {
+        var query = field(frame, "queryPanel", QueryPanel.class);
+        var tabs = field(frame, "workspaceTabs", JTabbedPane.class);
+        Path source = Files.writeString(folder.resolve("catálogo 🧪.sql"),
+                "SELECT 0; WITH items AS (SELECT 1 AS id)\n"
+                + "SELECT '🧪' AS tag, f.z_missing, f.a_missing FROM items f;");
+        edt(() -> { query.openSqlPath(source); return null; });
+        await(() -> edt(() -> source.toRealPath().equals(query.currentProjectQuery().path())));
+        var origin = edt(tabs::getSelectedComponent);
+        var pane = edt(() -> query.currentProjectQuery().pane());
+        var output = edt(() -> field(query, "outputTabs", JTabbedPane.class));
+        var state = edt(() -> field(query, "documents", java.util.Map.class).get(pane));
+        String incomplete = "SELECT 'sin terminar";
+        edt(() -> {
+            pane.select(pane.documentText().indexOf("WITH"), pane.getDocument().getLength());
+            inspectionAction(pane).doClick(0);
+            require(query.openNewQuery(incomplete), "Could not open a second query while inspecting");
+            inspectionAction(query.currentProjectQuery().pane()).doClick(0);
+            return null;
+        });
+        await(() -> edt(() -> find(output, "sql-inspection-report", JPanel.class) != null));
+        var other = edt(tabs::getSelectedComponent);
+        var secondOutput = edt(() -> field(query, "outputTabs", JTabbedPane.class));
+        await(() -> edt(() -> find(secondOutput, "sql-inspection-report", JPanel.class) != null));
+        JPanel report = edt(() -> find(output, "sql-inspection-report", JPanel.class));
+        edt(() -> {
+            var failedReport = find(secondOutput, "sql-inspection-report", JPanel.class);
+            require(find(failedReport, "sql-inspection-status", JTextArea.class).getText().contains("No se pudo analizar"),
+                    "The incomplete SQL did not show a local error");
+            require(find(failedReport, "sql-inspection-findings", JTable.class).getRowCount() == 0,
+                    "The second query received the first query's findings");
+            tabs.setSelectedComponent(origin);
+            require(report.isShowing() && pane.isEditable()
+                    && source.toRealPath().equals(query.currentProjectQuery().path()), "Report interrupted the owning file tab");
+            var table = find(report, "sql-inspection-findings", JTable.class);
+            require(table.getRowCount() == 2, "Both unresolved names must appear");
+            table.getRowSorter().toggleSortOrder(3);
+            table.setRowSelectionInterval(0, 0);
+            int model = table.convertRowIndexToModel(0);
+            String first = table.getModel().getValueAt(model, 3).toString();
+            require(first.endsWith("a_missing"), "Expected sorting to choose the other finding");
+            table.getActionMap().get(table.getInputMap().get(KeyStroke.getKeyStroke("ENTER")))
+                    .actionPerformed(new java.awt.event.ActionEvent(table, 0, "ENTER"));
+            require("a_missing".equals(pane.getSelectedText()), "Enter selected the wrong identifier");
+            int expected = pane.documentText().indexOf("a_missing");
+            require(pane.getSelectionStart() == expected, "Incorrect offset after a supplementary character");
+            pane.getDocument().insertString(0, "-- Edición concurrente\n", null);
+            require(!find(report, "sql-inspection-locate", JButton.class).isEnabled(), "Editing must immediately invalidate positions");
+            require(find(report, "sql-inspection-status", JTextArea.class).getText().contains("Cambió"), "Missing stale warning");
+            tabs.setSelectedComponent(other);
+            require(incomplete.equals(query.currentSql()), "Navigation overwrote a different query");
+            tabs.setSelectedComponent(origin);
+            find(report, "sql-inspection-refresh", JButton.class).doClick(0);
+            // The worker cannot publish before this edit because both events use the EDT.
+            pane.getDocument().insertString(0, "-- Editado durante la inspección\n", null);
+            return null;
+        });
+        await(() -> edt(() -> field(state, "inspection", SwingWorker.class) == null));
+        edt(() -> {
+            require(find(output, "sql-inspection-report", JPanel.class) == report, "A superseded worker replaced the report");
+            pane.setText("SELECT 1;");
+            find(report, "sql-inspection-refresh", JButton.class).doClick(0);
+            return null;
+        });
+        await(() -> edt(() -> {
+            var refreshed = find(output, "sql-inspection-report", JPanel.class);
+            return refreshed != null && refreshed != report
+                    && find(refreshed, "sql-inspection-findings", JTable.class).getRowCount() == 0;
+        }));
+        verifyPartialInspection(pane, output);
+        try (var first = session.borrowReadOnly(4_000); var second = session.borrowReadOnly(4_000)) {
+            verifyInspectionClose(query, tabs, output);
+        }
+    }
+
+    private static void verifyPartialInspection(SqlEditorPane pane, JTabbedPane output) throws Exception {
+        var previous = edt(() -> find(output, "sql-inspection-report", JPanel.class));
+        edt(() -> {
+            pane.setText("UPDATE toolbar_rows SET id = 0;\n"
+                    + "SELECT t.id FROM absent_source t;\n"
+                    + "SELECT '🧪', d.absent FROM (SELECT 1 AS id) d;");
+            find(previous, "sql-inspection-refresh", JButton.class).doClick(0);
+            return null;
+        });
+        await(() -> edt(() -> {
+            var report = find(output, "sql-inspection-report", JPanel.class);
+            return report != null && report != previous;
+        }));
+        edt(() -> {
+            var report = find(output, "sql-inspection-report", JPanel.class);
+            var notice = find(report, "sql-inspection-status", JTextArea.class).getText();
+            require(notice.contains("Cobertura parcial") && notice.contains("Catálogo sin verificar")
+                    && notice.contains("Sentencias fuera de alcance"), "Missing inspection coverage details");
+            require(find(report, "sql-inspection-findings", JTable.class).getRowCount() == 1,
+                    "Partial coverage hid a finding with a known source");
+            find(report, "sql-inspection-locate", JButton.class).doClick(0);
+            require("absent".equals(pane.getSelectedText()), "A partial report lost the exact finding location");
+            return null;
+        });
+    }
+
+    private static void verifyInspectionClose(QueryPanel query, JTabbedPane tabs, JTabbedPane output) throws Exception {
+        edt(() -> {
+            var existing = find(output, "sql-inspection-report", JPanel.class);
+            require(query.openNewQuery(""), "Could not open a blank query to close");
+            var closingPane = query.currentProjectQuery().pane();
+            var closingState = field(query, "documents", java.util.Map.class).get(closingPane);
+            var closingOutput = field(query, "outputTabs", JTabbedPane.class);
+            inspectionAction(closingPane).doClick(0);
+            var running = field(closingState, "inspection", SwingWorker.class);
+            var header = (JPanel) tabs.getTabComponentAt(tabs.getSelectedIndex());
+            for (Component part : header.getComponents()) {
+                if (part instanceof JButton close) close.doClick(0);
+            }
+            require(running.isCancelled() && field(closingState, "inspection", SwingWorker.class) == null,
+                    "Closing a query left its inspection running");
+            require(find(closingOutput, "sql-inspection-report", JPanel.class) == null, "The closed query received a report");
+            require(find(output, "sql-inspection-report", JPanel.class) == existing, "Closing one query removed another report");
+            return null;
+        });
+    }
+
+    private static JMenuItem inspectionAction(SqlEditorPane pane) {
+        for (Component item : pane.getComponentPopupMenu().getComponents()) {
+            if (item instanceof JMenuItem action && action.getText().equals("Inspeccionar SQL…")) return action;
+        }
+        throw new AssertionError("Missing SQL inspection action");
+    }
+
+    private static void verifyMigrationTargetReview(MainFrame frame, JdbcSession session, Path folder) throws Exception {
+        session.connection().setReadOnly(false);
+        Path migrations = Files.createDirectory(folder.resolve("review-target"));
+        Files.writeString(migrations.resolve("V1__probe.sql"), "CREATE TABLE dialog_deploy_probe(id INTEGER);");
+        var pending = com.nexodb.db.MigrationService.plan(session.connection(), DatabaseType.H2, migrations);
+        var decision = new FutureTask<>(() -> MigrationDeploymentDialog.show(frame, session, migrations, pending, List.of(session)));
+        SwingUtilities.invokeLater(decision);
+        await(() -> edt(() -> java.util.Arrays.stream(java.awt.Window.getWindows())
+                .anyMatch(window -> window instanceof MigrationDeploymentDialog && window.isShowing())));
+        var dialog = edt(() -> java.util.Arrays.stream(java.awt.Window.getWindows())
+                .filter(window -> window instanceof MigrationDeploymentDialog && window.isShowing()).findFirst().orElseThrow());
+        try {
+            var inspect = edt(() -> button(dialog, "Revisar destino"));
+            var apply = edt(() -> button(dialog, "Aplicar migraciones"));
+            var confirm = edt(() -> button(dialog, "Confirmo el ambiente destino y la revisión del SQL"));
+            edt(() -> {
+                confirm.doClick(0);
+                require(!apply.isEnabled(), "Confirmation alone enabled migration");
+                inspect.doClick(0);
+                return null;
+            });
+            await(() -> edt(inspect::isEnabled));
+            edt(() -> {
+                require(!apply.isEnabled(), "A refreshed review retained a previous confirmation");
+                confirm.doClick(0);
+                require(apply.isEnabled(), "A reviewed and confirmed migration remained disabled");
+                apply.doClick(0);
+                return null;
+            });
+            var accepted = decision.get(20, TimeUnit.SECONDS);
+            require(accepted.accepted() && accepted.review() != null, "Dialog did not pass its review to the deployment");
+            session.execute("CREATE TABLE dialog_destination_change(id INTEGER)", 10);
+            try {
+                com.nexodb.db.MigrationService.migrate(session.connection(), DatabaseType.H2, migrations, () -> false,
+                        accepted.environment(), accepted.review());
+                throw new AssertionError("A reviewed dialog applied after target changes");
+            } catch (com.nexodb.db.MigrationService.TargetReviewException expected) {
+                require(com.nexodb.db.MigrationService.history(session.connection(), DatabaseType.H2).isEmpty(),
+                        "Rejecting the dialog wrote migration history");
+                require(session.execute("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME IN "
+                        + "('DIALOG_DEPLOY_PROBE','adisdb_schema_history')", 1).rows().get(0).equals(List.of(0L)),
+                        "Rejecting the dialog created a table");
+            }
+        } finally {
+            edt(() -> { dialog.dispose(); return null; });
+        }
+    }
+
+    private static AbstractButton button(Container root, String text) {
+        for (Component item : root.getComponents()) {
+            if (item instanceof AbstractButton candidate && text.equals(candidate.getText())) return candidate;
+            if (item instanceof Container nested) {
+                AbstractButton match = button(nested, text);
+                if (match != null) return match;
+            }
+        }
+        return null;
     }
 
     private static Transferable fileList(Path... files) {

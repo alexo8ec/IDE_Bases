@@ -1,5 +1,23 @@
 # Matriz de paridad profesional
 
+## En desarrollo · Revisión del destino y del rollback en Database DevOps
+
+AdisDB comprueba que el rollback recupere la huella estructural y vuelve a comprobar el esquema del destino antes de desplegar. La verificación se extiende a los cambios de definición y estado de los objetos programables visibles. El ensayo de promoción desde CI en staging externo sigue pendiente. [Pruebas](TEST_MATRIX.md#en-desarrollo--validación-de-objetos-programables)
+
+El recibo de promoción vincula revisión, compilado, aprobación, destino y auditoría. El mismo ejecutor que invoca GitHub bloqueó promociones incompatibles con PostgreSQL y TLS en un destino desechable. [Pruebas](TEST_MATRIX.md#en-desarrollo--recibo-de-promoción-en-ci)
+
+## En desarrollo · Cobertura de la inspección frente a DataGrip
+
+El informe de AdisDB distingue los hallazgos confirmados de lo que queda por inspeccionar debido al catálogo, los límites de análisis o el tipo de sentencia. Siguen pendientes la cobertura avanzada por dialecto y los recorridos gráficos de Linux y macOS. [Pruebas](TEST_MATRIX.md#en-desarrollo--cobertura-de-la-inspección-sql)
+
+## En desarrollo · Inspecciones simultáneas frente a DataGrip
+
+Cada consulta mantiene su propia tarea de análisis y muestra los errores de análisis junto a su informe. La prueba del editor en MySQL y MariaDB comprueba el salto a la sentencia y la invalidación de la posición al editar. Queda ampliar la cobertura gráfica. [Pruebas](TEST_MATRIX.md#en-desarrollo--inspecciones-simultáneas)
+
+## En desarrollo · Navegación de inspecciones frente a DataGrip
+
+AdisDB incorpora un informe de inspección por consulta con salto al identificador mediante Intro o doble clic. Windows verificó la navegación con Unicode y la desactivación al editar el texto analizado. Quedan la prueba gráfica en las plataformas restantes y la validación de más diagnósticos por dialecto. [Pruebas](TEST_MATRIX.md#en-desarrollo--navegación-a-incidencias-sql)
+
 ## En desarrollo · Rendimiento de catálogos grandes
 
 AdisDB verificó la lectura de 5.000 tablas y transferencias de 10.002 filas con PostgreSQL, MySQL y MariaDB. El análisis de transacciones deja de ejecutarse durante la lectura de metadatos. En PostgreSQL, el p95 de la instantánea completa bajó de 7,47 s a 1,97 s frente al JAR anterior. [Mediciones](PERFORMANCE_BENCHMARKS.md#línea-base-de-catálogo-y-transferencia)

@@ -67,7 +67,6 @@ public final class QueryPanel extends JPanel {
     private static final Pattern TABLE_NAME_PATTERN = Pattern.compile(
             "(?is)\\b(?:FROM|UPDATE|INTO|TABLE)\\s+((?:[`\"\\w$-]+\\.)?[`\"\\w$-]+)");
     private SqlEditorPane editor;
-    private SwingWorker<List<SqlSemanticInspection.Finding>, Void> sqlInspectionWorker;
     private SwingWorker<SqlRoutineSignatures.Resolution, Void> routineSignatureWorker;
     private final JTabbedPane queryTabs;
     private final boolean workspaceMode;
@@ -86,7 +85,14 @@ public final class QueryPanel extends JPanel {
         final JLabel label=new JLabel();
         SqlEditorSearchPanel editorView;
         JComponent tab;
+        SwingWorker<SqlSemanticInspection.Report, Void> inspection;
         final QueryOutput output=new QueryOutput();
+
+        void cancelInspection() {
+            var pending = inspection;
+            inspection = null;
+            if (pending != null) pending.cancel(true);
+        }
     }
     private static final class QueryOutput {
         final JTextArea messages = new JTextArea();
@@ -279,6 +285,7 @@ public final class QueryPanel extends JPanel {
         draftTimer.stop();
         if (routineSignatureWorker != null) routineSignatureWorker.cancel(true);
         if (columnWorker != null && !columnWorker.isDone()) columnWorker.cancel(true);
+        documents.values().forEach(DocumentState::cancelInspection);
         if (queryOperation != null) queryOperation.requestCancel();
         else if (worker != null && !worker.isDone()) worker.cancel(true);
         resultPanels().toList().forEach(QueryResultPanel::disposePanel);
@@ -406,6 +413,7 @@ public final class QueryPanel extends JPanel {
         int index=queryEditors.indexOf(pane);if(index<0||!canChangeQuery())return;
         DocumentState closing = documents.get(pane);
         if (!resultPanels(closing.output.tabs).allMatch(QueryResultPanel::mayDiscardChanges)) return;
+        closing.cancelInspection();
         saveQueryOptions();
         boolean queryVisible = selectedQueryEditor() != null;
         changingQuery = true;
@@ -795,8 +803,16 @@ public final class QueryPanel extends JPanel {
     }
 
     private void inspectSql(SqlEditorPane pane) {
+        inspectSql(pane, true);
+    }
+
+    private void inspectSql(SqlEditorPane pane, boolean allowSelection) {
+        DocumentState state = documents.get(pane);
+        if (disposed || state == null) return;
         String original = pane.documentText();
-        String selection = pane.getSelectedText();
+        var inspectedDocument = pane.getDocument();
+        long revision = pane.textRevision();
+        String selection = allowSelection ? pane.getSelectedText() : null;
         boolean selected = selection != null && !selection.isBlank();
         String script = selected ? selection : original;
         int start = selected ? pane.getSelectionStart() : 0;
@@ -804,103 +820,63 @@ public final class QueryPanel extends JPanel {
         JdbcSession active = session;
         var dialect = active == null ? DatabaseType.GENERIC : active.profile().type();
         String database = activeDatabase();
-        if (sqlInspectionWorker != null) sqlInspectionWorker.cancel(true);
+        java.util.function.BooleanSupplier current = () -> !disposed && documents.get(pane) == state
+                && pane.getDocument() == inspectedDocument && pane.textRevision() == revision
+                && active == session && database.equals(activeDatabase());
+        state.cancelInspection();
         statusConsumer.accept(tr("Inspeccionando SQL…"));
-        sqlInspectionWorker = new SwingWorker<>() {
-            @Override protected List<SqlSemanticInspection.Finding> doInBackground() throws Exception {
+        state.inspection = new SwingWorker<>() {
+            @Override protected SqlSemanticInspection.Report doInBackground() throws Exception {
                 if (active != null) {
                     try (var reader = active.borrowReadOnly(4_000)) {
                         var metadataSession = reader.session();
                         String catalog = metadataSession.connection().getCatalog();
-                        return SqlSemanticInspection.findings(script, dialect, line, metadataSession,
+                        return SqlSemanticInspection.report(script, dialect, line, metadataSession,
                                 database.isBlank() ? java.util.Objects.toString(catalog, "") : database);
                     } catch (SQLException unavailable) {
                         // Local checks remain available while metadata is unavailable.
                     }
                 }
-                return SqlSemanticInspection.findings(script, dialect, line, null, database);
+                return SqlSemanticInspection.report(script, dialect, line, null, database);
             }
 
             @Override protected void done() {
-                if (this != sqlInspectionWorker || isCancelled()) return;
-                sqlInspectionWorker = null;
-                if (!queryEditors.contains(pane)) return;
-                if (!original.equals(pane.documentText()) || active != session || !database.equals(activeDatabase())) {
-                    statusConsumer.accept(tr("Cambió el SQL o su conexión. Ejecuta la inspección nuevamente."));
+                if (this != state.inspection || isCancelled()) return;
+                state.inspection = null;
+                if (!current.getAsBoolean()) {
+                    if (pane == selectedQueryEditor()) {
+                        statusConsumer.accept(tr("Cambió el SQL o su conexión. Ejecuta la inspección nuevamente."));
+                    }
                     return;
                 }
                 try {
-                    var findings = get();
-                    statusConsumer.accept(tr("Inspección SQL terminada."));
-                    if (findings.isEmpty()) {
-                        JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this),
-                                tr("No se encontraron incidencias en los bloques SQL analizados."),
-                                tr("Inspección SQL"), JOptionPane.INFORMATION_MESSAGE);
-                    } else {
-                        showSqlFindings(pane, original, start, findings);
-                    }
+                    var report = get();
+                    if (pane == selectedQueryEditor()) statusConsumer.accept(tr("Inspección SQL terminada."));
+                    showSqlInspection(pane, start, report, current, "");
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 } catch (java.util.concurrent.ExecutionException error) {
-                    statusConsumer.accept(tr("No se pudo analizar el script SQL."));
-                    JOptionPane.showMessageDialog(DialogPosition.owner(QueryPanel.this),
-                            tr("No se pudo analizar el script SQL."), tr("Inspección SQL"), JOptionPane.WARNING_MESSAGE);
+                    String failure = tr("No se pudo analizar el script SQL.");
+                    if (pane == selectedQueryEditor()) statusConsumer.accept(failure);
+                    showSqlInspection(pane, start, new SqlSemanticInspection.Report(List.of(), List.of()), current, failure);
                 }
             }
         };
-        sqlInspectionWorker.execute();
+        state.inspection.execute();
     }
 
-    private void showSqlFindings(SqlEditorPane pane, String original, int start, List<SqlSemanticInspection.Finding> findings) {
-        var document = pane.getDocument().getDefaultRootElement();
-        String[] headers = {tr("Línea"), tr("Columna"), tr("Incidencia"), tr("Identificador")};
-        var table = new JTable(new javax.swing.table.AbstractTableModel() {
-            @Override public int getRowCount() { return findings.size(); }
-            @Override public int getColumnCount() { return headers.length; }
-            @Override public String getColumnName(int column) { return headers[column]; }
-            @Override public Class<?> getColumnClass(int column) { return column < 2 ? Integer.class : String.class; }
-            @Override public Object getValueAt(int row, int column) {
-                var found = findings.get(row);
-                var issue = found.issue();
-                int offset = start + found.start();
-                return switch (column) {
-                    case 0 -> issue.line();
-                    case 1 -> offset - document.getElement(document.getElementIndex(offset)).getStartOffset() + 1;
-                    case 2 -> tr(SqlSemanticInspection.label(issue));
-                    default -> issue.identifier();
-                };
-            }
-        });
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setAutoCreateRowSorter(true);
-        table.setRowSelectionInterval(0, 0);
-        table.getColumnModel().getColumn(0).setMaxWidth(70);
-        table.getColumnModel().getColumn(1).setMaxWidth(80);
-        table.getColumnModel().getColumn(2).setPreferredWidth(260);
-        var scroll = new JScrollPane(table);
-        scroll.setPreferredSize(new Dimension(560, Math.min(265, table.getRowHeight() * (findings.size() + 1) + 28)));
-        String navigate = tr("Ir a la incidencia");
-        Object[] options = {navigate, tr("Cerrar")};
-        var chooser = new JOptionPane(scroll, JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
-        var dialog = chooser.createDialog(DialogPosition.owner(this), tr("Inspección SQL"));
-        table.addMouseListener(new java.awt.event.MouseAdapter() {
-            @Override public void mouseClicked(java.awt.event.MouseEvent event) {
-                if (event.getClickCount() == 2 && table.rowAtPoint(event.getPoint()) >= 0) chooser.setValue(navigate);
-            }
-        });
-        try {
-            dialog.setVisible(true);
-            if (!navigate.equals(chooser.getValue()) || table.getSelectedRow() < 0 || !original.equals(pane.documentText())) return;
-            int index = queryEditors.indexOf(pane);
-            if (index < 0) return;
-            var found = findings.get(table.convertRowIndexToModel(table.getSelectedRow()));
-            int offset = start + found.start();
-            selectQuery(pane);
-            pane.goToError(found.issue().line(), offset - document.getElement(document.getElementIndex(offset)).getStartOffset() + 1);
-            pane.select(offset, start + found.end());
-        } finally {
-            dialog.dispose();
+    private void showSqlInspection(SqlEditorPane pane, int start, SqlSemanticInspection.Report result,
+                                   java.util.function.BooleanSupplier current, String failure) {
+        QueryOutput output = documents.get(pane).output;
+        for (int index = output.tabs.getTabCount() - 1; index >= 0; index--) {
+            if (output.tabs.getComponentAt(index) instanceof SqlInspectionPanel) output.tabs.removeTabAt(index);
         }
+        var report = new SqlInspectionPanel(pane, start, result, current,
+                () -> inspectSql(pane, false), output.tabs::remove, failure);
+        UiLanguage.addTab(output.tabs, new Object[]{UiLanguage.key("Inspección SQL")},
+                IconFactory.of(IconFactory.Kind.SEARCH, 16), report);
+        output.tabs.setSelectedComponent(report);
+        if (pane == selectedQueryEditor()) report.focusFindings();
     }
 
     public void renameCurrentQuery(){DocumentState d=documents.get(editor);String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre de la consulta:"),d.title);if(name!=null&&!name.isBlank()){d.title=name.trim();refreshTitle(editor);scheduleDraft();}}
@@ -1551,7 +1527,7 @@ public final class QueryPanel extends JPanel {
         try {
             statements = SqlText.executionStatements(sql, session.profile().type());
         } catch (java.io.IOException error) {
-            var diagnostic=com.nexodb.db.SqlDiagnostic.analyze(error,sql,executedDocument,scriptOffset);appendMessage(tr("Error"),diagnostic.display());executedEditor.markError(diagnostic.line(),diagnostic.column(),diagnostic.explanation());addDiagnosticTab("Error",diagnostic,()->locateError(executedEditor,executedDocument,diagnostic));locateError(executedEditor,executedDocument,diagnostic);
+            var diagnostic=com.nexodb.db.SqlDiagnostic.analyze(error,sql,executedDocument,scriptOffset);appendMessage(tr("Error"),diagnostic.display());if(executedEditor.documentText().equals(executedDocument))executedEditor.markError(diagnostic.line(),diagnostic.column(),diagnostic.explanation());addDiagnosticTab("Error",diagnostic,()->locateError(executedEditor,executedDocument,diagnostic));locateError(executedEditor,executedDocument,diagnostic);
             return;
         }
         if (statements.isEmpty()) return;
@@ -2077,6 +2053,7 @@ public final class QueryPanel extends JPanel {
     }
 
     private void updateActions() {
+        if (outputTabs.getSelectedComponent() instanceof SqlInspectionPanel inspection) inspection.refreshValidity();
         boolean connected = session != null && session.isOpen();
         boolean running = savingResult || queryRunning || externalBusy>0;
         boolean hasSql = editor != null && !editor.getText().isBlank();

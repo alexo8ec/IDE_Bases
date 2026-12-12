@@ -32,10 +32,18 @@ public final class MigrationService {
     public record History(int rank,String version,String description,String script,String checksum,String installedBy,Instant installedOn,long executionMs,boolean success) {}
     public record Plan(Migration migration,Status status,History history,String detail) {}
     public record Result(int applied,long executionMs,List<String> versions) {}
+    public record TargetReview(String fingerprint, List<String> versions) {
+        public TargetReview { versions = List.copyOf(versions); }
+        public int pending() { return versions.size(); }
+    }
     public enum Severity { ERROR, WARNING }
     public record ValidationIssue(Severity severity,String version,String message) {}
     public record Validation(List<ValidationIssue> issues,boolean executable,String summary) {}
     public record RollbackResult(String version,long executionMs,String script) {}
+
+    public static final class TargetReviewException extends SQLException {
+        private TargetReviewException(String message) { super(message, "55000"); }
+    }
 
     public static final class PartialPromotionException extends SQLException {
         private PartialPromotionException(Exception cause) {
@@ -132,7 +140,7 @@ public final class MigrationService {
     }
 
     public static List<History> history(Connection connection,DatabaseType type) throws SQLException {
-        ensureHistory(connection,type);
+        if (!tableExists(connection,type)) return List.of();
         List<History> result = new ArrayList<>();
         try (Statement statement=connection.createStatement();ResultSet rows=statement.executeQuery(
                 "SELECT installed_rank,version,description,script,checksum,installed_by,installed_on,execution_ms,success FROM "+quote(type,HISTORY_TABLE)+" ORDER BY installed_rank")) {
@@ -162,21 +170,146 @@ public final class MigrationService {
     }
 
     public static Result migrate(Connection connection,DatabaseType type,Path folder,BooleanSupplier cancelled) throws Exception {
-        return migrate(connection, type, folder, cancelled, false);
+        return migrate(connection, type, folder, cancelled, false, "", null);
     }
 
     public static Result promote(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled) throws Exception {
-        return migrate(connection, type, folder, cancelled, true);
+        return migrate(connection, type, folder, cancelled, true, "", null);
+    }
+
+    public static Result migrate(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled,
+                                 String environment, String review) throws Exception {
+        return migrate(connection, type, folder, cancelled, false, environment, review);
+    }
+
+    public static Result promote(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled,
+                                  String environment, String review) throws Exception {
+        return migrate(connection, type, folder, cancelled, true, environment, review);
+    }
+
+    /** Reads the current destination and approved plan without creating migration history. */
+    public static TargetReview reviewTarget(Connection connection, DatabaseType type, Path folder,
+                                            String environment) throws Exception {
+        synchronized (connection) {
+            try (var pin = ManagedConnection.pin(connection)) {
+                requireAutocommit(connection, type);
+                return targetReview(connection, type, validatedPlan(connection, type, folder), environment);
+            }
+        }
+    }
+
+    private static List<Plan> validatedPlan(Connection connection, DatabaseType type, Path folder) throws Exception {
+        var plan = plan(connection, type, folder);
+        var validation = validate(plan);
+        if (!validation.executable()) throw new SQLException(validation.issues().stream()
+                .filter(issue -> issue.severity() == Severity.ERROR).map(ValidationIssue::message)
+                .collect(java.util.stream.Collectors.joining("; ")));
+        return plan;
+    }
+
+    private static TargetReview targetReview(Connection connection, DatabaseType type, List<Plan> plan,
+                                              String environment) throws Exception {
+        String schema = switch (type) {
+            case ORACLE -> JdbcDatabaseContext.oracleSchema(connection);
+            case SQLITE, MYSQL, MARIADB -> null;
+            default -> connection.getSchema();
+        };
+        var warnings = new ArrayList<String>();
+        String structure = MigrationSandboxService.fingerprint(connection, type, type == DatabaseType.ORACLE ? schema : null,
+                warnings, "Destino");
+        if (structure == null) {
+            throw new TargetReviewException("No se pudo verificar la estructura del destino. Revisa los permisos del catálogo.");
+        }
+        var metadata = connection.getMetaData();
+        var review = new StringBuilder();
+        appendReview(review, "adisdb-target-review-v1", type.name(), environment,
+                reviewEndpoint(metadata.getURL(), type), metadata.getUserName(), effectiveUser(connection, type),
+                connection.getCatalog(), schema, Boolean.toString(connection.isReadOnly()), structure);
+        List<String> pending = new ArrayList<>();
+        for (Plan item : plan) {
+            if (item.status() == Status.PENDING) {
+                Migration migration = item.migration();
+                Path artifact = migration.file().getParent();
+                String approval = MigrationApprovalService.isProtectedArtifact(artifact)
+                        ? MigrationApprovalService.read(artifact).approvalHash() : "";
+                appendReview(review, "pending", migration.version(), migration.checksum(), approval);
+                pending.add(migration.version());
+            } else if (item.history() != null) {
+                History row = item.history();
+                appendReview(review, "history", Integer.toString(row.rank()), row.version(),
+                        row.checksum(), Boolean.toString(row.success()));
+            }
+        }
+        return new TargetReview(hex(review.toString().getBytes(StandardCharsets.UTF_8)), pending);
+    }
+
+    private static void appendReview(StringBuilder review, String... values) {
+        for (String value : values) {
+            if (value == null) review.append("-1:");
+            else review.append(value.length()).append(':').append(value);
+        }
+    }
+
+    private static String reviewEndpoint(String url, DatabaseType type) {
+        if (url == null || (type != DatabaseType.POSTGRESQL && type != DatabaseType.MARIADB)) return url;
+        int query = url.indexOf('?');
+        if (query < 0) return url;
+        String certificateOption = type == DatabaseType.POSTGRESQL ? "sslrootcert=" : "serverSslCert=";
+        String parameters = java.util.Arrays.stream(url.substring(query + 1).split("&"))
+                .filter(option -> !option.regionMatches(true, 0, certificateOption, 0, certificateOption.length()))
+                .collect(java.util.stream.Collectors.joining("&"));
+        return parameters.isEmpty() ? url.substring(0, query) : url.substring(0, query + 1) + parameters;
+    }
+
+    private static String effectiveUser(Connection connection, DatabaseType type) throws SQLException {
+        String query = switch (type) {
+            case POSTGRESQL -> "SELECT CURRENT_USER, current_setting('search_path')";
+            case H2 -> "SELECT CURRENT_USER";
+            case MYSQL, MARIADB -> "SELECT CURRENT_USER(), CURRENT_ROLE()";
+            case SQLSERVER -> "SELECT USER_NAME(), SUSER_SNAME()";
+            case ORACLE -> "SELECT SYS_CONTEXT('USERENV', 'CURRENT_USER') FROM DUAL";
+            default -> null;
+        };
+        if (query == null) return "";
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery(query)) {
+            if (!rows.next() || rows.getString(1) == null) throw new TargetReviewException("No se pudo verificar el usuario efectivo.");
+            var result = new StringBuilder();
+            for (int column = 1; column <= rows.getMetaData().getColumnCount(); column++) {
+                appendReview(result, rows.getString(column));
+            }
+            return result.toString();
+        }
+    }
+
+    private static void requireAutocommit(Connection connection, DatabaseType type) throws SQLException {
+        if(!supported(type))throw new IllegalArgumentException("Las migraciones versionadas requieren un motor SQL relacional reconocido.");
+        if(!connection.getAutoCommit())throw new SQLException("Finaliza la transacción actual antes de ejecutar migraciones.");
     }
 
     private static Result migrate(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled,
-                                  boolean verify) throws Exception {
-        if(!supported(type))throw new IllegalArgumentException("Las migraciones versionadas requieren un motor SQL relacional reconocido.");
-        if(!connection.getAutoCommit())throw new SQLException("Finaliza la transacción actual antes de ejecutar migraciones.");
-        List<Plan> plan=plan(connection,type,folder);
-        Validation validation=validate(plan);
-        if(!validation.executable())throw new SQLException(validation.issues().stream().filter(i->i.severity()==Severity.ERROR).map(ValidationIssue::message).collect(java.util.stream.Collectors.joining("; ")));
+                                  boolean verify, String environment, String review) throws Exception {
+        synchronized (connection) {
+            try (var pin = ManagedConnection.pin(connection)) {
+                requireAutocommit(connection, type);
+                return migratePinned(connection, type, folder, cancelled, verify, environment, review);
+            }
+        }
+    }
+
+    private static Result migratePinned(Connection connection, DatabaseType type, Path folder, BooleanSupplier cancelled,
+                                        boolean verify, String environment, String review) throws Exception {
+        List<Plan> plan = validatedPlan(connection, type, folder);
         List<Migration> pending=plan.stream().filter(item->item.status()==Status.PENDING).map(Plan::migration).toList();
+        if (pending.isEmpty()) return new Result(0, 0, List.of());
+        boolean guarded = verify || pending.stream().anyMatch(item -> MigrationApprovalService.isProtectedArtifact(item.file().getParent()));
+        if (guarded && (review == null || !review.matches("[0-9a-f]{64}"))) {
+            throw new TargetReviewException("Revisa el esquema del destino y confirma su huella antes de aplicar.");
+        }
+        if (review != null && !review.equals(targetReview(connection, type, plan, environment).fingerprint())) {
+            throw new TargetReviewException("Cambió el esquema, la cuenta o el plan del destino desde la revisión. Vuelve a revisar antes de aplicar.");
+        }
+        if (cancelled.getAsBoolean()) throw new CancellationException("Migración cancelada antes de escribir.");
+        ensureHistory(connection,type);
         int rank=history(connection,type).stream().mapToInt(History::rank).max().orElse(0);List<String> applied=new ArrayList<>();long totalStart=System.nanoTime();
         for(Migration migration:pending){if(cancelled.getAsBoolean())throw new CancellationException("Migración cancelada antes de "+migration.script());long start=System.nanoTime();boolean transactional=transactionalDdl(type);boolean original=connection.getAutoCommit();
             if (transactional) connection.setAutoCommit(false);

@@ -72,8 +72,8 @@ public final class NativeSqlServerMigrationTest {
         if (!evidence.success()) throw new AssertionError("Sandbox approval failed: " + evidence.errors());
         MigrationApprovalService.write(artifact, evidence);
 
-        equal(1, MigrationService.promote(connection, ENGINE, migrations, () -> false).applied());
-        equal(0, MigrationService.promote(connection, ENGINE, migrations, () -> false).applied());
+        equal(1, promoteReviewed(connection, migrations).applied());
+        equal(0, promoteReviewed(connection, migrations).applied());
         var installed = MigrationService.history(connection, ENGINE).get(0);
         equal(true, installed.success());
         if (installed.installedOn() == null) throw new AssertionError("Missing installation date");
@@ -101,11 +101,23 @@ public final class NativeSqlServerMigrationTest {
 
     private static void rejectPromotion(Connection connection, Path migrations, String state) throws Exception {
         try {
-            MigrationService.promote(connection, ENGINE, migrations, () -> false);
+            promoteReviewed(connection, migrations);
             throw new AssertionError("Failed promotion was accepted");
         } catch (SQLException failure) {
             equal(state, failure.getSQLState());
         }
+    }
+
+    private static MigrationService.Result promoteReviewed(Connection connection, Path migrations) throws Exception {
+        MigrationService.TargetReview review;
+        try {
+            review = MigrationService.reviewTarget(connection, ENGINE, migrations, "staging");
+        } catch (MigrationService.TargetReviewException failure) {
+            var warnings = new java.util.ArrayList<String>();
+            MigrationSandboxService.fingerprint(connection, ENGINE, null, warnings, "SQL Server fixture");
+            throw new AssertionError(warnings.toString(), failure);
+        }
+        return MigrationService.promote(connection, ENGINE, migrations, () -> false, "staging", review.fingerprint());
     }
 
     private static void sql(Connection connection, String... commands) throws SQLException {

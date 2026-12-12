@@ -107,6 +107,17 @@ public final class NativeMysqlFamilyPromotionTest {
     private static String promoteCli(DatabaseType engine, int port, Path fixture, Path folder, String database,
                                      char[] password, boolean trust, int expectedStatus)
             throws Exception {
+        String review = null;
+        if (trust) {
+            var preview = invokePromotion(engine, port, fixture, folder, database, password, true, true, null, 0);
+            review = (String) Json.object(preview).get("review");
+        }
+        return invokePromotion(engine, port, fixture, folder, database, password, trust, false, review, expectedStatus);
+    }
+
+    private static String invokePromotion(DatabaseType engine, int port, Path fixture, Path folder, String database,
+                                          char[] password, boolean trust, boolean reviewOnly, String review, int expectedStatus)
+            throws Exception {
         var command = new java.util.ArrayList<String>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         command.add("-Dfile.encoding=UTF-8");
@@ -117,7 +128,10 @@ public final class NativeMysqlFamilyPromotionTest {
             command.add("-Djavax.net.ssl.trustStorePassword=fixture-truststore");
         }
         command.addAll(java.util.List.of("-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli",
-                "migration", "promote", engine.name(), folder.toString(), "staging", "127.0.0.1:" + port + "/" + database, "APLICAR"));
+                "migration", reviewOnly ? "review-target" : "promote", engine.name(), folder.toString(), "staging",
+                "127.0.0.1:" + port + "/" + database));
+        if (!reviewOnly) command.add("APLICAR");
+        if (review != null) command.add(review);
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
         var env = builder.environment();
         env.remove("ADISDB_MARIA_EDITOR_PASSWORD");
@@ -176,13 +190,19 @@ public final class NativeMysqlFamilyPromotionTest {
         }
     }
 
+    private static MigrationService.Result promoteReviewed(java.sql.Connection connection, DatabaseType engine, Path folder)
+            throws Exception {
+        var review = MigrationService.reviewTarget(connection, engine, folder, "staging");
+        return MigrationService.promote(connection, engine, folder, () -> false, "staging", review.fingerprint());
+    }
+
     private static void verifyResult(DatabaseType engine, java.sql.Connection connection, String scenario, Path folder) throws Exception {
         if (scenario.equals("approved")) {
-            require(MigrationService.promote(connection, engine, folder, () -> false).applied() == 1, "Approval did not apply");
-            require(MigrationService.promote(connection, engine, folder, () -> false).applied() == 0, "Approval reapplied");
+            require(promoteReviewed(connection, engine, folder).applied() == 1, "Approval did not apply");
+            require(promoteReviewed(connection, engine, folder).applied() == 0, "Approval reapplied");
         } else {
             try {
-                MigrationService.promote(connection, engine, folder, () -> false);
+                promoteReviewed(connection, engine, folder);
                 throw new AssertionError("A failed artifact was accepted");
             } catch (SQLException error) {
                 if (scenario.equals("partial")) {
@@ -194,7 +214,7 @@ public final class NativeMysqlFamilyPromotionTest {
                 }
             }
             try {
-                MigrationService.promote(connection, engine, folder, () -> false);
+                promoteReviewed(connection, engine, folder);
                 throw new AssertionError("A failed artifact was silently replayed");
             } catch (SQLException expected) {
                 require(!(expected instanceof MigrationService.PartialPromotionException), "The retry attempted writes");

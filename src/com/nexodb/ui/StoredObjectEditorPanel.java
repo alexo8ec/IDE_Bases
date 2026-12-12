@@ -109,7 +109,23 @@ public final class StoredObjectEditorPanel extends JPanel {
         editor.setEditable(!saving);
     }
     private String restoreFormat(String fallback){if(formats==null||original==null)return fallback;try{return formats.load(formatKey,original.hash()).orElse(fallback);}catch(Exception ignored){return fallback;}}
-    private void showDiagnostic(Throwable error,String sql,String document,int offset){var diagnostic=SqlDiagnostic.analyze(error,sql,document,offset);status.setText(diagnostic.explanation()+(diagnostic.precise()?" · "+tr("Línea ")+diagnostic.line():""));if(diagnostic.precise()){editor.markError(diagnostic.line(),diagnostic.column(),diagnostic.explanation());editor.goToError(diagnostic.line(),diagnostic.column());}footer.add(new SqlErrorPanel(diagnostic,()->editor.goToError(diagnostic.line(),diagnostic.column())),BorderLayout.CENTER);footer.revalidate();footer.repaint();}
+    private void showDiagnostic(Throwable error, String sql, String document, int offset) {
+        var diagnostic = SqlDiagnostic.analyze(error, sql, document, offset);
+        status.setText(diagnostic.explanation() + (diagnostic.precise() ? " · " + tr("Línea ") + diagnostic.line() : ""));
+        if (diagnostic.precise() && document.equals(editor.getText())) {
+            editor.markError(diagnostic.line(), diagnostic.column(), diagnostic.explanation());
+            editor.goToError(diagnostic.line(), diagnostic.column());
+        }
+        footer.add(new SqlErrorPanel(diagnostic, () -> {
+            if (document.equals(editor.getText())) {
+                editor.goToError(diagnostic.line(), diagnostic.column());
+            } else {
+                status.setText(tr("Cambió la definición SQL. Revisa el error con la nueva versión."));
+            }
+        }), BorderLayout.CENTER);
+        footer.revalidate();
+        footer.repaint();
+    }
     public void setDraft(String sql){if(original!=null||busy)throw new IllegalStateException("Solo se puede preparar un objeto nuevo.");saved=StoredProgramScript.editor(item,sql,false,session.profile().type());editor.restoreText(saved);}
     void setReplacementDraft(String sql) {
         if (original == null || busy) throw new IllegalStateException("El objeto de destino debe estar cargado.");

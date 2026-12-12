@@ -15,6 +15,8 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWLESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SCENARIOS = {
+    "toolbar": "QueryEngineToolbarWindowTest",
+    "structure": "MigrationSandboxServiceTest",
     "editor": "NativeMariaDbEditorCancellationTest",
     "diagram": "NativeMariaDbCatalogRelationshipTest",
     "sync": "NativeMysqlRowSynchronizationTest",
@@ -81,11 +83,14 @@ def promotion_accounts(secret, authority):
 
 
 def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False,
-                    promotion_secret=None, performance_secret=None):
+                    promotion_secret=None, performance_secret=None, toolbar=False):
     init = folder / "init.sql"
     backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
         account = "'adisdb_fixture'@'127.0.0.1'"
+        toolbar_sql = ("CREATE DATABASE adisdb_lab;\n"
+                       f"CREATE USER 'adisdb_lab'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
+                       "GRANT SELECT ON adisdb_lab.* TO 'adisdb_lab'@'127.0.0.1';\n") if toolbar else ""
         metrics = f"GRANT SELECT ON performance_schema.events_statements_summary_by_digest TO {account};\n" if performance else ""
         checkpoint_grants = (f"GRANT CREATE USER ON *.* TO {account};\n"
                              f"GRANT ALL ON adisdb_crash_qa.* TO {account} WITH GRANT OPTION;\n") if checkpoint else ""
@@ -95,7 +100,8 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
                         f"GRANT ALL ON adisdb_sync.* TO {account};\n"
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
                         f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants
-                        + promotion_accounts(promotion_secret, account) + performance_account(performance_secret), encoding="ascii")
+                        + promotion_accounts(promotion_secret, account) + performance_account(performance_secret)
+                        + toolbar_sql, encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
@@ -131,7 +137,8 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                 text = text.replace(secret, "[REDACTED]")
         return text
 
-    with tempfile.TemporaryDirectory(prefix="adisdb-maria-editor-") as tmp:
+    prefix = "adisdb-mysql-qa-" if scenario == "toolbar" and engine == "mysql" else "adisdb-maria-editor-"
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         folder = Path(tmp)
         data = folder / "data"
         classes = folder / "classes"
@@ -143,6 +150,10 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             sources = list(dict.fromkeys(sources))
         if scenario == "sync-cli":
             sources.append(test.with_name("ComparisonAndSymbolsTest.java"))
+        if scenario == "toolbar":
+            sources.append(ROOT / "tests/com/nexodb/db/ComparisonAndSymbolsTest.java")
+        if scenario == "structure":
+            sources.append(ROOT / "tests/com/nexodb/MetadataFixture.java")
         subprocess.run([java_compiler, "--release", "17", "-encoding", "UTF-8", "-cp", cp,
                         "-d", classes, *sources], check=True, timeout=60)
         with socket.socket() as reserve:
@@ -150,7 +161,7 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             port = reserve.getsockname()[1]
         initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine,
                                                        backup_secrets, scenario == "performance", scenario == "crash",
-                                                       promotion_secret, performance_secret)
+                                                       promotion_secret, performance_secret, toolbar=scenario == "toolbar")
         if promotion_secret:
             certificate = folder / "staging-cert.pem"
             key = folder / "staging-key.pem"
@@ -212,14 +223,22 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                 env["ADISDB_NATIVE_PROMOTION_PASSWORD"] = promotion_secret
             if performance_secret:
                 env["ADISDB_NATIVE_BENCH_PASSWORD"] = performance_secret
-            headless = "-Djava.awt.headless=false" if scenario == "diagram" else "-Djava.awt.headless=true"
-            package = "ui" if scenario in {"editor", "diagram"} else "db"
+            headless = "-Djava.awt.headless=false" if scenario in {"diagram", "toolbar"} else "-Djava.awt.headless=true"
+            package = "ui" if scenario in {"editor", "diagram", "toolbar"} else "db"
             options = [f"-Dadisdb.test.sqlite.driver={sqlite_driver}"] if sqlite_driver else []
             if scenario == "paging":
                 options.append("-Xmx96m")
             if scenario in {"backup-tasks", "performance"} and h2_driver:
                 options.append(f"-Dadisdb.test.h2.driver={h2_driver}")
             test_args = [str(port), folder, driver, engine]
+            if scenario == "structure":
+                test_args = ["--structure", engine.upper(), str(port), folder]
+            if scenario == "toolbar":
+                options.append("-Dflatlaf.uiScale=2")
+                test_args = [str(port), folder, driver]
+                if engine == "mysql":
+                    env["ADISDB_QA_MYSQL_PASSWORD"] = password
+                    test_args = ["mysql", str(port), "", driver, folder]
             if performance_secret:
                 options.append("-Xmx256m")
                 test_args.append(sqlite_driver or "-")
@@ -248,6 +267,8 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                                 ("reference", reference, "catalog-read"), ("candidate", app, "catalog-read")]
                 for label, jar, mode in attempts:
                     classpath = os.pathsep.join(map(str, (classes, jar, libraries / "*")))
+                    if scenario == "structure":
+                        classpath += os.pathsep + str(driver)
                     arguments = test_args if mode is None else [*test_args, mode]
                     if label:
                         print(f"Catalog repeat: {label} {mode}", flush=True)
@@ -338,7 +359,7 @@ if __name__ == "__main__":
         parser.error("--cut-network drops a COMMIT reply and requires --checkpoint-point after")
     if args.mysql_rewrite_batches and (args.engine != "mysql" or args.scenario != "crash"):
         parser.error("--mysql-rewrite-batches requires --engine mysql --scenario crash")
-    package = "ui" if args.scenario in {"editor", "diagram"} else "db"
+    package = "ui" if args.scenario in {"editor", "diagram", "toolbar"} else "db"
     source = args.test_source or ROOT / "tests" / "com" / "nexodb" / package / (SCENARIOS[args.scenario] + ".java")
     exercise(args.server_bin.resolve(strict=True), args.jar.resolve(strict=True), args.jdbc_driver.resolve(strict=True),
              source.resolve(strict=True), args.libraries.resolve(strict=True), args.scenario, args.engine,

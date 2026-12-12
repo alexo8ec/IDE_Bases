@@ -1261,14 +1261,19 @@ public final class SandboxProvidersTest {
             require(evidence.success(), "Fixture sandbox failed: " + evidence.errors());
             MigrationApprovalService.write(artifact, evidence);
             Path database = Files.createFile(root.resolve("promotion.sqlite")).toRealPath();
-            String rejected = promote(migrations, database, "staging", "APLICAR", 1);
+            String rejected = promote(migrations, database, "staging", "APLICAR", null, 1);
             require(rejected.contains("debe coincidir"), "Wrong environment accepted: " + rejected);
-            String applied = promote(migrations, database, "laboratorio", "APLICAR", 0);
+            String missing = promote(migrations, database, "laboratorio", "APLICAR", null, 1);
+            require(missing.contains("confirma su huella"), "The promotion should require a review: " + missing);
+            String preview = promote(migrations, database, "laboratorio", null, null, 0);
+            String previewJson = preview.lines().filter(line -> line.startsWith("{")).findFirst().orElseThrow();
+            String review = (String) com.nexodb.util.Json.object(previewJson).get("review");
+            String applied = promote(migrations, database, "laboratorio", "APLICAR", review, 0);
             require(applied.contains("\"applied\":1"), "Nothing applied: " + applied);
-            String repeated = promote(migrations, database, "laboratorio", "APLICAR", 0);
+            String repeated = promote(migrations, database, "laboratorio", "APLICAR", review, 0);
             require(repeated.contains("\"applied\":0"), "Migration was reapplied: " + repeated);
             Files.writeString(artifact.resolve("verify.sql"), "SELECT 2;");
-            String changed = promote(migrations, database, "laboratorio", "APLICAR", 1);
+            String changed = promote(migrations, database, "laboratorio", "APLICAR", review, 1);
             require(changed.contains("cambió después de ser aprobado"), "Wrong rejection: " + changed);
         } finally {
             try (var paths = Files.walk(root)) {
@@ -1278,13 +1283,15 @@ public final class SandboxProvidersTest {
     }
 
     private static String promote(Path migrations, Path database, String environment,
-                                  String confirmation, int expectedExit) throws Exception {
+                                  String confirmation, String review, int expectedExit) throws Exception {
         String javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var process = new ProcessBuilder(javaExecutable, "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+        var command = new java.util.ArrayList<>(List.of(javaExecutable, "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
                 "-Dadisdb.sqlite.driver=" + System.getProperty("adisdb.sqlite.driver", ""),
-                "-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli", "migration", "promote",
-                "SQLITE", migrations.toString(), environment, database.toString(), confirmation)
-                .redirectErrorStream(true);
+                "-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli", "migration",
+                confirmation == null ? "review-target" : "promote", "SQLITE", migrations.toString(), environment, database.toString()));
+        if (confirmation != null) command.add(confirmation);
+        if (review != null) command.add(review);
+        var process = new ProcessBuilder(command).redirectErrorStream(true);
         process.environment().put("ADISDB_PROMOTION_DATABASE", database.toString());
         process.environment().put("ADISDB_PROMOTION_ENVIRONMENT", "laboratorio");
         var running = process.start();

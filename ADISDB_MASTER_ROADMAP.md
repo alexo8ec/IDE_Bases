@@ -1,5 +1,15 @@
 # AdisDB — hoja maestra de ejecución
 
+**En desarrollo sobre 0.19.211.** El ejecutor de CI pasó revisión y promoción con TLS en PostgreSQL y SQL Server Developer. El workflow incorpora un ensayo alojado con datos desechables. Queda verificarlo en GitHub Actions y probar la promoción contra staging externo con permisos restringidos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--promoción-con-tls-en-sql-server-developer) · [Criterios](docs/CRITERIOS_PENDIENTES.md)
+
+**En desarrollo sobre 0.19.211.** El laboratorio compara columnas, claves, índices JDBC y definiciones de vistas antes y después de la compensación. El siguiente cierre de DevOps requiere vincular la aprobación al estado estructural del destino y comprobarlo antes de ejecutar DDL. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--verificación-del-rollback) · [Criterios](docs/CRITERIOS_PENDIENTES.md)
+
+**En desarrollo sobre 0.19.211.** La inspección SQL identifica el catálogo sin verificar, los límites de análisis y las sentencias fuera de alcance. Queda ampliar el análisis por dialecto y la cobertura gráfica de Linux y macOS. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cobertura-de-la-inspección-sql)
+
+**En desarrollo sobre 0.19.211.** Las inspecciones simultáneas quedan aisladas por consulta. MySQL y MariaDB amplían la evidencia de navegación a la sentencia cuando el servidor devuelve un error sin posición. Sigue pendiente la matriz gráfica de Linux y macOS. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--inspecciones-simultáneas)
+
+**En desarrollo sobre 0.19.211.** La inspección SQL queda integrada en la pestaña de consulta y valida el texto antes de navegar. El escenario de Windows verifica archivos con Unicode, cambio de pestaña y edición durante el análisis. Queda repetir el recorrido en Linux, macOS y con más motores. [Evidencia](docs/TEST_MATRIX.md#en-desarrollo--navegación-a-incidencias-sql)
+
 **En desarrollo sobre 0.19.210.** La lectura de metadatos deja de analizar SQL. La línea base reproducible pasa a **2/2** con PostgreSQL, MySQL y MariaDB y lleva Rendimiento y estabilidad a **10/10** y la nota global a **7,80/10**. [Mediciones](docs/PERFORMANCE_BENCHMARKS.md#línea-base-de-catálogo-y-transferencia)
 
 **Ensayo anterior sobre 0.19.210.** Las inserciones de varias filas estabilizaron la copia por lotes de MySQL y MariaDB bajo latencia. Concurrencia y estrés pasó a **2/2** tras un ensayo combinado en tres motores con cancelación, pérdida de conexión y consultas simultáneas. Este cambio llevó la nota global a **7,70/10**. [Mediciones](docs/PERFORMANCE_BENCHMARKS.md#transferencias-por-lotes-con-latencia)

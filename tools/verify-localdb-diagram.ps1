@@ -4,7 +4,7 @@ param(
     [Parameter(ParameterSetName = "test")][string]$Jar = 'build/nexodb-studio.jar',
     [Parameter(ParameterSetName = "test")][string]$Libraries = 'build/lib',
     [Parameter(ParameterSetName = "test")][switch]$Dark,
-    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor','Backup','Promotion','Paging')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor','Backup','Promotion','Paging','Structure')][string]$Scenario = 'Diagram',
     [Parameter(ParameterSetName = "test")][string]$H2Driver = 'build/h2-test.jar',
     [Parameter(ParameterSetName = "test")][ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [Parameter(ParameterSetName = "test")][string]$ReportRoot = 'build/qa-sqlserver-diagram',
@@ -85,9 +85,14 @@ $testName = switch ($Scenario) {
     'Backup' { 'NativePortableBackupTasksTest' }
     'Promotion' { 'NativeSqlServerMigrationTest' }
     'Paging' { 'NativeQueryStreamingTest' }
+    'Structure' { 'MigrationSandboxServiceTest' }
     default { 'NativeSqlServerDiagramCatalogTest' }
 }
 $sources = @((Join-Path $repo "tests/com/nexodb/db/$testName.java"))
+if ($Scenario -eq 'Structure') {
+    $testCp += ";$driver"
+    $sources += (Join-Path $repo 'tests/com/nexodb/MetadataFixture.java')
+}
 if ($Scenario -eq 'Routine') { $sources += (Join-Path $repo 'tests/com/nexodb/ui/NativeRoutineSignatureWindowTest.java') }
 if ($Scenario -eq 'Toolbar') {
     $sources = @((Join-Path $repo 'tests/com/nexodb/ui/QueryEngineToolbarWindowTest.java'),
@@ -143,6 +148,7 @@ try {
     if ($Scenario -eq 'Monitor') { $testArgs = @('--localdb', $port, $token, $driver) }
     if ($Scenario -eq 'Backup') { $testArgs = @('sqlserver', $port, $token, $driver, $fixture, (Resolve-Path -LiteralPath $H2Driver).Path) }
     if ($Scenario -eq 'Promotion') { $testArgs += $fixture }
+    if ($Scenario -eq 'Structure') { $testArgs = @('--structure-localdb', $port, $token) }
     $testJvm = @('-Djava.awt.headless=false')
     if ($Scenario -eq 'Paging') {
         $testArgs += @('sqlserver', $fixture)

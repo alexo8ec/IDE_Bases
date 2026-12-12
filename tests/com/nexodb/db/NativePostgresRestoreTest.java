@@ -279,6 +279,7 @@ public final class NativePostgresRestoreTest {
     }
 
     private static void verifyPromotion(int port, Path root, Path driver, char[] password) throws Exception {
+        Files.copy(root.resolve("server.crt"), root.resolve("review-ca.crt"));
         String rolePassword = java.util.UUID.randomUUID().toString();
         try (var staging = open(port, STAGING, driver, password); var rejected = open(port, REJECT, driver, password)) {
             execute(staging.connection(), "CREATE ROLE stage_writer LOGIN PASSWORD '" + rolePassword + "'");
@@ -302,14 +303,18 @@ public final class NativePostgresRestoreTest {
                     new MigrationSandboxService.IsolationEvidence("PostgreSQL de prueba", "qa-run", APPROVAL, true, true), sandbox);
         }, artifact, () -> false);
         if (!evidence.success()) throw new AssertionError(evidence.errors());
-        MigrationApprovalService.write(artifact, evidence);
-        String denied = promote(root, migrations, STAGING, port, "stage_reader", rolePassword, 1);
+        var approval = MigrationApprovalService.write(artifact, evidence);
+        String readerReview = targetReview(root, migrations, STAGING, port, "stage_reader", rolePassword);
+        String denied = promote(root, migrations, STAGING, port, "stage_reader", rolePassword, readerReview, 1);
+        String reviewed = targetReview(root, migrations, STAGING, port, "stage_writer", rolePassword);
+        verifyCiReceipt(root, migrations, port, rolePassword, reviewed, "reviewed", "REVISADA", approval, null);
         if (!denied.contains("42501"))
             throw new AssertionError("The CLI did not reject the read-only staging role with SQLSTATE 42501: " + denied);
         Files.writeString(up, approvedSql + "\nINSERT INTO stage_probe VALUES(13);");
         try {
-            if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 1).contains("artefacto cambió"))
+            if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, reviewed, 1).contains("artefacto cambió"))
                 throw new AssertionError("The changed artifact was not rejected by the approval check");
+            verifyCiReceipt(root, migrations, port, rolePassword, reviewed, "changed-artifact", "ARTEFACTO_RECHAZADO", null, null);
             try (var staging = open(port, STAGING, driver, password)) {
                 equal("0", scalar(staging.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
             }
@@ -319,16 +324,34 @@ public final class NativePostgresRestoreTest {
         try (var blocker = open(port, STAGING, driver, password)) {
             equal("1", scalar(blocker.connection(),
                     "SELECT CASE WHEN pg_try_advisory_lock(1972536486,790134) THEN 1 ELSE 0 END"));
-            if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 1).contains("bloqueo de promoción")) {
+            if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, reviewed, 1).contains("bloqueo de promoción")) {
                 throw new AssertionError("The CLI did not report the held promotion lock");
             }
             equal("0", scalar(blocker.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
         }
-        String result = promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 0);
-        if (!result.contains("\"applied\":1")) throw new AssertionError(result);
-        if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, 0).contains("\"applied\":0"))
+        String wrongRole = promote(root, migrations, STAGING, port, "stage_reader", rolePassword, reviewed, 1);
+        if (!wrongRole.contains("Cambió el esquema, la cuenta o el plan")) throw new AssertionError(wrongRole);
+        try (var staging = open(port, STAGING, driver, password)) {
+            execute(staging.connection(), "ALTER TABLE environment_marker ADD COLUMN destination_changed integer");
+            equal(approval.artifactHash(), MigrationApprovalService.artifactHash(artifact));
+            String refused = promote(root, migrations, STAGING, port, "stage_writer", rolePassword, reviewed, 1);
+            if (!refused.contains("Cambió el esquema, la cuenta o el plan")) throw new AssertionError(refused);
+            verifyCiReceipt(root, migrations, port, rolePassword, reviewed, "changed-target", "REVISION_DESTINO", approval, null);
+            equal("0", scalar(staging.connection(), "SELECT COUNT(*) FROM pg_tables"
+                    + " WHERE tablename IN ('stage_probe','adisdb_schema_history')"));
+        }
+        String fresh = targetReview(root, migrations, STAGING, port, "stage_writer", rolePassword);
+        if (fresh.equals(reviewed)) throw new AssertionError("The destination review did not change");
+        if (!verifyCiReceipt(root, migrations, port, rolePassword, fresh, "applied", "CORRECTA", approval, 1)) {
+            String result = promote(root, migrations, STAGING, port, "stage_writer", rolePassword, fresh, 0);
+            if (!result.contains("\"applied\":1")) throw new AssertionError(result);
+        }
+        verifyCiReceipt(root, migrations, port, rolePassword, fresh, "replay", "CORRECTA", approval, 0);
+        verifyCiReceipt(root, migrations, port, rolePassword, fresh, "missing-audit", "SIN_AUDITORIA", approval, 0);
+        if (!promote(root, migrations, STAGING, port, "stage_writer", rolePassword, fresh, 0).contains("\"applied\":0"))
             throw new AssertionError("Migración repetida");
-        if (!promote(root, migrations, REJECT, port, "stage_writer", rolePassword, 1).contains("22000"))
+        String rejectedReview = targetReview(root, migrations, REJECT, port, "stage_writer", rolePassword);
+        if (!promote(root, migrations, REJECT, port, "stage_writer", rolePassword, rejectedReview, 1).contains("22000"))
             throw new AssertionError("Se aceptó verify.sql sin filas");
         try (var staging = open(port, STAGING, driver, password); var rejected = open(port, REJECT, driver, password)) {
             equal("12", scalar(staging.connection(), "SELECT id FROM stage_probe"));
@@ -336,7 +359,95 @@ public final class NativePostgresRestoreTest {
             equal("1", scalar(staging.connection(), "SELECT COUNT(*) FROM adisdb_schema_history WHERE success"));
             equal("0", scalar(rejected.connection(), "SELECT COUNT(*) FROM pg_tables WHERE tablename='stage_probe'"));
         }
+        System.out.println("DESTINATION_DRIFT POSTGRESQL_CLI BLOCKED · changed schema and effective role rejected before DDL");
+
         System.out.println("TLS staging: restricted writer applied once, read-only role and altered approval rejected, empty verification rolled back");
+    }
+
+    private static boolean verifyCiReceipt(Path root, Path migrations, int port, String password,
+                                           String review, String label, String outcome,
+                                           MigrationApprovalService.Approval approval, Integer applied) throws Exception {
+        String reports = System.getenv("ADISDB_QA_CI_REPORTS");
+        if (reports == null) return false;
+        Path output = Path.of(reports).resolve(label);
+        Path jar = Path.of(System.getenv("ADISDB_QA_CI_JAR"));
+        String revision = System.getenv("ADISDB_QA_CI_REVISION");
+        String target = "localhost:" + port + "/" + STAGING;
+        var command = new java.util.ArrayList<>(List.of(
+                System.getenv("ADISDB_QA_CI_PYTHON"), System.getenv("ADISDB_QA_CI_RUNNER"),
+                "--jar", jar.toString(), "--migrations", migrations.toString(), "--output", output.toString(),
+                "--revision", revision, "--java", Path.of(System.getProperty("java.home"), "bin", "java").toString()));
+        boolean reviewOnly = outcome.equals("REVISADA");
+        if (reviewOnly) command.add("--review-only");
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+        var env = builder.environment();
+        env.put("ENGINE", "POSTGRESQL");
+        env.put("SELECTED_ENVIRONMENT", "staging");
+        env.put("EXPECTED_TARGET", target);
+        env.put("CONFIRMATION", "APLICAR");
+        env.put("TARGET_REVIEW", review);
+        env.put("ADISDB_PROMOTION_ENVIRONMENT", "staging");
+        env.put("ADISDB_PROMOTION_HOST", "localhost");
+        env.put("ADISDB_PROMOTION_PORT", Integer.toString(port));
+        env.put("ADISDB_PROMOTION_DATABASE", STAGING);
+        env.put("ADISDB_PROMOTION_USER", "stage_writer");
+        env.put("ADISDB_PROMOTION_PASSWORD", password);
+        env.put("PROMOTION_CA_PEM", Files.readString(root.resolve("server.crt")));
+        boolean auditDisabled = outcome.equals("SIN_AUDITORIA");
+        if (auditDisabled) {
+            env.put("JAVA_TOOL_OPTIONS", env.getOrDefault("JAVA_TOOL_OPTIONS", "") + " -Dnexodb.disableDraftPersistence=true");
+        }
+        var process = builder.start();
+        if (!process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("The CI executable exceeded its test deadline");
+        }
+        boolean success = reviewOnly || outcome.equals("CORRECTA");
+        equal(success ? 0 : 1, process.exitValue());
+        String receipt = Files.readString(output.resolve("promotion-result.json"));
+        Path auditPath = output.resolve("audit-log.properties");
+        equal(!auditDisabled, Files.exists(auditPath));
+        String auditFile = auditDisabled ? "" : Files.readString(auditPath);
+        for (String forbidden : List.of(password, "stage_writer", "localhost:", "BEGIN CERTIFICATE", "CREATE TABLE stage_probe")) {
+            if (receipt.contains(forbidden) || auditFile.contains(forbidden)) throw new AssertionError("Sensitive evidence field published");
+        }
+        var records = com.nexodb.util.Json.object(receipt);
+        equal(revision, records.get("revision"));
+        String jarDigest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(Files.readAllBytes(jar)));
+        equal(jarDigest, records.get("jarSha256"));
+        equal("POSTGRESQL", records.get("engine"));
+        equal("staging", records.get("environment"));
+        equal(outcome, records.get("outcome"));
+        equal(review, records.get("targetReview"));
+        equal(success, records.get("success"));
+        if (reviewOnly) equal(1, ((Number) records.get("pending")).intValue());
+        if (applied != null) {
+            equal(applied.intValue(), ((Number) records.get("applied")).intValue());
+            equal(applied == 1 ? List.of("1") : List.of(), records.get("versions"));
+        }
+        var approvals = approval == null ? List.of() : List.of(java.util.Map.of(
+                "version", "1", "artifactHash", approval.artifactHash(), "approvalHash", approval.approvalHash()));
+        equal(approvals, records.get("approvals"));
+        String targetHash = com.nexodb.util.AuditLog.fingerprint(target);
+        equal(targetHash, records.get("targetFingerprint"));
+        if (auditDisabled) {
+            equal("CORRECTA", records.get("cliOutcome"));
+            System.out.println("CI_RECEIPT missing-audit · success withheld when the audit record was unavailable");
+            return true;
+        }
+        var audit = com.nexodb.util.AtomicProperties.read(auditPath);
+        boolean linked = false;
+        for (String key : audit.stringPropertyNames()) {
+            if (!key.endsWith(".fingerprint") || !audit.getProperty(key).equals(records.get("attemptFingerprint"))) continue;
+            String prefix = key.substring(0, key.length() - "fingerprint".length());
+            if (outcome.equals(audit.getProperty(prefix + "outcome")) && targetHash.equals(audit.getProperty(prefix + "connection"))) {
+                linked = true;
+            }
+        }
+        if (!linked) throw new AssertionError("The CI receipt did not match its local audit");
+        System.out.println("CI_RECEIPT " + label + " · " + outcome + " · commit, JAR, target and audit verified");
+        return true;
     }
 
     private static void verifyPinnedSession(int port, Path driver, char[] password) throws Exception {
@@ -360,13 +471,23 @@ public final class NativePostgresRestoreTest {
         }
     }
 
-    private static String promote(Path root, Path migrations, String db, int port, String user, String password, int exit)
+    private static String targetReview(Path root, Path migrations, String db, int port, String user, String password)
             throws Exception {
+        String result = promote(root, migrations, db, port, user, password, null, 0);
+        String json = result.lines().filter(line -> line.startsWith("{")).findFirst().orElseThrow();
+        return (String) com.nexodb.util.Json.object(json).get("review");
+    }
+
+    private static String promote(Path root, Path migrations, String db, int port, String user, String password,
+                                  String review, int exit) throws Exception {
         var executable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var process = new ProcessBuilder(executable, "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
+        var command = new java.util.ArrayList<>(List.of(executable, "-Dfile.encoding=UTF-8", "-Dnexodb.disableDraftPersistence=true",
                 "-Dnexodb.settingsFile=" + root.resolve("settings.properties"),
-                "-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli", "migration", "promote",
-                "POSTGRESQL", migrations.toString(), "staging", "localhost:" + port + "/" + db, "APLICAR").redirectErrorStream(true);
+                "-cp", System.getProperty("java.class.path"), "com.nexodb.App", "--cli", "migration",
+                review == null ? "review-target" : "promote", "POSTGRESQL", migrations.toString(),
+                "staging", "localhost:" + port + "/" + db));
+        if (review != null) command.addAll(List.of("APLICAR", review));
+        var process = new ProcessBuilder(command).redirectErrorStream(true);
         var env = process.environment();
         env.put("ADISDB_PROMOTION_ENVIRONMENT", "staging");
         env.put("ADISDB_PROMOTION_HOST", "localhost");
@@ -374,7 +495,7 @@ public final class NativePostgresRestoreTest {
         env.put("ADISDB_PROMOTION_DATABASE", db);
         env.put("ADISDB_PROMOTION_USER", user);
         env.put("ADISDB_PROMOTION_PASSWORD", password);
-        env.put("ADISDB_PROMOTION_TLS_CA", root.resolve("server.crt").toString());
+        env.put("ADISDB_PROMOTION_TLS_CA", root.resolve(review == null ? "review-ca.crt" : "server.crt").toString());
         var running = process.start();
         if (!running.waitFor(45, java.util.concurrent.TimeUnit.SECONDS)) {
             running.destroyForcibly();
