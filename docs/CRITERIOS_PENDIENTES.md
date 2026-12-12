@@ -11,9 +11,9 @@ La [rúbrica de excelencia](../ADISDB_EXCELLENCE_SCORECARD.md) conserva sus doce
 | Editor SQL | 0,36 | Completar las inspecciones por dialecto, el renombrado por firma y la revisión de SQL dinámico. Comprobar la navegación a incidencias en escritorio. |
 | Seguridad e integridad | 0,36 | Completar la protección contra cambios de rol, destino y artefacto. Verificar la auditoría y la autenticidad del canal público. |
 | Experiencia, distribución y respaldos | 0,35 | Completar los recorridos con operadores y la instalación y actualización en macOS Intel y Apple Silicon. Confirmar firma, notarización y restauración por edición. |
-| DevOps y automatización | 0,18 | Completar la promoción auditada en staging con roles restringidos y evidencia de CI. |
+| Database DevOps | 0,10 | Repetir la operación `apply` desde CI contra una base de staging separada del runner con TLS, roles restringidos y auditoría. |
 | Inteligencia artificial | 0,24 | Verificar consentimiento, ejecución revisada, auditoría y calidad del SQL con proveedores y credenciales de laboratorio. |
-| **Total** | **2,10** | **7,90/10 como punto de partida.** |
+| **Total** | **2,02** | **7,98/10 como punto de partida.** |
 
 La autenticidad del canal y la firma pública suman **0,22** puntos pendientes. Con ese alcance aplazado, el máximo de esta rúbrica es **9,78/10**.
 
@@ -25,7 +25,7 @@ La autenticidad del canal y la firma pública suman **0,22** puntos pendientes. 
 | Oracle de laboratorio | Habilitar una edición licenciada con un PDB desechable. Separar las cuentas de administración, lectura, escritura y Data Pump por alcance. Conservar versión, edición y resultados de restauración y depuración. |
 | IA | Proporcionar credenciales de laboratorio para los proveedores habilitados mediante el almacén del IDE o `ADISDB_AI_LAB_API_KEY`. Registrar el modelo y ejecutar solo el conjunto sintético. |
 
-GitHub confirmó el ambiente `staging`, la regla de rama y la variable. El flujo preparado vincula el ensayo a ese ambiente y crea su propia base PostgreSQL en el runner. Queda ejecutarlo en GitHub. La conexión a una base externa sigue siendo necesaria para promover migraciones del proyecto con **apply**. Los laboratorios locales siguen disponibles para PostgreSQL, MySQL, MariaDB y SQL Server Developer. [Ambiente de GitHub](https://github.com/alexo8ec/IDE_Bases/settings/environments) · [Flujo de promoción](../.github/workflows/promote-migrations.yml) · [Evidencia](TEST_MATRIX.md#en-desarrollo--aceptación-de-entornos)
+GitHub confirmó el ambiente `staging`, la regla de rama y la variable. El ensayo completó una promoción sintética con su base PostgreSQL desechable en el runner. La operación **apply** sobre migraciones del proyecto sigue requiriendo un destino independiente. [Ambiente de GitHub](https://github.com/alexo8ec/IDE_Bases/settings/environments) · [Flujo de promoción](../.github/workflows/promote-migrations.yml) · [Evidencia](TEST_MATRIX.md#019211--ensayo-alojado-en-staging)
 
 ## Entornos de aceptación
 
@@ -72,7 +72,7 @@ Los entornos indicados son objetivos de prueba. Por cada ejecución se registran
 
 | Criterio vigente y nota | Riesgo | Evidencia requerida para obtener 2 puntos |
 |---|---|---|
-| Automatización · CI y promoción **1/2** | El entorno de CI publica o promueve un candidato distinto al probado. | El ejecutor de CI vinculó commit, JAR, artefacto, aprobación, destino y resultado con la auditoría en PostgreSQL desechable. Probó cambios incompatibles y ausencia de auditoría. Queda ejecutar el workflow contra staging externo con los roles definidos. [Pruebas](TEST_MATRIX.md#en-desarrollo--recibo-de-promoción-en-ci) |
+| Automatización · CI y promoción **2/2** | El entorno de CI publica o promueve un candidato distinto al probado. | GitHub Actions ejecutó el ensayo de `staging` con PostgreSQL desechable, TLS y una cuenta restringida. Los seis recibos vinculan commit, JAR, artefacto aprobado, destino y auditoría. Los bloqueos por cambios, la primera aplicación, el reintento y la ausencia de auditoría quedaron verificados. [Pruebas](TEST_MATRIX.md#019211--ensayo-alojado-en-staging) |
 | Automatización · MCP local **2/2** | Exposición de datos o acceso a un perfil no aprobado. | PostgreSQL se verificó con el cliente de referencia stdio y con el SDK oficial Python, en modo de catálogo autorizado por el operador. Los clientes comprobaron columnas permitidas, perfiles ajenos, denegaciones de escritura y ausencia de secretos en la respuesta y la auditoría. La revisión previa de migraciones mantiene sus pruebas. [Evidencia](TEST_MATRIX.md#en-desarrollo--catálogo-postgresql-por-mcp) |
 | Respaldos · Ensayos y recuperación a un instante **1/2** | Un respaldo válido no es restaurable o pierde datos relacionados. | En todos los motores y formatos anunciados, crear respaldos automatizados, verificar checksum y restaurar en un destino aislado desde las entradas soportadas. Comprobar conteo, contenido y restricciones. Si se ofrece recuperación a un instante, ensayar un punto entre dos cambios identificados con los mecanismos del motor. |
 | IA · Contexto y consentimiento **1/2** | Envío de un esquema no aprobado o exposición de secretos. | En laboratorio con cada proveedor anunciado, preparar contexto con secretos sintéticos, revisar el cuerpo, cancelar y confirmar otro caso. Un cambio del destino o del contexto debe invalidar la revisión. El cuerpo enviado debe coincidir con el aprobado y no contener los secretos sembrados. |

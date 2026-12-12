@@ -1,11 +1,11 @@
 {
   "product": "AdisDB",
-  "version": "0.19.211",
-  "generatedAtUtc": "2026-12-11T09:39:43.1956937-05:00",
+  "version": "0.19.212",
+  "generatedAtUtc": "2026-12-12T17:37:20.4486148-05:00",
   "windows": {
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "16430e6f4068d9cde55e420db960443256387061c20eb1f82e3132b0f6d69f80",
+      "sha256": "aa657dd963c300e292e1838412182f888bcf1e9a773af5ba0aa2f4d3d0551b90",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -14,7 +14,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "11d82afc0054bfbb68fceb8f7e843ec04032f99cb77208cec2ff820aa3db2495",
+      "sha256": "926e63241d70dc873b455f3ceef58c525be11b2eef1656f632ac5fed036bf7a1",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -32,6 +32,6 @@
     "requirement": "publish through a signed APT/RPM repository for publisher authentication"
   },
   "android": {
-    "status": "verified-by-tools/verify-android.py"
+    "status": "retained-from-previous-release"
   }
 }

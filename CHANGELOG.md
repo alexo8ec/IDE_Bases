@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.212 — revisión de migraciones y ensayo en staging
+
+- Database DevOps vuelve a comprobar el esquema, la cuenta y los artefactos del destino antes de aplicar. Detecta cambios en tablas, índices, claves, vistas, rutinas, disparadores y eventos visibles para la cuenta de despliegue.
+- El ensayo de GitHub Actions usa PostgreSQL desechable con TLS y un escritor restringido. Comprueba los bloqueos, la auditoría, la primera aplicación y la repetición idempotente. El workflow puede cotejar los seis recibos antes de archivarlos.
+- El editor SQL mantiene la inspección en su pestaña, indica cuándo la cobertura es parcial y permite saltar a la incidencia. Una edición posterior invalida las ubicaciones calculadas.
+
 ## 0.19.211 — catálogos, exportación y transferencias
 
 - La lectura de catálogos evita analizar SQL por cada campo de metadatos. Se verificaron catálogos de 5.000 tablas y copias de 10.002 filas en PostgreSQL, MySQL y MariaDB.

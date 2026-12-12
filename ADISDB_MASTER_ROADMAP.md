@@ -1,6 +1,6 @@
 # AdisDB — hoja maestra de ejecución
 
-**En desarrollo sobre 0.19.211.** El ejecutor de CI pasó revisión y promoción con TLS en PostgreSQL y SQL Server Developer. El workflow incorpora un ensayo alojado con datos desechables. Queda verificarlo en GitHub Actions y probar la promoción contra staging externo con permisos restringidos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--promoción-con-tls-en-sql-server-developer) · [Criterios](docs/CRITERIOS_PENDIENTES.md)
+**0.19.211 · Ensayo alojado en staging.** GitHub Actions verificó revisión, bloqueo por cambios, aplicación y auditoría en PostgreSQL desechable con TLS. Automatización, CLI y MCP alcanza **10/10** y la nota ponderada sube a **7,98/10**. Queda probar `apply` contra una base de staging separada del runner. [Pruebas](docs/TEST_MATRIX.md#019211--ensayo-alojado-en-staging) · [Criterios](docs/CRITERIOS_PENDIENTES.md)
 
 **En desarrollo sobre 0.19.211.** El laboratorio compara columnas, claves, índices JDBC y definiciones de vistas antes y después de la compensación. El siguiente cierre de DevOps requiere vincular la aprobación al estado estructural del destino y comprobarlo antes de ejecutar DDL. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--verificación-del-rollback) · [Criterios](docs/CRITERIOS_PENDIENTES.md)
 

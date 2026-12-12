@@ -1,5 +1,13 @@
 # AdisDB — estado de implementación
 
+## 0.19.212 · Paquetes listos para publicación
+
+- `dist` contiene los paquetes de escritorio para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon. Los nombres fijos y los manifiestos conservan la compatibilidad con el canal estable. Se verificó localmente la actualización desde 0.19.211 en Windows. [Pruebas de paquetes](docs/TEST_MATRIX.md#019212--paquetes-de-escritorio) · [Manifiesto](dist/update-manifest.json)
+
+## 0.19.211 · Ensayo alojado en staging
+
+- El ensayo publicado pasó en GitHub Actions con PostgreSQL 16.16, TLS y permisos restringidos. Se confirmaron seis recibos, el registro del ambiente y la repetición con cero migraciones. El verificador local añadió un cotejo exportable por commit, JAR, revisión, aprobación y auditoría. Queda repetir la promoción real `apply` contra un destino desechable separado del runner. [Pruebas](docs/TEST_MATRIX.md#019211--ensayo-alojado-en-staging)
+
 ## En desarrollo sobre 0.19.211 · Revisión y ensayo de promoción con TLS
 
 - El workflow ofrece revisión del destino, aplicación y ensayo desechable. La revisión conserva la huella para el paso de aplicación. El ejecutor puede preparar un almacén temporal con el PEM del ambiente para los controladores de SQL Server y MySQL. [Guía](README.md#promover-migraciones-aprobadas)

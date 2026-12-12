@@ -2,9 +2,9 @@
 
 ## En desarrollo · Revisión del destino y del rollback en Database DevOps
 
-AdisDB comprueba que el rollback recupere la huella estructural y vuelve a comprobar el esquema del destino antes de desplegar. La verificación se extiende a los cambios de definición y estado de los objetos programables visibles. El ensayo de promoción desde CI en staging externo sigue pendiente. [Pruebas](TEST_MATRIX.md#en-desarrollo--validación-de-objetos-programables)
+AdisDB comprueba que el rollback recupere la huella estructural y vuelve a comprobar el esquema del destino antes de desplegar. La verificación se extiende a los cambios de definición y estado de los objetos programables visibles. Queda probar `apply` contra una base de staging separada del runner. [Pruebas](TEST_MATRIX.md#en-desarrollo--validación-de-objetos-programables)
 
-El recibo de promoción vincula revisión, compilado, aprobación, destino y auditoría. El mismo ejecutor que invoca GitHub bloqueó promociones incompatibles con PostgreSQL y TLS en un destino desechable. [Pruebas](TEST_MATRIX.md#en-desarrollo--recibo-de-promoción-en-ci)
+El recibo de promoción vincula revisión, compilado, aprobación, destino y auditoría. GitHub Actions ejecutó el flujo en `staging` con PostgreSQL desechable y TLS. Los recibos permiten verificar los bloqueos y comprobar que el reintento aplicó cero migraciones. [Pruebas](TEST_MATRIX.md#019211--ensayo-alojado-en-staging)
 
 ## En desarrollo · Cobertura de la inspección frente a DataGrip
 

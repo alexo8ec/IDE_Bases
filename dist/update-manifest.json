@@ -1,35 +1,35 @@
 {
-  "version": "0.19.211",
+  "version": "0.19.212",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "2b42411a528ff046240997038bcd9b40fc690994d4e4ec5bc6cb92863c0b9181",
-  "notes": "AdisDB 0.19.211: La lectura de catálogos evita analizar SQL por cada campo de metadatos. Se verificaron catálogos de 5.000 tablas y copias de 10.002 filas en PostgreSQL, MySQL y MariaDB. PostgreSQL y MySQL leen las exportaciones por lotes para acotar el uso de memoria. Se verificaron paginación, exportación de 100.003 filas y cancelación en siete motores. MySQL y MariaDB agrupan las inserciones de transferencias reanudables. Cancelar una transferencia bloqueada conserva los lotes confirmados y permite recuperar las filas pendientes. SQL Server resuelve el esquema del historial de migraciones de forma consistente. El editor PostgreSQL distingue sobrecargas de funciones a partir de columnas calificadas.",
+  "sha256": "56ddb7f9656a983bf5b8120ea7c5c9d6e6637a28be77a62575b792d4cf00bc96",
+  "notes": "AdisDB 0.19.212: Database DevOps vuelve a comprobar el esquema, la cuenta y los artefactos del destino antes de aplicar. Detecta cambios en tablas, índices, claves, vistas, rutinas, disparadores y eventos visibles para la cuenta de despliegue. El ensayo de GitHub Actions usa PostgreSQL desechable con TLS y un escritor restringido. Comprueba los bloqueos, la auditoría, la primera aplicación y la repetición idempotente. El workflow puede cotejar los seis recibos antes de archivarlos. El editor SQL mantiene la inspección en su pestaña, indica cuándo la cobertura es parcial y permite saltar a la incidencia. Una edición posterior invalida las ubicaciones calculadas.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "2b42411a528ff046240997038bcd9b40fc690994d4e4ec5bc6cb92863c0b9181",
-      "sizeBytes": 40993073
+      "sha256": "56ddb7f9656a983bf5b8120ea7c5c9d6e6637a28be77a62575b792d4cf00bc96",
+      "sizeBytes": 41018502
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "ff757710901f3b60c88f3fa368d51ee72206eebc1694ea2c1c22c12a72c0e299",
-      "sizeBytes": 62447916
+      "sha256": "e2427aef84a700bd5e0757ea675c9a2449883993f60c17c01880ac6181f13c24",
+      "sizeBytes": 62473898
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "19c0301abdc749736c11e60782cdb320a237d5fd107e919ce9b5789d5cef9db1",
-      "sizeBytes": 61830242
+      "sha256": "331ae48beed654657321fdb7030de6a28836a73702edcd62ce11b76aa152ac61",
+      "sizeBytes": 61853830
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "5aa156d779bfa161dea425d1f0dc577ca2cfa1950e37c00329fb49cda48b0592",
-      "sizeBytes": 53970057
+      "sha256": "51b1775b099d7bf28445a18410dd3a8ba9cf640a86e39230f33e775c79666f6e",
+      "sizeBytes": 53995166
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "8b06ef0da16d4cdbb00513246808b0690ce17ff27593e63df3ae597ea86747b3",
-      "sizeBytes": 59128367
+      "sha256": "2f69692d1c68990fafb1f1f3be7fe46666738f4ed2b76d0f6da34b3006bbd60f",
+      "sizeBytes": 59153477
     }
   },
-  "sizeBytes": 40993073
+  "sizeBytes": 41018502
 }

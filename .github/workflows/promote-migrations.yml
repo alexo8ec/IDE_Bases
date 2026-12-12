@@ -79,6 +79,9 @@ jobs:
           python tools/verify-postgres-diagram.py --scenario staging --pg-bin "$pg_bin" \
             --jdbc-driver build/drivers/postgresql-42.7.7.jar \
             --promotion-receipts "$RUNNER_TEMP/adisdb-rehearsal"
+      - name: Cotejar los recibos exportados
+        run: |
+          python tools/verify-staging-receipts.py --receipts "$RUNNER_TEMP/adisdb-rehearsal" --revision "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
