@@ -25,6 +25,7 @@ import static com.nexodb.util.I18n.tr;
 public final class RelatedTableMigration {
     private static final TransferCompatibilityPolicy.Mode MODE = TransferCompatibilityPolicy.Mode.COMPATIBLE;
     private record Constraint(Table child, Table parent, String name, String clause) {}
+    private record TableCreation(CreatePlan table, IndexTransfer.Prepared indexes) {}
 
     public record Report(int tables, int keys, long rows, List<String> warnings) {
         public Report { warnings = List.copyOf(warnings); }
@@ -44,10 +45,12 @@ public final class RelatedTableMigration {
 
     record Structure(ConnectionProfile originEndpoint, JdbcDatabaseContext.Namespace originNamespace,
                      ConnectionProfile destinationEndpoint, JdbcDatabaseContext.Namespace destinationNamespace,
-                     Map<Table, List<ColumnDef>> origin, Map<Table, Definition> destination) {
+                     Map<Table, List<ColumnDef>> origin, Map<Table, Definition> destination,
+                     Map<Table, List<OracleKeyCatalog.UniqueKey>> uniqueKeys) {
         Structure {
             origin = Map.copyOf(origin);
             destination = Map.copyOf(destination);
+            uniqueKeys = Map.copyOf(uniqueKeys);
         }
     }
 
@@ -84,10 +87,15 @@ public final class RelatedTableMigration {
         List<Table> existing = existingTables(target, namespace, plan);
         var sourceContext = JdbcWriteContext.read(source, source.profile().type());
         var originStructure = new LinkedHashMap<Table, List<ColumnDef>>();
+        var uniqueKeys = new LinkedHashMap<Table, List<OracleKeyCatalog.UniqueKey>>();
         for (Table table : plan.tables()) {
             rejectSelfCopy(source, table.item(), target,
                     new Request(namespace, table.name(), true, withData, false, true, compatibility), sourceContext.namespace());
             originStructure.put(table, List.copyOf(columns(source, table.item())));
+            if (!existing.contains(table)) {
+                var declared = oracleUniqueKeys(source, target, table);
+                if (!declared.isEmpty()) uniqueKeys.put(table, declared);
+            }
         }
 
         Map<Table, List<ForeignKey>> presentKeys = new LinkedHashMap<>();
@@ -123,9 +131,38 @@ public final class RelatedTableMigration {
         }
         var scope = new CopyScope(namespace, plan, existing, missing, withData, compatibility,
                 new Structure(source.endpointProfile(), sourceContext.namespace(), target.endpointProfile(),
-                        JdbcWriteContext.read(target, target.profile().type()).namespace(), originStructure, destinationStructure));
+                        JdbcWriteContext.read(target, target.profile().type()).namespace(), originStructure,
+                        destinationStructure, uniqueKeys));
         constraints(target, namespace, missing);
+        verifyOracleCopyPermissions(source, target, scope);
         return scope;
+    }
+
+    private static void verifyOracleCopyPermissions(JdbcSession source, JdbcSession target, CopyScope scope)
+            throws SQLException {
+        if (target.profile().type() != DatabaseType.ORACLE) return;
+        String schema = scope.namespace();
+        var newColumns = new LinkedHashMap<Table, List<String>>();
+        var existing = Set.copyOf(scope.existing());
+        for (Table table : scope.source().tables()) {
+            List<String> columns = scope.structure().origin().get(table).stream().map(ColumnDef::name).toList();
+            if (scope.withData() && source.profile().type() == DatabaseType.ORACLE)
+                OracleMigrationAccess.requireRead(source, table.item());
+            if (!existing.contains(table)) newColumns.put(table, columns);
+            else if (scope.withData()) {
+                SchemaItem destination = new Table(null, schema, table.name()).item();
+                OracleMigrationAccess.requireRead(target, destination);
+                OracleMigrationAccess.requireInsert(target, destination, columns);
+            }
+        }
+        if (!newColumns.isEmpty())
+            OracleMigrationAccess.requireCreate(source, target, schema, newColumns, scope.withData(),
+                    scope.missingKeys().stream().anyMatch(key -> newColumns.containsKey(key.child())));
+        var existingChildren = new java.util.LinkedHashSet<String>();
+        for (ForeignKey key : scope.missingKeys()) {
+            if (existing.contains(key.child())) existingChildren.add(key.child().name());
+        }
+        OracleMigrationAccess.requireAlterForForeignKeys(target, schema, existingChildren);
     }
 
     private static boolean sameRules(ForeignKey source, ForeignKey target, DatabaseType type) {
@@ -172,10 +209,17 @@ public final class RelatedTableMigration {
 
     public static Report run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                       BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
+        return run(source, target, namespace, plan, cancelled, progress, () -> {});
+    }
+
+    static Report run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+                      BooleanSupplier cancelled, Consumer<String> progress, SqlTransferControl.BeforeWrite beforeWrite)
+            throws SQLException {
         try (var sourcePin = ManagedConnection.pin(source.connection());
              var targetPin = ManagedConnection.pin(target.connection())) {
             verifyDestination(target, namespace, plan);
-            return migrate(source, target, new CopyScope(namespace, plan, List.of(), plan.keys(), true, MODE, null), cancelled, progress);
+            return migrate(source, target, new CopyScope(namespace, plan, List.of(), plan.keys(), true, MODE, null),
+                    cancelled, progress, beforeWrite);
         }
     }
 
@@ -185,12 +229,14 @@ public final class RelatedTableMigration {
              var targetPin = ManagedConnection.pin(target.connection())) {
             if (!reviewed.equals(reviewCopy(source, target, reviewed.namespace(), seeds, reviewed.withData(), reviewed.compatibility())))
                 throw new SQLException(tr("Las definiciones, relaciones o tablas existentes cambiaron. Vuelve a revisar la copia."));
-            return migrate(source, target, reviewed, cancelled, progress);
+            return migrate(source, target, reviewed, cancelled, progress,
+                    () -> verifyOracleCopyPermissions(source, target, reviewed));
         }
     }
 
     private static Report migrate(JdbcSession source, JdbcSession target, CopyScope scope,
-                                  BooleanSupplier cancelled, Consumer<String> progress) throws SQLException {
+                                  BooleanSupplier cancelled, Consumer<String> progress,
+                                  SqlTransferControl.BeforeWrite beforeWrite) throws SQLException {
         String namespace = scope.namespace();
         RelatedTablePlan plan = scope.source();
         var compatibility = scope.compatibility();
@@ -212,11 +258,33 @@ public final class RelatedTableMigration {
             temporal.put(table, MysqlCopyTemporal.read(source, table.item(), target, columns));
         }
 
+        // Read all definitions before destination DDL can invalidate the source's Oracle catalog snapshot.
+        var creations = new LinkedHashMap<Table, TableCreation>();
+        for (Table table : scope.newTables()) {
+            checkCancelled(cancelled);
+            var inline = new ArrayList<String>();
+            if (sqlite) constraints.stream().filter(key -> key.child().equals(table)).map(Constraint::clause).forEach(inline::add);
+            List<OracleKeyCatalog.UniqueKey> keys = scope.structure() == null
+                    ? oracleUniqueKeys(source, target, table) : scope.structure().uniqueKeys().getOrDefault(table, List.of());
+            var covered = new HashSet<String>();
+            for (var key : keys) {
+                String fields = String.join(", ", key.columns().stream().map(name -> quote(name, "\"")).toList());
+                inline.add("UNIQUE (" + fields + ")" + timingClause(key.timing()));
+                if (!key.indexName().isEmpty()) covered.add(key.indexName());
+            }
+            var definition = planMigrationTable(source, table.item(), target, namespace, definitions.get(table),
+                    inline, compatibility, temporal.get(table));
+            var indexes = prepareIndexes(source, table.item(), target, namespace, table.name(),
+                    definitions.get(table), compatibility, covered);
+            creations.put(table, new TableCreation(definition, indexes));
+        }
+
         var created = new ArrayList<Table>();
         var installed = new ArrayList<Constraint>();
         var warnings = new ArrayList<String>();
         long rows = 0, skipped = 0;
         boolean rowTransaction = false;
+        beforeWrite.check();
         if (temporal.values().stream().flatMap(table -> table.values().stream()).anyMatch(MysqlCopyTemporal::legacyDate)) {
             MysqlCopyTemporal.allowLegacyDates(target.connection(), target.connection());
             warnings.add(tr("Las fechas cero de MySQL se admitieron en la conexión dedicada de la copia."));
@@ -227,16 +295,15 @@ public final class RelatedTableMigration {
         if (transactionalDdl) target.connection().setAutoCommit(false);
         try {
             if (sqlite) execute(target, "PRAGMA defer_foreign_keys = ON");
-            for (Table table : scope.newTables()) {
+            for (var entry : creations.entrySet()) {
                 checkCancelled(cancelled);
+                Table table = entry.getKey();
+                TableCreation creation = entry.getValue();
                 progress.accept(tr("Creando ") + table.label());
-                List<String> inline = sqlite ? constraints.stream().filter(key -> key.child().equals(table))
-                        .map(Constraint::clause).toList() : List.of();
-                var tableWarnings = createMigrationTable(source, table.item(), target, namespace, definitions.get(table),
-                        inline, compatibility, temporal.get(table));
+                execute(target, creation.table().sql());
                 created.add(table);
-                for (String warning : tableWarnings) warnings.add(table.label() + " · " + warning);
-                for (String warning : copyIndexes(source, table.item(), target, namespace, table.name(), definitions.get(table), compatibility))
+                for (String warning : creation.table().warnings()) warnings.add(table.label() + " · " + warning);
+                for (String warning : creation.indexes().apply(target.connection()))
                     warnings.add(table.label() + " · " + warning);
             }
             var preload = merging && !transactionalDdl && scope.withData() ? newParentsOfExistingTables(scope) : Set.<Table>of();
@@ -335,7 +402,8 @@ public final class RelatedTableMigration {
         }
         for (int i = created.size() - 1; i >= 0; i--) {
             try {
-                execute(target, "DROP TABLE " + qualified(target, namespace, created.get(i).name()));
+                execute(target, "DROP TABLE " + qualified(target, namespace, created.get(i).name())
+                        + (type == DatabaseType.ORACLE ? " PURGE" : ""));
             } catch (SQLException error) { failure = addFailure(failure, error); }
         }
         if (failure != null) throw failure;
@@ -389,8 +457,21 @@ public final class RelatedTableMigration {
                 && key.deferrability() != DatabaseMetaData.importedKeyInitiallyImmediate) return "";
         if (type != DatabaseType.POSTGRESQL && type != DatabaseType.ORACLE && type != DatabaseType.SQLITE)
             throw unsupported(key);
-        return key.deferrability() == DatabaseMetaData.importedKeyInitiallyDeferred
-                ? " DEFERRABLE INITIALLY DEFERRED" : " DEFERRABLE INITIALLY IMMEDIATE";
+        return timingClause(key.deferrability());
+    }
+
+    private static String timingClause(int timing) {
+        return switch (timing) {
+            case DatabaseMetaData.importedKeyInitiallyDeferred -> " DEFERRABLE INITIALLY DEFERRED";
+            case DatabaseMetaData.importedKeyInitiallyImmediate -> " DEFERRABLE INITIALLY IMMEDIATE";
+            default -> "";
+        };
+    }
+
+    static List<OracleKeyCatalog.UniqueKey> oracleUniqueKeys(JdbcSession source, JdbcSession target, Table table)
+            throws SQLException {
+        if (source.profile().type() != DatabaseType.ORACLE || target.profile().type() != DatabaseType.ORACLE) return List.of();
+        return OracleKeyCatalog.unique(source.connection(), table);
     }
 
     private static SQLException unsupported(ForeignKey key) {

@@ -46,6 +46,8 @@ public final class ScheduledTasks implements AutoCloseable {
 
     public static final String WRITE_REVIEW_REQUIRED =
             "Resultado de escritura pendiente de revisión. Comprueba qué se aplicó en la base y vuelve a revisar la tarea.";
+    public static final String MIGRATION_REVIEW_REQUIRED =
+            "La migración se pausó antes de escribir. Cambió la cuenta, los permisos, el destino o la estructura. Vuelve a revisar la tarea.";
 
     public static final class MigrationReview {
         private final Task task;
@@ -256,6 +258,11 @@ public final class ScheduledTasks implements AutoCloseable {
         return reviewRequired.contains(id);
     }
 
+    public synchronized String reviewNotice(String id) {
+        String status = state(id).status();
+        return status.startsWith(MIGRATION_REVIEW_REQUIRED) ? status : WRITE_REVIEW_REQUIRED;
+    }
+
     public synchronized String migrationDestination(String id) {
         MigrationApproval approval = migrations.get(id);
         return approval == null ? "" : approval.destination();
@@ -327,8 +334,10 @@ public final class ScheduledTasks implements AutoCloseable {
         ConnectionProfile destination = requireProfile(recipe.destination());
         try (JdbcSession reader = open(ScheduledMigration.access(origin, true), sourcePassword.clone());
              JdbcSession writer = open(ScheduledMigration.access(destination,
-                     recipe.mode() == RelatedMigrationRecipe.Mode.COMPARE), destinationPassword.clone())) {
-            RelatedTableMigration.startSourceSnapshot(reader);
+                     recipe.mode() == RelatedMigrationRecipe.Mode.COMPARE), destinationPassword.clone());
+             var sourcePin = ManagedConnection.pin(reader.connection());
+             var targetPin = ManagedConnection.pin(writer.connection())) {
+            ScheduledMigration.startSourceSnapshot(recipe, reader);
             var inspection = ScheduledMigration.inspect(recipe, reader, writer);
             return new MigrationReview(task, signature(origin),
                     new MigrationApproval(destination.id(), signature(destination), inspection.scope()),
@@ -401,7 +410,7 @@ public final class ScheduledTasks implements AutoCloseable {
                 throw new IllegalStateException("La tarea está en ejecución.");
             try (StoreLease lease = requireStoreLease()) {
                 requireCurrent(id);
-                if (enabled && requiresReview(id)) throw new IOException(WRITE_REVIEW_REQUIRED);
+                if (enabled && requiresReview(id)) throw new IOException(reviewNotice(id));
                 var updated = new Task(t.id(), t.name(), t.profile(), t.database(), t.kind(), t.script(), t.hash(),
                         t.output(), t.minutes(), t.next().isBefore(Instant.now()) ? Instant.now() : t.next(),
                         enabled, t.retention());
@@ -437,15 +446,7 @@ public final class ScheduledTasks implements AutoCloseable {
         if (requiresReview(id)) return rejected(RunOutcome.REVIEW_REQUIRED);
         queued.add(id);
         states.put(id, new State(true, "En espera…", state(id).output(), state(id).lastRun()));
-        var completion = new CompletableFuture<RunResult>();
-        executor.execute(() -> {
-            try {
-                completion.complete(execute(task));
-            } catch (RuntimeException error) {
-                completion.completeExceptionally(error);
-            }
-        });
-        return new Submission(true, completion);
+        return new Submission(true, CompletableFuture.supplyAsync(() -> execute(task), executor));
     }
 
     private static Submission rejected(RunOutcome outcome) {
@@ -599,6 +600,7 @@ public final class ScheduledTasks implements AutoCloseable {
             boolean success = false;
             boolean incomplete = false;
             boolean partialComparison = false;
+            boolean migrationReviewChanged = false;
             boolean recorded = true;
             boolean reportSaved = true;
             try {
@@ -710,6 +712,7 @@ public final class ScheduledTasks implements AutoCloseable {
                         }
                         case MIGRATION -> {
                             var result = executeMigration(task, session, control);
+                            auditMigration(task, result.incomplete() ? "INCOMPLETE" : "EXECUTED");
                             Path path = folder.resolve(prefix + "-migracion.json");
                             status = result.status();
                             incomplete = result.incomplete();
@@ -745,13 +748,18 @@ public final class ScheduledTasks implements AutoCloseable {
                 Throwable cause = error;
                 while (cause.getCause() != null)
                     cause = cause.getCause();
+                if (task.kind() == Kind.MIGRATION) {
+                    migrationReviewChanged = cause instanceof ScheduledMigration.ReviewChanged;
+                    auditMigration(task, requiresReview(task.id()) ? "REVIEW_REQUIRED"
+                            : migrationReviewChanged ? "REVIEW_INVALIDATED" : "BLOCKED");
+                }
                 if (requiresReview(task.id())) {
                     status = WRITE_REVIEW_REQUIRED;
                     output = state(task.id()).output();
                     if (error instanceof SqlImportService.ImportFailure failure)
                         status += " Sentencias completadas antes del error: " + failure.completed()
                                 + " · línea " + failure.line() + ".";
-                } else if (closed)
+                } else if (closed && !migrationReviewChanged)
                     status = "Interrumpida al cerrar AdisDB. Queda pendiente para que el ejecutor externo la reintente.";
                 else if (task.kind() == Kind.SYNCHRONIZATION && cause instanceof SQLException sql)
                     status = "La sincronización se detuvo. SQLSTATE " + Objects.toString(sql.getSQLState(), "—")
@@ -770,8 +778,9 @@ public final class ScheduledTasks implements AutoCloseable {
                     Instant finished = Instant.now();
                     var finalState = new State(false, status, output, finished);
                     try {
-                        persist(task.id(), new StoredTask(afterRun(task, success, closed && !writing, finished),
-                                finalState, signatures.get(task.id()), migrations.get(task.id()), writing && !success));
+                        persist(task.id(), new StoredTask(afterRun(task, success, closed && !writing && !migrationReviewChanged, finished),
+                                finalState, signatures.get(task.id()), migrations.get(task.id()),
+                                migrationReviewChanged || writing && !success));
                     } catch (IOException error) {
                         recorded = false;
                         if (writing) status = WRITE_REVIEW_REQUIRED;
@@ -818,6 +827,12 @@ public final class ScheduledTasks implements AutoCloseable {
         AuditLog.configured().record("SCHEDULED_SQL_WRITE", connection, task.database(), outcome, task.hash());
     }
 
+    private synchronized void auditMigration(Task task, String outcome) {
+        var approval = migrations.get(task.id());
+        String destination = approval == null ? "" : approval.destination();
+        AuditLog.configured().record("SCHEDULED_MIGRATION", destination, task.database(), outcome, task.hash());
+    }
+
     private ScheduledMigration.Result executeMigration(Task task, JdbcSession reader, SqlTransferControl control)
             throws Exception {
         var recipe = ScheduledMigration.recipe(task);
@@ -828,10 +843,15 @@ public final class ScheduledTasks implements AutoCloseable {
         char[] secret = password(ScheduledTaskSecrets.destinationKey(task.id()), destination.id());
         try (JdbcSession writer = open(ScheduledMigration.access(destination,
                 recipe.mode() == RelatedMigrationRecipe.Mode.COMPARE), secret);
-             var pin = ManagedConnection.pin(writer.connection())) {
+             var sourcePin = ManagedConnection.pin(reader.connection());
+             var targetPin = ManagedConnection.pin(writer.connection())) {
             Path checkpointFolder = (file == null ? AppSettings.file() : file).toAbsolutePath().resolveSibling("migration-checkpoints");
             return ScheduledMigration.run(recipe, reader, writer, approval.scope(), checkpointFolder, control,
-                    checkpoint -> beginWrite(task, checkpoint));
+                    checkpoint -> {
+                        ScheduledMigration.recipe(task);
+                        beginWrite(task, checkpoint);
+                        auditMigration(task, "APPROVED");
+                    });
         }
     }
 

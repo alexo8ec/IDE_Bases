@@ -17,6 +17,8 @@ import java.util.UUID;
 /** Transfers portable column indexes and supported native definitions while a copied table is still unpublished. */
 public final class IndexTransfer {
     private record Key(String column, String direction, int prefixLength) {}
+    private record OracleIndexColumn(String index, boolean unique, String column, int position, String order,
+                                     String type, String status, String visibility) {}
     private static final class Index {
         final boolean unique;
         final Map<Integer, Key> keys = new TreeMap<>();
@@ -26,6 +28,22 @@ public final class IndexTransfer {
         String filter;
         final List<String> included = new ArrayList<>();
         Index(boolean unique) { this.unique = unique; }
+    }
+
+    record Prepared(List<String> statements, List<String> warnings) {
+        Prepared {
+            statements = List.copyOf(statements);
+            warnings = List.copyOf(warnings);
+        }
+
+        List<String> apply(Connection target) throws SQLException {
+            if (!statements.isEmpty()) {
+                try (var statement = target.createStatement()) {
+                    for (String sql : statements) statement.executeUpdate(sql);
+                }
+            }
+            return warnings;
+        }
     }
 
     static final String SQL_SERVER_INDEX_OPTIONS =
@@ -44,14 +62,24 @@ public final class IndexTransfer {
     static List<String> create(Connection source, DatabaseType sourceType, SchemaItem table, Connection target,
                                DatabaseType type, String namespace, String targetName, List<String> primary,
                                Set<String> columns, TransferCompatibilityPolicy.Mode mode) throws SQLException {
+        return prepare(source, sourceType, table, target, type, namespace, targetName, primary, columns, mode).apply(target);
+    }
+
+    static Prepared prepare(Connection source, DatabaseType sourceType, SchemaItem table, Connection target,
+                            DatabaseType type, String namespace, String targetName, List<String> primary,
+                            Set<String> columns, TransferCompatibilityPolicy.Mode mode) throws SQLException {
+        return prepare(source, sourceType, table, target, type, namespace, targetName, primary, columns, mode, Set.of());
+    }
+
+    static Prepared prepare(Connection source, DatabaseType sourceType, SchemaItem table, Connection target,
+                            DatabaseType type, String namespace, String targetName, List<String> primary,
+                            Set<String> columns, TransferCompatibilityPolicy.Mode mode, Set<String> covered) throws SQLException {
+        List<String> statements = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         for (var entry : read(source, sourceType, table, columns, type).entrySet()) {
             String name = entry.getKey();
             Index index = entry.getValue();
-            if (index.nativeDefinition == null && index.portable && index.filter == null && index.included.isEmpty()
-                    && type != DatabaseType.SQLSERVER && !index.keys.isEmpty() && index.unique
-                    && index.keys.values().stream().noneMatch(key -> key.prefixLength() > 0)
-                    && primary.equals(index.keys.values().stream().map(Key::column).toList())) continue;
+            if (covered.contains(name) || duplicatesPrimary(index, primary, type)) continue;
             if (type == DatabaseType.SNOWFLAKE || type == DatabaseType.GENERIC) index.portable = false;
             if (index.nativeDefinition == null && (!index.portable || index.keys.isEmpty())) {
                 String warning = "Índice " + name + " omitido. Usa opciones o expresiones específicas del motor de origen.";
@@ -65,8 +93,9 @@ public final class IndexTransfer {
             String indexRef = quoted(indexName, quote);
             String tableRef = type == DatabaseType.SQLSERVER ? "[dbo]." + quoted(targetName, quote) : quoted(targetName, quote);
             if (namespace != null && !namespace.isBlank()) {
-                if (type == DatabaseType.SQLITE) indexRef = quoted(namespace, quote) + "." + indexRef;
-                else tableRef = quoted(namespace, quote) + "." + tableRef;
+                if (type == DatabaseType.SQLITE || type == DatabaseType.ORACLE)
+                    indexRef = quoted(namespace, quote) + "." + indexRef;
+                if (type != DatabaseType.SQLITE) tableRef = quoted(namespace, quote) + "." + tableRef;
             }
             String definition = switch (type) {
                 case SQLITE -> index.nativeDefinition == null ? orderedBody(index, quote)
@@ -75,12 +104,24 @@ public final class IndexTransfer {
                         : indexBody(index.nativeDefinition, table.name(), true);
                 default -> orderedBody(index, quote);
             };
-            try (var statement = target.createStatement()) {
-                statement.executeUpdate("CREATE " + (index.unique ? "UNIQUE " : "") + index.indexType + "INDEX " + indexRef
-                        + " ON " + tableRef + " " + definition);
-            }
+            statements.add("CREATE " + (index.unique ? "UNIQUE " : "") + index.indexType + "INDEX " + indexRef
+                    + " ON " + tableRef + " " + definition);
         }
-        return warnings;
+        return new Prepared(statements, warnings);
+    }
+
+    static boolean needsIndexPrivilege(JdbcSession source, SchemaItem table, DatabaseType target,
+                                       List<String> primary, Set<String> columns) throws SQLException {
+        return read(source.connection(), source.profile().type(), table, columns, target).values().stream()
+                .anyMatch(index -> !duplicatesPrimary(index, primary, target)
+                        && (index.nativeDefinition != null || index.portable && !index.keys.isEmpty()));
+    }
+
+    private static boolean duplicatesPrimary(Index index, List<String> primary, DatabaseType target) {
+        return index.nativeDefinition == null && index.portable && index.filter == null && index.included.isEmpty()
+                && target != DatabaseType.SQLSERVER && !index.keys.isEmpty() && index.unique
+                && index.keys.values().stream().noneMatch(key -> key.prefixLength() > 0)
+                && primary.equals(index.keys.values().stream().map(Key::column).toList());
     }
 
     static List<String> sqlServerBackupStatements(Connection source, SchemaItem table, Set<String> columns,
@@ -115,6 +156,7 @@ public final class IndexTransfer {
         if (type == DatabaseType.SQLITE) return sqliteIndexes(source, table, columns, target);
         if (type == DatabaseType.POSTGRESQL && target == type) return postgresIndexes(source, table);
         if (type == DatabaseType.SQLSERVER) return sqlServerIndexes(source, table, columns, target);
+        if (type == DatabaseType.ORACLE) return oracleIndexes(source, table, columns);
         if (mysqlFamily(type)) {
             String namespace = table.catalog() == null ? table.schema() : table.catalog();
             try (var statement = source.createStatement();
@@ -172,6 +214,47 @@ public final class IndexTransfer {
                             if (index != null) index.portable = false;
                         }
                     }
+                }
+            }
+        }
+        return indexes;
+    }
+
+    private static Map<String, Index> oracleIndexes(Connection source, SchemaItem table, Set<String> columns) throws SQLException {
+        var indexes = new LinkedHashMap<String, Index>();
+        for (var row : oracleIndexColumns(source, table)) {
+            var index = indexes.computeIfAbsent(row.index(), ignored -> new Index(row.unique()));
+            add(index, columns, row.column(), row.position(), row.order(), true, 0);
+        }
+        return indexes;
+    }
+
+    static List<String> oracleIndexFacts(Connection source, SchemaItem table) throws SQLException {
+        return oracleIndexColumns(source, table).stream().map(OracleIndexColumn::toString).toList();
+    }
+
+    private static List<OracleIndexColumn> oracleIndexColumns(Connection source, SchemaItem table) throws SQLException {
+        var indexes = new ArrayList<OracleIndexColumn>();
+        // Oracle JDBC getIndexInfo also fetches optimizer statistics, which can fail in a serializable snapshot.
+        try (var statement = source.prepareStatement("""
+                SELECT i.OWNER, i.INDEX_NAME, i.UNIQUENESS, c.COLUMN_NAME, c.COLUMN_POSITION,
+                    CASE c.DESCEND WHEN 'DESC' THEN 'D' WHEN 'ASC' THEN 'A' END,
+                    i.INDEX_TYPE, i.STATUS, i.VISIBILITY
+                FROM SYS.ALL_INDEXES i
+                LEFT JOIN SYS.ALL_IND_COLUMNS c ON c.INDEX_OWNER = i.OWNER AND c.INDEX_NAME = i.INDEX_NAME
+                    AND c.TABLE_OWNER = i.TABLE_OWNER AND c.TABLE_NAME = i.TABLE_NAME
+                WHERE i.TABLE_OWNER = COALESCE(?, SYS_CONTEXT('USERENV','CURRENT_SCHEMA')) AND i.TABLE_NAME = ?
+                ORDER BY i.OWNER, i.INDEX_NAME, c.COLUMN_POSITION
+                """)) {
+            statement.setQueryTimeout(5);
+            statement.setString(1, table.schema());
+            statement.setString(2, table.name());
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String name = quoted(rows.getString(1), "\"") + "." + quoted(rows.getString(2), "\"");
+                    boolean unique = "UNIQUE".equals(rows.getString(3));
+                    indexes.add(new OracleIndexColumn(name, unique, rows.getString(4), rows.getInt(5),
+                            rows.getString(6), rows.getString(7), rows.getString(8), rows.getString(9)));
                 }
             }
         }

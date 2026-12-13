@@ -79,7 +79,7 @@ java -jar app/nexodb-studio.jar --cli task list
 java -jar app/nexodb-studio.jar --cli task run "<id-de-tarea>"
 ```
 
-La ejecución usa los perfiles, permisos y credenciales configurados por el programador. Si el archivo revisado cambió o una escritura previa quedó pendiente de revisión, abre la tarea en AdisDB para revisar su estado. El informe de transferencia incluye las filas insertadas, faltantes y diferentes. El comando devuelve JSON y un código `0` al completar, `1` si el resultado no fue exitoso, `2` si los argumentos son inválidos, `3` si la licencia no habilita las tareas o `4` si la espera se interrumpió o venció.
+La ejecución usa los perfiles, permisos y credenciales configurados por el programador. Si el archivo revisado cambió o la tarea requiere una nueva aprobación, ábrela en AdisDB para revisar su estado. El resultado `REVIEW_REQUIRED` incluye el motivo en el campo `review`. El informe de transferencia incluye las filas insertadas, faltantes y diferentes. El comando devuelve JSON y un código `0` al completar, `1` si el resultado no fue exitoso, `2` si los argumentos son inválidos, `3` si la licencia no habilita las tareas o `4` si la espera se interrumpió o venció.
 
 ## Estado histórico · 0.19.130
 

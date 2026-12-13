@@ -53,10 +53,23 @@ final class PostgresProjectDynamicSql {
     }
 
     private static boolean independentConstant(String code, List<Token> tokens, int command, String name, Pattern mention) {
-        if (command + 2 >= tokens.size()) return false;
-        String literal = decodeLiteral(code, tokens.get(command + 1));
-        var next = tokens.get(command + 2);
-        if (literal == null || !(next.keyword(";") || next.keyword("INTO") || next.keyword("USING"))) return false;
+        int start = command + 1;
+        if (start + 1 >= tokens.size()) return false;
+        int end = start + 1;
+        String literal = decodeLiteral(code, tokens.get(start));
+        if (literal == null && start + 3 < tokens.size() && tokens.get(start).keyword("pg_catalog")
+                && tokens.get(start + 1).keyword(".") && tokens.get(start + 2).keyword("format")
+                && tokens.get(start + 3).keyword("(")) {
+            int close = SqlCompletionScope.closing(tokens, start + 3, tokens.size());
+            if (close + 1 >= tokens.size()) return false;
+            var arguments = SqlRoutineSignatures.argumentGroups(tokens, start + 4, close, true);
+            if (!arguments.balanced()) return false;
+            literal = formatConstant(code, arguments.arguments());
+            end = close + 1;
+        }
+        var next = tokens.get(end);
+        if (literal == null || literal.indexOf('\\') >= 0
+                || !(next.keyword(";") || next.keyword("INTO") || next.keyword("USING"))) return false;
         if (mention.matcher(literal).find()) return false;
         var nested = QueryEditSupport.tokenize(literal, DatabaseType.POSTGRESQL);
         if (nested.isEmpty()) return false;
@@ -64,14 +77,52 @@ final class PostgresProjectDynamicSql {
                 || token.keyword("EXECUTE") || token.keyword("DO") || token.keyword("PREPARE"));
     }
 
+    private static String formatConstant(String sql, List<List<Token>> arguments) {
+        if (arguments.isEmpty() || arguments.size() > 32) return null;
+        var literals = new java.util.ArrayList<String>();
+        for (var argument : arguments) {
+            if (argument.size() != 1) return null;
+            String value = decodeLiteral(sql, argument.get(0));
+            if (value == null) return null;
+            literals.add(value);
+        }
+        String format = literals.get(0);
+        var output = new StringBuilder();
+        int argument = 1;
+        for (int i = 0; i < format.length(); i++) {
+            char current = format.charAt(i);
+            if (current != '%') {
+                output.append(current);
+                continue;
+            }
+            if (++i == format.length()) return null;
+            char conversion = format.charAt(i);
+            if (conversion == '%') {
+                output.append('%');
+            } else if ((conversion == 'I' || conversion == 'L') && argument < literals.size()) {
+                String value = literals.get(argument++);
+                if (conversion == 'I') {
+                    output.append(JdbcDatabaseContext.quote(value, DatabaseType.POSTGRESQL));
+                } else {
+                    output.append('\'').append(value.replace("'", "''")).append('\'');
+                }
+            } else {
+                return null;
+            }
+        }
+        return argument == literals.size() ? output.toString() : null;
+    }
+
     private static String decodeLiteral(String sql, Token token) {
         if (!"<string>".equals(token.value())) return null;
         String raw = sql.substring(token.start(), token.end());
         if (raw.charAt(0) == '$') {
             int delimiter = raw.indexOf('$', 1) + 1;
+            if (delimiter <= 0 || raw.length() < delimiter * 2 || !raw.endsWith(raw.substring(0, delimiter))) return null;
             return raw.substring(delimiter, raw.length() - delimiter);
         }
-        if (raw.charAt(0) != '\'' || raw.indexOf('\\') >= 0) return null;
+        if (raw.length() < 2 || raw.charAt(0) != '\'' || raw.charAt(raw.length() - 1) != '\''
+                || raw.indexOf('\\') >= 0) return null;
         return raw.substring(1, raw.length() - 1).replace("''", "'");
     }
 

@@ -247,6 +247,13 @@ public final class TableCopyService {
         SchemaItem item = findJdbcTable(target, namespace, name);
         if (item == null) return ABSENT;
         var details = new ArrayList<String>();
+        if (type == DatabaseType.ORACLE) {
+            var table = new RelatedTablePlan.Table(null, item.schema(), item.name());
+            details.addAll(IndexTransfer.oracleIndexFacts(target.connection(), item));
+            details.addAll(OracleKeyCatalog.tableFacts(target.connection(), table));
+            details.sort(Comparator.naturalOrder());
+            return new Definition(item.name(), List.copyOf(columns(target, item)), primaryKeys(target, item), List.copyOf(details));
+        }
         try (var rows = target.connection().getMetaData().getIndexInfo(item.catalog(), item.schema(), item.name(), false, true)) {
             while (rows.next()) {
                 String index = rows.getString("INDEX_NAME");
@@ -404,8 +411,15 @@ public final class TableCopyService {
     static List<String> copyIndexes(JdbcSession source, SchemaItem table, JdbcSession target,
                                             String database, String name, List<ColumnDef> columns,
                                             TransferCompatibilityPolicy.Mode mode) throws SQLException {
-        return com.nexodb.db.IndexTransfer.create(source, table, target, database, name, primaryKeys(source, table),
-                columns.stream().map(ColumnDef::name).collect(java.util.stream.Collectors.toSet()), mode);
+        return prepareIndexes(source, table, target, database, name, columns, mode, Set.of()).apply(target.connection());
+    }
+
+    static IndexTransfer.Prepared prepareIndexes(JdbcSession source, SchemaItem table, JdbcSession target,
+                                                 String database, String name, List<ColumnDef> columns,
+                                                 TransferCompatibilityPolicy.Mode mode, Set<String> covered) throws SQLException {
+        return IndexTransfer.prepare(source.connection(), source.profile().type(), table, target.connection(),
+                target.profile().type(), database, name, primaryKeys(source, table),
+                columns.stream().map(ColumnDef::name).collect(java.util.stream.Collectors.toSet()), mode, covered);
     }
 
     private static CreatedTable createTableWithFallback(JdbcSession source, SchemaItem table, JdbcSession target,
@@ -450,18 +464,15 @@ public final class TableCopyService {
         }
     }
 
-    static List<String> createMigrationTable(JdbcSession source, SchemaItem table, JdbcSession target,
-                                              String database, List<ColumnDef> columns, List<String> references,
-                                              TransferCompatibilityPolicy.Mode compatibility,
-                                              Map<String, MysqlCopyTemporal> temporal) throws SQLException {
+    static CreatePlan planMigrationTable(JdbcSession source, SchemaItem table, JdbcSession target,
+                                         String database, List<ColumnDef> columns, List<String> references,
+                                         TransferCompatibilityPolicy.Mode compatibility,
+                                         Map<String, MysqlCopyTemporal> temporal) throws SQLException {
         CreatePlan plan = createSql(source, table, target, database, table.name(), columns, Set.of(),
                 compatibility, references, temporal);
         DatabaseType type = target.profile().type();
         String engine = type == DatabaseType.MYSQL || type == DatabaseType.MARIADB ? " ENGINE=InnoDB" : "";
-        try (Statement statement = target.connection().createStatement()) {
-            statement.executeUpdate(plan.sql() + engine);
-        }
-        return plan.warnings();
+        return new CreatePlan(plan.sql() + engine, plan.warnings());
     }
 
     private static String stagingName(JdbcSession target, String database) throws SQLException {
@@ -1105,7 +1116,7 @@ public final class TableCopyService {
 
     public record ColumnDef(String name, int jdbcType, String typeName, int size, int scale, boolean nullable,
                              String defaultValue, boolean autoIncrement) {}
-    private record CreatePlan(String sql, List<String> warnings) {}
+    record CreatePlan(String sql, List<String> warnings) {}
     private record CreatedTable(String destination, List<String> warnings) {}
     private record RowKey(List<String> values) {}
     record CopyData(int inserted, int skipped) {}

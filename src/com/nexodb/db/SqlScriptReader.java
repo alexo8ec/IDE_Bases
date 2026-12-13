@@ -13,7 +13,7 @@ public final class SqlScriptReader implements AutoCloseable {
             Pattern.CASE_INSENSITIVE);
     private final PushbackReader input;
     private String delimiter=";", dollar;
-    private int line=1,state;
+    private int line=1,state,commentDepth,batch,statementBatch;
     private long offset, statementOffset;
     private boolean lineStart=true,noBackslash;
     private final boolean sqlServerBatches;
@@ -39,11 +39,13 @@ public final class SqlScriptReader implements AutoCloseable {
     private void consume(int count)throws IOException{while(count-->0)readChar();}
     /** Character offset of the most recent returned statement in the original input. */
     public long statementOffset() { return statementOffset; }
+    public int statementBatch() { return statementBatch; }
     private Statement finish(StringBuilder sql, int line, long start) {
         int leading = 0;
         while (leading < sql.length() && sql.charAt(leading) <= ' ') leading++;
         String statement = sql.toString().trim();
         statementOffset = start + leading;
+        statementBatch = batch;
         updateMode(statement);
         return new Statement(statement, line);
     }
@@ -60,7 +62,12 @@ public final class SqlScriptReader implements AutoCloseable {
                 String suffix=rest.toString().trim();
                 if(suffix.isEmpty()||suffix.matches("\\d+")){
                     if(next=='\n')line++;lineStart=true;
-                    if(code)return finish(sql,start,startOffset);
+                    if(code) {
+                        var completed = finish(sql,start,startOffset);
+                        batch++;
+                        return completed;
+                    }
+                    batch++;
                     sql.setLength(0);start=line;startOffset=offset;continue;
                 }
                 sql.append(c).append((char)second).append(rest);code=true;lineStart=false;
@@ -96,13 +103,16 @@ public final class SqlScriptReader implements AutoCloseable {
             int currentPosition = sql.length();
             sql.append(c);
             if(state==5){if(c=='\n'||c=='\r')state=0;}
-            else if(state==6){if(c=='*'&&follows("/")){consume(1);sql.append('/');state=0;}}
+            else if(state==6){
+                if(sqlServerBatches&&c=='/'&&follows("*")){consume(1);sql.append('*');commentDepth++;}
+                else if(c=='*'&&follows("/")){consume(1);sql.append('/');if(--commentDepth==0)state=0;}
+            }
             else if(state==7){if(c=='$'&&follows(dollar.substring(1))){consume(dollar.length()-1);sql.append(dollar.substring(1));state=0;dollar=null;}}
             else if(state>0){char quote=state==1?'\'':state==2?'"':state==3?'`':']';if(c=='\\'&&mysqlComments&&!noBackslash&&(state==1||state==2)){int escaped=readChar();if(escaped<0)throw new IOException("Texto SQL incompleto en la línea "+line);sql.append((char)escaped);if(escaped=='\n')line++;}else if(c==quote){if(follows(String.valueOf(quote))){consume(1);sql.append(quote);}else state=0;}}
             else {
                 if(c=='#'&&mysqlComments)state=5;
                 else if(c=='-'&&(mysqlComments?dashComment():follows("-"))){consume(1);sql.append('-');state=5;}
-                else if(c=='/'&&follows("*")){consume(1);sql.append('*');state=6;if(follows("!")||follows("M!"))code=true;}
+                else if(c=='/'&&follows("*")){consume(1);sql.append('*');state=6;commentDepth=1;if(follows("!")||follows("M!"))code=true;}
                 else if(c=='\''||c=='"'||c=='`'||c=='['){state=c=='\''?1:c=='"'?2:c=='`'?3:4;code=true;}
                 else if(c=='$'&&delimiter.equals(";")){StringBuilder tag=new StringBuilder("$");int read;while(tag.length()<64&&(read=readChar())!=-1){char t=(char)read;if(t=='$'){tag.append(t);break;}if(!Character.isLetterOrDigit(t)&&t!='_'){input.unread(t);offset--;break;}tag.append(t);}if(tag.length()>1&&tag.charAt(tag.length()-1)=='$'){dollar=tag.toString();sql.append(tag.substring(1));state=7;}else if(tag.length()>1){input.unread(tag.substring(1).toCharArray());offset-=tag.length()-1;}code=true;}
                 else if(!Character.isWhitespace(c))code=true;

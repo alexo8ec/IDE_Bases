@@ -3,6 +3,7 @@ package com.nexodb.db;
 import com.nexodb.model.ConnectionProfile;
 import com.nexodb.model.DatabaseType;
 import com.nexodb.util.AtomicProperties;
+import com.nexodb.util.AuditLog;
 import com.nexodb.util.Json;
 import com.nexodb.util.SqlFiles;
 import java.net.URLEncoder;
@@ -38,6 +39,7 @@ public final class NativeCrossEngineComparisonTest {
                 && pgFolder.getFileName().toString().startsWith("adisdb-pg128-")
                 && Files.isRegularFile(pgFolder.resolve("data/PG_VERSION")), "Refusing a server outside disposable fixtures");
         System.setProperty("nexodb.settingsFile", folder.resolve("settings.properties").toString());
+        System.clearProperty("nexodb.disableDraftPersistence"); // Audit only inside the verified temporary settings folder.
         var mysqlRoot = mysql(mysqlPort, args[2], "fixture", "adisdb_fixture", false);
         var reader = mysql(mysqlPort, args[2], "origin", "adisdb_backup_reader", true);
         var pgRoot = pg(pgPort, pgFolder, "postgres", "qa", "fixture-pg");
@@ -54,6 +56,8 @@ public final class NativeCrossEngineComparisonTest {
                     && Files.isSameFile(pgFolder.resolve("data"), Path.of(scalar(setup, "SHOW data_directory"))),
                     "Connected server does not belong to the fixture");
             setup.execute("CREATE ROLE delivery_writer LOGIN PASSWORD '" + writeSecret + "'");
+            setup.execute("CREATE ROLE delivery_access NOLOGIN");
+            setup.execute("GRANT delivery_access TO delivery_writer");
             setup.execute("CREATE DATABASE " + PG_DB);
             sql.execute("CREATE DATABASE " + MYSQL_DB + " CHARACTER SET utf8mb4");
             sql.execute("USE " + MYSQL_DB);
@@ -76,12 +80,17 @@ public final class NativeCrossEngineComparisonTest {
                 pgSql.execute("INSERT INTO delivery.choices VALUES (1,'anterior'),(5,'local')");
                 pgSql.execute("CREATE TABLE delivery.queued(id INT PRIMARY KEY, label VARCHAR(40))");
                 pgSql.execute("INSERT INTO delivery.queued VALUES (1,'antes')");
-                pgSql.execute("GRANT USAGE ON SCHEMA delivery TO delivery_writer");
-                pgSql.execute("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA delivery TO delivery_writer");
+                pgSql.execute("GRANT USAGE ON SCHEMA delivery TO delivery_access");
+                pgSql.execute("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA delivery TO delivery_access");
+                pgSql.execute("REVOKE INSERT ON delivery.children FROM delivery_access");
+                pgSql.execute("GRANT INSERT ON delivery.children TO delivery_writer");
                 verifySelectedWrite(reader, writer, readSecret, writeSecret, pgSql);
                 verifyReverseWrite(writer, mysqlRoot, writeSecret, mysqlSecret, sql);
                 verifyLockRetry(folder, reader, writer, readSecret, writeSecret, pgSql);
                 verifyRecurringTransfer(folder, reader, writer, readSecret, writeSecret, sql, pgSql);
+                verifyScheduledCreateGrant(folder, reader, writer, readSecret, writeSecret, pgSql);
+                var pgReader = pg(pgPort, pgFolder, PG_DB, "delivery_writer", "origin");
+                verifyScheduledReadGrant(folder, pgReader, writer, writeSecret, pgSql);
                 System.out.println("MySQL " + mysql.connection().getMetaData().getDatabaseProductVersion()
                         + " -> PostgreSQL " + database.connection().getMetaData().getDatabaseProductVersion()
                         + ": selected INSERT/UPDATE in both directions, drift rejection, rollback, scheduled retry and recurrence OK");
@@ -250,6 +259,181 @@ public final class NativeCrossEngineComparisonTest {
                     "The destination lost a parent relationship");
             System.out.println("Checkpointed migration: 250 child rows retained, 51 recovered, 2 recurring inserts, 0 on repeat, 302 valid relationships");
         }
+        mysql.execute("INSERT INTO parents VALUES(303)");
+        mysql.execute("INSERT INTO children VALUES(303,303,'nuevo rol')");
+        pg.execute("CREATE ROLE delivery_extra NOLOGIN");
+        pg.execute("GRANT DELETE ON delivery.queued TO delivery_extra");
+        pg.execute("GRANT delivery_extra TO delivery_writer");
+        try (var probe = JdbcSession.open(writer, writeSecret.toCharArray()); var query = probe.connection().createStatement()) {
+            require("1".equals(scalar(query, "SELECT CASE WHEN pg_catalog.has_table_privilege('delivery.queued','DELETE')"
+                    + " THEN 1 ELSE 0 END")), "Role did not add a privilege");
+        }
+        try (var next = scheduler(schedule, profiles, passwords)) {
+            var blocked = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(blocked.outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED && blocked.artifact().isBlank(),
+                    "The changed role reached the migration runner: " + blocked.outcome());
+            counts(pg, 302, 302);
+        }
+        try (var next = scheduler(schedule, profiles, passwords)) {
+            require(next.requiresReview(task.id()) && next.runDue() == 0
+                    && !next.runNow(task.id()), "The scope change did not pause the saved task");
+            require(AuditLog.configured().entries().stream().anyMatch(entry -> entry.action().equals("SCHEDULED_MIGRATION")
+                    && entry.connection().equals(writer.id()) && entry.scope().equals(PG_SCHEMA)
+                    && entry.outcome().equals("REVIEW_INVALIDATED") && entry.fingerprint().equals(AuditLog.fingerprint(task.hash()))),
+                    "The audit did not identify the blocked migration");
+            approve(next, task, readSecret, writeSecret);
+            var confirmed = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(confirmed.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(next, task.id()) == 2,
+                    "Reapproval did not recover the pending rows");
+            counts(pg, 303, 303);
+            require("303".equals(scalar(pg, "SELECT COUNT(*) FROM delivery.children c JOIN delivery.parents p ON p.id=c.parent_id")),
+                    "Reapproval broke a relationship");
+            var repeat = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(repeat.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(next, task.id()) == 0,
+                    "Repeating after reapproval copied old rows");
+            String auditLog = Files.readString(folder.resolve("audit-log.properties"));
+            require(!auditLog.contains(writeSecret) && !auditLog.contains(readSecret) && !auditLog.contains("nuevo rol"),
+                    "The audit exposed credentials or row data");
+            System.out.println("Checkpointed migration: changed PostgreSQL role paused writes across restart, reapproval inserted 2, repeat inserted 0, 303 relationships verified");
+        }
+        mysql.execute("INSERT INTO parents VALUES(304)");
+        mysql.execute("INSERT INTO children VALUES(304,304,'permiso directo revocado')");
+        pg.execute("REVOKE INSERT ON delivery.children FROM delivery_writer");
+        pg.execute("GRANT INSERT(id, parent_id) ON delivery.children TO delivery_writer");
+        try (var probe = JdbcSession.open(writer, writeSecret.toCharArray()); var query = probe.connection().createStatement()) {
+            require("1".equals(scalar(query, "SELECT CASE WHEN pg_catalog.has_column_privilege('delivery.children','id','INSERT')"
+                    + " AND NOT pg_catalog.has_column_privilege('delivery.children','payload','INSERT') THEN 1 ELSE 0 END")),
+                    "The fixture did not retain the restricted column-level grant");
+        }
+        try (var next = scheduler(schedule, profiles, passwords)) {
+            var blocked = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            counts(pg, 303, 303);
+            require(blocked.outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED && blocked.artifact().isBlank(),
+                    "Direct INSERT revocation reached the checkpoint: " + blocked.outcome());
+        }
+        try (var next = scheduler(schedule, profiles, passwords)) {
+            String reason = next.state(task.id()).status();
+            require(reason.contains("INSERT") && reason.contains("payload") && reason.contains("children"),
+                    "Review notice did not retain the missing privilege: " + reason);
+            require(!next.runNow(task.id()), "Restart did not preserve the blocked review");
+            try {
+                approve(next, task, readSecret, writeSecret);
+                throw new AssertionError("An account without a mapped column's INSERT privilege was approved");
+            } catch (SQLException denied) {
+                require("42501".equals(denied.getSQLState()), denied.getMessage());
+            }
+            pg.execute("GRANT INSERT(payload) ON delivery.children TO delivery_writer");
+            approve(next, task, readSecret, writeSecret);
+            var confirmed = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(confirmed.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(next, task.id()) == 2,
+                    "A complete set of column-level grants could not resume the transfer");
+            counts(pg, 304, 304);
+            require("304".equals(scalar(pg, "SELECT COUNT(*) FROM delivery.children c JOIN delivery.parents p ON p.id=c.parent_id")),
+                    "Review with column-level grants lost a relationship");
+            var repeat = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(repeat.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(next, task.id()) == 0,
+                    "Repeating after restoring a column grant inserted duplicates");
+        }
+        System.out.println("Checkpointed migration: direct column grant blocked both tables, restored grants inserted 2, repeat inserted 0");
+        mysql.execute("INSERT INTO parents VALUES(305)");
+        mysql.execute("INSERT INTO children VALUES(305,305,'acceso revocado')");
+        pg.execute("REVOKE delivery_access FROM delivery_writer");
+        try (var probe = JdbcSession.open(writer, writeSecret.toCharArray()); var query = probe.connection().createStatement()) {
+            require("0".equals(scalar(query, "SELECT CASE WHEN pg_catalog.has_schema_privilege('delivery','USAGE')"
+                    + " THEN 1 ELSE 0 END")), "The writer still has access after revocation");
+        }
+        try (var next = scheduler(schedule, profiles, passwords)) {
+            var blocked = next.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(blocked.outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED && blocked.artifact().isBlank(),
+                    "A revoked role did not enter the review gate: " + blocked.outcome());
+            counts(pg, 304, 304);
+            require(AuditLog.configured().entries().stream().filter(entry -> entry.action().equals("SCHEDULED_MIGRATION")
+                    && entry.outcome().equals("REVIEW_INVALIDATED") && entry.fingerprint().equals(AuditLog.fingerprint(task.hash())))
+                    .count() == 3, "The audit did not record all three scope changes");
+        }
+        System.out.println("Checkpointed migration: revoking all access to the target schema also paused the task before the first write");
+    }
+
+    private static void verifyScheduledCreateGrant(Path folder, ConnectionProfile reader, ConnectionProfile writer,
+                                                   String readSecret, String writeSecret, Statement pg) throws Exception {
+        pg.execute("CREATE SCHEMA \"Reviewed DDL\"");
+        pg.execute("GRANT USAGE, CREATE ON SCHEMA \"Reviewed DDL\" TO delivery_writer");
+        var profiles = Map.of(reader.id(), reader, writer.id(), writer);
+        var passwords = Map.of(reader.id(), readSecret, writer.id(), writeSecret);
+        var seed = new RelatedTablePlan.Table(MYSQL_DB, null, "children");
+        var task = migrationTask(folder, "create-grant", reader, writer, seed, "Reviewed DDL", RelatedMigrationRecipe.Mode.CREATE);
+        try (var tasks = scheduler(folder.resolve("create.properties"), profiles, passwords)) {
+            approve(tasks, task, readSecret, writeSecret);
+            pg.execute("REVOKE CREATE ON SCHEMA \"Reviewed DDL\" FROM delivery_writer");
+            var refused = tasks.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(refused.outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED && refused.artifact().isBlank()
+                    && tasks.state(task.id()).status().contains("CREATE · \"Reviewed DDL\""),
+                    "Revoking schema CREATE did not pause before DDL");
+            require("0".equals(scalar(pg, "SELECT COUNT(*) FROM pg_catalog.pg_tables WHERE schemaname='Reviewed DDL'")),
+                    "Revoking CREATE left tables behind");
+            pg.execute("GRANT CREATE ON SCHEMA \"Reviewed DDL\" TO delivery_writer");
+            approve(tasks, task, readSecret, writeSecret);
+            var confirmed = tasks.runWithResult(task.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(confirmed.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(tasks, task.id()) == 610,
+                    tasks.state(task.id()).status());
+            require("305".equals(scalar(pg, """
+                    SELECT COUNT(*) FROM "Reviewed DDL".children c JOIN "Reviewed DDL".parents p ON p.id=c.parent_id
+                    """)), "Reapproved CREATE lost a relationship");
+        }
+        System.out.println("One-time migration: direct schema CREATE revocation left no tables, restored grant copied 305 related pairs");
+    }
+
+    private static void verifyScheduledReadGrant(Path folder, ConnectionProfile reader, ConnectionProfile writer,
+                                                 String secret, Statement pg) throws Exception {
+        for (String schema : List.of("\"Source Scope\"", "\"Target Scope\"")) {
+            pg.execute("CREATE SCHEMA " + schema);
+            pg.execute("CREATE TABLE " + schema + ".parents(id INT PRIMARY KEY)");
+            pg.execute("CREATE TABLE " + schema + ".children(id INT PRIMARY KEY, parent_id INT REFERENCES "
+                    + schema + ".parents(id), \"Payload Mixed\" VARCHAR(40))");
+            pg.execute("GRANT USAGE ON SCHEMA " + schema + " TO delivery_writer");
+            pg.execute("GRANT SELECT ON ALL TABLES IN SCHEMA " + schema + " TO delivery_writer");
+        }
+        pg.execute("INSERT INTO \"Source Scope\".parents VALUES(1)");
+        pg.execute("INSERT INTO \"Source Scope\".children VALUES(1,1,'prueba')");
+        pg.execute("GRANT INSERT ON ALL TABLES IN SCHEMA \"Target Scope\" TO delivery_writer");
+        var profiles = Map.of(reader.id(), reader, writer.id(), writer);
+        var passwords = Map.of(reader.id(), secret, writer.id(), secret);
+        var seed = new RelatedTablePlan.Table(PG_DB, "Source Scope", "children");
+        var resume = migrationTask(folder, "read-grant", reader, writer, seed, "Target Scope", RelatedMigrationRecipe.Mode.RESUME);
+        try (var tasks = scheduler(folder.resolve("read.properties"), profiles, passwords)) {
+            approve(tasks, resume, secret, secret);
+            pg.execute("REVOKE SELECT ON \"Source Scope\".children FROM delivery_writer");
+            pg.execute("GRANT SELECT(id, parent_id) ON \"Source Scope\".children TO delivery_writer");
+            var refused = tasks.runWithResult(resume.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(refused.outcome() == ScheduledTasks.RunOutcome.REVIEW_REQUIRED && refused.artifact().isBlank()
+                    && tasks.state(resume.id()).status().contains("SELECT · \"Source Scope\".\"children\".\"Payload Mixed\""),
+                    "Revoking a source column did not pause the transactional migration");
+            require("0".equals(scalar(pg, "SELECT COUNT(*) FROM \"Target Scope\".parents")), "Source denial reached the destination");
+            pg.execute("GRANT SELECT(\"Payload Mixed\") ON \"Source Scope\".children TO delivery_writer");
+            approve(tasks, resume, secret, secret);
+            var completed = tasks.runWithResult(resume.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(completed.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(tasks, resume.id()) == 2,
+                    tasks.state(resume.id()).status());
+            require("prueba".equals(scalar(pg, "SELECT \"Payload Mixed\" FROM \"Target Scope\".children WHERE id=1")),
+                    "Restored source grant did not copy the mixed case column");
+            pg.execute("REVOKE INSERT ON ALL TABLES IN SCHEMA \"Target Scope\" FROM delivery_writer");
+            var compare = migrationTask(folder, "compare-grant", reader, writer, seed, "Target Scope", RelatedMigrationRecipe.Mode.COMPARE);
+            approve(tasks, compare, secret, secret);
+            var checked = tasks.runWithResult(compare.id()).get(20, java.util.concurrent.TimeUnit.SECONDS);
+            require(checked.outcome() == ScheduledTasks.RunOutcome.SUCCEEDED && inserted(tasks, compare.id()) == 0,
+                    tasks.state(compare.id()).status());
+        }
+        System.out.println("Transactional migration: source SELECT blocked before writing, restored column grant copied 2, comparison used read-only access");
+    }
+
+    private static ScheduledTasks.Task migrationTask(Path folder, String id, ConnectionProfile reader, ConnectionProfile writer,
+                                                    RelatedTablePlan.Table seed, String schema, RelatedMigrationRecipe.Mode mode)
+            throws Exception {
+        Path recipe = folder.resolve(id + ".json");
+        new RelatedMigrationRecipe(reader.id(), seed, writer.id(), schema, false, mode, List.of()).save(recipe);
+        return new ScheduledTasks.Task(id, id, reader.id(), schema, ScheduledTasks.Kind.MIGRATION,
+                recipe.toString(), SqlFiles.diskHash(recipe), folder.resolve("reports").toString(),
+                0, Instant.now().minusSeconds(1), true);
     }
 
     private static void runInChild(String[] args) throws Exception {
@@ -295,9 +479,11 @@ public final class NativeCrossEngineComparisonTest {
     }
 
     private static void counts(Statement sql, int parents, int children) throws Exception {
-        require(Integer.toString(parents).equals(scalar(sql, "SELECT COUNT(*) FROM delivery.parents"))
-                && Integer.toString(children).equals(scalar(sql, "SELECT COUNT(*) FROM delivery.children")),
-                "Unexpected committed row counts");
+        String actualParents = scalar(sql, "SELECT COUNT(*) FROM delivery.parents");
+        String actualChildren = scalar(sql, "SELECT COUNT(*) FROM delivery.children");
+        require(Integer.toString(parents).equals(actualParents) && Integer.toString(children).equals(actualChildren),
+                "Expected " + parents + " parents and " + children + " children; found "
+                        + actualParents + " parents and " + actualChildren + " children");
     }
 
     private static String scalar(Statement sql, String query) throws SQLException {

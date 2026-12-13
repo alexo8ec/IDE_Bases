@@ -771,13 +771,13 @@ public final class SandboxProvidersTest {
 
             ddl.execute("ALTER TABLE public.crash_parent ADD COLUMN \"Tenant\" INT");
             try {
-                RelatedRowTransfer.reviewedColumns(reader, writer, "public", plan, List.of(), true);
+                RelatedRowTransfer.reviewedColumns(reader, writer, "public", plan, List.of(), RelatedMigrationRecipe.Mode.CHECKPOINTED);
                 throw new AssertionError("Accepted ambiguous PostgreSQL column names");
             } catch (java.sql.SQLException rejected) {
                 require(rejected.getMessage().contains(com.nexodb.util.I18n.tr("Selecciona una columna de destino con su nombre exacto")),
                         rejected.getMessage());
             }
-            RelatedRowTransfer.reviewedColumns(reader, writer, "public", plan, automatic, true);
+            RelatedRowTransfer.reviewedColumns(reader, writer, "public", plan, automatic, RelatedMigrationRecipe.Mode.CHECKPOINTED);
             require("0".equals(StoredObjectService.scalar(writer.connection(), "SELECT COUNT(*) FROM public.crash_parent")),
                     "Review modified the destination");
             ddl.execute("ALTER TABLE public.crash_parent DROP COLUMN \"Tenant\"");

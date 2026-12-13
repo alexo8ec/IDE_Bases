@@ -48,12 +48,23 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
     }
 
     public static RelatedTablePlan read(JdbcSession source, List<SchemaItem> seeds, boolean includeDependents) throws SQLException {
+        return read(source, seeds, includeDependents, false);
+    }
+
+    static RelatedTablePlan readScheduled(JdbcSession source, SchemaItem seed, boolean includeDependents) throws SQLException {
+        return read(source, List.of(seed), includeDependents,
+                source.effectiveType() == DatabaseType.MARIADB || source.profile().type() == DatabaseType.ORACLE);
+    }
+
+    private static RelatedTablePlan read(JdbcSession source, List<SchemaItem> seeds, boolean includeDependents,
+                                         boolean verifyVisibility) throws SQLException {
         if (seeds.isEmpty()) throw new SQLException(tr("Selecciona al menos una tabla."));
         Connection connection = source.connection();
         DatabaseType type = source.profile().type();
         DatabaseMetaData metadata = connection.getMetaData();
         Map<String, String> sqliteNames = type == DatabaseType.SQLITE ? sqliteTables(connection) : Map.of();
         var discovered = new HashSet<Table>();
+        var checked = new HashSet<Table>();
         var work = new ArrayDeque<Table>();
         for (SchemaItem seed : seeds) {
             String catalog = seed.catalog();
@@ -63,6 +74,9 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
                 if (!"main".equalsIgnoreCase(scope)) throw new SQLException(tr("Selecciona una tabla de la base principal de SQLite."));
                 catalog = null;
                 schema = null;
+            } else if (type == DatabaseType.ORACLE) {
+                catalog = null;
+                if (blankToNull(schema) == null) schema = JdbcDatabaseContext.oracleSchema(connection);
             } else if ((type == DatabaseType.POSTGRESQL || type == DatabaseType.H2 || type == DatabaseType.SQLSERVER)
                     && catalog == null) catalog = connection.getCatalog();
             Table root = new Table(catalog, schema, sqliteNames.getOrDefault(seed.name().toLowerCase(Locale.ROOT), seed.name()));
@@ -75,8 +89,12 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
             Map<Table, List<Table>> sqliteChildren = type == DatabaseType.SQLITE ? sqliteChildren(connection, sqliteNames) : Map.of();
             while (!queue.isEmpty()) {
                 Table parent = queue.remove();
-                List<Table> dependents = type == DatabaseType.SQLITE
-                        ? sqliteChildren.getOrDefault(parent, List.of()) : exported(metadata, parent);
+                if (verifyVisibility && checked.add(parent)) ScheduledMigrationAccess.requireRelationVisibility(source, parent.item());
+                List<Table> dependents = switch (type) {
+                    case SQLITE -> sqliteChildren.getOrDefault(parent, List.of());
+                    case ORACLE -> OracleKeyCatalog.exported(connection, parent);
+                    default -> exported(metadata, parent);
+                };
                 for (Table child : dependents) {
                     if (discovered.add(child)) {
                         children.add(child);
@@ -89,8 +107,12 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
         var imported = new LinkedHashMap<Table, List<ForeignKey>>();
         while (!work.isEmpty()) {
             Table child = work.remove();
-            List<ForeignKey> outgoing = type == DatabaseType.SQLITE
-                    ? sqliteImported(connection, child, sqliteNames, true) : imported(metadata, child);
+            if (verifyVisibility && checked.add(child)) ScheduledMigrationAccess.requireRelationVisibility(source, child.item());
+            List<ForeignKey> outgoing = switch (type) {
+                case SQLITE -> sqliteImported(connection, child, sqliteNames, true);
+                case ORACLE -> OracleKeyCatalog.imported(connection, child);
+                default -> imported(metadata, child);
+            };
             imported.put(child, outgoing);
             for (ForeignKey key : outgoing) if (discovered.add(key.parent())) work.add(key.parent());
         }
@@ -119,6 +141,8 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
 
     static List<ForeignKey> checkpointTargetKeys(JdbcSession target, String namespace, String name) throws SQLException {
         Connection connection = target.connection();
+        if (target.profile().type() == DatabaseType.ORACLE)
+            return OracleKeyCatalog.imported(connection, new Table(null, namespace, name));
         if (target.profile().type() == DatabaseType.SQLSERVER) {
             return imported(connection.getMetaData(), new Table(namespace, "dbo", name));
         }
@@ -129,6 +153,11 @@ public record RelatedTablePlan(List<Table> tables, List<ForeignKey> keys) {
 
     static List<ForeignKey> copyTargetKeys(JdbcSession target, SchemaItem item) throws SQLException {
         var connection = target.connection();
+        if (target.profile().type() == DatabaseType.ORACLE) {
+            String schema = blankToNull(item.schema());
+            if (schema == null) schema = JdbcDatabaseContext.oracleSchema(connection);
+            return OracleKeyCatalog.imported(connection, new Table(null, schema, item.name()));
+        }
         if (target.profile().type() == DatabaseType.SQLITE) {
             var names = sqliteTables(connection);
             String name = names.getOrDefault(item.name().toLowerCase(Locale.ROOT), item.name());

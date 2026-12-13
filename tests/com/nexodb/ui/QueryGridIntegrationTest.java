@@ -275,17 +275,9 @@ public final class QueryGridIntegrationTest {
         equal(List.of(),provider.columns("SELECT p. FROM people p","other","",List.of()));
         equal(false,SqlColumnCompletion.inCode("SELECT 'unfinished"));equal(false,SqlColumnCompletion.inCode("SELECT -- comment"));
         equal(true,SqlColumnCompletion.inCode("SELECT 'finished' WHERE "));
-        AtomicReference<QueryPanel> panel=new AtomicReference<>();AtomicReference<JFrame> window=new AtomicReference<>();
-        SwingUtilities.invokeAndWait(()->{QueryPanel p=new QueryPanel(text->{},value->{});p.setSession(session);panel.set(p);JFrame frame=new JFrame();window.set(frame);frame.setContentPane(p);frame.setSize(1100,700);frame.setVisible(true);});
-        QueryPanel p=panel.get();
-        try{
-            SwingUtilities.invokeAndWait(()->{SqlEditorPane editor=field(p,"editor",SqlEditorPane.class);editor.setText("SELECT p. FROM people p");editor.setCaretPosition("SELECT p.".length());field(p,"completionTimer",javax.swing.Timer.class).stop();editor.requestFocusInWindow();});
-            await(()->field(p,"editor",SqlEditorPane.class).isFocusOwner());
-            SwingUtilities.invokeAndWait(()->{field(p,"completionTimer",javax.swing.Timer.class).stop();invoke(p,"showCompletions",new Class[]{boolean.class},true);});
-            await(()->field(p,"completionModel",DefaultListModel.class).contains("NAME"));
-            SwingUtilities.invokeAndWait(()->{JList<?> list=field(p,"completionList",JList.class);DefaultListModel<?> values=field(p,"completionModel",DefaultListModel.class);int index=values.indexOf("NAME");if(index<0)throw new AssertionError("NAME completion disappeared");list.setSelectedIndex(index);equal("NAME",list.getSelectedValue());invoke(p,"acceptCompletion",new Class[]{});equal("SELECT p.NAME FROM people p",field(p,"editor",SqlEditorPane.class).getText());});
-        }finally{SwingUtilities.invokeAndWait(()->{field(p,"completionTimer",javax.swing.Timer.class).stop();window.get().dispose();});}
+        CompletionStartupWindowTest.verify(session);
     }
+
     private static AbstractButton button(Container root,String name){return find(root,name,AbstractButton.class);}
     private static void acceptConfirmation(){javax.swing.Timer timer=new javax.swing.Timer(30,null);timer.addActionListener(event->{for(Window window:Window.getWindows())if(window.isShowing()&&window instanceof JDialog){JOptionPane pane=findPane(window);if(pane!=null){pane.setValue(JOptionPane.YES_OPTION);timer.stop();return;}}});timer.start();}
     private static JOptionPane findPane(Component root){if(root instanceof JOptionPane pane)return pane;if(root instanceof Container c)for(Component child:c.getComponents()){JOptionPane pane=findPane(child);if(pane!=null)return pane;}return null;}

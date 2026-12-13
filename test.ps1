@@ -248,6 +248,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
         $backupCliOptions += "-Dadisdb.sqlite.driver=$backupCliSqlite"
         & java @backupCliOptions -cp $testClasspath com.nexodb.db.SqliteBackupTriggersTest
         if ($LASTEXITCODE -ne 0) { throw 'La restauración de disparadores SQLite falló.' }
+        & java @backupCliOptions -cp "$testClasspath;$projectRoot/build/lib/*" com.nexodb.db.SqliteScheduledAccessTest
+        if ($LASTEXITCODE -ne 0) { throw 'La revisión de permisos y archivo de SQLite falló.' }
         & java @backupCliOptions -cp $testClasspath com.nexodb.tools.TaskCliTest
         if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de las tareas guardadas desde la CLI fallaron.' }
     }

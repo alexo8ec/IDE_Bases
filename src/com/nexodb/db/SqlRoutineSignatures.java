@@ -48,7 +48,11 @@ public final class SqlRoutineSignatures {
         }
     }
     public record Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact,
-                             Signature compatible) {
+                             Signature compatible, Signature polymorphic) {
+        public Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact,
+                          Signature compatible) {
+            this(function, arguments, signatures, exact, compatible, null);
+        }
         public Resolution(String function, List<String> arguments, List<Signature> signatures, Signature exact) {
             this(function, arguments, signatures, exact, null);
         }
@@ -159,6 +163,10 @@ public final class SqlRoutineSignatures {
                 return infer(tokens.subList(1, size - 1), depth + 1);
             Type literal = type(tokens, engine);
             if (literal != Type.UNKNOWN) return literal;
+            if (engine == DatabaseType.SQLSERVER) {
+                var nativeExpression = sqlServerNativeExpression(tokens, depth);
+                if (nativeExpression != null) return nativeExpression;
+            }
             if (engine == DatabaseType.ORACLE) {
                 var declared = castTarget(tokens);
                 if (!declared.isEmpty()) return oracleObject(declared);
@@ -185,6 +193,80 @@ public final class SqlRoutineSignatures {
             return catalogType(tokens, visible, catalog, database, engine);
         }
 
+        private Type sqlServerNativeExpression(List<Token> tokens, int depth) throws SQLException {
+            int open = trailingCallOpen(tokens);
+            if (open < 1) return null;
+            if (open == 1) {
+                String type = SqlServerRoutineSignatures.nativeClrName(sqlServerConversionTarget(tokens));
+                return type == null ? null : SqlServerRoutineSignatures.describeNativeExpression(session,
+                        "SELECT CAST(NULL AS " + type + ")");
+            }
+            var member = tokens.get(open - 1);
+            if (!member.value().matches("[A-Za-z][A-Za-z0-9_]{0,127}")) return null;
+            String method = member.value();
+            String caller;
+            String declaration = "";
+            if (open >= 4 && tokens.get(open - 3).keyword(":") && tokens.get(open - 2).keyword(":")
+                    && tokens.get(open - 3).end() == tokens.get(open - 2).start()) {
+                String nativeType = SqlServerRoutineSignatures.nativeClrName(tokens.subList(0, open - 3));
+                if (nativeType == null) return null;
+                caller = nativeType + "::";
+            } else if (open >= 3 && tokens.get(open - 2).keyword(".")) {
+                var receiver = tokens.subList(0, open - 2);
+                if (!receiver.get(receiver.size() - 1).keyword(")") && !isSqlServerColumnReference(receiver))
+                    return null;
+                String nativeType = SqlServerRoutineSignatures.nativeClrOperand(infer(receiver, depth + 1));
+                if (nativeType == null) return Type.UNKNOWN;
+                declaration = "DECLARE @receiver " + nativeType + "; ";
+                caller = "@receiver.";
+            } else {
+                return null;
+            }
+            var group = argumentGroups(tokens, open + 1, tokens.size() - 1, false);
+            if (!group.balanced() || group.arguments().size() > 8) return Type.UNKNOWN;
+            var placeholders = new ArrayList<String>();
+            for (var argument : group.arguments()) {
+                String placeholder = sqlServerMethodArgument(argument, depth);
+                if (placeholder == null) return Type.UNKNOWN;
+                placeholders.add(placeholder);
+            }
+            // The server binds only generated metadata SQL. The user's expressions and literal values stay in the editor.
+            return SqlServerRoutineSignatures.describeNativeExpression(session,
+                    declaration + "SELECT " + caller + method + "(" + String.join(", ", placeholders) + ")");
+        }
+
+        private boolean isSqlServerColumnReference(List<Token> tokens) {
+            var parts = identifierParts(tokens);
+            return parts.size() > 1 && visible.stream().anyMatch(block -> block.sources().stream()
+                    .anyMatch(source -> SqlCompletionScope.matches(source, parts.subList(0, parts.size() - 1), engine)));
+        }
+
+        private String sqlServerMethodArgument(List<Token> argument, int depth) throws SQLException {
+            if (argument.size() == 1 && argument.get(0).keyword("NULL")) return "NULL";
+            if (argument.size() == 1 && !argument.get(0).identifier() && argument.get(0).value().matches("0[xX][0-9a-fA-F]*"))
+                return "CAST(NULL AS varbinary(max))";
+            var type = infer(argument, depth + 1);
+            String name = SqlServerRoutineSignatures.nativeClrOperand(type);
+            if (name == null && type.identity().isEmpty()) {
+                name = switch (type.jdbc()) {
+                    case Types.BIT -> "bit";
+                    case Types.TINYINT -> "tinyint";
+                    case Types.SMALLINT -> "smallint";
+                    case Types.INTEGER -> "int";
+                    case Types.BIGINT -> "bigint";
+                    case Types.NUMERIC, Types.DECIMAL -> "decimal(38,10)";
+                    case Types.DOUBLE, Types.FLOAT -> "float";
+                    case Types.REAL -> "real";
+                    case Types.NCHAR, Types.NVARCHAR -> "nvarchar(max)";
+                    case Types.CHAR, Types.VARCHAR -> "varchar(max)";
+                    case Types.SQLXML -> "xml";
+                    case Types.BINARY, Types.VARBINARY -> "varbinary(max)";
+                    default -> null;
+                };
+            }
+            return name == null ? null : "CAST(NULL AS " + name + ")";
+        }
+
         private Type oracleObject(List<Token> name) throws SQLException {
             var parts = identifierParts(name);
             if (parts.isEmpty() || parts.size() > 2) return Type.UNKNOWN;
@@ -203,6 +285,16 @@ public final class SqlRoutineSignatures {
                 }
             }
         }
+    }
+
+    private static int trailingCallOpen(List<Token> tokens) {
+        if (!tokens.get(tokens.size() - 1).keyword(")")) return -1;
+        int brackets = 0;
+        for (int index = tokens.size() - 1; index >= 0; index--) {
+            if (tokens.get(index).keyword(")")) brackets++;
+            if (tokens.get(index).keyword("(") && --brackets == 0) return index;
+        }
+        return -1;
     }
 
     private static List<Signature> signatures(JdbcSession session, Call call) throws SQLException {
@@ -252,7 +344,7 @@ public final class SqlRoutineSignatures {
             if (index >= parameters.size() || used[index]) return false;
             used[index] = true;
             var parameter = parameters.get(index);
-            if (!argument.type().identity().isEmpty()) {
+            if (!argument.type().identity().isEmpty() || !parameter.typeIdentity().isEmpty()) {
                 if (!argument.type().identity().equals(parameter.typeIdentity())) return false;
                 continue;
             }
@@ -293,6 +385,9 @@ public final class SqlRoutineSignatures {
         return new ArgumentGroups(args, delimiters.isEmpty() && args.stream().noneMatch(List::isEmpty));
     }
 
+    private static final java.util.Set<String> POSTGRES_SPECIAL_FORMS =
+            java.util.Set.of("CASE", "COALESCE", "NULLIF", "GREATEST", "LEAST");
+
     static Call call(List<Token> tokens, int caret, DatabaseType dialect) {
         Call found = null;
         for (int i = 0; i + 1 < tokens.size(); i++) {
@@ -300,6 +395,9 @@ public final class SqlRoutineSignatures {
             if (name.start() > caret) break;
             if (!name.name() || !tokens.get(i + 1).keyword("(") || name.keyword("CAST") || name.keyword("IN")
                     || name.keyword("VALUES") || name.keyword("OVER")) continue;
+            if (dialect == DatabaseType.POSTGRESQL && !name.identifier()
+                    && (i == 0 || !tokens.get(i - 1).keyword("."))
+                    && POSTGRES_SPECIAL_FORMS.contains(name.value().toUpperCase(Locale.ROOT))) continue;
             int close = SqlCompletionScope.closing(tokens, i + 1, tokens.size());
             boolean complete = close < tokens.size();
             if (complete && caret > tokens.get(close).end()) continue;
@@ -337,8 +435,23 @@ public final class SqlRoutineSignatures {
     }
 
     private static List<Token> castTarget(List<Token> argument) {
+        return castTarget(argument, false);
+    }
+
+    private static List<Token> sqlServerConversionTarget(List<Token> expression) {
+        if (expression.get(0).keyword("CONVERT") || expression.get(0).keyword("TRY_CONVERT")) {
+            var groups = argumentGroups(expression, 2, expression.size() - 1, false);
+            if (groups.balanced() && (groups.arguments().size() == 2 || groups.arguments().size() == 3)
+                    && groups.arguments().stream().noneMatch(List::isEmpty)) return groups.arguments().get(0);
+            return List.of();
+        }
+        return castTarget(expression, true);
+    }
+
+    private static List<Token> castTarget(List<Token> argument, boolean sqlServer) {
         int size = argument.size();
-        if (size >= 5 && argument.get(0).keyword("CAST") && argument.get(1).keyword("(")
+        if (size >= 5 && (argument.get(0).keyword("CAST") || sqlServer && argument.get(0).keyword("TRY_CAST"))
+                && argument.get(1).keyword("(")
                 && SqlCompletionScope.closing(argument, 1, size) == size - 1) {
             int depth = 0;
             for (int i = 2; i < size - 1; i++) {
@@ -482,6 +595,7 @@ public final class SqlRoutineSignatures {
             case "BINARY", "ROWVERSION" -> Types.BINARY;
             case "RAW", "VARBINARY" -> Types.VARBINARY;
             case "BIT" -> Types.BIT;
+            case "XML" -> dialect == DatabaseType.SQLSERVER ? Types.SQLXML : Types.OTHER;
             case "REAL", "FLOAT4" -> Types.REAL;
             case "BINARY_FLOAT" -> Types.REAL;
             case "BINARY_DOUBLE", "DOUBLE", "FLOAT8" -> Types.DOUBLE;

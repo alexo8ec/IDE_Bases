@@ -20,7 +20,8 @@ final class PostgresProjectRoutines {
     private PostgresProjectRoutines() {}
 
     record Function(long oid, String identity, String definitionHash) {}
-    record Preview(PostgresRoutineSignatures.ReadContext context, List<Hit> hits, List<Function> functions, String sql) {}
+    record Preview(PostgresRoutineSignatures.ReadContext context, List<Hit> hits, List<Function> functions, String sql)
+            implements SqlProjectSymbols.RoutinePreview {}
 
     static Preview preview(SqlProjectSymbols.Index index, Hit selected, String newName, JdbcSession origin)
             throws SQLException, IOException {
@@ -77,21 +78,18 @@ final class PostgresProjectRoutines {
     private static List<String> argumentTypes(JdbcSession reader, Hit hit, SqlRoutineSignatures.Call call, String sql,
                                               List<Token> tokens, int caret)
             throws SQLException, IOException {
+        if (!hit.declaration()) {
+            var types = PostgresRoutineSignatures.projectArgumentTypes(reader, call, sql, tokens, caret);
+            if (types == null) throw unresolved(hit);
+            return types;
+        }
         List<String> types = new ArrayList<>();
         for (var argument : call.arguments()) {
-            String type;
-            if (hit.declaration()) {
-                var input = argument.get(0).keyword("IN") ? argument.subList(1, argument.size()) : argument;
-                type = typeName(reader, input, sql);
-                if (type == null && input.size() > 1 && input.get(0).name()
-                        && !input.get(0).keyword("OUT") && !input.get(0).keyword("INOUT") && !input.get(0).keyword("VARIADIC"))
-                    type = typeName(reader, input.subList(1, input.size()), sql);
-            } else {
-                String explicit = PostgresRoutineSignatures.postgresCast(argument, sql);
-                if (explicit == null) explicit = PostgresRoutineSignatures.postgresLiteralType(argument, sql);
-                type = explicit == null ? PostgresRoutineSignatures.projectColumnType(reader, argument, tokens, caret)
-                        : canonicalType(reader, explicit);
-            }
+            var input = argument.get(0).keyword("IN") ? argument.subList(1, argument.size()) : argument;
+            String type = typeName(reader, input, sql);
+            if (type == null && input.size() > 1 && input.get(0).name()
+                    && !input.get(0).keyword("OUT") && !input.get(0).keyword("INOUT") && !input.get(0).keyword("VARIADIC"))
+                type = typeName(reader, input.subList(1, input.size()), sql);
             if (type == null) throw unresolved(hit);
             types.add(type);
         }
@@ -103,30 +101,8 @@ final class PostgresProjectRoutines {
                 || tokens.stream().anyMatch(token -> !token.name() && !token.keyword(".") && !token.keyword("[")
                         && !token.keyword("]") && !token.keyword("(") && !token.keyword(")") && !token.keyword(",")
                         && !token.value().matches("[0-9]+"))) return null;
-        return canonicalType(reader, sql.substring(tokens.get(0).start(), tokens.get(tokens.size() - 1).end()));
-    }
-
-    private static String canonicalType(JdbcSession reader, String spelling) throws SQLException {
-        try (var query = reader.connection().prepareStatement("""
-                SELECT pg_catalog.format_type(t.oid, NULL), n.nspname
-                FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-                WHERE t.oid = pg_catalog.to_regtype(?)
-                """)) {
-            query.setQueryTimeout(5);
-            query.setString(1, spelling);
-            try (var rows = query.executeQuery()) {
-                if (!rows.next()) return null;
-                if (!"pg_catalog".equals(rows.getString(2))) {
-                    var tokens = QueryEditSupport.tokenize(spelling, DIALECT);
-                    if (tokens.size() < 3 || !tokens.get(0).name() || !tokens.get(1).keyword(".") || !tokens.get(2).name())
-                        return null;
-                }
-                return rows.getString(1);
-            }
-        } catch (SQLException invalidType) {
-            if ("42601".equals(invalidType.getSQLState()) || "22P02".equals(invalidType.getSQLState())) return null;
-            throw invalidType;
-        }
+        return PostgresRoutineSignatures.projectDeclaredType(reader,
+                sql.substring(tokens.get(0).start(), tokens.get(tokens.size() - 1).end()));
     }
 
     private static Function read(JdbcSession reader, String lookup) throws SQLException {

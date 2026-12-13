@@ -80,8 +80,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Probar la validación de evidencia del candidato
-        run: python -m unittest discover -s tools -p test_release_evidence.py
+      - name: Probar la validación y promoción del candidato
+        run: python -m unittest discover -s tools -p 'test_release_*.py'
 
       - name: Preparar Android SDK
         if: env.ADISDB_DESKTOP_ONLY != 'true'

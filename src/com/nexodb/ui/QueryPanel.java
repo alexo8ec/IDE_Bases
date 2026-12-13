@@ -207,6 +207,10 @@ public final class QueryPanel extends JPanel {
     private SwingWorker<List<SqlColumnCompletion.Suggestion>,Void> columnWorker;
     private final Set<String> columnWords = new LinkedHashSet<>();
     private long completionGeneration, completionCatalogGeneration;
+    private boolean loadingDatabaseScope;
+    private DeferredCompletion deferredCompletion;
+
+    private record DeferredCompletion(SqlEditorPane editor, String text, int caret, boolean forced) {}
     private QueryResultPanel.ColumnEditor columnEditor;
     private final SqlDraftStore drafts;
     private final javax.swing.Timer draftTimer;
@@ -281,6 +285,7 @@ public final class QueryPanel extends JPanel {
     public void disposePanel() {
         if (disposed) return;
         disposed = true;
+        deferredCompletion = null;
         completionTimer.stop();
         draftTimer.stop();
         if (routineSignatureWorker != null) routineSignatureWorker.cancel(true);
@@ -391,9 +396,7 @@ public final class QueryPanel extends JPanel {
         editor = selected;
         activeQuery = queryEditors.indexOf(selected);
         placeActiveEditor();
-        completionGeneration++;
-        completionTimer.stop();
-        completionPopup.setVisible(false);
+        dismissCompletions();
         syncSplitPreview();
         restoreQueryOptions();
         showQueryOutput();
@@ -465,6 +468,8 @@ public final class QueryPanel extends JPanel {
         if (finishEditing && this.session != session) for (int i=0;i<outputTabs.getTabCount();i++)
             if(outputTabs.getComponentAt(i) instanceof QueryResultPanel panel && panel.isShowing()) panel.finishEditing();
         this.session = session;
+        loadingDatabaseScope = session != null;
+        deferredCompletion = null;
         databaseLoadGeneration++;
         toolbarType = session == null ? DatabaseType.GENERIC : session.profile().type();
         transactionsSupported = false;
@@ -500,7 +505,7 @@ public final class QueryPanel extends JPanel {
         try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;showActiveQuery();editor.setCaretPosition(0);syncSplitPreview();}
         finally{changingQuery=false;}
         restoreQueryOptions();
-        completionGeneration++;completionPopup.setVisible(false);showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
+        dismissCompletions();showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
     }
 
     boolean openScopedQuery(String sql, JdbcSession origin) {
@@ -732,6 +737,7 @@ public final class QueryPanel extends JPanel {
         var signatures = answer.signatures();
         var exact = answer.exact();
         var compatible = answer.compatible();
+        var polymorphic = answer.polymorphic();
         var table = new JTable(new javax.swing.table.AbstractTableModel() {
             @Override public int getRowCount() { return signatures.size(); }
             @Override public int getColumnCount() { return headings.length; }
@@ -742,7 +748,8 @@ public final class QueryPanel extends JPanel {
                     case 0 -> signature.declaration();
                     case 1 -> signature.result();
                     default -> signature.equals(exact) ? tr("Coincidencia exacta")
-                            : signature.equals(compatible) ? tr("Conversión implícita") : tr("Candidata");
+                            : signature.equals(compatible) ? tr("Conversión implícita")
+                            : signature.equals(polymorphic) ? tr("Tipo polimórfico resuelto") : tr("Candidata");
                 };
             }
         });
@@ -757,7 +764,8 @@ public final class QueryPanel extends JPanel {
         }
         var metrics = table.getFontMetrics(table.getFont());
         int outcomeWidth = Math.max(metrics.stringWidth(tr("Coincidencia exacta")),
-                metrics.stringWidth(tr("Conversión implícita"))) + UIScale.scale(16);
+                Math.max(metrics.stringWidth(tr("Conversión implícita")),
+                        metrics.stringWidth(tr("Tipo polimórfico resuelto")))) + UIScale.scale(16);
         int returnWidth = UIScale.scale(104);
         table.getColumnModel().getColumn(0).setPreferredWidth(Math.max(UIScale.scale(126),
                 width - outcomeWidth - returnWidth - UIScale.scale(16)));
@@ -784,13 +792,14 @@ public final class QueryPanel extends JPanel {
             details.setCaretPosition(0);
         });
         int selection = exact != null ? signatures.indexOf(exact)
-                : compatible != null ? signatures.indexOf(compatible) : 0;
+                : compatible != null ? signatures.indexOf(compatible)
+                : polymorphic != null ? signatures.indexOf(polymorphic) : 0;
         table.setRowSelectionInterval(selection, selection);
         table.scrollRectToVisible(table.getCellRect(selection, 0, true));
 
         String inferred = answer.arguments().isEmpty() ? tr("Sin argumentos") : String.join(", ", answer.arguments());
         String heading = tr("Tipos inferidos") + " · " + inferred;
-        if (exact == null && compatible == null) heading += " · " + tr("Sin coincidencia inequívoca");
+        if (exact == null && compatible == null && polymorphic == null) heading += " · " + tr("Sin coincidencia inequívoca");
         var label = new JLabel(heading);
         label.setPreferredSize(new Dimension(width, label.getPreferredSize().height));
         label.setToolTipText(heading);
@@ -827,11 +836,14 @@ public final class QueryPanel extends JPanel {
         statusConsumer.accept(tr("Inspeccionando SQL…"));
         state.inspection = new SwingWorker<>() {
             @Override protected SqlSemanticInspection.Report doInBackground() throws Exception {
+                if (dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB) {
+                    return SqlSemanticInspection.report(script, dialect, line, active, database);
+                }
                 if (active != null) {
                     try (var reader = active.borrowReadOnly(4_000)) {
                         var metadataSession = reader.session();
                         String catalog = metadataSession.connection().getCatalog();
-                        return SqlSemanticInspection.report(script, dialect, line, metadataSession,
+                        return SqlSemanticInspection.reportInEditorContext(script, dialect, line, active, metadataSession,
                                 database.isBlank() ? java.util.Objects.toString(catalog, "") : database);
                     } catch (SQLException unavailable) {
                         // Local checks remain available while metadata is unavailable.
@@ -1841,12 +1853,13 @@ public final class QueryPanel extends JPanel {
 
     private void dismissCompletionOrCancelSql() {
         boolean completing = completionPopup.isVisible() || !queryRunning
-                && (completionTimer.isRunning() || columnWorker != null && !columnWorker.isDone());
+                && (deferredCompletion != null || completionTimer.isRunning() || columnWorker != null && !columnWorker.isDone());
         dismissCompletions();
         if (!completing) cancelSql();
     }
 
     private void dismissCompletions() {
+        deferredCompletion = null;
         completionGeneration++;
         completionTimer.stop();
         if (columnWorker != null) columnWorker.cancel(true);
@@ -2160,7 +2173,16 @@ public final class QueryPanel extends JPanel {
             }
 
             @Override protected void done() {
-                if (session != target || generation != databaseLoadGeneration) return;
+                if (disposed || session != target || generation != databaseLoadGeneration) return;
+                try {
+                    applyDatabaseScope();
+                } finally {
+                    loadingDatabaseScope = false;
+                    resumeDeferredCompletion();
+                }
+            }
+
+            private void applyDatabaseScope() {
                 toolbarType = detected;
                 refreshToolbarScope();
                 sqlKeywords = vocabulary;
@@ -2336,8 +2358,18 @@ public final class QueryPanel extends JPanel {
         }.execute();
     }
 
+    private void resumeDeferredCompletion() {
+        DeferredCompletion request = deferredCompletion;
+        deferredCompletion = null;
+        if (request != null && editor == request.editor() && editor.isFocusOwner()
+                && editor.getCaretPosition() == request.caret() && completionText().equals(request.text())) {
+            showCompletions(request.forced());
+        }
+    }
+
     private void showCompletions(boolean forced) {
-        if (!editor.isFocusOwner()) return;
+        if (disposed || !editor.isFocusOwner()) return;
+        if (forced) completionTimer.stop();
         String text = completionText();
         int caret = editor.getCaretPosition();
         if (caret < 0 || caret > text.length()) {
@@ -2350,11 +2382,14 @@ public final class QueryPanel extends JPanel {
         final String filterPrefix = prefix.replace("`", "").replace("\"", "").replace("[", "").toLowerCase(Locale.ROOT);
         String beforeCaret = text.substring(0, caret);
         boolean joinPosition=SqlJoinCompletion.atJoin(beforeCaret);
-        if (!SqlColumnCompletion.inCode(beforeCaret) || !forced && !joinPosition && filterPrefix.length() < 2 && tail == 0) { completionPopup.setVisible(false);completionGeneration++;return; }
+        var dialect = session == null ? DatabaseType.GENERIC : session.profile().type();
+        if (!SqlColumnCompletion.inCode(beforeCaret, dialect) || !forced && !joinPosition && filterPrefix.length() < 2 && tail == 0) {
+            dismissCompletions();
+            return;
+        }
         boolean tablePosition=Pattern.compile("(?is)\\b(?:FROM|JOIN|UPDATE|INTO)\\s+[^\\s,()]*$").matcher(beforeCaret).find();
         boolean qualified=tail>0&&!tablePosition;
         columnWords.clear();columnInsertions.clear();joinInsertions.clear();renderCompletions(filterPrefix,List.of(),qualified,tablePosition);
-        var dialect = session == null ? DatabaseType.GENERIC : session.profile().type();
         var slice = SqlText.statementSlice(text, caret, dialect);
         if (tablePosition) {
             for (String cte : SqlColumnCompletion.cteNames(slice.text(), slice.caret(), dialect)) {
@@ -2365,6 +2400,11 @@ public final class QueryPanel extends JPanel {
                 }
             }
             if (completionModel.isEmpty()) completionPopup.setVisible(false); else showCompletionList();
+        }
+        if (loadingDatabaseScope) {
+            // Selecting the initial JDBC scope clears completion caches and invalidates in-flight workers.
+            deferredCompletion = new DeferredCompletion(editor, text, caret, forced);
+            return;
         }
         if(joinPosition&&joinCompletion!=null){
             long request=++completionGeneration;JdbcSession target=session;SqlJoinCompletion provider=joinCompletion;String db=activeDatabase();

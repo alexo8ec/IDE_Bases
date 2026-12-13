@@ -63,6 +63,7 @@ public final class NativePostgresRoutineSignatureTest {
                 sql.execute("CREATE FUNCTION primary_app.widen_ambiguous(numeric) RETURNS numeric LANGUAGE sql AS $$ SELECT 1::numeric $$");
                 sql.execute("SET search_path TO primary_app, secondary_app");
             }
+            verifyArrayArguments(session, fixture.resolve("array-project"));
             require(session, "SELECT pick('A'::primary_app.\"CaseCode\")", "primary_app", "text", false);
             require(session, "SELECT pick(CAST('A' AS secondary_app.\"CaseCode\"))", "primary_app", "text", false);
             var array = require(session, "SELECT pick(NULL::primary_app.\"CaseCode\"[])", "primary_app", "text", false);
@@ -78,6 +79,7 @@ public final class NativePostgresRoutineSignatureTest {
             }
             require(session, "SELECT pick(code) FROM primary_app.codes l CROSS JOIN secondary_app.codes r",
                     null, null, true);
+            verifyConditionalArguments(session);
             require(session, "SELECT mix(1e2)", "primary_app", "numeric", false);
             require(session, "SELECT mix(CAST(1 AS numeric(12, 2)))", "primary_app", "numeric", false);
             require(session, "SELECT mix(1::numeric(12, 2))", "primary_app", "numeric", false);
@@ -107,6 +109,7 @@ public final class NativePostgresRoutineSignatureTest {
                     throw new AssertionError("The inspected overloads did not agree with PostgreSQL");
             }
             verifyCompositeArguments(session);
+            verifyPolymorphicArguments(session);
             verifyProjectRename(session, fixture.resolve("routine-project"));
             var constructed = require(session, "SELECT pick(ARRAY['A'::primary_app.\"CaseCode\", 'B'::primary_app.\"CaseCode\"])",
                     "primary_app", "text", false);
@@ -172,7 +175,189 @@ public final class NativePostgresRoutineSignatureTest {
             }
         }
         System.out.println("NativePostgresRoutineSignatureTest: OK (OID identity, composite fields, domain and array subscripts, "
-                + "column grants, editor search_path, mismatched role, named/default input, numeric types and variadic arguments)");
+                + "column grants, editor search_path, named/default input, polymorphic arguments and role checks)");
+    }
+
+    private static void verifyPolymorphicArguments(JdbcSession session) throws Exception {
+        try (var sql = session.connection().createStatement()) {
+            sql.execute("""
+                    CREATE TYPE primary_app.poly_color AS ENUM ('red', 'blue');
+                    CREATE FUNCTION primary_app.poly_first(x anyarray) RETURNS anyelement
+                        LANGUAGE sql AS $$ SELECT x[1] $$;
+                    CREATE FUNCTION primary_app.poly_same(x anyelement, y anyelement) RETURNS anyelement
+                        LANGUAGE sql AS $$ SELECT x $$;
+                    CREATE FUNCTION primary_app.poly_enum(x anyenum) RETURNS anyenum
+                        LANGUAGE sql AS $$ SELECT x $$;
+                    CREATE FUNCTION primary_app.poly_bound(x anyrange) RETURNS anyelement
+                        LANGUAGE sql AS $$ SELECT pg_catalog.lower(x) $$;
+                    CREATE FUNCTION primary_app.poly_pack(VARIADIC vals anycompatiblearray) RETURNS anycompatiblearray
+                        LANGUAGE sql AS $$ SELECT vals $$;
+                    CREATE FUNCTION primary_app.poly_overlap(x anycompatible) RETURNS anycompatible
+                        LANGUAGE sql AS $$ SELECT x $$;
+                    CREATE FUNCTION primary_app.poly_overlap(x bigint) RETURNS text
+                        LANGUAGE sql AS $$ SELECT 'fixed'::text $$;
+                    CREATE FUNCTION primary_app.poly_write(x anyelement) RETURNS anyelement LANGUAGE plpgsql AS $$
+                        BEGIN INSERT INTO primary_app.signature_runs DEFAULT VALUES; RETURN x; END $$;
+                    REVOKE EXECUTE ON FUNCTION primary_app.poly_write(anyelement) FROM PUBLIC;
+                    """);
+            record Example(String call, String result) {}
+            var examples = java.util.List.of(
+                    new Example("pg_catalog.array_append(ARRAY[1], 2147483648)", "bigint[]"),
+                    new Example("pg_catalog.array_cat(ARRAY[1], ARRAY[2147483648])", "bigint[]"),
+                    new Example("pg_catalog.array_prepend(2147483648, ARRAY[1])", "bigint[]"),
+                    new Example("pg_catalog.array_append(ARRAY['a'::varchar], 'b'::text)", "character varying[]"),
+                    new Example("pg_catalog.array_prepend('a'::text, ARRAY['b'::varchar])", "text[]"),
+                    new Example("pg_catalog.array_cat(ARRAY['a'::varchar], ARRAY['b'::text])", "character varying[]"),
+                    new Example("pg_catalog.array_append(NULL, 1)", "integer[]"),
+                    new Example("pg_catalog.array_append(ARRAY[1], NULL)", "integer[]"),
+                    new Example("pg_catalog.array_append(NULL, NULL)", "text[]"),
+                    new Example("pg_catalog.array_position(ARRAY[1, 2], 2147483648)", "integer"),
+                    new Example("primary_app.poly_first(ARRAY[2147483648])", "bigint"),
+                    new Example("primary_app.poly_same(y => 2::bigint, x => 1::bigint)", "bigint"),
+                    new Example("primary_app.poly_same(NULL, 2::bigint)", "bigint"),
+                    new Example("primary_app.poly_enum('red'::primary_app.poly_color)", "poly_color"),
+                    new Example("primary_app.poly_bound('[1,5)'::int4range)", "integer"),
+                    new Example("pg_catalog.multirange('[1,5)'::int4range)", "int4multirange"),
+                    new Example("pg_catalog.range_merge('{[1,3),[4,6)}'::int4multirange)", "int4range"),
+                    new Example("pg_catalog.range_merge('[1,3)'::int4range, '[4,6)'::int4range)", "int4range"),
+                    new Example("primary_app.poly_pack(1, 2147483648)", "bigint[]"),
+                    new Example("primary_app.poly_pack(VARIADIC ARRAY[1, 2147483648])", "bigint[]"));
+            for (var sample : examples) {
+                try (var rows = sql.executeQuery("SELECT pg_catalog.pg_typeof(" + sample.call() + ")::text")) {
+                    if (!rows.next() || !sample.result().equals(rows.getString(1)))
+                        throw new AssertionError("Incorrect PostgreSQL expectation: " + sample);
+                }
+                var match = resolveCall(session, sample.call()).polymorphic();
+                var actual = match == null ? "unresolved" : match.result();
+                System.out.println("POSTGRES_POLYMORPHIC: " + sample.call() + " engine=" + sample.result()
+                        + " editor=" + actual);
+                if (!sample.result().equals(actual)) throw new AssertionError("Polymorphic resolution disagrees: " + sample);
+            }
+            for (var call : java.util.List.of("primary_app.poly_same(1, 2::bigint)", "primary_app.poly_same(NULL, NULL)",
+                    "primary_app.poly_enum(1)", "pg_catalog.array_append(1, 2)", "pg_catalog.array_append(ARRAY['a'::text], 1)",
+                    "primary_app.poly_overlap(1)", "pg_catalog.array_append(ARRAY[1], 'unfinished')")) {
+                var result = resolveCall(session, call);
+                if (result.polymorphic() != null || result.exact() != null || result.compatible() != null)
+                    throw new AssertionError("Unsafe inference for " + call);
+            }
+            if (resolveCall(session, "primary_app.poly_overlap(2::bigint)").exact() == null)
+                throw new AssertionError("The exact function lost priority");
+
+            if (resolveCall(session, "primary_app.poly_write(1)").polymorphic() == null)
+                throw new AssertionError("Expected metadata-only resolution of a volatile function");
+            sql.execute("SET ROLE signature_reader");
+            try {
+                if (resolveCall(session, "primary_app.poly_write(1)").polymorphic() != null)
+                    throw new AssertionError("A function without EXECUTE was shown as resolved");
+            } finally {
+                sql.execute("RESET ROLE");
+            }
+        }
+    }
+
+    private static SqlRoutineSignatures.Resolution resolveCall(JdbcSession session, String call) throws Exception {
+        String source = "SELECT " + call;
+        return SqlRoutineSignatures.resolve(session, source, source.indexOf('(') + 1);
+    }
+
+    private static void verifyArrayArguments(JdbcSession session, Path root) throws Exception {
+        var project = com.nexodb.tools.SqlProjectService.create(root, "Disposable array project");
+        var definition = Path.of("routines.sql");
+        var references = Path.of("queries.sql");
+        String declarations = """
+                CREATE FUNCTION primary_app.array_choice(value integer[]) RETURNS integer[] LANGUAGE sql AS $$ SELECT $1 $$;
+                CREATE FUNCTION primary_app.array_choice(value bigint[]) RETURNS bigint[] LANGUAGE sql AS $$ SELECT $1 $$;
+                CREATE FUNCTION primary_app.array_choice(value numeric[]) RETURNS numeric[] LANGUAGE sql AS $$ SELECT $1 $$;
+                CREATE FUNCTION primary_app.array_choice(value text[]) RETURNS text[] LANGUAGE sql AS $$ SELECT $1 $$;
+                CREATE FUNCTION primary_app.array_choice(value primary_app.intbag[]) RETURNS primary_app.intbag[]
+                    LANGUAGE sql AS $$ SELECT $1 $$;
+                """;
+        String calls = """
+                SELECT primary_app.array_choice(ARRAY[1, 2147483648]);
+                SELECT primary_app.array_choice(ARRAY[[1, 2], [2147483648, 3]]);
+                SELECT primary_app.array_choice(pg_catalog.array_append(ARRAY[1], 2147483648));
+                SELECT primary_app.array_choice(ARRAY[1, 2]);
+                SELECT primary_app.array_choice(ARRAY['a', NULL]);
+                """;
+        record Example(String expression, String type) {}
+        var samples = java.util.List.of(
+                new Example("ARRAY[1, 2147483648]", "bigint[]"),
+                new Example("ARRAY[1, 2.5]", "numeric[]"),
+                new Example("ARRAY[1, NULL]", "integer[]"),
+                new Example("ARRAY[NULL, NULL]", "text[]"),
+                new Example("ARRAY['a', NULL]", "text[]"),
+                new Example("ARRAY['a'::text, 'b'::varchar]", "text[]"),
+                new Example("COALESCE(ARRAY['a'::text], ARRAY['b'::varchar])", "text[]"),
+                new Example("ARRAY[[1, 2], [2147483648, 3]]", "bigint[]"),
+                new Example("ARRAY[ARRAY[1, 2], ARRAY[3, 4]]", "integer[]"),
+                new Example("ARRAY[ARRAY[1.5], ARRAY[2147483648]]", "numeric[]"),
+                new Example("ARRAY[ARRAY[1]::primary_app.intbag, ARRAY[2]::primary_app.intbag]", "intbag[]"),
+                new Example("COALESCE(ARRAY[1], ARRAY[2147483648])", "bigint[]"),
+                new Example("CASE WHEN true THEN ARRAY[1] ELSE ARRAY[2147483648] END", "bigint[]"),
+                new Example("ARRAY[v.matrix[1:2][1:2], ARRAY[[5, 6], [7, 8]]]", "integer[]"));
+        try (var sql = session.connection().createStatement()) {
+            sql.execute("CREATE DOMAIN primary_app.intbag AS integer[]");
+            sql.execute(declarations);
+            for (var sample : samples) {
+                try (var rows = sql.executeQuery("SELECT pg_typeof(" + sample.expression() + ")::text "
+                        + "FROM primary_app.vectors v")) {
+                    if (!rows.next() || !sample.type().equals(rows.getString(1)))
+                        throw new AssertionError("Incorrect native expectation for " + sample);
+                }
+                String source = "SELECT primary_app.array_choice(" + sample.expression() + ") FROM primary_app.vectors v";
+                var actual = SqlRoutineSignatures.resolve(session, source, source.indexOf('(') + 1).exact();
+                String inferred = actual == null ? "unresolved" : actual.result();
+                System.out.println("POSTGRES_ARRAY: " + sample.expression() + " engine=" + sample.type() + " editor=" + inferred);
+                if (!sample.type().equals(inferred)) throw new AssertionError("Editor and PostgreSQL disagree for " + sample);
+            }
+            require(session, "SELECT array_choice(ARRAY[])", null, null, true);
+            require(session, "SELECT array_choice(ARRAY[[1], [2, ]])", null, null, true);
+            require(session, "SELECT array_choice(ARRAY[ARRAY[1], 2])", null, null, true);
+            require(session, "SELECT array_choice(ARRAY[1, 'not an integer'])", null, null, true);
+            require(session, "SELECT array_choice(ARRAY[v.doc]) FROM primary_app.vectors v", null, null, true);
+            require(session, "SELECT array_choice(ARRAY[NULL::primary_app.intbag, NULL])", null, null, true);
+            require(session, "SELECT array_choice(ARRAY['x'::text, describe('A'::primary_app.\"CaseCode\")])",
+                    "primary_app", "text[]", false);
+            try (var rows = sql.executeQuery("SELECT count(*) FROM primary_app.signature_runs")) {
+                if (!rows.next() || rows.getLong(1) != 0) throw new AssertionError("Editor executed a volatile argument");
+            }
+
+            project.write(definition, declarations);
+            project.write(references, calls);
+            var ambiguousFile = Path.of("unqualified.sql");
+            project.write(ambiguousFile, "SELECT primary_app.array_choice(array_append(ARRAY[1], 2147483648));");
+            var ambiguous = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            var unsafeHit = ambiguous.at(references, calls.indexOf("array_choice(ARRAY[1, 2147483648]"));
+            rejectProjectRename(() -> ambiguous.prepareRoutineRename(unsafeHit, "renamed_bigint_array", session));
+            project.write(ambiguousFile, "");
+            var index = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            var hit = index.at(references, calls.indexOf("array_choice(ARRAY[1, 2147483648]"));
+            var uses = index.routineUses(hit, session);
+            if (uses.size() != 4 || uses.stream().filter(SqlProjectSymbols.Hit::declaration).count() != 1)
+                throw new AssertionError("Resolved the wrong array overload across files: " + uses);
+            var rename = index.prepareRoutineRename(hit, "renamed_bigint_array", session);
+            if (!rename.catalogSql().contains("bigint[]")) throw new AssertionError(rename.catalogSql());
+            SqlProjectSymbols.apply(project, rename, session);
+            String changed = project.read(references).text();
+            if (!changed.contains("\"renamed_bigint_array\"(ARRAY[1, 2147483648])")
+                    || !changed.contains("\"renamed_bigint_array\"(ARRAY[[1, 2], [2147483648, 3]])")
+                    || !changed.contains("\"renamed_bigint_array\"(pg_catalog.array_append(ARRAY[1], 2147483648))")
+                    || !changed.contains("array_choice(ARRAY[1, 2])")
+                    || !changed.contains("array_choice(ARRAY['a', NULL])"))
+                throw new AssertionError("Renamed references from another overload: " + changed);
+            sql.execute(rename.catalogSql());
+            try (var rows = sql.executeQuery("""
+                    SELECT pg_typeof(primary_app.renamed_bigint_array(ARRAY[1, 2147483648]))::text,
+                           pg_typeof(primary_app.array_choice(ARRAY[1, 2]))::text,
+                           pg_typeof(primary_app.array_choice(ARRAY['a', NULL]))::text,
+                           pg_typeof(primary_app.renamed_bigint_array(pg_catalog.array_append(ARRAY[1], 2147483648)))::text
+                    """)) {
+                if (!rows.next() || !"bigint[]".equals(rows.getString(1)) || !"integer[]".equals(rows.getString(2))
+                        || !"text[]".equals(rows.getString(3)) || !"bigint[]".equals(rows.getString(4)))
+                    throw new AssertionError("Changed unrelated catalog overloads");
+            }
+        }
+        System.out.println("POSTGRES_ARRAY_RENAME: one declaration and three calls, including the qualified polymorphic argument");
     }
 
     private static void verifyProjectRename(JdbcSession session, Path root) throws Exception {
@@ -186,8 +371,13 @@ public final class NativePostgresRoutineSignatureTest {
         String calls = """
                 SELECT primary_app.refactor_probe(NULL::primary_app.contact);
                 SELECT primary_app.refactor_probe(src.contact) FROM primary_app.rename_inputs src;
+                SELECT primary_app.refactor_probe(CASE WHEN true THEN src.contact ELSE NULL::primary_app.contact END)
+                    FROM primary_app.rename_inputs src;
+                SELECT primary_app.refactor_probe((COALESCE(ARRAY[src.contact], ARRAY[NULL::primary_app.contact]))[1])
+                    FROM primary_app.rename_inputs src;
                 SELECT primary_app.refactor_probe(42);
                 SELECT primary_app.refactor_probe(src.number) FROM primary_app.rename_inputs src;
+                SELECT primary_app.refactor_probe(COALESCE(src.number, 0)) FROM primary_app.rename_inputs src;
                 SELECT 'primary_app.refactor_probe' AS literal;
                 """;
         try (var sql = session.connection().createStatement()) {
@@ -200,7 +390,7 @@ public final class NativePostgresRoutineSignatureTest {
             var index = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             var hit = index.at(references, calls.indexOf("refactor_probe(src.contact)"));
             var uses = index.routineUses(hit, session);
-            if (uses.size() != 3 || !uses.get(0).declaration() || !uses.get(0).file().equals(definition))
+            if (uses.size() != 5 || !uses.get(0).declaration() || !uses.get(0).file().equals(definition))
                 throw new AssertionError("The selected signature did not navigate to exactly one declaration: " + uses);
 
             var initial = index.prepareRoutineRename(hit, "refactor_contact", session);
@@ -236,6 +426,11 @@ public final class NativePostgresRoutineSignatureTest {
             project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(src.contact) FROM rename_inputs src;");
             var unqualifiedSource = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             rejectProjectRename(() -> unqualifiedSource.prepareRoutineRename(unqualifiedSource.at(references, hit.start()), "refactor_contact", session));
+            project.write(Path.of("ambiguous.sql"), "SELECT primary_app.refactor_probe(COALESCE(src.contact, NULL::contact)) "
+                    + "FROM primary_app.rename_inputs src;");
+            var nestedUnqualified = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            rejectProjectRename(() -> nestedUnqualified.prepareRoutineRename(
+                    nestedUnqualified.at(references, hit.start()), "refactor_contact", session));
             Files.delete(root.resolve("ambiguous.sql"));
             sql.execute("ALTER TABLE primary_app.rename_inputs ALTER COLUMN contact TYPE int USING NULL::int");
             rejectProjectRename(() -> SqlProjectSymbols.apply(project, initial, session));
@@ -248,7 +443,10 @@ public final class NativePostgresRoutineSignatureTest {
             var renamed = project.read(references).text();
             if (!renamed.contains("primary_app.\"refactor_contact\"(NULL::primary_app.contact)")
                     || !renamed.contains("primary_app.\"refactor_contact\"(src.contact)")
+                    || !renamed.contains("primary_app.\"refactor_contact\"(CASE WHEN true")
+                    || !renamed.contains("primary_app.\"refactor_contact\"((COALESCE(ARRAY[")
                     || !renamed.contains("primary_app.refactor_probe(src.number)")
+                    || !renamed.contains("primary_app.refactor_probe(COALESCE(src.number, 0))")
                     || !renamed.contains("primary_app.refactor_probe(42)")
                     || !renamed.contains("'primary_app.refactor_probe'"))
                 throw new AssertionError("Rename edited a different overload or a string: " + renamed);
@@ -269,8 +467,17 @@ public final class NativePostgresRoutineSignatureTest {
                 if (!row.next() || row.getInt(1) != 3 || row.getInt(2) != 2)
                     throw new AssertionError("Renamed column calls selected the wrong overload");
             }
+            try (var row = sql.executeQuery("""
+                    SELECT primary_app.refactor_contact(CASE WHEN true THEN src.contact ELSE NULL::primary_app.contact END),
+                           primary_app.refactor_contact((COALESCE(ARRAY[src.contact], ARRAY[NULL::primary_app.contact]))[1]),
+                           primary_app.refactor_probe(COALESCE(src.number, 0))
+                    FROM primary_app.rename_inputs src
+                    """)) {
+                if (!row.next() || row.getInt(1) != 3 || row.getInt(2) != 3 || row.getInt(3) != 2)
+                    throw new AssertionError("Catalog execution changed the conditional call's overload");
+            }
         }
-        System.out.println("PostgreSQL project rename: OK (qualified column types, permissions, source and definition drift, dynamic SQL and catalog DDL)");
+        System.out.println("PostgreSQL project rename: OK (conditional and array arguments, qualified sources, permissions, drift, dynamic SQL and catalog DDL)");
     }
 
     private static void verifyDynamicProjectRename(com.nexodb.tools.SqlProjectService project, Path root,
@@ -297,11 +504,30 @@ public final class NativePostgresRoutineSignatureTest {
             var literalReference = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             rejectProjectRename(() -> literalReference.prepareRoutineRename(literalReference.at(references, caret), "refactor_contact", session));
 
-            project.write(file, "DO $body$ BEGIN EXECUTE 'SELECT 1'; END $body$;");
+            project.write(file, """
+                    DO $body$
+                    BEGIN
+                        EXECUTE pg_catalog.format('SELECT %L::int', '1');
+                        EXECUTE pg_catalog.format('SELECT %I FROM (VALUES (1)) AS t(v)', 'v');
+                    END
+                    $body$;
+                    """);
             var unrelated = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
             var plan = unrelated.prepareRoutineRename(unrelated.at(references, caret), "refactor_contact", session);
             if (plan.edits().stream().anyMatch(edit -> edit.file().equals(file)))
                 throw new AssertionError("An independent constant command was changed");
+            try (var statement = session.connection().createStatement()) {
+                statement.execute(project.read(file).text());
+            }
+            project.write(file, """
+                    DO $body$ BEGIN
+                        EXECUTE pg_catalog.format('SELECT %I.%I(42)', 'primary_app', 'refactor_probe');
+                    END $body$;
+                    """);
+            var formatReference = SqlProjectSymbols.index(project, DatabaseType.POSTGRESQL);
+            rejectProjectRename(() -> formatReference.prepareRoutineRename(formatReference.at(references, caret),
+                    "refactor_contact", session));
+            System.out.println("PostgreSQL project dynamic SQL: OK (literal format, computed names blocked)");
         } finally {
             Files.deleteIfExists(root.resolve(file));
         }
@@ -318,6 +544,53 @@ public final class NativePostgresRoutineSignatureTest {
 
     @FunctionalInterface
     private interface ProjectAction { void run() throws Exception; }
+
+    private static void verifyConditionalArguments(JdbcSession session) throws Exception {
+        record Example(String expression, String type) {}
+        var examples = java.util.List.of(
+                new Example("CASE WHEN true THEN 1 WHEN false THEN 2147483648 ELSE NULL END", "bigint"),
+                new Example("CASE 2 WHEN 1 THEN CASE WHEN false THEN 1 ELSE 2.5 END ELSE 4::numeric END", "numeric"),
+                new Example("CASE WHEN (1 + 2) = 3 THEN 2 ELSE 3 END + 1", "integer"),
+                new Example("CASE WHEN EXISTS (SELECT 1 AS end) THEN 2 ELSE 3 END", "integer"),
+                new Example("CASE WHEN true THEN 1 ELSE 2 END::bigint", "bigint"),
+                new Example("CASE WHEN true THEN ARRAY[1] ELSE ARRAY[2] END", "integer[]"),
+                new Example("CASE WHEN true THEN 'THEN ELSE END' ELSE 'otro' END", "text"),
+                new Example("CASE WHEN true THEN NULL END", "text"),
+                new Example("COALESCE(NULL, 2::bigint, 3)", "bigint"),
+                new Example("COALESCE('texto'::text, 'otro')", "text"),
+                new Example("COALESCE(NULL::primary_app.\"CaseCode\", NULL)", "text"),
+                new Example("CASE WHEN true THEN NULL::primary_app.\"CaseCode\" END", "text"));
+        try (var sql = session.connection().createStatement()) {
+            for (var example : examples) {
+                require(session, "SELECT mix(" + example.expression() + ")", "primary_app", example.type(), false);
+                try (var rows = sql.executeQuery("SELECT pg_typeof(" + example.expression() + ")::text")) {
+                    if (!rows.next() || !example.type().equals(rows.getString(1))) {
+                        throw new AssertionError("The inferred conditional type differs from PostgreSQL: " + example);
+                    }
+                }
+            }
+            sql.execute("CREATE FUNCTION primary_app.\"coalesce\"(int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$");
+            require(session, "SELECT primary_app.coalesce(1)", "primary_app", "integer", false);
+            require(session, "SELECT \"coalesce\"(1)", "primary_app", "integer", false);
+            var domain = "CASE WHEN true THEN 'A'::primary_app.\"CaseCode\" ELSE 'B'::primary_app.\"CaseCode\" END";
+            var match = require(session, "SELECT pick(" + domain + ")", "primary_app", "text", false);
+            if (!"\"CaseCode\"".equals(match.parameters().get(0).type())) {
+                throw new AssertionError("An identical domain must retain its identity");
+            }
+            try (var rows = sql.executeQuery("SELECT pick(" + domain + "), pg_typeof(" + domain + ")::text")) {
+                if (!rows.next() || !"one".equals(rows.getString(1)) || !"\"CaseCode\"".equals(rows.getString(2))) {
+                    throw new AssertionError("PostgreSQL chose another conditional domain overload");
+                }
+            }
+        }
+        require(session, "SELECT mix(CASE WHEN true THEN 'default'::text "
+                + "ELSE describe('A'::primary_app.\"CaseCode\") END)", "primary_app", "text", false);
+        require(session, "SELECT mix(CASE WHEN true THEN 1 ELSE 'not an integer' END)", null, null, true);
+        require(session, "SELECT mix(CASE WHEN true THEN 1 ELSE 'str'::text END)", null, null, true);
+        require(session, "SELECT mix(CASE WHEN true THEN 1)", null, null, true);
+        require(session, "SELECT mix(COALESCE(NULL, 1, ))", null, null, true);
+        System.out.println("PostgreSQL conditional signatures: OK (CASE, COALESCE, typed NULL, OIDs and conservative ambiguity)");
+    }
 
     private static void verifyCompositeArguments(JdbcSession session) throws Exception {
         try (var sql = session.connection().createStatement()) {
@@ -348,6 +621,8 @@ public final class NativePostgresRoutineSignatureTest {
                 if (!"\"CaseCode\"[]".equals(slice.parameters().get(0).type()))
                     throw new AssertionError("A slice through a domain must have the underlying array type");
                 require(session, "SELECT pick((p.private_details).\"Contact\".\"Code\")" + source, null, null, true);
+                require(session, "SELECT pick(CASE WHEN true THEN (p.details).\"Contact\".\"Code\" "
+                        + "ELSE (p.private_details).\"Contact\".\"Code\" END)" + source, null, null, true);
                 require(session, "SELECT mix((p.details).\"Contact\".obsolete)" + source, null, null, true);
                 require(session, "SELECT pick((p.details).contact.\"Code\")" + source, null, null, true);
                 require(session, "SELECT mix((1).anything)", null, null, true);

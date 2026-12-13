@@ -61,6 +61,39 @@ public final class NativeRoutineSignatureWindowTest {
                 dialog.dispose();
                 return null;
             });
+            String arrayCall = "SELECT primary_app.array_choice(ARRAY[1, 2.5])";
+            openSignature(panel, arrayCall, arrayCall.indexOf("array_choice") + 1);
+            edt(() -> {
+                var dialog = signatureDialog();
+                var table = find(dialog, JTable.class);
+                var caption = find(dialog, JLabel.class, label -> label.getText() != null
+                        && label.getText().startsWith("Inferred types"));
+                if (table == null || table.getRowCount() < 2 || caption == null
+                        || !caption.getToolTipText().contains("numeric[]"))
+                    throw new AssertionError("The editor did not show the inferred array type and available overloads");
+                int exact = 0;
+                for (int row = 0; row < table.getRowCount(); row++) {
+                    if (!"Exact match".equals(table.getValueAt(row, 2))) continue;
+                    exact++;
+                    if (!"numeric[]".equals(table.getValueAt(row, 1)))
+                        throw new AssertionError("The editor selected a different array overload");
+                }
+                if (exact != 1) throw new AssertionError("Expected one exact array overload");
+                dialog.dispose();
+                return null;
+            });
+            String polymorphicCall = "SELECT pg_catalog.array_append(ARRAY[1], 2147483648)";
+            openSignature(panel, polymorphicCall, polymorphicCall.indexOf("array_append") + 1);
+            edt(() -> {
+                var dialog = signatureDialog();
+                var table = find(dialog, JTable.class);
+                if (table == null || table.getRowCount() != 1 || table.getSelectedRow() != 0
+                        || !"bigint[]".equals(table.getValueAt(0, 1))
+                        || !"Polymorphic match".equals(table.getValueAt(0, 2)))
+                    throw new AssertionError("The editor did not show the bound polymorphic return type");
+                dialog.dispose();
+                return null;
+            });
             openSignature(panel, "SELECT long_signature("
                     + String.join(", ", java.util.Collections.nCopies(14,
                             "NULL::primary_app.very_long_argument_type_for_the_signature_viewport")) + ")", 8);
@@ -82,7 +115,7 @@ public final class NativeRoutineSignatureWindowTest {
         } finally {
             closeEditor(frame);
         }
-        System.out.println("NativePostgresRoutineWindowTest: OK (English dark editor, exact and ambiguous choices, long signatures at fixed width, copyable details)");
+        System.out.println("NativePostgresRoutineWindowTest: OK (English dark editor, exact array overload, ambiguous calls, fixed width and copyable details)");
     }
 
     public static void verifySqlServer(JdbcSession session) throws Exception {
@@ -109,6 +142,19 @@ public final class NativeRoutineSignatureWindowTest {
                         || !"master".equals(panel.activeDatabase())) {
                     throw new AssertionError("The editor did not distinguish the SQL Server database in the signature");
                 }
+                dialog.dispose();
+                return null;
+            });
+            var spatial = "SELECT [adisdb_diagram].[sales].[qa_geometry](geometry::Point(1, 2, 0))";
+            openSignature(panel, spatial, spatial.indexOf("qa_geometry") + 1);
+            edt(() -> {
+                var dialog = signatureDialog();
+                var table = find(dialog, JTable.class);
+                if (table == null || table.getRowCount() != 1
+                        || !"geometry".equals(table.getValueAt(0, 1))
+                        || !"Exact match".equals(table.getValueAt(0, 2))
+                        || !"master".equals(panel.activeDatabase()))
+                    throw new AssertionError("The editor did not resolve the cross-database spatial signature");
                 dialog.dispose();
                 return null;
             });

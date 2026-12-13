@@ -41,6 +41,7 @@ public final class NativePostgresRestoreTest {
             execute(source.connection(), "DROP TABLE transfer_copy, transfer_source");
             verifyBackup(source, target, root);
             verifyInspection(source);
+            verifyInspectionContext(source);
             verifyReconnect(source, target);
         }
         try (var scratch = open(port, MAINTENANCE, driver, password);
@@ -52,6 +53,126 @@ public final class NativePostgresRestoreTest {
         verifyPinnedSession(port, driver, password);
         java.util.Arrays.fill(password, '\0');
         System.out.println("NativePostgresRestoreTest: round trip, reconnect, constraints, editor and TLS staging OK");
+    }
+
+    private static void verifyInspectionContext(JdbcSession source) throws Exception {
+        var connection = source.connection();
+        execute(connection, "CREATE SCHEMA qa_inspect_first");
+        execute(connection, "CREATE SCHEMA qa_inspect_second");
+        execute(connection, "CREATE TABLE qa_inspect_first.scope_item (first_id integer, hidden integer)");
+        execute(connection, "CREATE TABLE qa_inspect_second.scope_item (second_id integer)");
+        execute(connection, "CREATE TABLE qa_inspect_second.fallback_item (available integer)");
+        execute(connection, "CREATE ROLE adisdb_qa_inspect_reader NOLOGIN");
+        execute(connection, "GRANT USAGE ON SCHEMA qa_inspect_first TO adisdb_qa_inspect_reader");
+        execute(connection, "GRANT SELECT (first_id), INSERT (first_id), UPDATE (first_id) "
+                + "ON qa_inspect_first.scope_item TO adisdb_qa_inspect_reader");
+        var catalogGap = SqlSemanticInspection.CoverageGap.CATALOG;
+        execute(connection, "SET search_path TO qa_inspect_first, qa_inspect_second, public");
+        var completion = new SqlColumnCompletion(source);
+        String item = "SELECT i. FROM scope_item i";
+        equal(List.of("available"), completion.columns("SELECT f. FROM fallback_item f", "f", SOURCE, List.of()));
+        equal(List.of("first_id", "hidden"), completion.columns(item, "i", SOURCE, List.of()));
+        equal(List.of("first_id", "hidden", "available"), completion.columns(
+                "SELECT * FROM scope_item i JOIN fallback_item f ON true", "", SOURCE, List.of()));
+        equal(List.of("second_id"), completion.columns("SELECT i. FROM qa_inspect_second.scope_item i", "i", SOURCE, List.of()));
+        execute(connection, "SET search_path TO qa_inspect_second, qa_inspect_first, public");
+        equal(List.of("second_id"), completion.columns(item, "i", SOURCE, List.of()));
+        execute(connection, "SET search_path TO qa_inspect_first, qa_inspect_second, public");
+        try (var auxiliary = source.openAuxiliary(true)) {
+            execute(auxiliary.connection(), "SET search_path TO qa_inspect_second");
+            var binding = SqlSemanticInspection.reportInEditorContext(
+                    "SELECT i.first_id, i.second_id, f.available FROM scope_item i CROSS JOIN fallback_item f",
+                    ENGINE, 1, source, auxiliary, SOURCE);
+            equal(List.of(new SqlSemanticInspection.Issue(1, "COLUMN", "i.second_id")),
+                    binding.findings().stream().map(SqlSemanticInspection.Finding::issue).toList());
+            equal(List.of(), binding.gaps());
+            equal("qa_inspect_second", scalar(auxiliary.connection(), "SELECT current_schema()"));
+            equal(List.of(new SqlSemanticInspection.Issue(1, "WRITE_COLUMN", "scope_item.typo")),
+                    SqlSemanticInspection.inspect("INSERT INTO scope_item (first_id, typo) VALUES (1,2)",
+                            ENGINE, 1, source, SOURCE));
+            equal(List.of(new SqlSemanticInspection.Issue(1, "WRITE_COLUMN", "scope_item.typo")),
+                    SqlSemanticInspection.inspect("UPDATE scope_item s SET first_id=2, typo=1",
+                            ENGINE, 1, source, SOURCE));
+            equal(List.of(new SqlSemanticInspection.Issue(2, "WRITE_WIDTH", "2 / 1")), SqlSemanticInspection.inspect(
+                    "WITH cfg AS (SELECT 2 AS v)\nINSERT INTO scope_item (first_id, hidden) SELECT v FROM cfg",
+                    ENGINE, 1, source, SOURCE));
+            equal(List.of(new SqlSemanticInspection.Issue(2, "WRITE_COLUMN", "scope_item.typo")), SqlSemanticInspection.inspect(
+                    "WITH cfg AS (SELECT 2 AS v)\nUPDATE ONLY scope_item s SET (first_id, typo)=(cfg.v, 0) FROM cfg",
+                    ENGINE, 1, source, SOURCE));
+            equal(List.of(new SqlSemanticInspection.Issue(1, "WRITE_WIDTH", "2 / 1")), SqlSemanticInspection.inspect(
+                    "UPDATE scope_item SET (first_id, hidden)=ROW(1)", ENGINE, 1, source, SOURCE));
+            execute(connection, "WITH cfg AS (SELECT 2 AS v) UPDATE ONLY scope_item s "
+                    + "SET (first_id, hidden)=(cfg.v, 0) FROM cfg WHERE s.first_id=-1");
+            equal("0", scalar(connection, "SELECT count(*) FROM qa_inspect_first.scope_item"));
+            var script = SqlSemanticInspection.reportInEditorContext(
+                    "SET search_path TO qa_inspect_second; SELECT i.second_id FROM scope_item i;",
+                    ENGINE, 1, source, auxiliary, SOURCE);
+            equal(List.of(), script.findings());
+            equal(true, script.gaps().contains(catalogGap));
+
+            connection.setAutoCommit(false);
+            try {
+                equal(List.of(), completion.columns(item, "i", SOURCE, List.of()));
+                equal(List.of("projected"), completion.columns("SELECT d. FROM (SELECT 1 AS projected) d",
+                        "d", SOURCE, List.of()));
+                var manual = SqlSemanticInspection.reportInEditorContext("SELECT i.second_id FROM scope_item i",
+                        ENGINE, 1, source, auxiliary, SOURCE);
+                equal(List.of(), manual.findings());
+                equal(List.of(catalogGap), manual.gaps());
+            } finally {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+
+            execute(connection, "CREATE TEMP TABLE scope_item (local_only int)");
+            equal(List.of("local_only"), completion.columns(item, "i", SOURCE, List.of()));
+            equal(List.of("local_only"), completion.columns("SELECT i. FROM pg_temp.scope_item i", "i", SOURCE, List.of()));
+            var temporary = SqlSemanticInspection.reportInEditorContext(
+                    "SELECT i.local_only FROM scope_item i", ENGINE, 1, source, auxiliary, SOURCE);
+            equal(List.of(), temporary.findings());
+            equal(List.of(catalogGap), temporary.gaps());
+            execute(connection, "DROP TABLE pg_temp.scope_item");
+
+            execute(connection, "ALTER TABLE qa_inspect_first.scope_item ADD COLUMN write_only int");
+            execute(connection, "GRANT INSERT (write_only), UPDATE (write_only) ON qa_inspect_first.scope_item TO adisdb_qa_inspect_reader");
+            execute(connection, "SET ROLE adisdb_qa_inspect_reader");
+            try {
+                String hidden = "SELECT i.hidden FROM qa_inspect_first.scope_item i";
+                reject(connection, hidden, "42501");
+                equal(List.of("first_id"), completion.columns(item, "i", SOURCE, List.of()));
+                String insertList = "INSERT INTO scope_item ( ) VALUES (1)";
+                String assignment = "UPDATE scope_item AS i SET first_id=(1+1),  WHERE i.first_id=10";
+                equal(List.of("first_id", "write_only"), completion.suggestions(insertList, insertList.indexOf(')'),
+                        "", SOURCE, List.of()).stream().map(SqlColumnCompletion.Suggestion::insertion).toList());
+                equal(List.of("first_id", "write_only"), completion.suggestions(assignment, assignment.indexOf(" WHERE"),
+                        "", SOURCE, List.of()).stream().map(SqlColumnCompletion.Suggestion::insertion).toList());
+                equal(List.of("first_id"), completion.suggestions(assignment, assignment.indexOf("1+1"),
+                        "", SOURCE, List.of()).stream().map(SqlColumnCompletion.Suggestion::column).toList());
+                try (var grants = source.openAuxiliary(false)) {
+                    execute(grants.connection(), "GRANT SELECT (hidden) ON qa_inspect_first.scope_item TO adisdb_qa_inspect_reader");
+                    equal(List.of("first_id", "hidden"), completion.columns(item, "i", SOURCE, List.of()));
+                    execute(grants.connection(), "REVOKE SELECT (hidden) ON qa_inspect_first.scope_item FROM adisdb_qa_inspect_reader");
+                    equal(List.of("first_id"), completion.columns(item, "i", SOURCE, List.of()));
+                }
+                var restricted = SqlSemanticInspection.report(hidden, ENGINE, 1, source, SOURCE);
+                equal(List.of(), restricted.findings());
+                equal(List.of(catalogGap), restricted.gaps());
+                var mismatch = SqlSemanticInspection.reportInEditorContext(
+                        hidden + "; SELECT i.missing FROM qa_inspect_first.scope_item i;",
+                        ENGINE, 1, source, auxiliary, SOURCE);
+                equal(List.of(), mismatch.findings());
+                equal(List.of(catalogGap), mismatch.gaps());
+                var write = SqlSemanticInspection.report("UPDATE qa_inspect_first.scope_item SET hidden=1", ENGINE, 1, source, SOURCE);
+                equal(List.of(), write.findings());
+                equal(true, write.gaps().contains(catalogGap));
+            } finally {
+                execute(connection, "RESET ROLE");
+            }
+        } finally {
+            execute(connection, "RESET search_path");
+        }
+        System.out.println("PostgreSQL inspection: OK (effective schema path, shadowing, temporary table, role and DML targets)");
+        System.out.println("PostgreSQL completion: OK (ordered namespaces, local temporary relations, fresh grants and local projections)");
     }
 
     private static void verifyMaintenance(JdbcSession session, JdbcSession peer) throws Exception {

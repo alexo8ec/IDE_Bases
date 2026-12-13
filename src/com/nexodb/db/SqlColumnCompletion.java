@@ -18,6 +18,7 @@ public final class SqlColumnCompletion {
         this.session=session;
         if (session != null) quote = switch (session.profile().type()) {
             case MYSQL, MARIADB -> "`";
+            case SQLSERVER -> "[";
             default -> "\"";
         };
     }
@@ -51,8 +52,42 @@ public final class SqlColumnCompletion {
         boolean explicit = !qualifier.isBlank();
         boolean ordering = SqlCompletionScope.inOrderBy(tokens, block, caret);
         boolean orderBySetOutput = ordering && block.setOutput() != null;
-        List<Source> sources = orderBySetOutput ? List.of()
-                : explicit ? qualifiedSources(blocks, qualifier, type, knownTables) : visibleSources(blocks, type);
+        boolean mysqlFamily = MysqlColumnCatalog.supports(type) && session.supportsReadOnlySibling();
+        boolean liveCatalog = type == DatabaseType.POSTGRESQL || type == DatabaseType.SQLSERVER || mysqlFamily;
+        var update = liveCatalog ? SqlWriteScope.update(tokens, block, type) : null;
+        var writeTarget = liveCatalog ? SqlWriteScope.completion(tokens, block, update, caret, qualifier, type) : null;
+        var placeholders = new HashSet<Source>();
+        if (type == DatabaseType.SQLSERVER) {
+            if (update != null && update.aliasPlaceholder() != null) placeholders.add(update.aliasPlaceholder());
+            for (int i = 1; i < blocks.size(); i++) {
+                var parent = SqlWriteScope.update(tokens, blocks.get(i), type);
+                if (parent != null && parent.aliasPlaceholder() != null) placeholders.add(parent.aliasPlaceholder());
+            }
+        }
+        List<Source> sources = writeTarget != null ? writeTarget.targets() : orderBySetOutput ? List.of()
+                : explicit ? qualifiedSources(blocks, qualifier, type, knownTables, placeholders) : visibleSources(blocks, type, placeholders);
+        Map<Source, SqlColumnCatalog.Columns> liveColumns = Map.of();
+        Map<SqlServerColumnCatalog.ColumnLookup, SqlServerColumnCatalog.ColumnMatch> bindings = Map.of();
+        if (liveCatalog) {
+            try {
+                var access = writeTarget == null ? SqlColumnCatalog.Access.SELECT : writeTarget.access();
+                var matched = type == DatabaseType.SQLSERVER && writeTarget != null
+                        ? new SqlServerColumnCatalog(session, true).matchColumns(sources.stream().map(Source::cteWrite)
+                                .filter(Objects::nonNull).flatMap(cte -> cte.lookups().stream()).toList(), database)
+                        : Map.<SqlServerColumnCatalog.ColumnLookup, SqlServerColumnCatalog.ColumnMatch>of();
+                bindings = matched;
+                List<Source> catalogSources = writeTarget == null ? sources : sources.stream()
+                        .flatMap(source -> source.cteWrite() == null ? java.util.stream.Stream.of(source)
+                                : source.cteWrite().tables(matched).stream()).distinct().toList();
+                liveColumns = switch (type) {
+                    case POSTGRESQL -> PostgresColumnCatalog.forCompletion(session, catalogSources, access);
+                    case SQLSERVER -> SqlServerColumnCatalog.forCompletion(session, catalogSources, database, access);
+                    default -> MysqlColumnCatalog.forCompletion(session, catalogSources, access);
+                };
+            } catch (SQLException unavailable) {
+                // Keep local projections available when the live catalog cannot be read.
+            }
+        }
         Set<Source> local = new HashSet<>(block.sources());
         List<Suggestion> result = new ArrayList<>();
         Set<String> labels = new LinkedHashSet<>();
@@ -71,13 +106,23 @@ public final class SqlColumnCompletion {
             if (Thread.currentThread().isInterrupted()) return List.of();
             List<String> columns;
             try {
-                columns = source.projection() == null
-                        ? catalogColumns(source, database).stream().map(CatalogColumn::name).toList()
-                        : source.projected(type);
+                if (writeTarget != null && source.cteWrite() != null) {
+                    columns = source.cteWrite().writableNames(liveColumns, writeTarget.assigned(), bindings);
+                } else if (source.projection() != null) {
+                    columns = source.projected(type);
+                } else if (liveCatalog) {
+                    columns = liveColumns.getOrDefault(source, SqlColumnCatalog.Columns.UNKNOWN)
+                            .visible().stream().map(CatalogColumn::name).toList();
+                } else {
+                    columns = catalogColumns(source, database).stream().map(CatalogColumn::name).toList();
+                }
             } catch (SQLException unavailable) {
                 continue;
             }
-            String prefix = source.alias().isBlank() && sources.size() == 1 && local.contains(source) ? "" : source.qualifier().value();
+            boolean unqualified = writeTarget == null ? source.alias().isBlank() && sources.size() == 1 && local.contains(source)
+                    : !writeTarget.qualify();
+            String prefix = unqualified
+                    ? "" : source.qualifier().value();
             String qualifierSql = source.qualifier().identifier() ? identifier(prefix) : prefix;
             for (String column : columns) {
                 String insertion = explicit || prefix.isBlank() ? column : qualifierSql + "." + column;
@@ -88,20 +133,22 @@ public final class SqlColumnCompletion {
         return List.copyOf(result);
     }
 
-    private static List<Source> visibleSources(List<SqlCompletionScope.Block> blocks, DatabaseType type) {
+    private static List<Source> visibleSources(List<SqlCompletionScope.Block> blocks, DatabaseType type, Set<Source> placeholders) {
         List<Source> sources = new ArrayList<>();
         Set<String> shadowed = new HashSet<>();
         for (var block : blocks) {
             for (Source source : block.sources()) {
+                if (placeholders.contains(source)) continue;
                 if (!shadowed.contains(SqlCompletionScope.identifierKey(source.qualifier(), type))) sources.add(source);
             }
-            for (Source source : block.sources()) shadowed.add(SqlCompletionScope.identifierKey(source.qualifier(), type));
+            for (Source source : block.sources()) if (!placeholders.contains(source))
+                shadowed.add(SqlCompletionScope.identifierKey(source.qualifier(), type));
         }
         return sources;
     }
 
     private static List<Source> qualifiedSources(List<SqlCompletionScope.Block> blocks, String qualifier,
-                                                 DatabaseType type, Collection<String> knownTables) {
+                                                 DatabaseType type, Collection<String> knownTables, Set<Source> placeholders) {
         List<Token> parts = new ArrayList<>();
         for (Token token : QueryEditSupport.tokenize(qualifier, type)) {
             if (token.name()) parts.add(token);
@@ -112,6 +159,7 @@ public final class SqlColumnCompletion {
         boolean hiddenTable = false;
         for (var block : blocks) {
             List<Source> matching = block.sources().stream()
+                    .filter(source -> !placeholders.contains(source))
                     .filter(source -> SqlCompletionScope.matches(source, parts, type)).toList();
             if (!matching.isEmpty()) return matching.size() == 1 ? matching : List.of();
             hiddenTable |= block.sources().stream().anyMatch(source -> source.table().equalsIgnoreCase(last));
@@ -162,7 +210,13 @@ public final class SqlColumnCompletion {
     }
     private static String pattern(String value,String escape){if(value==null||escape==null||escape.isEmpty())return value;return value.replace(escape,escape+escape).replace("_",escape+"_").replace("%",escape+"%");}
     public static boolean inCode(String prefix){
-        List<Token> tokens=QueryEditSupport.tokenize(prefix);if(tokens.isEmpty())return prefix.isBlank();
-        String tail=prefix.substring(tokens.get(tokens.size()-1).end()).stripLeading();return !tail.startsWith("--")&&!tail.startsWith("#");
+        return inCode(prefix, DatabaseType.GENERIC);
+    }
+    public static boolean inCode(String prefix, DatabaseType type) {
+        List<Token> tokens = QueryEditSupport.tokenize(prefix, type);
+        if (tokens.isEmpty()) return prefix.isBlank();
+        String tail = prefix.substring(tokens.get(tokens.size() - 1).end()).stripLeading();
+        boolean hashComment = type == DatabaseType.GENERIC || type == DatabaseType.MYSQL || type == DatabaseType.MARIADB;
+        return !tail.startsWith("--") && (!hashComment || !tail.startsWith("#"));
     }
 }

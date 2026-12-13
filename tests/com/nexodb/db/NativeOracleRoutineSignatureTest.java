@@ -67,8 +67,53 @@ public final class NativeOracleRoutineSignatureTest {
             }
             require(READER.equals(JdbcDatabaseContext.oracleSchema(reader.connection())), "Changed editor schema");
             verifyCollectionSignatures(owner, reader);
+            verifyProjectDynamicSql(owner);
         }
         System.out.println("NativeOracleRoutineSignatureTest: OK (package overloads, defaults, named and nested arguments, restricted catalog)");
+    }
+
+    private static void verifyProjectDynamicSql(JdbcSession owner) throws Exception {
+        var root = java.nio.file.Files.createTempDirectory("adisdb-oracle-dynamic-project-");
+        var project = com.nexodb.tools.SqlProjectService.create(root, "Oracle dynamic SQL fixture");
+        Path declaration = Path.of("schema.sql"), body = Path.of("query.sql");
+        String table = "CREATE TABLE SALES.INVOICE (ID NUMBER);";
+        String independent = """
+                DECLARE
+                  result NUMBER;
+                  result_cursor SYS_REFCURSOR;
+                BEGIN
+                  EXECUTE IMMEDIATE 'SELECT 1 FROM DUAL' INTO result;
+                  IF result <> 1 THEN RAISE_APPLICATION_ERROR(-20001, 'Unexpected literal'); END IF;
+                  OPEN result_cursor FOR 'SELECT 2 FROM DUAL';
+                  FETCH result_cursor INTO result;
+                  CLOSE result_cursor;
+                  IF result <> 2 THEN RAISE_APPLICATION_ERROR(-20002, 'Unexpected cursor'); END IF;
+                END;
+                """;
+        try (var statement = owner.connection().createStatement()) {
+            statement.execute(independent);
+        }
+        try {
+            project.write(declaration, table);
+            project.write(body, independent + "/\n");
+            var index = SqlProjectSymbols.index(project, DatabaseType.ORACLE);
+            var rename = index.prepareRename(index.at(declaration, table.indexOf("INVOICE")), "BILL", DatabaseType.ORACLE);
+            require(rename.edits().size() == 1 && rename.edits().get(0).file().equals(declaration), "Independent Oracle commands");
+            project.write(body, "BEGIN EXECUTE IMMEDIATE 'SELECT * FROM SALES.' || 'INVOICE'; END;\n/\n");
+            var blocked = SqlProjectSymbols.index(project, DatabaseType.ORACLE);
+            try {
+                blocked.prepareRename(blocked.at(declaration, table.indexOf("INVOICE")), "BILL", DatabaseType.ORACLE);
+                throw new AssertionError("Compiled dynamic Oracle SQL could be missed by a rename");
+            } catch (java.io.IOException expected) {
+                require(expected.getMessage().contains("query.sql:1"), expected);
+            }
+            System.out.println("Oracle project dynamic SQL: OK (native scalar and cursor execution; computed name requires review)");
+        } finally {
+            java.nio.file.Files.deleteIfExists(root.resolve(body));
+            java.nio.file.Files.deleteIfExists(root.resolve(declaration));
+            java.nio.file.Files.deleteIfExists(root.resolve(com.nexodb.tools.SqlProjectService.DESCRIPTOR));
+            java.nio.file.Files.deleteIfExists(root);
+        }
     }
 
     private static void verifyCollectionSignatures(JdbcSession owner, JdbcSession reader) throws Exception {

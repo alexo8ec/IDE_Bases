@@ -55,9 +55,20 @@ public final class RelatedRowTransfer {
 
     static List<Object> reviewedColumns(JdbcSession source, JdbcSession target, String namespace,
                                         RelatedTablePlan plan, List<ColumnMapping> requested,
-                                        boolean checkpointed) throws SQLException {
+                                        RelatedMigrationRecipe.Mode mode) throws SQLException {
+        if (target.profile().type() == DatabaseType.ORACLE) {
+            for (Table table : plan.tables()) OracleMigrationAccess.requireRead(target, targetTable(target, namespace, table));
+        }
         var reviewed = mappings(source, target, namespace, plan, requested);
-        if (checkpointed) verifyCheckpointIdentities(target, namespace, reviewed);
+        if (mode == RelatedMigrationRecipe.Mode.CHECKPOINTED) verifyCheckpointIdentities(target, namespace, reviewed);
+        for (var mapping : reviewed) {
+            var destination = targetTable(target, namespace, mapping.table());
+            ScheduledMigrationAccess.requireColumns(target, destination,
+                    mapping.columns().stream().map(pair -> pair.target().name()).toList(),
+                    mode != RelatedMigrationRecipe.Mode.COMPARE);
+            if (mode == RelatedMigrationRecipe.Mode.CHECKPOINTED && target.effectiveType() == DatabaseType.MARIADB)
+                ScheduledMigrationAccess.requireRelationVisibility(target, destination);
+        }
         return mappingFacts(reviewed);
     }
 
@@ -140,6 +151,13 @@ public final class RelatedRowTransfer {
     static List<Comparison> run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
                                 List<ColumnMapping> requested, boolean insertMissing,
                                 BooleanSupplier cancelled, Consumer<String> progress, SqlTransferControl control) throws SQLException {
+        return run(source, target, namespace, plan, requested, insertMissing, cancelled, progress, control, () -> {});
+    }
+
+    static List<Comparison> run(JdbcSession source, JdbcSession target, String namespace, RelatedTablePlan plan,
+                                List<ColumnMapping> requested, boolean insertMissing, BooleanSupplier cancelled,
+                                Consumer<String> progress, SqlTransferControl control, SqlTransferControl.BeforeWrite beforeWrite)
+            throws SQLException {
         var destination = target.connection();
         if (ManagedConnection.hasActiveTransaction(destination))
             throw new SQLException(tr("Se necesita una conexión de destino independiente."));
@@ -148,6 +166,7 @@ public final class RelatedRowTransfer {
             throw new SQLException(tr("La conexión de destino es de solo lectura."));
         DatabaseType engine = target.profile().type();
         if (engine == DatabaseType.SQLSERVER) destination.setCatalog(namespace);
+        if (insertMissing) beforeWrite.check();
         if (insertMissing && engine == DatabaseType.SQLITE) execute(destination, "PRAGMA foreign_keys = ON");
         if (insertMissing && (engine == DatabaseType.MYSQL || engine == DatabaseType.MARIADB))
             execute(destination, "SET SESSION foreign_key_checks = 1");
@@ -186,7 +205,7 @@ public final class RelatedRowTransfer {
 
     @FunctionalInterface
     interface CheckpointStart {
-        void ready(Path report) throws java.io.IOException;
+        void ready(Path report) throws java.io.IOException, SQLException;
     }
 
     static CheckpointReport runCheckpointed(JdbcSession source, JdbcSession target, String namespace,
@@ -205,10 +224,16 @@ public final class RelatedRowTransfer {
             List<Mapping> mappings = mappings(source, target, namespace, plan, requested);
             verifyCheckpointIdentities(target, namespace, mappings);
             String route = SqlFiles.hash(Json.stringify(List.of(target.profile().id(), namespace)));
-            String scope = SqlFiles.hash(Json.stringify(List.of(route, ScheduledTasks.signature(source.endpointProfile()),
+            var scopeFacts = new ArrayList<>(List.of(route, ScheduledTasks.signature(source.endpointProfile()),
                     ScheduledTasks.signature(target.endpointProfile()), source.profile().type().name(), target.profile().type().name(),
                     Objects.toString(source.connection().getCatalog(), ""),
-                    Objects.toString(destination.getCatalog(), ""), mappingFacts(mappings), dependencies)));
+                    Objects.toString(destination.getCatalog(), ""), mappingFacts(mappings), dependencies));
+            if (source.profile().type() == DatabaseType.SQLITE) scopeFacts.add(JdbcWriteContext.approvalIdentity(source));
+            if (target.profile().type() == DatabaseType.SQLITE) {
+                SQLiteSupport.requireWritableFile(target);
+                scopeFacts.add(JdbcWriteContext.approvalIdentity(target));
+            }
+            String scope = SqlFiles.hash(Json.stringify(scopeFacts));
             try (var journal = RelatedTransferJournal.open(folder, route, scope,
                     mappings.stream().map(mapping -> mapping.table().label()).toList())) {
                 try {
@@ -330,12 +355,15 @@ public final class RelatedRowTransfer {
         DatabaseType type = target.profile().type();
         verifyTargetConstraints(target, namespace, table);
         int child = order.get(batchName(type, table.name()));
-        if (type == DatabaseType.SQLITE || type == DatabaseType.SQLSERVER) {
+        if (type == DatabaseType.SQLITE || type == DatabaseType.SQLSERVER || type == DatabaseType.ORACLE) {
             var keys = RelatedTablePlan.checkpointTargetKeys(target, namespace, table.name());
             for (var key : keys) {
                 var parent = key.parent();
-                boolean sameScope = type == DatabaseType.SQLITE
-                        || (namespace.equalsIgnoreCase(parent.catalog()) && "dbo".equalsIgnoreCase(parent.schema()));
+                boolean sameScope = switch (type) {
+                    case SQLITE -> true;
+                    case ORACLE -> namespace.equals(parent.schema());
+                    default -> namespace.equalsIgnoreCase(parent.catalog()) && "dbo".equalsIgnoreCase(parent.schema());
+                };
                 if (sameScope) verifyBatchOrder(order.get(batchName(type, parent.name())), child, table);
             }
             return keys.stream().map(Object::toString).sorted().toList();

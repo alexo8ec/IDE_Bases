@@ -12,14 +12,17 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import static com.nexodb.util.I18n.tr;
 
 /** Lists local scalar and table-valued functions through qualified catalog views. */
 final class SqlServerRoutineSignatures {
     private SqlServerRoutineSignatures() {}
+    private static final Set<String> NATIVE_CLR_TYPES = Set.of("geometry", "geography", "hierarchyid");
 
-    private record Context(String catalog, String principal, String login) {}
+    record Context(String catalog, String principal, String login) {}
     private record Routine(int id, String schema, String name, boolean tableValued) {}
     private static final class Parameters {
         String result;
@@ -37,7 +40,7 @@ final class SqlServerRoutineSignatures {
         return answer;
     }
 
-    private static Context context(JdbcSession session) throws SQLException {
+    static Context context(JdbcSession session) throws SQLException {
         var connection = session.connection();
         synchronized (connection) {
             try (var statement = connection.createStatement();
@@ -81,24 +84,42 @@ final class SqlServerRoutineSignatures {
     // Only delimited identifiers from a recognized source enter the projection.
     private static Type describeColumn(JdbcSession session, List<Token> relation, String column) throws SQLException {
         String source = String.join(".", relation.stream().map(part -> quote(part.value())).toList());
+        return describeProjection(session, "SELECT " + quote(column) + " FROM " + source, relation, source, column);
+    }
+
+    static Type describeNativeExpression(JdbcSession session, String generatedProjection) throws SQLException {
+        var type = describeProjection(session, generatedProjection, List.of(), "", "");
+        return type == null ? Type.UNKNOWN : type;
+    }
+
+    private static Type describeProjection(JdbcSession session, String projection, List<Token> relation,
+                                           String source, String column) throws SQLException {
         try (var query = session.connection().prepareStatement("""
-                SELECT error_number, system_type_name, user_type_database, user_type_schema, user_type_name
+                SELECT error_number, system_type_name, user_type_database, user_type_schema, user_type_name,
+                       xml_collection_id, xml_collection_database, xml_collection_schema, xml_collection_name,
+                       is_xml_document
                 FROM sys.dm_exec_describe_first_result_set(?, NULL, 0)
                 """)) {
-            query.setNString(1, "SELECT " + quote(column) + " FROM " + source);
+            query.setNString(1, projection);
             query.setQueryTimeout(5);
             try (var rows = query.executeQuery()) {
                 if (!rows.next()) return Type.UNKNOWN;
                 int error = rows.getInt("error_number");
                 if (error == 207) return null; // No column of that name on this source.
                 if (error != 0) return Type.UNKNOWN;
+                if (rows.getInt("xml_collection_id") != 0) {
+                    return xmlType(rows.getString("xml_collection_database"), rows.getString("xml_collection_schema"),
+                            rows.getString("xml_collection_name"), rows.getBoolean("is_xml_document"));
+                }
                 String database = rows.getString("user_type_database");
                 String schema = rows.getString("user_type_schema");
                 String custom = rows.getString("user_type_name");
+                var nativeClr = nativeClrType(schema, custom);
+                if (nativeClr != null) return nativeClr;
                 if (database != null && schema != null && custom != null)
                     return new Type(quote(schema) + "." + quote(custom), Types.OTHER, List.of(database, schema, custom));
                 String builtin = rows.getString("system_type_name");
-                var alias = columnAlias(session, relation, source, column);
+                var alias = relation.isEmpty() ? null : columnAlias(session, relation, source, column);
                 if (alias != null) return alias;
                 if (builtin != null) {
                     int jdbc = SqlRoutineSignatures.sqlServerType(builtin.replaceFirst("\\([^()]*\\)$", ""));
@@ -135,6 +156,8 @@ final class SqlServerRoutineSignatures {
             try (var rows = query.executeQuery()) {
                 if (!rows.next() || rows.getString(1) == null) return null;
                 String schema = rows.getString(2), name = rows.getString(3);
+                var nativeClr = nativeClrType(schema, name);
+                if (nativeClr != null) return nativeClr;
                 return new Type(quote(schema) + "." + quote(name), Types.OTHER, List.of(rows.getString(1), schema, name));
             }
         }
@@ -151,12 +174,15 @@ final class SqlServerRoutineSignatures {
                 SELECT o.object_id, o.name AS function_name, s.name AS function_schema, o.type,
                        p.parameter_id, p.name AS parameter_name, p.max_length, p.precision, p.scale,
                        t.name AS type_name, ts.name AS type_schema, t.is_user_defined, t.is_assembly_type,
-                       DB_NAME(DB_ID(?)) AS type_database
+                       DB_NAME(DB_ID(?)) AS type_database, p.xml_collection_id, p.is_xml_document,
+                       xc.name AS xml_collection_name, xs.name AS xml_collection_schema
                 FROM %1$sobjects o
                 JOIN %1$sschemas s ON s.schema_id = o.schema_id
                 LEFT JOIN %1$sparameters p ON p.object_id = o.object_id
                 LEFT JOIN %1$stypes t ON t.user_type_id = p.user_type_id
                 LEFT JOIN %1$sschemas ts ON ts.schema_id = t.schema_id
+                LEFT JOIN %1$sxml_schema_collections xc ON xc.xml_collection_id = p.xml_collection_id
+                LEFT JOIN %1$sschemas xs ON xs.schema_id = xc.schema_id
                 WHERE s.name = ? AND o.name = ? AND o.type IN ('FN', 'IF', 'TF', 'FS', 'FT')
                 ORDER BY o.object_id, p.parameter_id
                 """.formatted(system))) {
@@ -180,15 +206,30 @@ final class SqlServerRoutineSignatures {
                     String typeDatabase = rows.getString("type_database");
                     var identity = custom && typeDatabase != null && typeSchema != null && name != null
                             ? List.of(typeDatabase, typeSchema, name) : List.<String>of();
-                    String declaration = type(name, typeSchema, custom,
-                            rows.getInt("max_length"), rows.getInt("precision"), rows.getInt("scale"));
+                    String declaration;
+                    int jdbc;
+                    if (rows.getInt("xml_collection_id") != 0) {
+                        var xml = xmlType(typeDatabase, rows.getString("xml_collection_schema"),
+                                rows.getString("xml_collection_name"), rows.getBoolean("is_xml_document"));
+                        declaration = xml.name();
+                        identity = xml.identity();
+                        jdbc = xml.jdbc();
+                    } else {
+                        declaration = type(name, typeSchema, custom,
+                                rows.getInt("max_length"), rows.getInt("precision"), rows.getInt("scale"));
+                        jdbc = custom || name == null ? Types.OTHER : SqlRoutineSignatures.sqlServerType(name);
+                        var nativeClr = !rows.getBoolean("is_user_defined") ? nativeClrType(typeSchema, name) : null;
+                        if (nativeClr != null) {
+                            declaration = nativeClr.name();
+                            identity = nativeClr.identity();
+                        }
+                    }
                     if (position == 0) {
                         parameters.result = declaration;
                         parameters.resultTypeIdentity = identity;
                     }
                     else parameters.inputs.add(new Parameter(position, rows.getString("parameter_name"), declaration,
-                            custom || name == null ? Types.OTHER : SqlRoutineSignatures.sqlServerType(name),
-                            false, false, identity));
+                            jdbc, false, false, identity));
                 }
             }
         }
@@ -199,6 +240,31 @@ final class SqlServerRoutineSignatures {
             return new Signature(schema, routine.name(), Integer.toString(routine.id()), params.result, params.inputs,
                     params.resultTypeIdentity);
         }).toList();
+    }
+
+    private static Type nativeClrType(String schema, String name) {
+        return "sys".equals(schema) && name != null && NATIVE_CLR_TYPES.contains(name)
+                ? new Type(name, Types.OTHER, List.of("sys", name)) : null;
+    }
+
+    static String nativeClrName(List<Token> tokens) {
+        var parts = SqlRoutineSignatures.identifierParts(tokens);
+        if (parts.size() != 1 && (parts.size() != 2 || !"sys".equalsIgnoreCase(parts.get(0).value()))) return null;
+        var name = parts.get(parts.size() - 1).value();
+        if (!NATIVE_CLR_TYPES.contains(name.toLowerCase(Locale.ROOT))) return null;
+        return parts.size() == 1 ? name : parts.get(0).value() + "." + name;
+    }
+
+    static String nativeClrOperand(Type type) {
+        return type.identity().size() == 2 && "sys".equals(type.identity().get(0))
+                && NATIVE_CLR_TYPES.contains(type.identity().get(1)) ? type.identity().get(1) : null;
+    }
+
+    private static Type xmlType(String database, String schema, String collection, boolean document) {
+        if (database == null || schema == null || collection == null) return Type.UNKNOWN;
+        String mode = document ? "DOCUMENT" : "CONTENT";
+        return new Type("xml(" + mode + " " + quote(schema) + "." + quote(collection) + ")", Types.SQLXML,
+                List.of(database, schema, collection, mode));
     }
 
     private static String type(String name, String schema, boolean custom, int bytes, int precision, int scale) {

@@ -21,6 +21,10 @@ import static com.nexodb.util.I18n.tr;
 
 /** Index of relation declarations and references with dialect-aware identifier ranges. */
 public final class SqlProjectSymbols {
+    private static final java.util.Set<String> SQL_SERVER_TABLE_HINTS = java.util.Set.of(
+            "HOLDLOCK", "NOLOCK", "NOWAIT", "PAGLOCK", "READCOMMITTED", "READCOMMITTEDLOCK", "READPAST",
+            "READUNCOMMITTED", "REPEATABLEREAD", "ROWLOCK", "SERIALIZABLE", "SNAPSHOT", "TABLOCK",
+            "TABLOCKX", "UPDLOCK", "XLOCK", "NOEXPAND", "INDEX", "FORCESEEK", "FORCESCAN");
     private SqlProjectSymbols() {}
 
     public enum Kind { RELATION, COLUMN, FUNCTION, PROCEDURE }
@@ -51,10 +55,56 @@ public final class SqlProjectSymbols {
 
         public List<Edit> edits() { return edits; }
         public String catalogSql() { return catalog == null ? "" : catalog.preview().sql(); }
+        public String retirementSql() { return catalog == null ? "" : catalog.preview().retirementSql(); }
+        public boolean catalogVerified() { return catalog != null; }
+
+        public void exportFunctionMigration(Path destination) throws IOException {
+            if (catalogSql().isBlank() || retirementSql().isBlank())
+                throw new IOException(tr("La revisión no contiene las dos etapas del cambio de función."));
+            var bytes = new java.io.ByteArrayOutputStream();
+            try (var zip = new java.util.zip.ZipOutputStream(bytes, java.nio.charset.StandardCharsets.UTF_8)) {
+                writeMigrationEntry(zip, "01-install.sql", catalogSql());
+                writeMigrationEntry(zip, "02-retire.sql", retirementSql());
+                writeMigrationEntry(zip, "README.txt", tr("Ejecuta primero 01-install.sql en la conexión revisada.")
+                        + "\n" + tr("Migra los consumidores y comprueba las dependencias externas antes de ejecutar 02-retire.sql.")
+                        + "\n");
+            }
+            SqlFiles.writeBytes(destination, bytes.toByteArray());
+        }
+
+        private static void writeMigrationEntry(java.util.zip.ZipOutputStream zip, String name, String text)
+                throws IOException {
+            zip.putNextEntry(new java.util.zip.ZipEntry(name));
+            zip.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
     }
 
-    private record CatalogReview(JdbcSession session, Index index, Hit hit, String name,
-                                 PostgresProjectRoutines.Preview preview) {}
+    interface RoutinePreview {
+        List<Hit> hits();
+        String sql();
+        default String retirementSql() { return ""; }
+    }
+
+    private record CatalogReview(JdbcSession session, Index index, Hit hit, String name, RoutinePreview preview) {}
+
+    public static boolean canReviewRoutine(JdbcSession session, Hit hit) {
+        if (session == null || hit == null || hit.kind() != Kind.FUNCTION) return false;
+        int parts = hit.identifiers().size();
+        return switch (session.profile().type()) {
+            case SQLSERVER -> parts == 2 || parts == 3;
+            case POSTGRESQL -> parts == 2;
+            default -> false;
+        };
+    }
+
+    private static RoutinePreview routinePreview(Index index, Hit hit, String name, JdbcSession session)
+            throws IOException, SQLException {
+        if (!canReviewRoutine(session, hit)) throw new IOException(tr("Se requiere una función con esquema y una conexión activa compatible."));
+        return session.profile().type() == DatabaseType.SQLSERVER
+                ? SqlServerProjectRoutines.preview(index, hit, name, session)
+                : PostgresProjectRoutines.preview(index, hit, name, session);
+    }
 
     public static final class Index {
         private final List<Hit> hits;
@@ -89,17 +139,21 @@ public final class SqlProjectSymbols {
         }
 
         public List<Hit> routineUses(Hit selection, JdbcSession session) throws IOException, SQLException {
-            checkUnindexedUses(selection, null, DatabaseType.POSTGRESQL, true);
-            return PostgresProjectRoutines.preview(this, selection, null, session).hits();
+            if (!canReviewRoutine(session, selection))
+                throw new IOException(tr("Se requiere una función con esquema y una conexión activa compatible."));
+            var dialect = session.profile().type();
+            checkUnindexedUses(selection, null, dialect, dialect == DatabaseType.POSTGRESQL);
+            return routinePreview(this, selection, null, session).hits();
         }
 
         public RenamePlan prepareRoutineRename(Hit selection, String name, JdbcSession session) throws IOException, SQLException {
             checkName(selection, name);
-            var dialect = DatabaseType.POSTGRESQL;
-            String replacement = JdbcDatabaseContext.quote(name, dialect);
-            checkUnindexedUses(selection, name, dialect, true);
-            var preview = PostgresProjectRoutines.preview(this, selection, name, session);
-            var edits = editFiles(preview.hits(), replacement);
+            if (!canReviewRoutine(session, selection))
+                throw new IOException(tr("Se requiere una función con esquema y una conexión activa compatible."));
+            var dialect = session.profile().type();
+            checkUnindexedUses(selection, name, dialect, dialect == DatabaseType.POSTGRESQL);
+            var preview = routinePreview(this, selection, name, session);
+            var edits = editFiles(preview.hits(), JdbcDatabaseContext.quote(name, dialect));
             return new RenamePlan(edits, hashes(), new CatalogReview(session, this, selection, name, preview));
         }
 
@@ -112,7 +166,7 @@ public final class SqlProjectSymbols {
         private void checkName(Hit selection, String name) throws IOException {
             if (!name.matches("[\\p{L}_][\\p{L}\\p{N}_]*"))
                 throw new IOException("Indica un identificador simple como nombre nuevo.");
-            if (!hits.contains(selection)) throw new IOException("Actualiza el índice antes de preparar el cambio.");
+            if (selection == null || !hits.contains(selection)) throw new IOException("Actualiza el índice antes de preparar el cambio.");
         }
 
         public List<Edit> rename(Hit selection, String name, DatabaseType dialect) throws IOException {
@@ -176,6 +230,16 @@ public final class SqlProjectSymbols {
                                 throw new IOException(com.nexodb.util.I18n.tr("Revisa el SQL dinámico antes de renombrar en")
                                         + " " + document.getKey() + ":" + line);
                             }
+                        }
+                        int dynamic = switch (dialect) {
+                            case SQLSERVER -> SqlServerProjectDynamicSql.blockingOffset(sql, tokens, opaqueName);
+                            case ORACLE -> OracleProjectDynamicSql.blockingOffset(sql, tokens, opaqueName);
+                            default -> -1;
+                        };
+                        if (dynamic >= 0) {
+                            long line = 1 + text.substring(0, offset + dynamic).chars().filter(c -> c == '\n').count();
+                            throw new IOException(tr("Revisa el SQL dinámico antes de renombrar en")
+                                    + " " + document.getKey() + ":" + line);
                         }
                         boolean opaque = routine || tokens.stream()
                                 .anyMatch(t -> t.keyword("EXECUTE") || t.keyword("EXEC") || t.keyword("PREPARE"));
@@ -375,6 +439,7 @@ public final class SqlProjectSymbols {
         for (int i = 0; i + 2 < query.size(); i++) {
             if (!query.get(i).name() || !at(query, i + 1, ".")) continue;
             var chain = name(query, i);
+            int before = i - 1;
             int next = i + chain.size() * 2 - 1;
             i = next - 1;
             if (chain.size() < 2) continue;
@@ -383,9 +448,10 @@ public final class SqlProjectSymbols {
             if (++qualified > 1024) throw new IOException("Una sentencia supera el límite de referencias calificadas.");
             var qualifiers = chain.subList(0, chain.size() - 1);
             if (at(query, next, "(")) {
+                boolean into = before >= 0 && at(query, before, "INTO");
+                boolean tablePosition = before >= 0 && (at(query, before, "FROM") || at(query, before, "JOIN"));
                 if (!hits.containsKey(chain.get(0).start() + base)
-                        && !(next - chain.size() * 2 >= 0 && (at(query, next - chain.size() * 2, "FROM")
-                            || at(query, next - chain.size() * 2, "JOIN") || at(query, next - chain.size() * 2, "INTO"))))
+                        && !into && (!tablePosition || dialect == DatabaseType.SQLSERVER && !tableHint(query, next + 1)))
                     add(hits, file, chain, base, lines, dialect, false, Kind.FUNCTION);
                 continue;
             }
@@ -397,6 +463,12 @@ public final class SqlProjectSymbols {
                 break;
             }
         }
+    }
+
+    private static boolean tableHint(List<Token> tokens, int start) {
+        if (start >= tokens.size()) return false;
+        var token = tokens.get(start);
+        return !token.identifier() && SQL_SERVER_TABLE_HINTS.contains(token.value().toUpperCase(Locale.ROOT));
     }
 
     private static void addColumn(Map<Integer, Hit> hits, Path file, List<Token> relation, Token column, int base,
@@ -473,7 +545,7 @@ public final class SqlProjectSymbols {
         }
         var review = plan.catalog;
         if (review.session() != active || !review.preview().equals(
-                PostgresProjectRoutines.preview(review.index(), review.hit(), review.name(), active)))
+                routinePreview(review.index(), review.hit(), review.name(), active)))
             throw new IOException(tr("Cambió la firma o el contexto del catálogo desde la vista previa. Vuelve a revisar."));
         verifyProject(project, plan.hashes);
         apply(project, plan.edits, plan.hashes);

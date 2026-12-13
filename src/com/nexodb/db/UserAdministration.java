@@ -307,11 +307,14 @@ public final class UserAdministration {
         if (!target.startsWith("`") || !target.endsWith("`.*")) return null;
         return target.substring(1, target.length() - 3).replace("``", "`");
     }
-    private static boolean hasMysqlWildcard(String value) {
+    static boolean hasMysqlWildcard(String value) {
         boolean escaped = false; for (int i=0;i<value.length();i++) { char c=value.charAt(i); if (!escaped && (c=='%' || c=='_')) return true; escaped=!escaped&&c=='\\'; if(c!='\\')escaped=false; } return false;
     }
     private static boolean mysqlPatternMatches(String pattern, String value) {
-        StringBuilder regex=new StringBuilder("(?is)^"); boolean escaped=false;
+        return mysqlPatternMatches(pattern, value, true);
+    }
+    static boolean mysqlPatternMatches(String pattern, String value, boolean caseInsensitive) {
+        StringBuilder regex=new StringBuilder(caseInsensitive ? "(?is)^" : "(?s)^"); boolean escaped=false;
         for(int i=0;i<pattern.length();i++){char c=pattern.charAt(i);if(escaped){regex.append(java.util.regex.Pattern.quote(String.valueOf(c)));escaped=false;}else if(c=='\\')escaped=true;else if(c=='%')regex.append(".*");else if(c=='_')regex.append('.');else regex.append(java.util.regex.Pattern.quote(String.valueOf(c)));}
         if(escaped)regex.append("\\\\");return value.matches(regex.append('$').toString());
     }

@@ -43,6 +43,13 @@ public final class SqlSemanticInspection {
     }
     private static final int MAX_STATEMENT_LENGTH = 128_000;
     private static final int MAX_BLOCKS = 256;
+    private static final Set<String> POSTGRES_CONTEXT_STATEMENTS = Set.of(
+            "SET", "RESET", "DISCARD", "CREATE", "ALTER", "DROP", "DO", "CALL", "EXECUTE",
+            "BEGIN", "START", "END", "ABORT", "COMMIT", "ROLLBACK");
+    private static final Set<String> SQLSERVER_CONTEXT_STATEMENTS = Set.of(
+            "SET", "EXEC", "EXECUTE", "REVERT", "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "DENY");
+    private static final Set<String> MYSQL_CONTEXT_STATEMENTS = Set.of(
+            "SET", "CALL", "EXECUTE", "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "RENAME");
 
     private SqlSemanticInspection() {}
 
@@ -55,6 +62,11 @@ public final class SqlSemanticInspection {
             case "AMBIGUOUS" -> "Columna ambigua. Indica la tabla o el alias";
             case "UNRESOLVED" -> "Columna ausente en el ámbito visible";
             case "SET_WIDTH" -> "Cantidad de columnas distinta entre consultas";
+            case "WRITE_WIDTH" -> "Cantidad de valores distinta de las columnas de destino";
+            case "WRITE_DUPLICATE" -> "Columna de destino repetida";
+            case "WRITE_AMBIGUOUS" -> "Columna proyectada ambigua. Indica el alias en la CTE";
+            case "WRITE_RELATION" -> "La escritura en una CTE debe apuntar a una sola tabla de origen";
+            case "WRITE_COLUMN" -> "Columna de destino ausente en el catálogo";
             default -> "Alias duplicado";
         };
     }
@@ -74,7 +86,62 @@ public final class SqlSemanticInspection {
 
     public static Report report(String sql, DatabaseType type, int firstLine, JdbcSession session,
                                 String database) throws IOException {
-        var catalog = session == null ? null : new SqlColumnCompletion(session);
+        return reportInEditorContext(sql, type, firstLine, session, session, database);
+    }
+
+    public static Report reportInEditorContext(String sql, DatabaseType type, int firstLine, JdbcSession origin,
+                                               JdbcSession reader, String database) throws IOException {
+        if (MysqlColumnCatalog.supports(type) && origin != null && origin.profile().type() == type
+                && origin.supportsReadOnlySibling()) {
+            // Another session cannot resolve a temporary table or inherit SET ROLE from the query tab.
+            if (!origin.queryInProgress()) {
+                try {
+                    if (origin.getAutoCommit()) {
+                        var context = MysqlColumnCatalog.context(origin);
+                        var result = inspectScript(sql, type, firstLine, null, new MysqlColumnCatalog(origin, context), context.database());
+                        if (!origin.queryInProgress() && origin.getAutoCommit()
+                                && context.equals(MysqlColumnCatalog.context(origin))) return result;
+                    }
+                } catch (SQLException unavailable) {
+                    // Retain local checks when the live context cannot be verified.
+                }
+            }
+            return inspectScript(sql, type, firstLine, null, null, database);
+        }
+        if (type != DatabaseType.POSTGRESQL && type != DatabaseType.SQLSERVER) {
+            return inspectScript(sql, type, firstLine, reader == null ? null : new SqlColumnCompletion(reader), null, database);
+        }
+        if (origin != null && reader != null && !origin.queryInProgress()
+                && origin.profile().type() == type && reader.profile().type() == type) {
+            try {
+                if (origin.getAutoCommit()) {
+                    if (type == DatabaseType.POSTGRESQL) {
+                        var context = PostgresRoutineSignatures.readContext(origin);
+                        var auxiliary = origin == reader ? context : PostgresRoutineSignatures.readContext(reader);
+                        if (context.role().equals(auxiliary.role()) && context.database().equals(auxiliary.database())) {
+                            var result = inspectScript(sql, type, firstLine, null, new PostgresColumnCatalog(reader, context), database);
+                            if (!origin.queryInProgress() && origin.getAutoCommit()
+                                    && context.equals(PostgresRoutineSignatures.readContext(origin))) return result;
+                        }
+                    } else {
+                        var context = SqlServerRoutineSignatures.context(origin);
+                        if (origin == reader || context.equals(SqlServerRoutineSignatures.context(reader))) {
+                            var result = inspectScript(sql, type, firstLine, null,
+                                    new SqlServerColumnCatalog(reader, origin == reader), context.catalog());
+                            if (!origin.queryInProgress() && origin.getAutoCommit()
+                                    && context.equals(SqlServerRoutineSignatures.context(origin))) return result;
+                        }
+                    }
+                }
+            } catch (SQLException unavailable) {
+                // Unverified context leaves the local syntax and projection checks available.
+            }
+        }
+        return inspectScript(sql, type, firstLine, null, null, database);
+    }
+
+    private static Report inspectScript(String sql, DatabaseType type, int firstLine, SqlColumnCompletion catalog,
+                                        SqlColumnCatalog nativeCatalog, String database) throws IOException {
         List<Finding> issues = new ArrayList<>();
         var gaps = EnumSet.noneOf(CoverageGap.class);
         String contextDatabase = database;
@@ -95,11 +162,14 @@ public final class SqlSemanticInspection {
                 }
                 var tokens = QueryEditSupport.tokenize(text, type);
                 if (tokens.isEmpty()) continue;
-                if (!(tokens.get(0).keyword("WITH") || tokens.get(0).keyword("SELECT"))) {
+                if (nativeCatalog != null && changesCatalogContext(tokens, type)) nativeCatalog = null;
+                int main = SqlCompletionScope.mainStatementStart(tokens, type);
+                boolean writes = main < tokens.size() && (tokens.get(main).keyword("INSERT") || tokens.get(main).keyword("UPDATE"));
+                if (!(writes || tokens.get(0).keyword("WITH") || tokens.get(0).keyword("SELECT"))) {
                     gaps.add(CoverageGap.STATEMENT);
                     continue;
                 }
-                if (tokens.get(0).keyword("WITH") && !SqlCompletionScope.hasMainSelect(tokens, type)) {
+                if (writes || tokens.get(0).keyword("WITH") && !SqlCompletionScope.hasMainSelect(tokens, type)) {
                     gaps.add(CoverageGap.STATEMENT);
                 }
                 int offset = Math.toIntExact(reader.statementOffset());
@@ -108,14 +178,29 @@ public final class SqlSemanticInspection {
                 }
                 var results = new StatementFindings(offset, statementLine, text);
                 reportDuplicates(SqlCompletionScope.cteDeclarations(tokens), type, "CTE", results);
-                new ColumnInspection(text, tokens, type, contextDatabase, catalog, results, gaps).inspect();
+                if (writes) {
+                    SqlWriteInspection.inspect(tokens, type, nativeCatalog, contextDatabase, results, gaps);
+                } else {
+                    new ColumnInspection(text, tokens, type, contextDatabase, catalog, nativeCatalog, results, gaps).inspect();
+                }
                 issues.addAll(results.byOffset.values());
             }
         }
         return new Report(issues, List.copyOf(gaps));
     }
 
-    private static final class StatementFindings {
+    private static boolean changesCatalogContext(List<Token> tokens, DatabaseType type) {
+        var first = tokens.get(0);
+        if (MysqlColumnCatalog.supports(type)) return !first.identifier() && MYSQL_CONTEXT_STATEMENTS.contains(keyword(first));
+        if (type == DatabaseType.SQLSERVER) return !first.identifier() && SQLSERVER_CONTEXT_STATEMENTS.contains(keyword(first));
+        if (!first.identifier() && POSTGRES_CONTEXT_STATEMENTS.contains(keyword(first))) return true;
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            if (tokens.get(i).value().equalsIgnoreCase("set_config") && tokens.get(i + 1).keyword("(")) return true;
+        }
+        return false;
+    }
+
+    static final class StatementFindings {
         private final int offset, firstLine;
         private final List<Integer> lineStarts;
         private final TreeMap<Integer, Finding> byOffset = new TreeMap<>();
@@ -166,18 +251,21 @@ public final class SqlSemanticInspection {
         private final DatabaseType type;
         private final String database;
         private final SqlColumnCompletion catalog;
+        private final SqlColumnCatalog nativeCatalog;
         private final StatementFindings found;
         private final EnumSet<CoverageGap> gaps;
         private final Map<Source, Shape> shapes = new HashMap<>();
         private int references;
 
         ColumnInspection(String sql, List<Token> tokens, DatabaseType type, String database,
-                         SqlColumnCompletion catalog, StatementFindings found, EnumSet<CoverageGap> gaps) {
+                         SqlColumnCompletion catalog, SqlColumnCatalog nativeCatalog,
+                         StatementFindings found, EnumSet<CoverageGap> gaps) {
             this.sql = sql;
             this.tokens = tokens;
             this.type = type;
             this.database = database;
             this.catalog = catalog;
+            this.nativeCatalog = nativeCatalog;
             this.found = found;
             this.gaps = gaps;
         }
@@ -365,17 +453,28 @@ public final class SqlSemanticInspection {
                         columns.computeIfAbsent(folded(column, type), name -> new ArrayList<>()).add(Types.OTHER);
                     return new Shape(columns, row.projection().complete());
                 }
-                if (catalog == null) return unknownCatalogShape();
                 try {
-                    for (var column : catalog.catalogColumns(row, database)) {
+                    List<SqlColumnCompletion.CatalogColumn> visible;
+                    boolean complete;
+                    if (nativeCatalog != null) {
+                        var shape = nativeCatalog.columns(row, SqlColumnCatalog.Access.SELECT, database);
+                        visible = shape.visible();
+                        complete = shape.complete();
+                        if (!complete) gaps.add(CoverageGap.CATALOG);
+                    } else {
+                        if (catalog == null) return unknownCatalogShape();
+                        visible = catalog.catalogColumns(row, database);
+                        complete = !visible.isEmpty();
+                    }
+                    for (var column : visible) {
                         String key = type == DatabaseType.POSTGRESQL || type == DatabaseType.ORACLE
                                 ? column.name() : column.name().toUpperCase(Locale.ROOT);
                         columns.computeIfAbsent(key, name -> new ArrayList<>()).add(column.jdbcType());
                     }
+                    return columns.isEmpty() ? unknownCatalogShape() : new Shape(columns, complete);
                 } catch (SQLException unavailable) {
                     return unknownCatalogShape();
                 }
-                return columns.isEmpty() ? unknownCatalogShape() : new Shape(columns, true);
             });
         }
 

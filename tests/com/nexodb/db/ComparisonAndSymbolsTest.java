@@ -20,6 +20,9 @@ public final class ComparisonAndSymbolsTest {
             verifyIndex(Files.createDirectory(directory.resolve("project")));
             verifySemanticProject(Files.createDirectory(directory.resolve("semantic")));
             verifyDynamicRename(Files.createDirectory(directory.resolve("dynamic")));
+            verifySqlServerDynamicRename(Files.createDirectory(directory.resolve("dynamic-sqlserver")));
+            verifySqlServerTableFunctions(Files.createDirectory(directory.resolve("tvf-sqlserver")));
+            verifyOracleDynamicRename(Files.createDirectory(directory.resolve("dynamic-oracle")));
             verifyComparison(directory);
             System.out.println("ComparisonAndSymbolsTest: OK (table/query mapping, columns, scheduling, redaction, guarded rename)");
         } finally {
@@ -64,6 +67,73 @@ public final class ComparisonAndSymbolsTest {
                 """);
         var independent = SqlProjectSymbols.index(project, type);
         var plan = independent.prepareRename(independent.at(definition, table.indexOf("invoice")), "bill", type);
+        equal(List.of(definition), plan.edits().stream().map(SqlProjectSymbols.Edit::file).toList());
+        equal(table, project.read(definition).text());
+    }
+
+    private static void verifySqlServerTableFunctions(Path directory) throws Exception {
+        var project = SqlProjectService.create(directory, "Table-valued functions");
+        String usage = "SELECT v.n FROM sales.items(1) AS v JOIN sales.stock(NOLOCK) AS s ON s.id = v.n;";
+        Path file = Path.of("query.sql");
+        project.write(file, usage);
+        var index = SqlProjectSymbols.index(project, DatabaseType.SQLSERVER);
+        equal(SqlProjectSymbols.Kind.FUNCTION, index.at(file, usage.indexOf("items")).kind());
+        if (index.hits().stream().anyMatch(hit -> hit.kind() == SqlProjectSymbols.Kind.FUNCTION
+                && hit.identifiers().equals(List.of("sales", "stock"))))
+            throw new AssertionError("A SQL Server table hint was indexed as a function");
+    }
+
+    private static void verifySqlServerDynamicRename(Path directory) throws Exception {
+        var project = SqlProjectService.create(directory, "T-SQL dynamic reference checks");
+        Path definition = Path.of("definition.sql"), body = Path.of("body.sql");
+        String table = "CREATE TABLE sales.invoice (id int);";
+        project.write(definition, table);
+        var type = DatabaseType.SQLSERVER;
+        for (String dynamic : List.of(
+                "DECLARE @statement nvarchar(max) = N'SELECT ' + N'1'; EXEC sys.sp_executesql @stmt = @statement;",
+                "EXEC(N'SELECT * FROM sales.invoice');",
+                "EXEC sys.sp_executesql @stmt=N'SELECT * FROM sales.invoice';",
+                "EXEC(N'SELECT 1') AT another_server;",
+                "EXEC(N'EXEC(N''SELECT 1'')');")) {
+            project.write(body, "-- dynamic.sql\n" + dynamic);
+            var index = SqlProjectSymbols.index(project, type);
+            expectRenameRejected(() -> index.prepareRename(index.at(definition, table.indexOf("invoice")), "bill", type));
+        }
+        project.write(body, """
+                -- EXEC(N'...') in a comment.
+                EXEC(N'SELECT 1');
+                EXEC sys.sp_executesql @stmt = N'SELECT @value', @params=N'@value int', @value=1;
+                """);
+        var index = SqlProjectSymbols.index(project, type);
+        var plan = index.prepareRename(index.at(definition, table.indexOf("invoice")), "bill", type);
+        equal(List.of(definition), plan.edits().stream().map(SqlProjectSymbols.Edit::file).toList());
+        equal(table, project.read(definition).text());
+    }
+
+    private static void verifyOracleDynamicRename(Path directory) throws Exception {
+        var project = SqlProjectService.create(directory, "PL/SQL dynamic reference checks");
+        Path definition = Path.of("definition.sql"), body = Path.of("body.sql");
+        String table = "CREATE TABLE sales.invoice (id int);";
+        project.write(definition, table);
+        var type = DatabaseType.ORACLE;
+        for (String command : List.of(
+                "EXECUTE IMMEDIATE statement_text;",
+                "EXECUTE IMMEDIATE 'SELECT * FROM sales.' || 'invoice';",
+                "OPEN result_cursor FOR statement_text;",
+                "OPEN result_cursor FOR 'SELECT * FROM sales.invoice';",
+                "DBMS_SQL.PARSE(handle, statement_text, DBMS_SQL.NATIVE);")) {
+            project.write(body, "BEGIN\n    " + command + "\nEND;\n/\n");
+            var index = SqlProjectSymbols.index(project, type);
+            try {
+                index.prepareRename(index.at(definition, table.indexOf("invoice")), "bill", type);
+                throw new AssertionError("Oracle rename accepted an opaque dynamic command: " + command);
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().contains("body.sql:2")) throw expected;
+            }
+        }
+        project.write(body, "BEGIN\n EXECUTE IMMEDIATE 'SELECT 1 FROM DUAL' INTO value;\nEND;\n/\n");
+        var index = SqlProjectSymbols.index(project, type);
+        var plan = index.prepareRename(index.at(definition, table.indexOf("invoice")), "bill", type);
         equal(List.of(definition), plan.edits().stream().map(SqlProjectSymbols.Edit::file).toList());
         equal(table, project.read(definition).text());
     }

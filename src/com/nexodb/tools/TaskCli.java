@@ -43,8 +43,11 @@ final class TaskCli {
             String id = args[2];
             try {
                 var result = tasks.runWithResult(id).get(12, TimeUnit.HOURS);
-                out.println(Json.stringify(Map.of("id", id, "outcome", result.outcome().name(),
-                        "artifact", result.artifact())));
+                String outcome = result.outcome().name();
+                var report = result.outcome() == RunOutcome.REVIEW_REQUIRED
+                        ? Map.of("id", id, "outcome", outcome, "artifact", result.artifact(), "review", tasks.reviewNotice(id))
+                        : Map.of("id", id, "outcome", outcome, "artifact", result.artifact());
+                out.println(Json.stringify(report));
                 return result.outcome() == RunOutcome.SUCCEEDED ? 0 : 1;
             } catch (TimeoutException timeout) {
                 tasks.cancel(id);

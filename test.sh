@@ -24,6 +24,7 @@ java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_c
 if [[ -f "$root/build/sqlite-test.jar" ]]; then
   java -Djava.awt.headless=true -cp "$test_classes:$classpath:$root/build/lib/*" com.nexodb.ui.FirstStepsTest
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.SQLiteConnectionTest
+  java -Djava.awt.headless=true "-Dadisdb.sqlite.driver=$root/build/sqlite-test.jar" -cp "$test_classes:$classpath" com.nexodb.db.SqliteScheduledAccessTest
 fi
 if [[ -f "$root/build/h2-test.jar" ]]; then
   java -Dnexodb.disableDraftPersistence=true -Djava.awt.headless=true -cp "$test_classes:$classpath" com.nexodb.db.ScheduledMigrationTest

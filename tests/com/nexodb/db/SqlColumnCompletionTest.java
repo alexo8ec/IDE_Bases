@@ -63,7 +63,56 @@ public final class SqlColumnCompletionTest {
         verifyFunctionArguments();
         verifySetOrdering(provider);
         verifyInspectionCoverage(session);
-        System.out.println("SqlColumnCompletionTest: OK (scopes, function arguments, join merges, aliases, catalog cache and partial inspection coverage)");
+        verifyWriteInspection();
+        System.out.println("SqlColumnCompletionTest: OK (scopes, arguments, aliases, catalog cache, partial inspection and bounded CTE lineage)");
+    }
+
+    private static void verifyWriteInspection() throws Exception {
+        String rows = "-- precarga 🧪\r\nINSERT INTO inventory.item (id, label) VALUES (1, 'uno, dos'), (2);";
+        for (var engine : List.of(DatabaseType.POSTGRESQL, DatabaseType.MYSQL, DatabaseType.MARIADB,
+                DatabaseType.SQLSERVER, DatabaseType.ORACLE, DatabaseType.H2, DatabaseType.SQLITE)) {
+            var report = SqlSemanticInspection.report(rows, engine, 5, null, "");
+            equal(List.of(new SqlSemanticInspection.Issue(6, "WRITE_WIDTH", "2 / 1")),
+                    report.findings().stream().map(SqlSemanticInspection.Finding::issue).toList());
+            equal(rows.lastIndexOf("(2)"), report.findings().get(0).start());
+            var width = SqlSemanticInspection.inspect("INSERT INTO inventory.item (id,label) SELECT id FROM source_item", engine, 1);
+            equal(List.of(new SqlSemanticInspection.Issue(1, "WRITE_WIDTH", "2 / 1")), width);
+            equal(List.of(), SqlSemanticInspection.inspect("INSERT INTO inventory.item (id,label) SELECT t.* FROM temp_items t",
+                    engine, 1));
+            equal(engine == DatabaseType.SQLITE ? List.of() : List.of(new SqlSemanticInspection.Issue(1, "WRITE_DUPLICATE", "id")),
+                    SqlSemanticInspection.inspect("INSERT INTO inventory.item (id,id) VALUES (1,2)", engine, 1));
+        }
+        var type = DatabaseType.POSTGRESQL;
+        equal(List.of(), SqlSemanticInspection.inspect("INSERT INTO inventory.item (tags,id) VALUES (ARRAY[1,2], 3)", type, 1));
+        equal(List.of(new SqlSemanticInspection.Issue(1, "WRITE_DUPLICATE", "id")),
+                SqlSemanticInspection.inspect("UPDATE inventory.item AS target SET id=1, id=2", type, 1));
+        equal(List.of(), SqlSemanticInspection.inspect("UPDATE inventory.item SET id=1, id=2", DatabaseType.MYSQL, 1));
+        equal(List.of(), SqlSemanticInspection.inspect("UPDATE i SET id=1 FROM inventory.item i", DatabaseType.SQLSERVER, 1));
+        var server = DatabaseType.SQLSERVER;
+        String joined = "WITH j AS (SELECT a.amount AS [valor original], b.amount AS [valor destino] "
+                + "FROM source_a a JOIN source_b b ON a.id=b.id)";
+        String mixed = "-- 🧪\r\n" + joined + "\r\nUPDATE j SET [valor original]+=1,\r\n [valor destino]=2;";
+        var findings = SqlSemanticInspection.findings(mixed, server, 7, null, "");
+        equal(1, findings.size());
+        var wrongDestination = findings.get(0);
+        equal(new SqlSemanticInspection.Issue(10, "WRITE_RELATION", "valor destino"), wrongDestination.issue());
+        equal(mixed.lastIndexOf("[valor destino]"), wrongDestination.start());
+        equal("[valor destino]", mixed.substring(wrongDestination.start(), wrongDestination.end()));
+        String unresolved = "WITH j AS (SELECT amount AS left_value, b.amount AS right_value "
+                + "FROM source_a a JOIN source_b b ON a.id=b.id) UPDATE j SET left_value=1, right_value=2;";
+        equal(List.of(), SqlSemanticInspection.inspect(unresolved, server, 1));
+        String derived = "WITH j AS (SELECT amount AS left_value, b.amount AS right_value "
+                + "FROM (SELECT id, amount FROM source_a) a JOIN source_b b ON a.id=b.id) "
+                + "UPDATE j SET left_value=1, right_value=2;";
+        var partial = SqlSemanticInspection.report(derived, server, 1, null, "");
+        equal(List.of(), partial.findings());
+        equal(true, partial.gaps().contains(SqlSemanticInspection.CoverageGap.CATALOG));
+        String deeplyNested = "SELECT amount FROM source_a";
+        for (int depth = 0; depth < 256; depth++) deeplyNested = "SELECT amount FROM (" + deeplyNested + ") AS n";
+        String deepWrite = "WITH j AS (" + deeplyNested + ") UPDATE j SET amount=1;";
+        var limited = SqlSemanticInspection.report(deepWrite, server, 1, null, "");
+        equal(List.of(), limited.findings());
+        equal(true, limited.gaps().contains(SqlSemanticInspection.CoverageGap.STATEMENT));
     }
 
     private static void verifyInspectionCoverage(JdbcSession session) throws Exception {

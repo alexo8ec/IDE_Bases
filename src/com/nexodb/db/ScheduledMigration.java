@@ -21,6 +21,16 @@ final class ScheduledMigration {
     record Inspection(RelatedTablePlan plan, String scope) {}
     record Result(String status, Map<String, Object> report, boolean incomplete) {}
 
+    static final class ReviewChanged extends SQLException {
+        ReviewChanged() {
+            this("");
+        }
+
+        ReviewChanged(String detail) {
+            super(ScheduledTasks.MIGRATION_REVIEW_REQUIRED + (detail.isBlank() ? "" : "\n" + detail), "55000");
+        }
+    }
+
     @FunctionalInterface
     interface WriteStart { void persist(Path checkpoint) throws IOException; }
 
@@ -44,56 +54,118 @@ final class ScheduledMigration {
                 profile.authenticationMode(), profile.ssh(), readOnly || profile.readOnly());
     }
 
+    static void startSourceSnapshot(RelatedMigrationRecipe recipe, JdbcSession reader) throws SQLException {
+        if (reader.profile().type() == DatabaseType.SQLSERVER && recipe.seed().catalog() != null)
+            JdbcDatabaseContext.selectTaskTarget(reader, recipe.seed().catalog());
+        RelatedTableMigration.startSourceSnapshot(reader);
+    }
+
     static Inspection inspect(RelatedMigrationRecipe recipe, JdbcSession reader, JdbcSession writer)
+            throws SQLException {
+        return inspect(recipe, reader, writer, null);
+    }
+
+    private static Inspection inspect(RelatedMigrationRecipe recipe, JdbcSession reader, JdbcSession writer,
+                                      String approvedScope)
+            throws SQLException {
+        try {
+            return inspectCurrent(recipe, reader, writer, approvedScope);
+        } catch (ScheduledMigrationAccess.Denied | OracleKeyCatalog.Unverified denied) {
+            if (approvedScope == null) throw denied;
+            throw new ReviewChanged(denied.getMessage());
+        }
+    }
+
+    private static Inspection inspectCurrent(RelatedMigrationRecipe recipe, JdbcSession reader, JdbcSession writer,
+                                             String approvedScope)
             throws SQLException {
         if (!RelatedTableMigration.supports(reader.profile().type()) || !RelatedTableMigration.supports(writer.profile().type()))
             throw new SQLException("El motor de una de las conexiones todavía no admite esta migración.");
-        if (recipe.mode() != Mode.COMPARE && (writer.profile().readOnly() || writer.getReadOnly()))
-            throw new SQLException("La conexión de destino es de solo lectura.");
+        if (recipe.mode() != Mode.COMPARE) {
+            if (writer.profile().type() == DatabaseType.SQLITE) SQLiteSupport.requireWritableFile(writer);
+            else if (writer.profile().readOnly() || writer.getReadOnly())
+                throw new SQLException("La conexión de destino es de solo lectura.");
+        }
         if (writer.profile().type() == DatabaseType.SQLITE && !"main".equalsIgnoreCase(recipe.namespace()))
             throw new SQLException("Selecciona la base principal de SQLite como destino programado.");
         if (reader.profile().type() == DatabaseType.POSTGRESQL && recipe.seed().catalog() != null
                 && !recipe.seed().catalog().equals(reader.connection().getCatalog()))
             throw new SQLException("El perfil PostgreSQL no abre la base que se guardó como origen.");
-        RelatedTablePlan plan = RelatedTablePlan.read(reader, recipe.seed().item(), recipe.includeDependents());
+        if (writer.profile().type() == DatabaseType.SQLSERVER)
+            JdbcDatabaseContext.selectTaskTarget(writer, recipe.namespace());
+        String identity = identity(reader, writer);
+        String scopePrefix = "v2:" + identity + ":";
+        // A role can lose access to the catalog needed to recalculate the structural fingerprint.
+        if (approvedScope != null && !approvedScope.startsWith(scopePrefix)) throw new ReviewChanged();
+        ScheduledMigrationAccess.requireSchema(writer, recipe.namespace(), recipe.mode() == Mode.CREATE);
+        ScheduledMigrationAccess.requireSchema(reader, recipe.seed().schema(), false);
+        RelatedTablePlan plan = RelatedTablePlan.readScheduled(reader, recipe.seed().item(), recipe.includeDependents());
         var facts = new ArrayList<Object>();
+        var createColumns = new LinkedHashMap<Table, List<String>>();
+        facts.add(recipe.namespace());
         var ordered = plan.tables().stream().sorted(Comparator.comparing(table -> Json.stringify(tableFacts(table)))).toList();
         for (Table table : ordered) {
-            var columns = TableCopyService.columns(reader, table.item()).stream()
-                    .map(RelatedRowTransfer::columnFacts).toList();
+            var columns = TableCopyService.columns(reader, table.item());
             if (columns.isEmpty()) throw new SQLException("No se encontraron columnas visibles en " + table.label());
-            facts.add(List.of(tableFacts(table), columns, TableCopyService.primaryKeys(reader, table.item())));
+            var names = columns.stream().map(TableCopyService.ColumnDef::name).toList();
+            ScheduledMigrationAccess.requireColumns(reader, table.item(), names, false);
+            if (recipe.mode() == Mode.CREATE) {
+                createColumns.put(table, names);
+                var keys = RelatedTableMigration.oracleUniqueKeys(reader, writer, table);
+                if (!keys.isEmpty()) facts.add(List.of(tableFacts(table), keys.stream().map(OracleKeyCatalog.UniqueKey::facts).toList()));
+            }
+            facts.add(List.of(tableFacts(table), columns.stream().map(RelatedRowTransfer::columnFacts).toList(),
+                    TableCopyService.primaryKeys(reader, table.item())));
         }
         facts.add(plan.keys().stream().map(key -> Json.stringify(List.of(tableFacts(key.child()),
                 tableFacts(key.parent()), Objects.toString(key.name(), ""), key.onDelete(), key.onUpdate(),
                 key.deferrability(), key.columns().stream().map(pair -> List.of(pair.local(), pair.referenced())).toList())))
                 .sorted().toList());
-        if (recipe.mode() == Mode.CREATE)
+        if (recipe.mode() == Mode.CREATE) {
+            ScheduledMigrationAccess.requireCreateTarget(reader, writer, recipe.namespace(), plan, createColumns);
             RelatedTableMigration.verifyDestination(writer, recipe.namespace(), plan);
-        else
+        } else
             facts.add(RelatedRowTransfer.reviewedColumns(reader, writer, recipe.namespace(),
-                    new RelatedTablePlan(ordered, plan.keys()), recipe.mappings(), recipe.mode() == Mode.CHECKPOINTED));
+                    new RelatedTablePlan(ordered, plan.keys()), recipe.mappings(), recipe.mode()));
         if (recipe.mode() == Mode.CHECKPOINTED)
             facts.add(RelatedRowTransfer.batchDependencies(reader, writer, recipe.namespace(), plan));
-        return new Inspection(plan, SqlFiles.hash(Json.stringify(facts)));
+        if (!identity.equals(identity(reader, writer))) throw new ReviewChanged();
+        String scope = scopePrefix + SqlFiles.hash(Json.stringify(facts));
+        if (approvedScope != null && !scope.equals(approvedScope)) throw new ReviewChanged();
+        return new Inspection(plan, scope);
+    }
+
+    private static String identity(JdbcSession reader, JdbcSession writer) throws SQLException {
+        return SqlFiles.hash(Json.stringify(List.of(
+                JdbcWriteContext.approvalIdentity(reader), JdbcWriteContext.approvalIdentity(writer))));
     }
 
     static Result run(RelatedMigrationRecipe recipe, JdbcSession reader, JdbcSession writer,
                       String approvedScope, Path checkpointFolder, SqlTransferControl control, WriteStart writeStart)
             throws SQLException, IOException {
         control.check();
-        RelatedTableMigration.startSourceSnapshot(reader);
-        var inspection = inspect(recipe, reader, writer);
-        if (!inspection.scope().equals(approvedScope))
-            throw new SQLException("Las tablas, columnas o relaciones cambiaron. Revisa la tarea antes de ejecutarla.");
+        startSourceSnapshot(recipe, reader);
+        var inspection = inspect(recipe, reader, writer, approvedScope);
         control.check();
-        if (recipe.mode() != Mode.COMPARE && recipe.mode() != Mode.CHECKPOINTED) writeStart.persist(null);
+        RelatedRowTransfer.CheckpointStart confirmWrite = checkpoint -> {
+            control.check();
+            inspect(recipe, reader, writer, approvedScope);
+            control.check();
+            writeStart.persist(checkpoint);
+        };
+        SqlTransferControl.BeforeWrite beforeWrite = () -> {
+            try {
+                confirmWrite.ready(null);
+            } catch (IOException e) {
+                throw new SQLException(e.getMessage(), e);
+            }
+        };
         var report = new LinkedHashMap<String, Object>();
         report.put("operation", recipe.mode().name());
         report.put("namespace", recipe.namespace());
         if (recipe.mode() == Mode.CREATE) {
             var result = RelatedTableMigration.run(reader, writer, recipe.namespace(), inspection.plan(),
-                    control::cancelled, message -> {});
+                    control::cancelled, message -> {}, beforeWrite);
             report.put("tables", result.tables());
             report.put("foreignKeys", result.keys());
             report.put("inserted", result.rows());
@@ -105,14 +177,14 @@ final class ScheduledMigration {
         List<RelatedRowTransfer.Comparison> result;
         if (recipe.mode() == Mode.CHECKPOINTED) {
             var checkpoint = RelatedRowTransfer.runCheckpointed(reader, writer, recipe.namespace(), inspection.plan(),
-                    recipe.mappings(), checkpointFolder, control::cancelled, message -> {}, control, writeStart::persist);
+                    recipe.mappings(), checkpointFolder, control::cancelled, message -> {}, control, confirmWrite);
             result = checkpoint.tables();
             incomplete = checkpoint.incomplete();
             report.put("checkpoint", checkpoint.file().toString());
             report.put("outcome", incomplete ? "INCOMPLETE" : "COMPLETE");
         } else {
             result = RelatedRowTransfer.run(reader, writer, recipe.namespace(), inspection.plan(), recipe.mappings(),
-                    resume, control::cancelled, message -> {}, control);
+                    resume, control::cancelled, message -> {}, control, beforeWrite);
         }
         var tables = new ArrayList<Map<String, Object>>();
         for (var comparison : result) {

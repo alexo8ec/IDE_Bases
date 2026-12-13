@@ -101,8 +101,11 @@ public final class MysqlTableDesign {
 
     private static String option(String options,String key){Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=(\\d+)").matcher(options);return m.find()?m.group(1):"";}
     public static Map<String,String> columnDefinitions(String ddl,boolean noBackslash){
-        Map<String,String> result=new LinkedHashMap<>();for(String part:bodyDefinitions(ddl,noBackslash))if(part.startsWith("`")){
-            StringBuilder name=new StringBuilder();int i=1;for(;i<part.length();i++){char ch=part.charAt(i);if(ch=='`'){if(i+1<part.length()&&part.charAt(i+1)=='`'){name.append('`');i++;}else break;}else name.append(ch);}result.put(name.toString(),part.substring(i+1).trim());
+        return columnDefinitions(ddl, noBackslash, '`');
+    }
+    static Map<String,String> columnDefinitions(String ddl,boolean noBackslash,char quote){
+        Map<String,String> result=new LinkedHashMap<>();for(String part:bodyDefinitions(ddl,noBackslash))if(!part.isEmpty()&&part.charAt(0)==quote){
+            StringBuilder name=new StringBuilder();int i=1;for(;i<part.length();i++){char ch=part.charAt(i);if(ch==quote){if(i+1<part.length()&&part.charAt(i+1)==quote){name.append(quote);i++;}else break;}else name.append(ch);}result.put(name.toString(),part.substring(i+1).trim());
         }return result;
     }
     private static List<String> bodyDefinitions(String sql,boolean noBackslash){

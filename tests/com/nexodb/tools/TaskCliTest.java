@@ -105,8 +105,17 @@ public final class TaskCliTest {
         var settings = AtomicProperties.read(schedule);
         settings.setProperty("0.reviewRequired", "true");
         AtomicProperties.write(schedule, settings);
-        result(invoke("task", "run", taskId), 1, "REVIEW_REQUIRED");
+        var uncertain = invoke("task", "run", taskId);
+        result(uncertain, 1, "REVIEW_REQUIRED");
+        require(ScheduledTasks.WRITE_REVIEW_REQUIRED.equals(uncertain.json().get("review")), "Missing uncertain-write notice");
         require(count(target) == 1, "The written-but-unverified task bypassed its review");
+        String reason = ScheduledTasks.MIGRATION_REVIEW_REQUIRED + "\nPermiso requerido: INSERT · fixture.child.value";
+        settings.setProperty("0.status", reason);
+        AtomicProperties.write(schedule, settings);
+        var invalidated = invoke("task", "run", taskId);
+        result(invalidated, 1, "REVIEW_REQUIRED");
+        require(reason.equals(invalidated.json().get("review")) && "".equals(invalidated.json().get("artifact")),
+                "CLI lost the reason for the pre-write block");
         restoreApprovedBackup(folder, source, schedule, profiles);
     }
 

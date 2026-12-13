@@ -146,6 +146,7 @@ def graphical_regressions(build, packaged_app=None, packaged_java=None):
             ("DataSearchWindowTest", "2"),
             ("QueryCommandBarWindowTest", "2"),
             ("QueryEngineToolbarWindowTest", "2"),
+            ("CompletionStartupWindowTest", "1"),
         )
         sources = [tests / "MetadataFixture.java", tests / "ui" / "ButtonContrastTest.java",
                    tests / "db" / "ComparisonAndSymbolsTest.java"]

@@ -24,6 +24,8 @@ SCENARIOS = {
     "backup-tasks": "NativeMysqlBackupTasksTest",
     "cross-sync": "NativeCrossEngineComparisonTest",
     "routine": "NativeMysqlRoutineSignatureTest",
+    "columns": "NativeMysqlColumnCatalogTest",
+    "migration-grants": "NativeMysqlScheduledGrantsTest",
     "performance": "NativeMysqlWorkbenchFlowsTest",
     "maintenance": "NativeMysqlMaintenanceTest",
     "crash": "SandboxProvidersTest",
@@ -83,17 +85,20 @@ def promotion_accounts(secret, authority):
 
 
 def server_commands(bin_dir, folder, data, port, password, engine, backup_secrets, performance, checkpoint=False,
-                    promotion_secret=None, performance_secret=None, toolbar=False):
+                    promotion_secret=None, performance_secret=None, toolbar=False, columns=False, migration_grants=False,
+                    partial_revokes=False):
     init = folder / "init.sql"
     backup_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
     if engine == "mysql":
         account = "'adisdb_fixture'@'127.0.0.1'"
         toolbar_sql = ("CREATE DATABASE adisdb_lab;\n"
+                       "CREATE TABLE adisdb_lab.qa_toolbar_columns (persisted_only int);\n"
                        f"CREATE USER 'adisdb_lab'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
-                       "GRANT SELECT ON adisdb_lab.* TO 'adisdb_lab'@'127.0.0.1';\n") if toolbar else ""
+                       "GRANT SELECT, CREATE TEMPORARY TABLES ON adisdb_lab.* TO 'adisdb_lab'@'127.0.0.1';\n") if toolbar else ""
         metrics = f"GRANT SELECT ON performance_schema.events_statements_summary_by_digest TO {account};\n" if performance else ""
         checkpoint_grants = (f"GRANT CREATE USER ON *.* TO {account};\n"
                              f"GRANT ALL ON adisdb_crash_qa.* TO {account} WITH GRANT OPTION;\n") if checkpoint else ""
+        migration_sql = migration_grant_accounts(password, engine, account, partial_revokes) if migration_grants else ""
         init.write_text(f"CREATE USER {account} IDENTIFIED BY '{password}';\n"
                         "CREATE ROLE adisdb_sync_review_role;\n"
                         f"GRANT adisdb_sync_review_role TO {account};\n"
@@ -101,16 +106,18 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
                         f"GRANT ALL ON adisdb_sync_restore.* TO {account};\n"
                         f"GRANT SHUTDOWN ON *.* TO {account};\n" + backup_sql + metrics + checkpoint_grants
                         + promotion_accounts(promotion_secret, account) + performance_account(performance_secret)
-                        + toolbar_sql, encoding="ascii")
+                        + toolbar_sql + (column_catalog_accounts(password, account) if columns else "") + migration_sql,
+                        encoding="ascii")
         base = [bin_dir / "mysqld.exe", "--no-defaults", f"--basedir={bin_dir.parent}",
                 f"--datadir={data}", f"--log-error={folder / 'server.log'}"]
         return (base + ["--initialize-insecure"],
                 base + ["--no-monitor", "--skip-name-resolve", "--mysqlx=OFF",
-                        "--bind-address=127.0.0.1", f"--port={port}", "--skip-log-bin", f"--init-file={init}"],
+                        "--bind-address=127.0.0.1", f"--port={port}", "--skip-log-bin", f"--init-file={init}", f"--tmpdir={folder}"]
+                + (["--partial-revokes=ON"] if partial_revokes else []),
                 "adisdb_fixture", "ssl-mode=REQUIRED\n")
     start = [bin_dir / "mysqld.exe", f"--defaults-file={data / 'my.ini'}", f"--basedir={bin_dir.parent}",
              f"--datadir={data}", "--innodb-use-native-aio=0", "--bind-address=127.0.0.1", f"--port={port}",
-             f"--log-error={folder / 'server.log'}"]
+             f"--log-error={folder / 'server.log'}", f"--tmpdir={folder}"]
     if promotion_secret:
         init.write_text(promotion_accounts(promotion_secret, None), encoding="ascii")
         start.append(f"--init-file={init}")
@@ -119,10 +126,62 @@ def server_commands(bin_dir, folder, data, port, password, engine, backup_secret
             "root", "")
 
 
+def column_catalog_accounts(password, authority):
+    reader = "'adisdb_column_reader'@'127.0.0.1'"
+    scope = "adisdb_column_qa"
+    alternate = "adisdb_column_alt"
+    statements = [
+        f"CREATE DATABASE {scope}", f"CREATE DATABASE {alternate}",
+        f"CREATE TABLE {scope}.people (visible int, private_col int, write_only int)",
+        f"CREATE TABLE {alternate}.people (other_value int)",
+        f"CREATE TABLE {scope}.`odd``table` (`item.value` int)",
+        f"CREATE USER {reader} IDENTIFIED BY '{password}'",
+        "CREATE ROLE adisdb_column_extra",
+        f"GRANT SELECT (visible), INSERT (write_only), UPDATE (write_only) ON {scope}.people TO {reader}",
+        f"GRANT SELECT ON {scope}.`odd``table` TO {reader}",
+        f"GRANT SELECT ON {alternate}.people TO {reader}",
+        f"GRANT CREATE TEMPORARY TABLES ON {scope}.* TO {reader}",
+        f"GRANT SELECT (private_col) ON {scope}.people TO adisdb_column_extra",
+        f"GRANT adisdb_column_extra TO {reader}",
+    ]
+    if authority:
+        statements += [f"GRANT ALL ON {database}.* TO {authority}" for database in (scope, alternate)]
+    return "".join(statement + ";\n" for statement in statements)
+
+
+def migration_grant_accounts(password, engine, authority, partial_revokes=False):
+    databases = ("adisdb_grant_source", "adisdb_grant_target", "adisdb_grant_create", "adisdb_grant_objects")
+    statements = [f"CREATE DATABASE {name}" for name in databases]
+    for user in ("adisdb_grant_reader", "adisdb_grant_writer", "adisdb_grant_runner", "adisdb_grant_creator"):
+        statements.append(f"CREATE USER '{user}'@'127.0.0.1' IDENTIFIED BY '{password}'")
+    role = "adisdb_grant_key_writer"
+    writer = "'adisdb_grant_writer'@'127.0.0.1'"
+    keyword = "TO" if engine == "mysql" else "FOR"
+    statements += [f"CREATE ROLE {role}", f"GRANT {role} TO {writer}", f"SET DEFAULT ROLE {role} {keyword} {writer}"]
+    creator = "'adisdb_grant_creator'@'127.0.0.1'"
+    statements += ["CREATE ROLE adisdb_grant_ddl_active", "CREATE ROLE adisdb_grant_ddl_index", "CREATE ROLE adisdb_grant_ddl_inactive",
+                   "GRANT adisdb_grant_ddl_index TO adisdb_grant_ddl_active",
+                   f"GRANT adisdb_grant_ddl_active TO {creator}", f"GRANT adisdb_grant_ddl_inactive TO {creator}",
+                   f"SET DEFAULT ROLE adisdb_grant_ddl_active {keyword} {creator}"]
+    if authority:
+        statements += [f"GRANT ALL ON {name}.* TO {authority} WITH GRANT OPTION" for name in databases]
+    if engine == "mysql":
+        restricted = "'adisdb_grant_restricted'@'127.0.0.1'"
+        statements += [f"CREATE USER {restricted} IDENTIFIED BY '{password}'", "CREATE DATABASE adisdb_grant_pattern"]
+        statements.append(f"GRANT SELECT ON adisdb_grant_pattern.* TO {authority}")
+        if partial_revokes:
+            statements += [f"GRANT CREATE, INSERT ON *.* TO {restricted}",
+                           f"REVOKE CREATE ON adisdb_grant_pattern.* FROM {restricted}"]
+        else:
+            statements += [f"GRANT CREATE ON `adisdb_grant_patter_`.* TO {restricted}",
+                           f"GRANT INSERT ON `adisdb_grant_patter%`.* TO {restricted}"]
+    return "".join(statement + ";\n" for statement in statements)
+
+
 def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", sqlite_driver=None, h2_driver=None,
              cut_network=False, openssl="openssl", checkpoint_rows=301, checkpoint_batch=1, checkpoint_point="after",
              require_grouped=False, mysql_rewrite_batches=False, require_compact=False, concurrent_stress=False,
-             reference=None):
+             reference=None, partial_revokes=False):
     java_compiler = Path(shutil.which("javac")).resolve()
     password = secrets.token_hex(24)
     promotion_secret = secrets.token_hex(24) if scenario == "promotion" else None
@@ -161,7 +220,9 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
             port = reserve.getsockname()[1]
         initialize, start, user, tls = server_commands(bin_dir, folder, data, port, password, engine,
                                                        backup_secrets, scenario == "performance", scenario == "crash",
-                                                       promotion_secret, performance_secret, toolbar=scenario == "toolbar")
+                                                       promotion_secret, performance_secret, toolbar=scenario == "toolbar",
+                                                       columns=scenario == "columns", migration_grants=scenario == "migration-grants",
+                                                       partial_revokes=partial_revokes)
         if promotion_secret:
             certificate = folder / "staging-cert.pem"
             key = folder / "staging-key.pem"
@@ -206,14 +267,17 @@ def exercise(bin_dir, app, driver, test, libraries, scenario, engine="mariadb", 
                 time.sleep(0.2)
             else:
                 raise TimeoutError("The disposable MariaDB process did not start")
-            if (backup_secrets or performance_secret) and engine == "mariadb":
+            if engine == "mariadb" and (backup_secrets or performance_secret or scenario in {"columns", "migration-grants"}):
                 mysql = [bin_dir / "mysql.exe", f"--defaults-file={client}", "--batch", "--raw", "--skip-column-names"]
                 location = subprocess.check_output(mysql + ["--execute", "SELECT @@datadir"], timeout=15,
                                                    creationflags=WINDOWLESS).decode().strip()
                 if not Path(location).samefile(data):
                     raise RuntimeError("Refusing to provision a server outside the fixture")
                 account_sql = backup_accounts(engine, backup_secrets) if backup_secrets else ""
-                seed = subprocess.run(mysql, input=(account_sql + performance_account(performance_secret)).encode("ascii"),
+                columns_sql = column_catalog_accounts(password, None) if scenario == "columns" else ""
+                migration_sql = migration_grant_accounts(password, engine, None) if scenario == "migration-grants" else ""
+                seed = subprocess.run(mysql, input=(account_sql + performance_account(performance_secret)
+                                                    + columns_sql + migration_sql).encode("ascii"),
                                       capture_output=True, timeout=15, creationflags=WINDOWLESS)
                 if seed.returncode:
                     raise RuntimeError(redact(seed.stderr.decode("utf-8", errors="replace")))
@@ -332,11 +396,14 @@ if __name__ == "__main__":
     parser.add_argument("--test-source", type=Path)
     parser.add_argument("--scenario", choices=SCENARIOS, default="editor")
     parser.add_argument("--engine", choices=("mariadb", "mysql"), default="mariadb")
+    parser.add_argument("--partial-revokes", action="store_true", help="Enable MySQL partial revokes for migration-grants")
     args = parser.parse_args()
     if os.name != "nt" or not shutil.which("javac"):
         parser.error("Windows database binaries and the Java compiler are required")
     if args.engine == "mysql" and args.scenario in {"editor", "diagram"}:
         parser.error("The desktop editor and diagram fixtures require MariaDB")
+    if args.partial_revokes and (args.engine != "mysql" or args.scenario != "migration-grants"):
+        parser.error("--partial-revokes requires the MySQL migration-grants fixture")
     if args.scenario == "performance" and not args.h2_driver:
         parser.error("The performance and structure scenario requires --h2-driver for the cross-engine copy")
     if args.scenario == "crash" and not args.sqlite_driver:
@@ -367,4 +434,4 @@ if __name__ == "__main__":
              args.h2_driver.resolve(strict=True) if args.h2_driver else None, args.cut_network, args.openssl,
              args.checkpoint_rows, args.checkpoint_batch, args.checkpoint_point, args.require_grouped, args.mysql_rewrite_batches,
              args.require_compact, args.concurrent_stress,
-             args.reference_jar.resolve(strict=True) if args.reference_jar else None)
+             args.reference_jar.resolve(strict=True) if args.reference_jar else None, args.partial_revokes)

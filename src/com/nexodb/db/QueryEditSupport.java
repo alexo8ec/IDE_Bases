@@ -23,7 +23,7 @@ public final class QueryEditSupport {
     }
     static record Token(String value, boolean identifier, int start, int end) {
         boolean keyword(String word) { return !identifier && value.equalsIgnoreCase(word); }
-        boolean name() { return identifier || value.matches("[\\p{L}_$][\\p{L}\\p{N}_$]*"); }
+        boolean name() { return identifier || value.matches("(?:[\\p{L}_$]|#{1,2}[\\p{L}\\p{N}_$])[\\p{L}\\p{N}_$]*"); }
     }
     private QueryEditSupport() {}
     private static Eligibility denied(String reason) { return new Eligibility(null,reason); }
@@ -451,7 +451,11 @@ public final class QueryEditSupport {
             char c=sql.charAt(i);if(Character.isWhitespace(c)){i++;continue;}
             boolean hashComment = dialect == DatabaseType.GENERIC || dialect == DatabaseType.MYSQL || dialect == DatabaseType.MARIADB;
             if(c=='#'&&hashComment||c=='-'&&i+1<sql.length()&&sql.charAt(i+1)=='-'){while(i<sql.length()&&sql.charAt(i)!='\n')i++;continue;}
-            if(c=='/'&&i+1<sql.length()&&sql.charAt(i+1)=='*'){int end=sql.indexOf("*/",i+2);if(end<0)return List.of();i=end+2;continue;}
+            if(c=='/'&&i+1<sql.length()&&sql.charAt(i+1)=='*'){
+                i=commentEnd(sql,i+2,dialect==DatabaseType.SQLSERVER);
+                if(i<0)return List.of();
+                continue;
+            }
             if (c == '$' && dialect == DatabaseType.POSTGRESQL) {
                 int separator = sql.indexOf('$', i + 1);
                 if (separator >= 0 && separator - i <= 63 && sql.substring(i + 1, separator).matches("[a-zA-Z_][a-zA-Z_0-9]*|")) {
@@ -473,9 +477,41 @@ public final class QueryEditSupport {
                 }
                 if(!closed)return List.of();tokens.add(new Token(identifier?value.toString():"<string>",identifier,start,i));continue;
             }
-            if(Character.isLetterOrDigit(c)||c=='_'||c=='$') {int start=i++;while(i<sql.length()&&(Character.isLetterOrDigit(sql.charAt(i))||sql.charAt(i)=='_'||sql.charAt(i)=='$'))i++;tokens.add(new Token(sql.substring(start,i),false,start,i));}
+            if (c == '#' && dialect == DatabaseType.SQLSERVER) {
+                int start = i++;
+                if (i < sql.length() && sql.charAt(i) == '#') i++;
+                while (i < sql.length() && wordCharacter(sql.charAt(i))) i++;
+                tokens.add(new Token(sql.substring(start, i), false, start, i));
+            } else if (wordCharacter(c)) {
+                int start = i++;
+                while (i < sql.length() && wordCharacter(sql.charAt(i))) i++;
+                tokens.add(new Token(sql.substring(start, i), false, start, i));
+            }
             else {tokens.add(new Token(String.valueOf(c),false,i,i+1));i++;}
         }
         return tokens;
+    }
+
+    private static int commentEnd(String sql, int start, boolean nested) {
+        if (!nested) {
+            int end = sql.indexOf("*/", start);
+            return end < 0 ? -1 : end + 2;
+        }
+        int depth = 1;
+        for (int i = start; i + 1 < sql.length(); i++) {
+            char first = sql.charAt(i), second = sql.charAt(i + 1);
+            if (first == '/' && second == '*') {
+                depth++;
+                i++;
+            } else if (first == '*' && second == '/') {
+                if (--depth == 0) return i + 2;
+                i++;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean wordCharacter(char value) {
+        return Character.isLetterOrDigit(value) || value == '_' || value == '$';
     }
 }

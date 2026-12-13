@@ -63,6 +63,15 @@ public final class ManagedConnection implements InvocationHandler {
                 && Proxy.getInvocationHandler(connection) instanceof ManagedConnection;
     }
 
+    /** Resolves optional JDBC extensions in the same class loader as the physical driver. */
+    static ClassLoader driverClassLoader(Connection connection) {
+        synchronized (connection) {
+            return supportsReadOnlySibling(connection)
+                    ? ((ManagedConnection) Proxy.getInvocationHandler(connection)).physical.getClass().getClassLoader()
+                    : connection.getClass().getClassLoader();
+        }
+    }
+
     /** Update the JDBC cache after checking a dialect's server-side schema. */
     static void verifiedSchema(Connection connection, String schema) {
         synchronized (connection) {

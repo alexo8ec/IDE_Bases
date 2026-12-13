@@ -4,7 +4,7 @@ param(
     [Parameter(ParameterSetName = "test")][string]$Jar = 'build/nexodb-studio.jar',
     [Parameter(ParameterSetName = "test")][string]$Libraries = 'build/lib',
     [Parameter(ParameterSetName = "test")][switch]$Dark,
-    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Checkpoint','Monitor','Backup','Promotion','Paging','Structure')][string]$Scenario = 'Diagram',
+    [Parameter(ParameterSetName = "test")][ValidateSet('Diagram','Routine','DevOps','Toolbar','Columns','Checkpoint','MigrationGrants','Monitor','Backup','Promotion','Paging','Structure')][string]$Scenario = 'Diagram',
     [Parameter(ParameterSetName = "test")][string]$H2Driver = 'build/h2-test.jar',
     [Parameter(ParameterSetName = "test")][ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [Parameter(ParameterSetName = "test")][string]$ReportRoot = 'build/qa-sqlserver-diagram',
@@ -80,7 +80,9 @@ $testName = switch ($Scenario) {
     'Routine' { 'NativeSqlServerRoutineSignatureTest' }
     'DevOps' { 'NativeSqlServerDevOpsScopeTest' }
     'Toolbar' { 'QueryEngineToolbarWindowTest' }
+    'Columns' { 'NativeSqlServerColumnCatalogTest' }
     'Checkpoint' { 'NativeCheckpointLoadTest' }
+    'MigrationGrants' { 'NativeSqlServerScheduledGrantsTest' }
     'Monitor' { 'ServerActivityTest' }
     'Backup' { 'NativePortableBackupTasksTest' }
     'Promotion' { 'NativeSqlServerMigrationTest' }
@@ -129,7 +131,7 @@ try {
     if ($Scenario -eq 'Backup') {
         Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_restore ON (NAME='restore',FILENAME='$sqlPath\restore.mdf') LOG ON (NAME='restore_log',FILENAME='$sqlPath\restore.ldf');"
     }
-    if ($Scenario -eq 'Promotion') {
+    if ($Scenario -in @('Promotion','MigrationGrants')) {
         Invoke-FixtureSql 'master' "CREATE DATABASE adisdb_approval ON (NAME='approval',FILENAME='$sqlPath\approval.mdf') LOG ON (NAME='approval_log',FILENAME='$sqlPath\approval.ldf');"
     }
 
@@ -145,6 +147,8 @@ try {
     $entry = if ($Scenario -eq 'Toolbar') { "com.nexodb.ui.$testName" } else { "com.nexodb.db.$testName" }
     $testArgs = if ($Scenario -eq 'Toolbar') { @('sqlserver', $port, $token, $driver, $fixture) } else { @($port, $token, $driver) }
     if ($Scenario -eq 'Checkpoint') { $testArgs += (Join-Path $fixture 'checkpoint-journal') }
+    if ($Scenario -eq 'MigrationGrants') { $testArgs += $fixture }
+    if ($Scenario -eq 'Routine') { $testArgs += $fixture }
     if ($Scenario -eq 'Monitor') { $testArgs = @('--localdb', $port, $token, $driver) }
     if ($Scenario -eq 'Backup') { $testArgs = @('sqlserver', $port, $token, $driver, $fixture, (Resolve-Path -LiteralPath $H2Driver).Path) }
     if ($Scenario -eq 'Promotion') { $testArgs += $fixture }
@@ -162,7 +166,7 @@ try {
         if ($Scenario -eq 'Backup') {
             & sqlcmd -S $route -E -C -b -d master -l 5 -Q 'DROP DATABASE IF EXISTS adisdb_restore;'
         }
-        if ($Scenario -eq 'Promotion') {
+        if ($Scenario -in @('Promotion','MigrationGrants')) {
             & sqlcmd -S $route -E -C -b -d master -l 5 -Q 'DROP DATABASE IF EXISTS adisdb_approval;'
         }
         if ($Scenario -ne 'Monitor') {

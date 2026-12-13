@@ -8,12 +8,18 @@ import com.nexodb.db.JdbcSession;
 import com.nexodb.db.ScheduledTasks;
 import com.nexodb.model.*;
 import com.nexodb.tools.ExternalTaskScheduler;
+import com.nexodb.util.AtomicProperties;
+import com.nexodb.util.I18n;
 import javax.swing.*;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 public final class ScheduledTasksPanelTest {
@@ -23,9 +29,102 @@ public final class ScheduledTasksPanelTest {
         try(JdbcSession mysql=MetadataFixture.session("mysql",DatabaseType.MYSQL,(p,m,a)->switch(m.getName()){case "getCatalogs"->MetadataFixture.rows(new String[]{"TABLE_CAT"},new Object[]{"ventas"},new Object[]{"archivo"});default->throw new AssertionError(m.getName());})){equal(List.of("archivo","db1","ventas"),ScheduledTasksPanel.databaseNames(mysql.profile(),mysql.connection()));}
         try(JdbcSession postgres=MetadataFixture.session("postgres",DatabaseType.POSTGRESQL,(p,m,a)->{throw new AssertionError(m.getName());})){equal(List.of("db1"),ScheduledTasksPanel.databaseNames(postgres.profile(),postgres.connection()));}
         verifyH2TaskPicker();
+        verifyReviewNotice(root);
         Instant normalized=ScheduledTasksPanel.scheduledInstant(Date.from(Instant.parse("2026-11-19T15:55:47Z")));equal(0,normalized.atZone(ZoneId.systemDefault()).getSecond());
         System.out.println("ScheduledTasksPanelTest: OK (dark UI, verified independent credentials, detailed diagnostics, database selector, daily controls and external runner)");
     }
+    private static void verifyReviewNotice(Path root) throws Exception {
+        Path queue = root.resolve("paused.properties");
+        var properties = new Properties();
+        properties.setProperty("count", "2");
+        for (int i = 0; i < 2; i++) {
+            properties.setProperty(i + ".id", "task" + i);
+            properties.setProperty(i + ".name", "Task " + i);
+            properties.setProperty(i + ".profile", "fixture");
+            properties.setProperty(i + ".database", "test");
+            properties.setProperty(i + ".kind", "MIGRATION");
+            properties.setProperty(i + ".output", root.toString());
+            properties.setProperty(i + ".next", Instant.EPOCH.toString());
+            properties.setProperty(i + ".reviewRequired", "true");
+        }
+        String reason = ScheduledTasks.MIGRATION_REVIEW_REQUIRED + "\nPermiso requerido: INSERT · \"hija\".\"valor\"";
+        properties.setProperty("0.status", reason);
+        properties.setProperty("1.status", ScheduledTasks.WRITE_REVIEW_REQUIRED);
+        AtomicProperties.write(queue, properties);
+        try (var tasks = new ScheduledTasks(queue, id -> null, id -> new char[0], message -> {}, false)) {
+            equal(reason, tasks.reviewNotice("task0"));
+            equal(ScheduledTasks.WRITE_REVIEW_REQUIRED, tasks.reviewNotice("task1"));
+            try {
+                tasks.enable("task0", true);
+                throw new AssertionError("An invalidated task was enabled without review");
+            } catch (java.io.IOException expected) {
+                equal(reason, expected.getMessage());
+            }
+            String language = I18n.locale().getLanguage();
+            try {
+                I18n.initialize("es");
+                equal(reason, ScheduledTasksPanel.diagnostic(reason));
+                if (!GraphicsEnvironment.isHeadless()) verifyReviewDialogs(tasks, reason, root);
+                I18n.initialize("en");
+                String visible = ScheduledTasksPanel.reviewText(tasks.reviewNotice("task0"));
+                require(visible.startsWith("The migration paused before writing.") &&
+                        visible.endsWith("Required privilege: INSERT · \"hija\".\"valor\""), visible);
+            } finally {
+                I18n.initialize(language);
+            }
+        }
+    }
+
+    private static void verifyReviewDialogs(ScheduledTasks tasks, String reason, Path root) throws Exception {
+        var external = new ExternalTaskScheduler(ExternalTaskScheduler.Platform.WINDOWS, root.resolve("AdisDB Tasks.exe"),
+                (command, timeout) -> new ExternalTaskScheduler.Result(0, "ok"));
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new ScheduledTasksPanel(tasks, List::of, "fixture", "test", external);
+            var window = new JFrame("AdisDB review notice");
+            try {
+                window.add(panel);
+                window.pack();
+                window.setVisible(true);
+                field(panel, "table", JTable.class).setRowSelectionInterval(0, 0);
+                for (String action : List.of("Ejecutar ahora", "Editar")) {
+                    var button = components(panel, JButton.class).stream()
+                            .filter(candidate -> action.equals(candidate.getText())).findFirst().orElseThrow();
+                    var visible = new AtomicReference<String>();
+                    var observer = new javax.swing.Timer(30, event -> {
+                        for (var owned : window.getOwnedWindows()) {
+                            if (!(owned instanceof JDialog dialog) || !dialog.isShowing()) continue;
+                            var labels = components(dialog, JLabel.class).stream().map(JLabel::getText)
+                                    .filter(Objects::nonNull).toList();
+                            var areas = components(dialog, JTextArea.class).stream().map(JTextArea::getText).toList();
+                            visible.set(String.join("\n", labels) + "\n" + String.join("\n", areas));
+                            dialog.dispose();
+                        }
+                    });
+                    observer.start();
+                    try {
+                        button.doClick();
+                    } finally {
+                        observer.stop();
+                    }
+                    String message = Objects.toString(visible.get(), "").replaceAll("\\s+", " ");
+                    require(message.contains(reason.replaceAll("\\s+", " ")), action + " lost the review reason: " + message);
+                }
+            } finally {
+                window.dispose();
+            }
+        });
+        System.out.println("Scheduled migration dialogs: execute and edit show the persisted pre-write reason.");
+    }
+
+    private static <T extends Component> List<T> components(Component root, Class<T> kind) {
+        var matches = new ArrayList<T>();
+        if (kind.isInstance(root)) matches.add(kind.cast(root));
+        if (root instanceof Container container) {
+            for (var child : container.getComponents()) matches.addAll(components(child, kind));
+        }
+        return matches;
+    }
+
     private static void verifyH2TaskPicker() throws Exception {
         var secured = new ConnectionProfile("secured", "Secured", DatabaseType.H2, "", 0, "PUBLIC", "sa",
                 "jdbc:h2:mem:scheduledCredential;DB_CLOSE_DELAY=-1", SharedH2Driver.class.getName(),
@@ -51,7 +150,7 @@ public final class ScheduledTasksPanelTest {
             ScheduledTasksPanel.validateTaskConnection(secured, "correcta".toCharArray(), schema);
         }
     }
-    private static void await(BooleanSupplier condition)throws Exception{long end=System.nanoTime()+Duration.ofSeconds(5).toNanos();while(System.nanoTime()<end){AtomicBoolean value=new AtomicBoolean();SwingUtilities.invokeAndWait(()->value.set(condition.getAsBoolean()));if(value.get())return;Thread.sleep(25);}throw new AssertionError("Timed out");}
+    private static void await(BooleanSupplier condition)throws Exception{long end=System.nanoTime()+Duration.ofSeconds(Long.getLong("adisdb.test.schedulerWaitSeconds", 5L)).toNanos();while(System.nanoTime()<end){AtomicBoolean value=new AtomicBoolean();SwingUtilities.invokeAndWait(()->value.set(condition.getAsBoolean()));if(value.get())return;Thread.sleep(25);}throw new AssertionError("Timed out");}
     private static <T>T field(Object target,String name,Class<T> type){try{Field field=target.getClass().getDeclaredField(name);field.setAccessible(true);return type.cast(field.get(target));}catch(Exception error){throw new RuntimeException(error);}}
     private static void require(boolean value,String message){if(!value)throw new AssertionError(message);}
     private static void equal(Object expected,Object actual){if(!Objects.equals(expected,actual))throw new AssertionError("Expected ["+expected+"] got ["+actual+"]");}

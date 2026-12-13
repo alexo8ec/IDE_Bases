@@ -102,7 +102,10 @@ public record ForeignKeyDefinition(String database,String table,String name,Stri
                     WHERE fk.contype = 'f' AND child_ns.nspname = ?
                     ORDER BY child.relname, fk.conname, pair.ordinality
                     """;
-            case ORACLE->"SELECT acc.table_name fk_table,acc.constraint_name fk_name,rc.owner pk_db,rcc.table_name pk_table,acc.column_name fk_column,rcc.column_name pk_column,acc.position seq,COALESCE(ac.delete_rule,'NO ACTION') on_delete,'NO ACTION' on_update FROM all_constraints ac JOIN all_cons_columns acc ON acc.owner=ac.owner AND acc.constraint_name=ac.constraint_name JOIN all_constraints rc ON rc.owner=ac.r_owner AND rc.constraint_name=ac.r_constraint_name JOIN all_cons_columns rcc ON rcc.owner=rc.owner AND rcc.constraint_name=rc.constraint_name AND rcc.position=acc.position WHERE ac.constraint_type='R' AND ac.owner=? ORDER BY acc.table_name,acc.constraint_name,acc.position";
+            case ORACLE -> OracleKeyCatalog.RELATIONS + """
+                    AND fk.owner = ? AND fc.column_name IS NOT NULL AND pc.column_name IS NOT NULL
+                    ORDER BY fk.table_name, fk.constraint_name, fc.position
+                    """;
             default->null;
         };}
     private static String normalizeAction(String action){String value=Objects.toString(action,"NO ACTION").replace('_',' ').toUpperCase(Locale.ROOT);return switch(value){case "CASCADE","SET NULL","RESTRICT","NO ACTION"->value;default->"SET DEFAULT";};}

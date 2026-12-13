@@ -5,6 +5,11 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class SqlTransferControl {
+    @FunctionalInterface
+    interface BeforeWrite {
+        void check() throws SQLException;
+    }
+
     private final AtomicBoolean cancelled=new AtomicBoolean();
     private volatile Statement active;
     public void cancel() {

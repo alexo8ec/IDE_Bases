@@ -1,5 +1,135 @@
 # AdisDB — estado de implementación
 
+## 0.19.215 · Cierre local de la revisión
+
+- La entrega de escritorio incluye instalador y portable Windows x64, DEB Linux x64 y ARM64 y ZIP macOS Intel y Apple Silicon. Los seis paquetes y sus manifiestos están en los nombres rastreados de `dist`. Windows pasó las pruebas gráficas y la transición desde 0.19.214. Debian pasó el arranque y los 16 escenarios gráficos en cada arquitectura con el JAR incluido. En macOS se verificaron el contenido, la arquitectura y el manifiesto del candidato. [Pruebas de entrega](docs/TEST_MATRIX.md#019215--candidato-de-escritorio)
+- La revisión agrega renombrado por catálogo en SQL Server, tipos espaciales y jerárquicos, tipos polimórficos de PostgreSQL y controles de permisos e identidad al programar migraciones. La madurez global documentada es **8,10/10**. Los siguientes criterios se mantienen en el registro de aceptación, incluida la ejecución nativa en macOS y la firma pública. [Evaluación](ADISDB_EXCELLENCE_SCORECARD.md) · [Criterios pendientes](docs/CRITERIOS_PENDIENTES.md)
+
+## En desarrollo · Renombrado entre bases de SQL Server
+
+- La revisión de funciones reconoce referencias que incluyen la base. Cada archivo parte de la base activa y los `USE` explícitos cambian el ámbito de las llamadas posteriores. El cambio conserva el prefijo de cada referencia y se limita a la función verificada. Los cambios condicionales de contexto, los servidores vinculados y las directivas de conexión de SQLCMD requieren revisión previa. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-entre-bases-de-sql-server)
+- El script de retiro revalida el acceso y las dependencias en las bases consumidoras identificadas en el proyecto. La revisión de consumidores fuera del proyecto sigue formando parte del despliegue. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-entre-bases-de-sql-server)
+
+## En desarrollo · Tipos espaciales y jerárquicos de SQL Server
+
+- La ayuda de firmas reconoce los retornos de constructores, conversiones y métodos sobre `geometry`, `geography` y `hierarchyid`. Conserva la identidad de estos tipos del sistema al consultar funciones de otra base y aplica el permiso efectivo de lectura para los métodos de columnas. Las expresiones de prueba que SQL Server analiza para obtener los metadatos se generan con valores nulos tipados. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--tipos-espaciales-y-jerárquicos-de-sql-server)
+
+## En desarrollo · Firmas polimórficas en PostgreSQL
+
+- La ventana de firmas muestra el tipo concreto que devuelve una función polimórfica al combinar argumentos compatibles. Usa los tipos y permisos del catálogo y considera arreglos, argumentos con nombre, parámetros variádicos, enumeraciones, rangos y multirangos. Conserva como candidatas las llamadas ambiguas y las que dependen de valores que el editor desconoce. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firmas-polimórficas-en-postgresql)
+- El renombrado entre archivos reconoce ese tipo en una llamada interna a una función incorporada y calificada con `pg_catalog`. Si resolver una llamada depende de un nombre interno sin esquema, el renombrado pide resolver la referencia antes de cambiar archivos. [Renombrado verificado](docs/TEST_MATRIX.md#en-desarrollo--firmas-polimórficas-en-postgresql)
+
+## En desarrollo · Sobrecargas con arreglos en PostgreSQL
+
+- El editor resuelve arreglos PostgreSQL con tipos numéricos mezclados, valores nulos, tipos de dominio y constructores anidados. La misma inferencia se aplica a expresiones `CASE` y `COALESCE` que devuelven arreglos y al renombrado por firma de un proyecto SQL. Los casos sin un tipo compatible verificable requieren un argumento tipado explícitamente. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--sobrecargas-con-arreglos-en-postgresql)
+
+## En desarrollo · Identidad y escritura en migraciones de SQLite
+
+- Las tareas SQLite comprueban la escritura efectiva del archivo y el modo `query_only` antes de escribir. La comparación conserva el modo de solo lectura. La aprobación y el registro por lotes incluyen la identidad física del archivo, lo que obliga a revisar de nuevo al restaurar o sustituir un archivo en la misma ruta. La revisión informa cuando el sistema de archivos no ofrece un identificador verificable. Las aprobaciones SQLite guardadas con el formato anterior requieren revisión. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--identidad-y-escritura-en-migraciones-de-sqlite)
+
+## En desarrollo · Permisos en migraciones programadas de H2
+
+- Las recetas de H2 comprueban lectura, inserción y capacidad de crear tablas antes de iniciar una escritura. En modo embebido consultan los derechos efectivos del motor, incluidos los roles anidados y las concesiones de esquema. En modo TCP comprueban la propiedad del esquema, la cuenta administradora y las concesiones por tabla que pueden atribuir a la cuenta o a `PUBLIC`. La pérdida de un permiso requerido invalida la revisión previa. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-h2)
+- La aprobación H2 vincula el origen y el destino a la ruta que informa el motor y a la dirección de conexión en modo TCP o TLS. Los archivos homónimos en carpetas distintas requieren aprobaciones independientes. Las aprobaciones de H2 guardadas antes de incorporar la ruta requieren revisión. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-h2)
+
+## En desarrollo · Permisos en la copia interactiva de Oracle
+
+- La copia de tablas relacionadas comprueba los permisos que necesita el plan al abrir la revisión y otra vez antes de escribir. Si crea tablas en otro esquema, comprueba la cuota del propietario y la capacidad de retirarlas cuando falle la copia. Si aprovecha tablas existentes, comprueba la lectura y la inserción de las columnas al copiar datos, y la alteración de la tabla hija cuando falte una relación. La copia de solo estructura evita exigir permiso de inserción. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-la-copia-interactiva-de-oracle)
+
+## En desarrollo · Creación programada en un esquema ajeno de Oracle
+
+- Antes de empezar, el programador comprueba los permisos para crear, cargar y retirar las tablas en caso de fallo. También comprueba los permisos de índices y relaciones cuando la receta los necesita. La cuota corresponde al propietario del destino y la revisión informa cuando la cuenta carece de acceso para consultarla. Los índices nuevos se crean en el esquema de destino. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-programada-en-un-esquema-ajeno-de-oracle)
+
+## En desarrollo · Relaciones a claves únicas en Oracle
+
+- El catálogo detecta referencias a claves primarias o únicas y conserva tanto el orden de las columnas como el momento en que Oracle comprueba la restricción. La creación instala las restricciones únicas antes de las claves foráneas. La revisión identifica las relaciones existentes y pausa una tarea si se deshabilita una relación aprobada. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--relaciones-a-claves-únicas-en-oracle)
+
+## En desarrollo · Revisión de identidad en migraciones programadas
+
+- Las recetas programadas vinculan la aprobación al archivo, los perfiles, la estructura y la cuenta y roles efectivos de origen y destino. El programador comprueba de nuevo ese alcance justo antes de crear tablas, insertar filas faltantes o comenzar una transferencia por lotes.
+- La comprobación de identidad tiene lugar antes de leer las definiciones. En PostgreSQL, revocar el acceso al esquema del destino dejó la receta en revisión.
+- Si cambia el alcance, el programador conserva la pausa al reiniciar y exige volver a revisar. La aprobación anterior al cambio de formato también requiere una nueva revisión. La auditoría registra el destino, la huella de la receta y el resultado, sin incluir SQL, credenciales ni datos de filas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--identidad-en-migraciones-programadas)
+- En PostgreSQL, la revisión y la escritura comprueban `USAGE` sobre el esquema, `CREATE` para crear tablas y los permisos efectivos `SELECT` e `INSERT` de las columnas que intervienen. También admiten permisos concedidos por columna. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-directos-en-migraciones-programadas)
+- En SQL Server, la revisión y la ejecución comprueban lectura por columna, inserción por tabla y `ALTER` cuando se copia un valor explícito en una columna `IDENTITY`. Para crear tablas, también comprueban `CREATE TABLE` y los permisos de `dbo` necesarios para el DDL, los datos y las claves foráneas. El origen se selecciona antes de iniciar la transacción de lectura. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-directos-en-migraciones-de-sql-server)
+- En MySQL y MariaDB, la comparación y la reanudación verifican `SELECT` e `INSERT` de las columnas que usa la receta. En MariaDB se exige la visibilidad de la definición en el origen y en el destino por lotes, pues el catálogo puede ocultar las claves foráneas con permisos concedidos únicamente por columna. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-directos-en-migraciones-de-mysql-y-mariadb)
+- La creación en MySQL y MariaDB comprueba los permisos de cada tabla e índice y los de las relaciones antes del primer DDL. Lee los roles activos y respeta las revocaciones parciales de MySQL. Si hay concesiones superpuestas cuya prioridad determina el permiso, la tarea solicita revisión. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-programada-y-permisos-de-mysql-y-mariadb)
+- En Oracle, el origen y el destino de una comparación o reanudación verifican la lectura con una consulta sin filas. El destino comprueba el permiso efectivo de inserción por tabla o columna. Al crear tablas se comprueba el permiso de creación y, en el esquema propio, la cuota predeterminada. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-oracle)
+- Las relaciones de Oracle interpretan un `UPDATE_RULE` nulo del controlador como `NO ACTION`. La huella de recetas aprobadas con el valor anterior cambia y pide una nueva revisión antes de escribir. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-oracle)
+- La copia relacionada prepara el DDL de tablas e índices antes de la primera escritura. En Oracle Free esto permitió conservar la instantánea de lectura y copiar un índice y una clave foránea con la cuenta limitada. El programador devuelve los errores inesperados del trabajador al solicitante y sigue atendiendo las tareas siguientes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-oracle)
+- Las recetas de SQL Server cuya aprobación se obtuvo con un catálogo de conexión distinto del catálogo de origen requieren revisar de nuevo el contexto.
+- **Ejecutar ahora**, **Editar** y el resultado `REVIEW_REQUIRED` de la CLI muestran el motivo de la pausa. El aviso distingue el bloqueo previo a escribir de una tarea cuyo resultado de escritura requiere revisión.
+
+## En desarrollo · Tablas derivadas en CTE de escritura de SQL Server
+
+- El editor completa columnas de escritura que descienden de subconsultas en `FROM` y CTE anteriores. Sigue las listas de alias por posición y resuelve nombres de esas proyecciones con la intercalación de la base.
+- Una expresión calculada puede causar ambigüedad aunque carezca de un destino editable. Las fuentes de estructura desconocida conservan cobertura parcial. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--tablas-derivadas-en-cte-de-escritura-de-sql-server)
+
+## En desarrollo · Resolución de columnas sin alias en CTE de SQL Server
+
+- El editor usa el catálogo de SQL Server para comprobar si un nombre sin calificador pertenece a un único objeto en una CTE con varias fuentes físicas. Comprueba los permisos de escritura después de resolver el origen. La inspección señala los nombres ambiguos y mantiene la cobertura parcial cuando el catálogo de una fuente es inaccesible.
+- Quedan los ámbitos de varias fuentes con proyecciones derivadas, expresiones más complejas y la verificación en las demás plataformas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--resolución-de-columnas-sin-alias-en-cte-de-sql-server)
+
+## En desarrollo · CTE de escritura con JOIN en SQL Server
+
+- El autocompletado sigue las columnas calificadas hasta su tabla o alias en las CTE con `JOIN`. Consulta los permisos efectivos y conserva el destino de las columnas ya elegidas en `INSERT` o `UPDATE`.
+- La inspección señala destinos de orígenes distintos. Se conservan como cobertura parcial las proyecciones que requieren resolver columnas sin calificador entre varias fuentes y las expresiones complejas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cte-de-escritura-con-join-en-sql-server)
+
+## En desarrollo · CTE como destino en SQL Server
+
+- El editor sigue las columnas de escritura de una CTE de tabla única hasta su origen. Conserva los nombres que ve el usuario al completar `INSERT` y `UPDATE`, incluso en proyecciones encadenadas y con una referencia de destino por alias.
+- El catálogo comprueba el alcance de permisos que LocalDB exige para actualizar la CTE y conserva el tratamiento independiente de una inserción. Quedan las CTE con varias fuentes, las proyecciones complejas y la validación en otras ediciones. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cte-como-destino-en-sql-server)
+
+## En desarrollo · Escrituras con alias y CTE en el editor
+
+- El autocompletado distingue los destinos del lado izquierdo de `SET` de las referencias que se leen en el lado derecho. SQL Server resuelve el alias de destino declarado en `FROM`. MySQL y MariaDB proponen columnas que el usuario puede actualizar en cada alias físico de un `JOIN`.
+- La inspección reconoce las listas de inserción con CTE y comprueba la cantidad de valores en las asignaciones agrupadas de PostgreSQL. Las CTE como destino de una escritura, las formas ambiguas y las expresiones fuera del alcance conservan cobertura parcial. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--escrituras-con-alias-y-cte-en-el-editor)
+
+## En desarrollo · Autocompletado e inspección de catálogo en MySQL y MariaDB
+
+- El autocompletado comprueba los permisos efectivos de la pestaña para `SELECT`, listas directas de `INSERT` y asignaciones directas de `UPDATE`. Los roles activos y las tablas temporales de la sesión se reflejan en las sugerencias.
+- La inspección confirma columnas ausentes cuando puede cotejar la lista visible con la definición de la tabla. Si los permisos o el formato de la definición limitan ese cotejo, el informe marca la cobertura parcial. Las proyecciones locales siguen disponibles con transacción manual. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-e-inspección-de-catálogo-en-mysql-y-mariadb)
+
+## En desarrollo · Autocompletado e inspección de catálogo en SQL Server
+
+- El autocompletado resuelve las tablas con el esquema y el usuario activos. Sugiere columnas de tablas temporales locales y de otras bases accesibles de la misma instancia. La selección con corchetes conserva nombres que contienen puntos u otros caracteres especiales.
+- La lista directa de `INSERT` comprueba el permiso de la tabla. `SELECT` y las asignaciones directas de `UPDATE` comprueban permisos por columna. Si el catálogo está restringido o la identidad de la conexión auxiliar difiere, la inspección señala cobertura parcial. Las proyecciones locales siguen disponibles en modo de transacción manual. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-e-inspección-de-catálogo-en-sql-server)
+
+## En desarrollo · Autocompletado de catálogo en PostgreSQL
+
+- El autocompletado de columnas usa el orden efectivo de esquemas y el rol de la pestaña. Respeta las tablas temporales de esa sesión y los nombres calificados. Una consulta de catálogo agrupa hasta 64 fuentes de la consulta activa y vuelve a comprobar los permisos en cada solicitud.
+- Las listas de `INSERT` y los destinos reconocidos de `UPDATE … SET` muestran columnas con permiso de escritura. Las expresiones usan los permisos de lectura. Las proyecciones locales siguen disponibles cuando el catálogo está ocupado o la pestaña está en modo de transacción manual. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-de-catálogo-en-postgresql)
+
+## En desarrollo · Inspección de escrituras y contexto PostgreSQL
+
+- **Inspeccionar SQL** señala listas explícitas de `INSERT` con distinta cantidad de columnas y valores, y destinos repetidos en las formas y dialectos que los rechazan. El informe permite saltar al punto detectado. La inspección de las sentencias de escritura conserva el indicador de cobertura parcial.
+- En PostgreSQL, el inspector usa el orden de esquemas de la sesión de consulta y comprueba los permisos por columna para `SELECT`, `INSERT` y `UPDATE`. Las tablas temporales, un rol auxiliar distinto y las transacciones manuales conservan solo las comprobaciones locales donde el catálogo queda sin verificar. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--inspección-de-escrituras-y-contexto-postgresql)
+
+## En desarrollo · Despliegue del renombrado de funciones en SQL Server
+
+- **Proyecto SQL → Símbolos SQL → Renombrar** ofrece un ZIP con `01-install.sql` y `02-retire.sql` para funciones compatibles de SQL Server. El primer paso crea la función con el nombre nuevo y conserva los permisos directos. Tras migrar los consumidores, el segundo comprueba la definición, los permisos y las dependencias visibles antes de retirar la anterior. **Aplicar** en la vista previa guarda los archivos del proyecto.
+- La revisión protege ambos pasos ante cambios de usuario, destino, definición o permisos. El despliegue exige control de la base para comprobar el catálogo y reproducir los permisos. Los módulos firmados, con propietario explícito, ejecución delegada, propiedades extendidas, compilación nativa o permisos por columna conservan el renombrado de archivos. Los accesos externos y el SQL construido en tiempo de ejecución requieren revisión antes del retiro.
+- El despliegue en LocalDB se verificó con funciones escalares y funciones tabulares en línea y de varias sentencias. En Oracle, la revisión de proyectos detecta referencias opacas en `EXECUTE IMMEDIATE`, `OPEN … FOR` y `DBMS_SQL.PARSE`. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--despliegue-del-renombrado-de-funciones)
+
+## En desarrollo · Renombrado de funciones SQL Server y SQL dinámico
+
+- En **Proyecto SQL → Símbolos SQL**, el renombrado de una función de SQL Server con esquema revisa su identidad y definición en el catálogo. La vista previa lista los cambios en los archivos. Antes de guardar verifica de nuevo la función, el usuario y la base. El alcance de la entrega es la edición del proyecto.
+- El análisis de SQL dinámico de SQL Server distingue lotes escalares independientes de llamadas con referencias, variables o ejecución remota. PostgreSQL analiza `pg_catalog.format` con sustituciones literales `%I` y `%L` y solicita revisión para nombres que se construyen en tiempo de ejecución. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-de-funciones-sql-server-y-sql-dinámico)
+
+## En desarrollo · Refactorización PostgreSQL y XML de SQL Server
+
+- **Proyecto SQL → Símbolos SQL** distingue las sobrecargas de PostgreSQL con argumentos `CASE`, `COALESCE` y arreglos construidos a partir de columnas calificadas. La vista previa conserva los cambios por archivo y el `ALTER FUNCTION` de la firma elegida. Aplicar vuelve a comprobar el catálogo antes de escribir en el proyecto.
+- La ayuda de firmas de SQL Server distingue el XML sin esquema de `xml(DOCUMENT …)` y `xml(CONTENT …)`. Para XML tipado comprueba la base, el esquema y la colección, incluso si el argumento proviene de otra función. Si falta la identidad o la columna es inaccesible, mantiene la firma sin confirmar. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--refactorización-postgresql-y-xml-de-sql-server)
+
+## En desarrollo · Firmas de PostgreSQL con expresiones condicionales
+
+- La ayuda de firmas del editor usa el tipo de `CASE` y `COALESCE` para resolver sobrecargas. Compara los tipos de las ramas mediante el catálogo, incluidos dominios, arreglos y conversiones numéricas. Conserva las opciones sin elegir una firma si algún tipo es inaccesible o la conversión requiere más información.
+- PostgreSQL 16.9 confirmó los tipos con `pg_typeof` y el laboratorio abrió la ventana de firmas con el JAR local. La validación empleó un servidor desechable y datos sintéticos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firmas-de-postgresql-con-expresiones-condicionales)
+
+## En desarrollo · Autocompletado inicial y preparación de paquetes
+
+- Las solicitudes de autocompletado que coinciden con la carga inicial del esquema se retoman cuando se dispone del contexto JDBC. Se conserva el texto, el cursor y el editor que originaron la solicitud. Escape cancela una solicitud diferida.
+- La preparación de escritorio verifica el estado del APK conservado antes de mover binarios. Los directorios de preparación que contienen solo paquetes de escritorio pueden completar el flujo. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-inicial-y-entrega)
+
 ## 0.19.214 · Edición revisada de Redis
 
 - La edición usa la clave exacta, la identidad ACL y la base lógica de la revisión. Vuelve a leer el valor y el vencimiento antes de escribir. Redis descarta el cambio si detecta una escritura concurrente y conserva el vencimiento original al guardar. [Pruebas](docs/TEST_MATRIX.md#019214--edición-revisada-de-redis)

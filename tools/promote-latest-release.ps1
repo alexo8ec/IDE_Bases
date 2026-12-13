@@ -24,7 +24,8 @@ function Write-StableMetadata([string]$Path, [string]$Content) {
 }
 
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$dist = if ($DistRoot) { [IO.Path]::GetFullPath($DistRoot) } else { Join-Path $root 'dist' }
+$stableDist = Join-Path $root 'dist'
+$dist = if ($DistRoot) { [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($DistRoot)) } else { $stableDist }
 $publishDist = if ($Channel -eq 'STABLE') { $dist } else {
     $channelDir = Join-Path $dist ('channels\' + $Channel.ToLowerInvariant())
     New-Item -ItemType Directory -Path $channelDir -Force | Out-Null
@@ -58,10 +59,26 @@ $expected["AdisDB-$DesktopVersion.exe"] = $inventory.installer.sha256
 foreach ($asset in $draft.platforms.PSObject.Properties) {
     $expected[[IO.Path]::GetFileName(([uri]$asset.Value.downloadUrl).AbsolutePath)] = $asset.Value.sha256
 }
+$androidManifest = $null
+$androidManifestPath = Join-Path $dist 'android-update-manifest.json'
 if (-not $DesktopOnly) {
-    $mobileDraft = Get-Content -Raw -LiteralPath (Join-Path $dist 'android-update-manifest.json') | ConvertFrom-Json
-    if ($mobileDraft.version -ne $AndroidVersion) { throw 'El manifiesto Android corresponde a otra versión.' }
-    $expected["AdisDB-$AndroidVersion-android.apk"] = $mobileDraft.sha256
+    $androidManifest = Get-Content -Raw -LiteralPath $androidManifestPath | ConvertFrom-Json
+    if ($androidManifest.version -ne $AndroidVersion) { throw 'El manifiesto Android corresponde a otra versión.' }
+    $expected["AdisDB-$AndroidVersion-android.apk"] = $androidManifest.sha256
+} elseif ($Channel -eq 'STABLE') {
+    $androidPackage = Join-Path $publishDist 'AdisDB-android.apk'
+    $hasManifest = Test-Path -LiteralPath $androidManifestPath -PathType Leaf
+    $hasPackage = Test-Path -LiteralPath $androidPackage -PathType Leaf
+    if ($hasManifest -ne $hasPackage -or (-not $hasManifest -and $dist -eq $stableDist)) {
+        throw 'El canal estable necesita el APK y su manifiesto Android para conservar la entrega móvil.'
+    }
+    if ($hasManifest) {
+        $androidManifest = Get-Content -Raw -LiteralPath $androidManifestPath | ConvertFrom-Json
+        if ($androidManifest.sha256 -notmatch '^[a-f0-9]{64}$' -or
+                (Get-FileHash -LiteralPath $androidPackage -Algorithm SHA256).Hash -ne $androidManifest.sha256) {
+            throw 'El paquete Android no coincide con el manifiesto.'
+        }
+    }
 }
 foreach ($item in $artifacts) {
     $name = [IO.Path]::GetFileName($item.Source)
@@ -108,17 +125,12 @@ $desktopManifest | Add-Member -NotePropertyName sizeBytes -NotePropertyValue $de
 $desktopManifestPath = Join-Path $publishDist 'update-manifest.json'
 Write-StableMetadata $desktopManifestPath (($desktopManifest | ConvertTo-Json -Depth 8) + "`n")
 
-$androidManifest = $null
 if (-not $DesktopOnly) {
-    $androidManifestPath = Join-Path $dist 'android-update-manifest.json'
-    $androidManifest = Get-Content -Raw -LiteralPath $androidManifestPath | ConvertFrom-Json
     $androidManifest | Add-Member -NotePropertyName channel -NotePropertyValue $Channel -Force
     $androidManifest.downloadUrl = "$base/AdisDB-android.apk"
     $androidManifest.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-android.apk') -Algorithm SHA256).Hash.ToLowerInvariant()
     $androidManifestPath = Join-Path $publishDist 'android-update-manifest.json'
     Write-StableMetadata $androidManifestPath (($androidManifest | ConvertTo-Json -Depth 8) + "`n")
-} elseif ($Channel -eq 'STABLE') {
-    $androidManifest = Get-Content -Raw -LiteralPath (Join-Path $dist 'android-update-manifest.json') | ConvertFrom-Json
 }
 
 $releaseManifestPath = Join-Path $dist 'release-manifest.json'
@@ -133,7 +145,11 @@ $releaseManifest.portable.file = 'AdisDB-win64.zip'
 $releaseManifest.portable.url = "$base/AdisDB-win64.zip"
 $releaseManifest.portable.sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDist 'AdisDB-win64.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
 $releaseManifest | Add-Member -NotePropertyName platforms -NotePropertyValue $desktopManifest.platforms -Force
-if ($androidManifest) { $releaseManifest | Add-Member -NotePropertyName android -NotePropertyValue $androidManifest -Force }
+if ($androidManifest) {
+    $releaseManifest | Add-Member -NotePropertyName android -NotePropertyValue $androidManifest -Force
+} elseif ($DesktopOnly) {
+    $releaseManifest.PSObject.Properties.Remove('android')
+}
 $releaseManifestPath = Join-Path $publishDist 'release-manifest.json'
 Write-StableMetadata $releaseManifestPath (($releaseManifest | ConvertTo-Json -Depth 8) + "`n")
 

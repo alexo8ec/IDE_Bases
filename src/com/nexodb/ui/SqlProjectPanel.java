@@ -176,7 +176,8 @@ public final class SqlProjectPanel extends JPanel {
             @Override protected SqlProjectSymbols.Index doInBackground() throws Exception {
                 var index = SqlProjectSymbols.index(project, dialect);
                 var hit = index.at(path, caret);
-                if (action != SymbolAction.RENAME && hit != null && postgresFunction(active, hit)) {
+                if (action != SymbolAction.RENAME && SqlProjectSymbols.canReviewRoutine(active, hit)
+                        && active.profile().type() == DatabaseType.POSTGRESQL) {
                     routineUses = index.routineUses(hit, active);
                     return index;
                 }
@@ -359,11 +360,6 @@ public final class SqlProjectPanel extends JPanel {
         editor.requestFocusInWindow();
     }
 
-    private static boolean postgresFunction(JdbcSession session, SqlProjectSymbols.Hit hit) {
-        return session != null && session.profile().type() == DatabaseType.POSTGRESQL
-                && hit.kind() == SqlProjectSymbols.Kind.FUNCTION && hit.identifiers().size() == 2;
-    }
-
     private void askRename(SqlProjectSymbols.Index index, SqlProjectSymbols.Hit hit, DatabaseType dialect, JdbcSession active) {
         if (busy || dirty) return;
         String name = JOptionPane.showInputDialog(this, tr("Nuevo nombre del objeto SQL"));
@@ -371,7 +367,7 @@ public final class SqlProjectPanel extends JPanel {
         setBusy(true, tr("Preparando la vista previa del renombrado…"));
         new SwingWorker<SqlProjectSymbols.RenamePlan, Void>() {
             @Override protected SqlProjectSymbols.RenamePlan doInBackground() throws Exception {
-                return postgresFunction(active, hit) ? index.prepareRoutineRename(hit, name.trim(), active)
+                return SqlProjectSymbols.canReviewRoutine(active, hit) ? index.prepareRoutineRename(hit, name.trim(), active)
                         : index.prepareRename(hit, name.trim(), dialect);
             }
 
@@ -417,8 +413,25 @@ public final class SqlProjectPanel extends JPanel {
             sql.setEditable(false);
             sql.setFont(before.getFont());
             catalog.add(new JLabel(tr("SQL para revisar en el servidor. Aplicar guarda los archivos del proyecto.")), BorderLayout.NORTH);
-            catalog.add(new JScrollPane(sql));
+            if (plan.retirementSql().isBlank()) {
+                catalog.add(new JScrollPane(sql));
+            } else {
+                var tabs = new JTabbedPane();
+                tabs.addTab(tr("Instalar el nombre nuevo"), new JScrollPane(sql));
+                var retire = new JTextArea(plan.retirementSql(), 3, 60);
+                retire.setEditable(false);
+                retire.setFont(before.getFont());
+                tabs.addTab(tr("Retirar el nombre anterior"), new JScrollPane(retire));
+                catalog.add(tabs);
+                var saveScripts = button("Guardar scripts…", () -> exportFunctionMigration(plan));
+                var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+                actions.add(saveScripts);
+                catalog.add(actions, BorderLayout.SOUTH);
+            }
             preview.add(catalog, BorderLayout.SOUTH);
+        } else if (plan.catalogVerified()) {
+            preview.add(new JLabel(tr("Función verificada en el catálogo. Aplicar guarda los archivos del proyecto.")),
+                    BorderLayout.SOUTH);
         }
         if (JOptionPane.showConfirmDialog(this, preview, tr("Revisar original a la izquierda y cambio a la derecha"),
                 JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
@@ -443,6 +456,23 @@ public final class SqlProjectPanel extends JPanel {
                 }
             }
         }.execute();
+    }
+
+    private void exportFunctionMigration(SqlProjectSymbols.RenamePlan plan) {
+        var chooser = new JFileChooser(project.root().toFile());
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(tr("Paquete ZIP de migración"), "zip"));
+        chooser.setSelectedFile(project.root().resolve("function-rename.zip").toFile());
+        if (chooser.showSaveDialog(DialogPosition.owner(this)) != JFileChooser.APPROVE_OPTION) return;
+        Path destination = chooser.getSelectedFile().toPath();
+        if (!destination.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+            destination = destination.resolveSibling(destination.getFileName() + ".zip");
+        }
+        if (Files.exists(destination) && !Confirmations.ask(this, "Guardar scripts…", tr("¿Reemplazar el archivo existente?"))) return;
+        try {
+            plan.exportFunctionMigration(destination);
+        } catch (IOException error) {
+            showError(error);
+        }
     }
 
     private void newSql(){if(!LicenseGate.ensure(this))return;String name=JOptionPane.showInputDialog(DialogPosition.owner(this),tr("Nombre del nuevo archivo SQL:"),"consulta.sql");if(name==null)return;try{Path created=project.createSql(folderForNew().resolve(name));refresh();load(created);}catch(Exception error){showError(error);}}

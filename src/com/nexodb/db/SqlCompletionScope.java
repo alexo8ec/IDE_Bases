@@ -41,7 +41,11 @@ final class SqlCompletionScope {
         }
     }
 
-    record Source(List<Token> parts, Token aliasToken, Projection projection) {
+    record Source(List<Token> parts, Token aliasToken, Projection projection, SqlCteWrite cteWrite) {
+        Source(List<Token> parts, Token aliasToken, Projection projection) {
+            this(parts, aliasToken, projection, null);
+        }
+
         String alias() { return aliasToken == null ? "" : aliasToken.value(); }
         String table() { return parts.get(parts.size() - 1).value(); }
         Token qualifier() { return aliasToken == null ? parts.get(parts.size() - 1) : aliasToken; }
@@ -52,6 +56,7 @@ final class SqlCompletionScope {
     }
 
     private record With(int start, int end, Map<String, Source> entries) {}
+    private record CteTrace(String name, int depth) {}
 
     static List<String> cteNames(String statement, int caret, DatabaseType type) {
         List<Token> tokens = QueryEditSupport.tokenize(statement, type);
@@ -106,7 +111,7 @@ final class SqlCompletionScope {
                     || type == DatabaseType.MYSQL || type == DatabaseType.MARIADB;
             Projection setOutput = firstSetOperator >= 0 && firstBranchNames
                     ? projection(tokens, firstStart, firstSetOperator, type) : null;
-            Block block = readBlock(tokens, start, end, previousStart, setOperator, type, entries, setOperation, setOutput);
+            Block block = readBlock(tokens, start, end, previousStart, setOperator, type, entries, setOperation, setOutput, null);
             int child = subqueryAt(tokens, start, end, caret);
             if (child < 0) {
                 var visible = new ArrayList<Block>();
@@ -139,7 +144,7 @@ final class SqlCompletionScope {
 
     private static Block readBlock(List<Token> tokens, int start, int end, int previousStart, int setOperator,
                                    DatabaseType type,
-                                   Map<String, Source> entries, boolean setOperation, Projection setOutput) {
+                                   Map<String, Source> entries, boolean setOperation, Projection setOutput, CteTrace trace) {
         List<Source> sources = new ArrayList<>();
         Set<Integer> derived = new HashSet<>();
         Map<Integer, Block> lateralParents = new LinkedHashMap<>();
@@ -148,9 +153,11 @@ final class SqlCompletionScope {
         for (int i = start; i < end; i++) {
             Token token = tokens.get(i);
             boolean from = token.keyword("FROM");
+            boolean insert = type == DatabaseType.SQLSERVER && i == start && token.keyword("INSERT");
             boolean relation = from || token.keyword("JOIN") || token.keyword("APPLY") || token.keyword("UPDATE")
-                    || token.keyword("INTO") || (inFrom && token.keyword(","));
-            if (from) inFrom = true;
+                    || token.keyword("INTO") || insert || (inFrom && token.keyword(","));
+            boolean rootUpdate = i == start && token.keyword("UPDATE");
+            if (from || rootUpdate && MysqlColumnCatalog.supports(type)) inFrom = true;
             else if (!token.identifier() && END_FROM.contains(key(token))) inFrom = false;
             if (inFrom && token.keyword("NATURAL")) natural = true;
             if (inFrom && token.keyword("USING") && i + 1 < end && tokens.get(i + 1).keyword("(")) {
@@ -166,7 +173,12 @@ final class SqlCompletionScope {
                 if (relation) complete = false;
                 continue;
             }
-            int next = i + 1;
+            int next = rootUpdate || insert ? SqlWriteScope.afterModifiers(tokens, i + 1, end, type) : i + 1;
+            if (insert && next < end && tokens.get(next).keyword("INTO")) next++;
+            if (next >= end) {
+                complete = false;
+                break;
+            }
             boolean lateral = token.keyword("APPLY") || tokens.get(next).keyword("LATERAL");
             if (tokens.get(next).keyword("LATERAL") || tokens.get(next).keyword("ONLY")) next++;
             if (next >= end) {
@@ -175,6 +187,8 @@ final class SqlCompletionScope {
             }
             List<Token> parts = new ArrayList<>();
             Projection projected = null;
+            SqlCteWrite cteWrite = null;
+            int derivedStart = -1, derivedEnd = -1;
             if (tokens.get(next).keyword("(")) {
                 derived.add(next);
                 if (lateral) lateralParents.put(next, new Block(start, next, previousStart, setOperator, List.copyOf(sources), Set.of(), Map.of(),
@@ -185,6 +199,8 @@ final class SqlCompletionScope {
                     break;
                 }
                 projected = projection(tokens, next + 1, close, type);
+                derivedStart = next + 1;
+                derivedEnd = close;
                 next = close + 1;
             } else if (tokens.get(next).name()) {
                 parts.add(tokens.get(next++));
@@ -194,11 +210,15 @@ final class SqlCompletionScope {
                 }
                 if (parts.size() == 1) {
                     Source cte = entries.get(identifierKey(parts.get(0), type));
-                    if (cte != null) projected = cte.projection();
+                    if (cte != null) {
+                        projected = cte.projection();
+                        cteWrite = cte.cteWrite();
+                    }
                 }
                 if (next < end && tokens.get(next).keyword("(") && (inFrom || token.keyword("APPLY"))) {
                     // A table-valued function needs catalog information about its result, not its name as a table.
                     projected = Projection.UNKNOWN;
+                    cteWrite = null;
                     next = closing(tokens, next, end) + 1;
                 }
             } else {
@@ -207,6 +227,7 @@ final class SqlCompletionScope {
             }
             if (next < end && tokens.get(next).keyword("AS")) next++;
             Token alias = next < end && alias(tokens.get(next)) ? tokens.get(next++) : null;
+            boolean renamedProjection = false, validAliasCount = true;
             if (alias != null && next < end && tokens.get(next).keyword("(")) {
                 int close = closing(tokens, next, end);
                 if (close == end) {
@@ -214,15 +235,22 @@ final class SqlCompletionScope {
                     break;
                 }
                 List<Token> renamed = nameList(tokens, next + 1, close);
+                renamedProjection = true;
+                validAliasCount = projected != null && projected.fixedWidth() && renamed.size() == projected.positions().size();
                 projected = renamed.isEmpty() ? Projection.UNKNOWN
                         : (projected == null ? Projection.UNKNOWN : projected).rename(renamed);
+                cteWrite = null;
                 next = close + 1;
+            }
+            if (trace != null && derivedStart >= 0 && alias != null && validAliasCount) {
+                cteWrite = SqlCteWrite.resolve(tokens, derivedStart, derivedEnd, trace.name(), entries, projected,
+                        renamedProjection, trace.depth() + 1);
             }
             if (parts.isEmpty() && alias != null) parts.add(alias);
             if (parts.isEmpty()) complete = false;
             else {
                 if (natural && token.keyword("JOIN")) merges.put(sources.size(), new JoinMerge(true, Set.of()));
-                sources.add(new Source(List.copyOf(parts), alias, projected));
+                sources.add(new Source(List.copyOf(parts), alias, projected, cteWrite));
             }
             if (token.keyword("JOIN")) natural = false;
             i = next - 1;
@@ -238,8 +266,17 @@ final class SqlCompletionScope {
     }
 
     static boolean hasMainSelect(List<Token> tokens, DatabaseType type) {
-        int start = with(tokens, -1, type, null).start();
+        int start = mainStatementStart(tokens, type);
         return start < tokens.size() && tokens.get(start).keyword("SELECT");
+    }
+
+    static int mainStatementStart(List<Token> tokens, DatabaseType type) {
+        return with(tokens, -1, type, null).start();
+    }
+
+    static List<Source> cteSources(List<Token> tokens, int from, int end, Map<String, Source> earlier, String name, int depth) {
+        var block = readBlock(tokens, from, end, -1, -1, DatabaseType.SQLSERVER, earlier, false, null, new CteTrace(name, depth));
+        return block.complete() ? block.sources() : List.of();
     }
 
     private static With with(List<Token> tokens, int caret, DatabaseType type, List<Token> declarations) {
@@ -261,6 +298,7 @@ final class SqlCompletionScope {
             if (i >= tokens.size() || !tokens.get(i).keyword("(")) break;
             int close = closing(tokens, i, tokens.size());
             Projection projected = projection(tokens, i + 1, close, type);
+            boolean validColumnCount = columns == null || projected.fixedWidth() && columns.size() == projected.positions().size();
             if (columns != null) projected = columns.isEmpty() ? Projection.UNKNOWN : projected.rename(columns);
             if (close + 1 < tokens.size() && (tokens.get(close + 1).keyword("SEARCH") || tokens.get(close + 1).keyword("CYCLE"))) {
                 projected = new Projection(projected.names(), false);
@@ -269,7 +307,10 @@ final class SqlCompletionScope {
                 if (recursive) entries.put(identifierKey(name, type), new Source(List.of(name), null, projected));
                 return new With(i + 1, close, entries);
             }
-            entries.put(identifierKey(name, type), new Source(List.of(name), null, projected));
+            String key = identifierKey(name, type);
+            var cteWrite = type == DatabaseType.SQLSERVER && validColumnCount && !entries.containsKey(key)
+                    ? SqlCteWrite.resolve(tokens, i + 1, close, key, entries, projected, columns != null, 0) : null;
+            entries.put(key, new Source(List.of(name), null, projected, cteWrite));
             if (declarations != null) declarations.add(name);
             i = close + 1;
             if (i >= tokens.size() || !tokens.get(i).keyword(",")) return new With(Math.min(i, tokens.size()), tokens.size(), entries);
@@ -354,7 +395,7 @@ final class SqlCompletionScope {
         return end;
     }
 
-    private static boolean alias(Token token) {
+    static boolean alias(Token token) {
         return token.name() && (token.identifier() || !CLAUSES.contains(key(token)));
     }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.215 — renombrado entre bases y firmas del editor
+
+- SQL Server permite revisar el renombrado desde referencias con base, esquema y función. La revisión sigue los cambios explícitos de base, conserva las funciones homónimas y comprueba las dependencias de los consumidores identificados antes de retirar la función anterior.
+- El editor reconoce tipos y métodos espaciales y jerárquicos de SQL Server, arreglos y funciones polimórficas de PostgreSQL y más referencias de catálogo y escritura en los dialectos compatibles.
+- Las migraciones programadas vuelven a comprobar permisos e identidad del destino antes de escribir. SQLite y H2 detectan cambios en el archivo revisado. Oracle amplía la validación de permisos, cuotas y relaciones con claves únicas.
+
 ## 0.19.214 — edición revisada de Redis y control de publicación
 
 - El explorador permite revisar y editar valores de texto UTF-8 de hasta 64 KiB en Redis 7 o posterior. El cambio preserva el vencimiento y se rechaza si cambia el destino, la cuenta o el contenido revisado.

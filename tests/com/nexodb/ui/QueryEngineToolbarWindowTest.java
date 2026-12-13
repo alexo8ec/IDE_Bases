@@ -92,6 +92,8 @@ public final class QueryEngineToolbarWindowTest {
             }
             try (var statement = session.connection().createStatement()) {
                 statement.execute("CREATE DATABASE \"OtherDB\"");
+                statement.execute("CREATE SCHEMA qa_completion_second");
+                statement.execute("CREATE TABLE qa_completion_second.scope_item (\"Late.Value\" int)");
             }
             var frame = window();
             try {
@@ -102,6 +104,16 @@ public final class QueryEngineToolbarWindowTest {
                 });
                 verify(frame, session, "PostgreSQL", "Base:", "postgres", true, null, "SELECT 61", 61);
                 var panel = field(frame, "queryPanel", QueryPanel.class);
+                try (var statement = session.connection().createStatement()) {
+                    statement.execute("SET search_path TO public, qa_completion_second");
+                    verifyColumnCompletion(panel, "SELECT i.", " FROM scope_item i", "Late.Value", "\"Late.Value\"");
+                    statement.execute("CREATE TEMP TABLE scope_item (local_only int)");
+                    verifyColumnCompletion(panel, "SELECT i.", " FROM scope_item i", "local_only", "local_only");
+                    verifyColumnCompletion(panel, "WITH cfg AS (SELECT 1 AS v) UPDATE scope_item i SET (",
+                            ") = ROW(cfg.v) FROM cfg", "local_only", "local_only");
+                    statement.execute("DROP TABLE pg_temp.scope_item");
+                    statement.execute("RESET search_path");
+                }
                 var selector = field(panel, "database", JComboBox.class);
                 withFixturePassword(password, () -> selector.setSelectedItem("OtherDB"));
                 await(() -> edt(() -> "OtherDB".equals(panel.activeDatabase()) && selector.isEnabled()));
@@ -135,6 +147,34 @@ public final class QueryEngineToolbarWindowTest {
             }
         } finally { Arrays.fill(password, '\0'); }
         System.out.println("QueryEngineToolbarWindowTest: OK (real PostgreSQL TLS, database selection, USE, explorer click and Unicode error position)");
+    }
+
+    private static void verifyColumnCompletion(QueryPanel panel, String prefix, String suffix, String column, String insertion,
+                                               String... excludedColumns)
+            throws Exception {
+        var editor = edt(() -> {
+            require(panel.openNewQuery(prefix + suffix), "Could not open the completion query");
+            var field = field(panel, "editor", SqlEditorPane.class);
+            field.setCaretPosition(prefix.length());
+            field.requestFocusInWindow();
+            return field;
+        });
+        await(() -> edt(editor::isFocusOwner));
+        edt(() -> {
+            editor.getActionMap().get("show-completions").actionPerformed(null);
+            return null;
+        });
+        var choices = field(panel, "completionList", JList.class);
+        var model = field(panel, "completionModel", DefaultListModel.class);
+        await(() -> edt(() -> model.contains(column) && (!prefix.endsWith(".") || model.size() == 1)));
+        edt(() -> {
+            for (String excluded : excludedColumns) require(!model.contains(excluded), "Unexpected destination: " + excluded);
+            choices.setSelectedIndex(model.indexOf(column));
+            editor.getActionMap().get("completion-enter").actionPerformed(null);
+            require((prefix + insertion + suffix).equals(editor.getText()), "Completion inserted the wrong identifier");
+            return null;
+        });
+        System.out.println("Editor column completion: OK (" + column + ")");
     }
 
     private static void verifyEngineDiagnostic(QueryPanel panel, boolean precise) throws Exception {
@@ -224,7 +264,47 @@ public final class QueryEngineToolbarWindowTest {
             try {
                 verify(frame, session, "SQL Server", "Base:", "adisdb_diagram", true,
                         "adisdb_diagram", "SELECT CASE WHEN DB_NAME()='adisdb_diagram' THEN 31 ELSE -1 END", 31);
-                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
+                var panel = field(frame, "queryPanel", QueryPanel.class);
+                try (var statement = session.connection().createStatement()) {
+                    statement.execute("CREATE TABLE dbo.qa_toolbar_columns(dbo_only int)");
+                    statement.execute("CREATE TABLE sales.qa_toolbar_columns([visible.name] int, hidden int, write_only int)");
+                    statement.execute("CREATE TABLE sales.qa_toolbar_cte([visible.name] int, write_only int)");
+                    statement.execute("CREATE TABLE sales.qa_toolbar_join(target_id int, other_value int)");
+                    statement.execute("CREATE USER qa_toolbar_reader WITHOUT LOGIN WITH DEFAULT_SCHEMA=sales");
+                    statement.execute("GRANT SELECT ON sales.qa_toolbar_columns([visible.name]) TO qa_toolbar_reader");
+                    statement.execute("GRANT UPDATE ON sales.qa_toolbar_columns(write_only) TO qa_toolbar_reader");
+                    statement.execute("GRANT SELECT, UPDATE ON sales.qa_toolbar_cte TO qa_toolbar_reader");
+                    statement.execute("GRANT SELECT, UPDATE ON sales.qa_toolbar_join TO qa_toolbar_reader");
+                    statement.execute("GRANT SELECT ON dbo.qa_toolbar_columns TO qa_toolbar_reader");
+                    statement.execute("EXECUTE AS USER = 'qa_toolbar_reader'");
+                    try {
+                        verifyColumnCompletion(panel, "SELECT c.", " FROM qa_toolbar_columns c", "visible.name", "[visible.name]");
+                        verifyColumnCompletion(panel, "WITH cfg AS (SELECT 1 AS v) UPDATE c SET ",
+                                " FROM sales.qa_toolbar_columns c CROSS JOIN cfg", "write_only", "write_only");
+                        verifyColumnCompletion(panel, "WITH target AS (SELECT write_only AS [write.amount] "
+                                        + "FROM sales.qa_toolbar_cte WHERE [visible.name] = -1) UPDATE target SET ",
+                                " = 1", "write.amount", "[write.amount]");
+                        String joined = "WITH target AS (SELECT a.[visible.name] AS row_id, a.write_only AS [write.amount], "
+                                + "b.other_value AS [other.amount] FROM sales.qa_toolbar_cte a "
+                                + "JOIN sales.qa_toolbar_join b ON a.[visible.name]=b.target_id) UPDATE target SET ";
+                        verifyColumnCompletion(panel, joined, " = 1", "other.amount", "[other.amount]");
+                        verifyColumnCompletion(panel, joined + "row_id=1, ", " = 2", "write.amount", "[write.amount]",
+                                "other.amount");
+                        String bare = "WITH target AS (SELECT OTHER_VALUE AS [bare.amount], target_id AS join_id, "
+                                + "a.[visible.name] AS row_id FROM sales.qa_toolbar_cte a "
+                                + "JOIN sales.qa_toolbar_join b ON a.[visible.name]=b.target_id) UPDATE target SET ";
+                        verifyColumnCompletion(panel, bare + "join_id=1, ", " = 2", "bare.amount", "[bare.amount]", "row_id");
+                        String derived = "WITH target AS (SELECT OTHER_VALUE AS [derived.amount], target_id AS join_id, "
+                                + "q.constant_field, a.[visible.name] AS row_id FROM sales.qa_toolbar_cte a "
+                                + "JOIN (SELECT target_id, other_value, 1 AS constant_field FROM sales.qa_toolbar_join) q "
+                                + "ON a.[visible.name]=q.target_id) UPDATE target SET ";
+                        verifyColumnCompletion(panel, derived + "join_id=1, ", " = 2", "derived.amount",
+                                "[derived.amount]", "row_id", "constant_field");
+                    } finally { statement.execute("REVERT"); }
+                    statement.execute("CREATE TABLE #qa_toolbar_columns(local_only int)");
+                    verifyColumnCompletion(panel, "SELECT * FROM #qa_toolbar_columns c WHERE c.", "", "local_only", "local_only");
+                }
+                verifyEngineDiagnostic(panel, false);
             } finally { close(frame); }
         }
         System.out.println("QueryEngineToolbarWindowTest: OK (real SQL Server LocalDB, selected catalog, execution scope and error navigation)");
@@ -242,12 +322,15 @@ public final class QueryEngineToolbarWindowTest {
                             "Refusing a server outside the disposable fixture");
                 }
                 statement.execute("CREATE DATABASE adisdb_toolbar_fixture");
+                statement.execute("CREATE TABLE adisdb_toolbar_fixture.qa_toolbar_columns (persisted_only int)");
             }
             var frame = window();
             try {
                 verify(frame, session, "MariaDB", "Base:", "adisdb_toolbar_fixture", true, "adisdb_toolbar_fixture",
                         "SELECT CASE WHEN DATABASE()='adisdb_toolbar_fixture' THEN 82 ELSE -1 END", 82);
-                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
+                var panel = field(frame, "queryPanel", QueryPanel.class);
+                verifyMysqlTemporaryCompletion(panel, session);
+                verifyEngineDiagnostic(panel, false);
             } finally { close(frame); }
         } finally { Arrays.fill(password, '\0'); }
         System.out.println("QueryEngineToolbarWindowTest: OK (real MariaDB, selected catalog, execution scope and error navigation)");
@@ -271,10 +354,32 @@ public final class QueryEngineToolbarWindowTest {
             try {
                 verify(frame, session, "MySQL", "Base:", "adisdb_lab", true, "adisdb_lab",
                         "SELECT CASE WHEN DATABASE()='adisdb_lab' THEN 88 ELSE -1 END", 88);
-                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
+                var panel = field(frame, "queryPanel", QueryPanel.class);
+                verifyMysqlTemporaryCompletion(panel, session);
+                verifyEngineDiagnostic(panel, false);
             } finally { close(frame); }
         } finally { Arrays.fill(password, '\0'); }
         System.out.println("QueryEngineToolbarWindowTest: OK (real MySQL, restricted role, selected catalog, execution scope and error navigation)");
+    }
+
+    private static void verifyMysqlTemporaryCompletion(QueryPanel panel, JdbcSession session) throws Exception {
+        verifyColumnCompletion(panel, "SELECT c.", " FROM qa_toolbar_columns c", "persisted_only", "persisted_only");
+        boolean readOnly = session.getReadOnly();
+        try (var statement = session.connection().createStatement()) {
+            session.setReadOnly(false);
+            statement.execute("CREATE TEMPORARY TABLE qa_toolbar_columns (`local.value` int)");
+            try {
+                session.setReadOnly(readOnly);
+                verifyColumnCompletion(panel, "SELECT c.", " FROM qa_toolbar_columns c", "local.value", "`local.value`");
+                verifyColumnCompletion(panel, "UPDATE qa_toolbar_columns AS c JOIN (SELECT 1 AS v) seed ON true SET c.",
+                        " = seed.v", "local.value", "`local.value`");
+            } finally {
+                session.setReadOnly(false);
+                statement.execute("DROP TEMPORARY TABLE qa_toolbar_columns");
+            }
+        } finally {
+            session.setReadOnly(readOnly);
+        }
     }
 
     private static void oracle(String port, String token, String driver, Path fixture) throws Exception {

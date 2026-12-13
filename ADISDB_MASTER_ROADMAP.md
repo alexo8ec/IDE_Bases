@@ -1,5 +1,61 @@
 # AdisDB — hoja maestra de ejecución
 
+**En desarrollo después de 0.19.214.** SQL Server reconoce referencias de base, esquema y función en el renombrado revisado y comprueba las dependencias de las bases consumidoras identificadas antes del retiro. Quedan más recorridos de SQL dinámico, validación con otros contextos de catálogo y refactorización en los dialectos restantes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-entre-bases-de-sql-server)
+
+**En desarrollo después de 0.19.214.** SQL Server incorpora los tipos espaciales y jerárquicos a la ayuda de firmas, con métodos de columnas y funciones entre bases. Quedan las propiedades de instancia, las expresiones con origen derivado y los recorridos de renombrado entre bases y en otros dialectos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--tipos-espaciales-y-jerárquicos-de-sql-server)
+
+**En desarrollo después de 0.19.214.** PostgreSQL incorpora firmas polimórficas y resuelve arreglos mixtos, enumeraciones, rangos y multirangos. El renombrado por firma verifica las llamadas anidadas calificadas de `pg_catalog`. Queda ampliar las conversiones, la resolución entre candidatas y las clases de rutinas verificadas en los demás dialectos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firmas-polimórficas-en-postgresql)
+
+**En desarrollo después de 0.19.214.** SQLite comprueba la escritura y la identidad del archivo al revisar migraciones programadas. Windows y Debian verificaron que la sustitución en la misma ruta invalida la aprobación y separa los registros de avance. Queda ampliar la prueba a macOS y a los recorridos gráficos pendientes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--identidad-y-escritura-en-migraciones-de-sqlite)
+
+**En desarrollo después de 0.19.214.** Las recetas programadas de H2 comprueban permisos y ruta del archivo antes de crear tablas, añadir filas o abrir el registro de avance. Quedan los permisos heredados que H2 TCP oculta y los recorridos de escritorio y programador en las plataformas pendientes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-h2)
+
+**En desarrollo después de 0.19.214.** La copia interactiva de tablas relacionadas en Oracle Free verifica permisos y cuota para crear y limpiar tablas, y permisos de lectura, inserción y relaciones al usar tablas existentes. Queda verificar el recorrido gráfico y extender la comprobación a las demás rutas y ediciones. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-la-copia-interactiva-de-oracle)
+
+**En desarrollo después de 0.19.214.** La creación programada en un esquema ajeno de Oracle verifica permisos, cuota y capacidad de limpieza. Queda repetir la validación en otras ediciones y otros sistemas de escritorio. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-programada-en-un-esquema-ajeno-de-oracle)
+
+**En desarrollo después de 0.19.214.** La copia relacionada de Oracle descubre referencias a claves únicas y conserva el orden de columnas y el momento inicial de comprobación. La matriz pendiente incluye los destinos heterogéneos y otras ediciones. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--relaciones-a-claves-únicas-en-oracle)
+
+**En desarrollo después de 0.19.214.** Oracle comprueba los permisos antes de la transferencia por lotes, la comparación y la creación programada. Quedan la cobertura de los motores embebidos, los recorridos gráficos por plataforma y las otras ediciones de Oracle. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-en-migraciones-programadas-de-oracle)
+
+**En desarrollo después de 0.19.214.** La creación programada en MySQL y MariaDB comprueba los permisos efectivos del destino antes de crear tablas e índices o instalar relaciones. Queda ampliar la comprobación a Oracle y los demás destinos y repetir los recorridos por plataforma. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--creación-programada-y-permisos-de-mysql-y-mariadb)
+
+**En desarrollo después de 0.19.214.** Se amplía a MySQL y MariaDB la comprobación de permisos en comparación y reanudación programadas. MariaDB además comprueba si la cuenta puede leer la información necesaria para verificar las claves foráneas. Queda comprobar permisos efectivos para crear tablas en MySQL y MariaDB, y ampliar la matriz en Oracle y los demás destinos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-directos-en-migraciones-de-mysql-y-mariadb)
+
+**En desarrollo después de 0.19.214.** SQL Server verifica los permisos de lectura, inserción, identidad y creación de tablas antes de iniciar una migración programada. Se añade cobertura a la revisión previa de PostgreSQL. Quedan la extensión a los demás destinos y las rutas por plataforma. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-directos-en-migraciones-de-sql-server)
+
+**En desarrollo después de 0.19.214.** PostgreSQL verifica permisos efectivos de esquema y columnas antes de las escrituras programadas. La revisión persistente registra la invalidación y muestra el permiso faltante en la interfaz y la CLI. Quedan los ensayos de permisos directos en los demás motores y la verificación de las rutas restantes por plataforma. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--permisos-directos-en-migraciones-programadas)
+
+**En desarrollo después de 0.19.214.** Las migraciones programadas vuelven a verificar identidad y estructura al llegar al punto de escritura. Un cambio invalida la aprobación y queda registrado. Para completar el criterio quedan los ensayos de cambios de permisos directos y las rutas de escritorio, CLI y programador en todos los motores anunciados. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--identidad-en-migraciones-programadas)
+
+**En desarrollo después de 0.19.214.** SQL Server sigue las columnas de escritura de CTE a través de tablas derivadas anidadas y distingue colisiones con proyecciones calculadas. Los recorridos pendientes del editor abarcan más formas de expresión, fuentes de forma variable y la validación en otros motores y plataformas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--tablas-derivadas-en-cte-de-escritura-de-sql-server)
+
+**En desarrollo después de 0.19.214.** SQL Server completa columnas sin calificador en CTE con fuentes físicas y distingue la ambigüedad de la falta de metadatos. Los próximos recorridos del editor abarcan proyecciones derivadas, más tipos de expresiones y verificación en los motores y plataformas restantes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--resolución-de-columnas-sin-alias-en-cte-de-sql-server)
+
+**En desarrollo después de 0.19.214.** SQL Server distingue los destinos de una CTE con `JOIN` y conserva el origen al completar una escritura. Los próximos ensayos del editor cubren proyecciones sin calificador, más expresiones y recorridos del catálogo y permisos en los motores y plataformas restantes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cte-de-escritura-con-join-en-sql-server)
+
+**En desarrollo después de 0.19.214.** SQL Server incorpora destinos de escritura en CTE de tabla única con columnas renombradas y comprobación de permisos. Los siguientes recorridos del editor incluyen proyecciones con varias fuentes y permisos de catálogo en los motores y plataformas restantes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cte-como-destino-en-sql-server)
+
+**En desarrollo después de 0.19.214.** El editor añade evidencia para alias de `UPDATE`, CTE en inserciones y asignaciones agrupadas. Queda ampliar las escrituras cuyo destino es una CTE, el análisis de expresiones y los recorridos de catálogo en los demás motores y sistemas de escritorio. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--escrituras-con-alias-y-cte-en-el-editor)
+
+**En desarrollo después de 0.19.214.** MySQL y MariaDB se suman a PostgreSQL y SQL Server con sugerencias según permisos y tablas temporales de la sesión. Queda ampliar el catálogo verificado a otros motores, las escrituras con alias y CTE y la validación gráfica en Linux y macOS. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-e-inspección-de-catálogo-en-mysql-y-mariadb)
+
+**En desarrollo después de 0.19.214.** SQL Server se suma a PostgreSQL con autocompletado e inspección según el contexto de la sesión y los permisos del motor. Quedan recorridos de catálogo en otros motores, formas de escritura con alias y CTE y validación gráfica en Linux y macOS. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-e-inspección-de-catálogo-en-sql-server)
+
+**En desarrollo después de 0.19.214.** PostgreSQL verifica el orden de resolución, las tablas temporales y los permisos de lectura y escritura en el autocompletado. Continúa la ampliación de los recorridos del editor a otros motores, formas de escritura y análisis de tipos. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-de-catálogo-en-postgresql)
+
+**En desarrollo después de 0.19.214.** La inspección SQL comprueba destinos y cantidades de valores en sentencias de escritura y el contexto efectivo del catálogo en PostgreSQL. El siguiente cierre requiere extender las comprobaciones de catálogo a otros motores y ampliar los casos de escrituras con CTE, fuentes de `UPDATE` y proyecciones complejas. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--inspección-de-escrituras-y-contexto-postgresql)
+
+**En desarrollo después de 0.19.214.** SQL Server completa el recorrido de despliegue en dos etapas para funciones con permisos directos compatibles. Oracle amplía la revisión de referencias dinámicas. El siguiente cierre del editor requiere ampliar el análisis de expresiones y firmas en los dialectos restantes. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--despliegue-del-renombrado-de-funciones)
+
+**En desarrollo después de 0.19.214.** SQL Server verifica la identidad de una función antes de cambiar los archivos del proyecto. SQL Server y PostgreSQL amplían el análisis de SQL dinámico en ese flujo. Para cerrar el criterio quedan el despliegue del cambio de nombre en SQL Server y la cobertura de otros dialectos y referencias. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--renombrado-de-funciones-sql-server-y-sql-dinámico)
+
+**En desarrollo después de 0.19.214.** PostgreSQL amplía el renombrado por firma a expresiones condicionales y arreglos. SQL Server amplía la identidad de tipos a XML con colección de esquemas. El cierre del criterio requiere extender el renombrado por firma a otros motores y ampliar la cobertura de SQL dinámico. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--refactorización-postgresql-y-xml-de-sql-server)
+
+**En desarrollo después de 0.19.214.** El editor resuelve los tipos de `CASE` y `COALESCE` en las sobrecargas verificadas con PostgreSQL 16.9. El siguiente cierre del criterio requiere extender las pruebas de tipos y del renombrado por firma a otros motores. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--firmas-de-postgresql-con-expresiones-condicionales)
+
+**En desarrollo después de 0.19.214.** La regresión de la carga inicial de H2 pasa en Windows y Linux. La preparación detecta archivos Android conservados incompletos o alterados antes de promover escritorio. Queda verificar la próxima revisión empaquetada en la matriz alojada y comparar los manifiestos públicos tras la sincronización. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--autocompletado-inicial-y-entrega)
+
 **Candidato 0.19.214.** Redis incorpora edición revisada de valores de texto. La siguiente validación del explorador requiere otras versiones, topologías y la ejecución gráfica del candidato en los equipos restantes. [Pruebas](docs/TEST_MATRIX.md#019214--edición-revisada-de-redis)
 
 **0.19.213 · Editor validado en los tres sistemas.** La navegación de incidencias pasa a **2/2** y la madurez global a **8,10/10**. El siguiente cierre del editor requiere resolver sobrecargas y tipos complejos en más dialectos y verificar el renombrado entre archivos y catálogos. La auditoría de la publicación estable conserva las huellas y la revisión de los binarios. [Rúbrica](ADISDB_EXCELLENCE_SCORECARD.md) · [Pruebas](docs/TEST_MATRIX.md#019213--navegación-a-incidencias-en-escritorio)
