@@ -5,6 +5,7 @@ import com.nexodb.model.DatabaseType;
 import com.nexodb.util.I18n;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
@@ -16,17 +17,21 @@ import javax.swing.*;
 public final class NativeMongoExplainWindowTest {
     private NativeMongoExplainWindowTest() {}
 
-    public static void verify(int port, Path drivers, String database, String collection, String user, String password)
+    public static void verify(int port, Path drivers, String database, String collection, String user, String password, Path authority)
             throws Exception {
         var window = edt(() -> {
             I18n.initialize("es");
             ThemeManager.select("dark");
             var profile = new ConnectionProfile("mongo-qa", "MongoDB QA", DatabaseType.MONGODB,
-                    "127.0.0.1", port, "", user, "", "", "", true);
+                    authority == null ? "127.0.0.1" : "localhost", port, "", user, "", "", "", true);
             var panel = new NativeDataExplorerPanel(profile);
             field(panel, "mongoAuth", JTextField.class).setText(database);
             field(panel, "mongoDrivers", JTextField.class).setText(drivers.toString());
             field(panel, "mongoPassword", JPasswordField.class).setText(password);
+            if (authority != null) {
+                field(panel, "mongoTls", JCheckBox.class).setSelected(true);
+                field(panel, "mongoAuthority", TlsAuthorityPicker.class).load(authority);
+            }
             field(panel, "mongoModes", JTabbedPane.class).setSelectedIndex(0);
             var frame = new JFrame("AdisDB");
             frame.setContentPane(panel);
@@ -47,7 +52,8 @@ public final class NativeMongoExplainWindowTest {
                 panel.selectMongoCollection(database, collection);
                 field(panel, "mongoFilter", JTextField.class).setText("{\"reference\":701}");
                 var plan = button(panel, "Ver plan de consulta");
-                if (!plan.isShowing() || !plan.isEnabled() || button(panel, "Eliminar colección…").isEnabled()) {
+                if (!plan.isShowing() || !plan.isEnabled() || button(panel, "Eliminar colección…").isEnabled()
+                        || button(panel, "Editar documento…").isEnabled()) {
                     throw new AssertionError("The read-only profile hid Explain or enabled removal");
                 }
                 plan.doClick(0);
@@ -80,19 +86,45 @@ public final class NativeMongoExplainWindowTest {
                 }
                 return null;
             });
+            edt(() -> {
+                Timer selectStages = new Timer(100, null);
+                selectStages.addActionListener(e -> {
+                    for (Window candidate : Window.getWindows()) {
+                        if (!(candidate instanceof JDialog dialog) || !dialog.isShowing()) continue;
+                        JButton add = find(dialog, JButton.class, "Añadir etapa");
+                        if (add == null) continue;
+                        selectStages.stop();
+                        var builder = (MongoPipelinePanel) SwingUtilities.getAncestorOfClass(MongoPipelinePanel.class, add);
+                        add.doClick(0);
+                        try {
+                            field(builder, "operator", JComboBox.class).setSelectedItem("$count");
+                        } catch (Exception failure) {
+                            dialog.dispose();
+                            return;
+                        }
+                        add.doClick(0);
+                        button(dialog, "Ejecutar agregación").doClick(0);
+                    }
+                });
+                selectStages.start();
+                button(panel, "Construir agregación…").doClick(0);
+                selectStages.stop();
+                return null;
+            });
+            waitFor(output, "\"total\": 1000");
             System.out.println("NativeMongoExplainWindowTest: OK (browse before selecting a collection, read-only role, plan and statistics)");
         } finally {
             edt(() -> { window.dispose(); return null; });
         }
     }
 
-    private static JButton button(NativeDataExplorerPanel panel, String text) {
+    private static JButton button(Container panel, String text) {
         JButton button = find(panel, JButton.class, text);
         if (button == null) throw new AssertionError("Missing action " + text);
         return button;
     }
 
-    private static <T extends JComponent> T field(NativeDataExplorerPanel panel, String name, Class<T> type) throws Exception {
+    private static <T extends JComponent> T field(JComponent panel, String name, Class<T> type) throws Exception {
         var field = panel.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return type.cast(field.get(panel));

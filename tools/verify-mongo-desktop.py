@@ -10,11 +10,13 @@ import sys
 import tempfile
 import time
 import uuid
+from nosql_tls_fixture import create as create_test_cas
 
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST = ROOT / "labs/mongo/NativeMongoExplainTest.java"
 GRAPHICAL_TEST = ROOT / "labs/mongo/NativeMongoExplainWindowTest.java"
+CANCELLATION_TEST = ROOT / "tests/com/nexodb/ui/NoSqlCancellationWindowTest.java"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -25,9 +27,12 @@ def port():
 
 
 @contextmanager
-def server(mongod, data, log, bind, authentication):
+def server(mongod, data, log, bind, authentication, tls):
     args = [mongod, "--bind_ip", "127.0.0.1", "--port", str(bind), "--dbpath", data,
             "--logpath", log, "--auth" if authentication else "--noauth"]
+    if tls:
+        args += ["--tlsMode", "requireTLS", "--tlsAllowConnectionsWithoutCertificates",
+                 "--tlsCAFile", tls / "trusted.pem", "--tlsCertificateKeyFile", tls / "mongo-server.pem"]
     process = subprocess.Popen(args, creationflags=NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 28
@@ -64,6 +69,7 @@ def main():
     parser.add_argument("--baseline-jar", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--graphical", action="store_true")
+    parser.add_argument("--tls-openssl", type=Path, help="Run the fixture with TLS using this OpenSSL executable")
     args = parser.parse_args()
     compiler = Path(shutil.which("javac")).resolve()
     java = compiler.with_name("java" + compiler.suffix)
@@ -86,9 +92,13 @@ def main():
         data.mkdir()
         classpath = os.pathsep.join((str(classes), str(app), str(drivers / "*"), str(libraries / "*")))
         subprocess.run([compiler, "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
-                        "-d", classes, TEST, GRAPHICAL_TEST], check=True, timeout=60)
+                        "-d", classes, TEST, GRAPHICAL_TEST, CANCELLATION_TEST], check=True, timeout=60)
         env = dict(os.environ, ADISDB_MONGO_QA_SECRET=uuid.uuid4().hex,
                    ADISDB_QA_MONGO_PREVIEW=str(journal / "mongo-plan.png"))
+        tls = root / "tls" if args.tls_openssl else None
+        if tls:
+            create_test_cas(tls, args.tls_openssl.resolve(strict=True))
+            env["ADISDB_MONGO_QA_TLS"] = str(tls)
         bind = port()
         scenarios = [("seed", app)]
         if baseline:
@@ -96,7 +106,7 @@ def main():
         scenarios.append(("verify", app))
         for stage, jar in scenarios:
             with server(args.mongod.resolve(strict=True), data, journal / (stage + "-server.log"), bind,
-                        authentication=stage != "seed"):
+                        authentication=stage != "seed", tls=tls):
                 cp = os.pathsep.join((str(classes), str(jar), str(drivers / "*"), str(libraries / "*")))
                 headed = args.graphical and stage == "verify"
                 result = subprocess.run([java, f"-Djava.awt.headless={str(not headed).lower()}",
@@ -107,6 +117,14 @@ def main():
                 sys.stdout.buffer.write(result.stdout)
                 sys.stderr.buffer.write(result.stderr)
                 result.check_returncode()
+        if args.graphical:
+            cancelled = subprocess.run([java, "-Dflatlaf.uiScale=2", "-Dfile.encoding=UTF-8", f"-Duser.home={root}",
+                                        f"-Dnexodb.settingsFile={root / 'cancellation-settings.properties'}", "-cp", classpath,
+                                        "com.nexodb.ui.NoSqlCancellationWindowTest", drivers],
+                                       capture_output=True, timeout=65, creationflags=NO_WINDOW)
+            sys.stdout.buffer.write(cancelled.stdout)
+            sys.stderr.buffer.write(cancelled.stderr)
+            cancelled.check_returncode()
     print("MongoDB fixture stopped and removed.", flush=True)
 
 

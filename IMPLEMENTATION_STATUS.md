@@ -1,5 +1,20 @@
 # AdisDB — estado de implementación
 
+## 0.19.213 · Explorador NoSQL y estabilidad del editor
+
+- Los exploradores cancelan lecturas al pulsar **Cancelar** o cerrar la pestaña. En Redis el socket queda disponible para su cierre antes de autenticar. En MongoDB se interrumpe la lectura y se permite al monitor del controlador terminar el saludo pendiente antes de liberar los JAR. [Pruebas](docs/TEST_MATRIX.md#019213--cancelación-en-el-explorador-nosql)
+- Los paquetes para Windows, Linux y macOS y el manifiesto de actualización están listos en los archivos rastreados de `dist`. El ensayo de actualización de Windows parte de la versión 0.19.212. [Paquetes y pruebas](docs/TEST_MATRIX.md#019213--paquetes-de-escritorio) · [Manifiesto](dist/update-manifest.json)
+
+## En desarrollo · Autocompletado al cambiar el documento
+
+- El autocompletado valida el cursor y usa una sola lectura del documento para analizar e insertar sugerencias. Si el cursor queda fuera del texto durante una actualización, descarta la sugerencia. La corrección apunta al fallo registrado en macOS Intel. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cursor-del-autocompletado)
+
+## En desarrollo · Explorador nativo de MongoDB y Redis
+
+- MongoDB permite revisar y reemplazar un documento por su `_id` con JSON extendido. El guardado está vinculado al destino revisado y comprueba el documento antes de escribir. El constructor organiza las etapas de una agregación de lectura y usa el mismo límite de resultados de la consulta MQL.
+- Redis permite navegar por patrón y cursor, abrir una clave exacta y ver muestras de cadenas, hashes, listas, conjuntos, conjuntos ordenados y streams. La interfaz informa permisos denegados y distingue una clave inexistente de una lectura rechazada. [Guía](README.md#primeros-pasos)
+- Ambos exploradores admiten una CA privada por pestaña y conservan la validación del nombre del servidor. Cambiar la autoridad seleccionada en MongoDB vuelve obsoleta una revisión de documento pendiente. [Guía](README.md#primeros-pasos)
+
 ## 0.19.212 · Paquetes listos para publicación
 
 - `dist` contiene los paquetes de escritorio para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon. Los nombres fijos y los manifiestos conservan la compatibilidad con el canal estable. Se verificó localmente la actualización desde 0.19.211 en Windows. [Pruebas de paquetes](docs/TEST_MATRIX.md#019212--paquetes-de-escritorio) · [Manifiesto](dist/update-manifest.json)

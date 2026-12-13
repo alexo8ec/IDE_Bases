@@ -18,6 +18,11 @@ En PostgreSQL, abre **Base de datos → Administración específica del motor �
 
 En **Herramientas avanzadas → Explorador NoSQL nativo → MongoDB**, configura el servidor y la carpeta del controlador oficial en **Conexión**. En **Consulta**, escribe el filtro y pulsa **Ver plan de consulta**. Activa **Medir ejecución** para ejecutar la lectura y observar los documentos y claves examinados.
 
+- En MongoDB, **Editar documento…** carga el valor de `_id` como JSON extendido. El cuadro muestra el documento actual y el propuesto. **Aplicar reemplazo** requiere permiso de actualización y comprueba la versión revisada antes de guardar. Para una agregación, abre **Construir agregación…**, agrega y ordena etapas y pulsa **Ejecutar agregación** para ver una muestra limitada.
+- En la pestaña **Redis**, indica el servidor, la base lógica y el usuario ACL. **Buscar claves** usa un patrón como `sesiones:*` y permite recorrer el cursor con **Página siguiente**. Selecciona una clave y pulsa **Ver clave** para consultar el tipo, el tiempo de expiración y una muestra. También puedes escribir una clave exacta cuando el rol permite leerla y deniega el recorrido del catálogo.
+- Si MongoDB o Redis usan una CA privada, activa **TLS** y pulsa **Elegir CA…** para seleccionar el certificado X.509 de la autoridad. Usa el nombre de servidor incluido en el certificado. La autoridad se aplica a esa pestaña del explorador. **Usar confianza predeterminada** recupera las autoridades del runtime de Java.
+- **Cancelar lectura** en MongoDB y **Cancelar** en Redis detienen el trabajo de lectura. Cerrar el explorador también solicita la cancelación. Redis cierra el transporte aunque el servidor siga esperando la autenticación. El monitor del controlador MongoDB puede tardar hasta que venza el plazo del saludo inicial.
+
 En SQL Server, abre **Base de datos → Administración específica del motor → Query Store** para ver el historial disponible de la base activa. Selecciona una consulta para revisar su SQL capturado o el último plan histórico.
 
 En el diseñador ER de MySQL o MariaDB, usa **Base referenciada** para elegir la base del padre. En el visor de planes, las flechas recorren los operadores cuando el diagrama tiene el foco.
@@ -141,7 +146,7 @@ La entrega de escritorio incluye el [instalador de Windows x64](dist/installer/A
 
 ### Lo que todavía falta
 
-Siguen pendientes más versiones, ediciones y roles por motor, las pruebas de dependencias de objetos programables, la escritura y comparación documental de MongoDB, más operaciones de PostgreSQL y Oracle y la validación de despliegues en servidores de staging. [Estado de implementación](IMPLEMENTATION_STATUS.md)
+Siguen pendientes más versiones, ediciones y roles por motor, las pruebas de dependencias de objetos programables, la comparación documental de MongoDB, más operaciones de PostgreSQL y Oracle y la validación de despliegues en servidores de staging. [Estado de implementación](IMPLEMENTATION_STATUS.md)
 
 ### Revisar una migración desde MCP
 

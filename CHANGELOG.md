@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.213 — explorador NoSQL y estabilidad del editor
+
+- El explorador de MongoDB permite revisar y reemplazar documentos y construir agregaciones por etapas. Verifica el documento revisado antes de guardar.
+- Redis incorpora búsqueda de claves por patrón, navegación por cursor, vistas previas por tipo y avisos de permisos. MongoDB y Redis permiten elegir una autoridad TLS privada por conexión.
+- Cancelar una lectura o cerrar el explorador interrumpe las lecturas pendientes de MongoDB y cierra el transporte de Redis incluso durante la autenticación.
+- El autocompletado del editor descarta sugerencias que usan una posición de cursor fuera del documento. El cambio corrige la excepción reproducida durante las pruebas de escritorio.
+
 ## 0.19.212 — revisión de migraciones y ensayo en staging
 
 - Database DevOps vuelve a comprobar el esquema, la cuenta y los artefactos del destino antes de aplicar. Detecta cambios en tablas, índices, claves, vistas, rutinas, disparadores y eventos visibles para la cuenta de despliegue.

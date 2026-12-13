@@ -1,5 +1,38 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.213 · Paquetes de escritorio
+
+- Los seis paquetes se verificaron por SHA-256. El actualizador leyó el manifiesto y eligió el archivo correcto en las cinco plataformas. El instalador de Windows declaró 0.19.213, el ZIP arrancó con su runtime y un ensayo actualizó de 0.19.212 a 0.19.213 en una instalación temporal. [Manifiesto](../build/release-019213/manifest-verification.log) · [Instalador](../build/release-019213/windows-runtime.log) · [Arranque](../build/release-019213/windows-desktop.log) · [Actualización](../build/release-019213/windows-update.log)
+- Los DEB Linux x64 y ARM64 se desempaquetaron con `dpkg` y arrancaron la CLI de 0.19.213 con su runtime en Debian desechable. [x64](../build/release-019213/linux-x64/debian-console.log) · [ARM64](../build/release-019213/linux-arm64/debian-console.log)
+- Los ZIP de macOS Intel y Apple Silicon pasaron la comprobación de arquitectura, permisos, dependencias y contenido. Queda verificar su arranque gráfico en macOS. [Verificación de paquetes](../build/release-019213/platform-verification.log)
+- La suite general de Windows terminó con código 0. El cotejo encontró cinco clases distintas en el JAR final, todas del controlador de MongoDB y coincidentes con la compilación probada para el cierre de la lectura. El JAR final también pasó el ensayo nativo de MongoDB y la regresión de ventana. [Suite](../build/release-019213/windows-suite.log) · [Cotejo](../build/release-019213/class-verification.log) · [Prueba final de MongoDB y Redis](../build/release-019213/mongo-complete.log)
+
+## 0.19.213 · Cancelación en el explorador NoSQL
+
+- Windows verificó a escala 200 % que el explorador recupera los controles al cancelar o quitar la pestaña mientras un servidor en loopback deja una solicitud pendiente. Redis cerró el socket durante `AUTH`. MongoDB interrumpió la lectura y el monitor cerró su socket al vencer el plazo del saludo. El diagnóstico inicial detectó una carga de clase posterior al cierre del cliente. El ensayo de regresión comprueba que el controlador puede terminar sin fallos de clases. [Prueba de ventana](../tests/com/nexodb/ui/NoSqlCancellationWindowTest.java) · [Registro](../build/release-019213/cancellation-retry.log)
+- El JAR de entrega repitió MongoDB Community 8.0.17 con TLS, escritura restringida y agregación en la ventana. El mismo JAR pasó el ensayo de cancelación de ambos exploradores. [Registro completo](../build/release-019213/mongo-complete.log)
+
+## En desarrollo · TLS en el explorador NoSQL
+
+- MongoDB Community 8.0.17 y Sync Driver 5.4.0 en Windows aprobaron con TLS obligatorio y una CA de laboratorio. Se rechazaron la CA ajena, la confianza predeterminada sin esa CA y la dirección IP ausente del certificado. El rechazo no afectó la conexión autorizada. También se repitieron el reemplazo revisado con permiso por colección, el rechazo con un lector y la agregación desde la ventana al 200 %. [Registro de MongoDB](../build/qa-nosql-tls-evidence/mongo.log) · [Prueba](../labs/mongo/NativeMongoExplainTest.java)
+- La ventana de Redis al 200 % en Windows completó el recorrido de selección de CA, consulta, vista previa y rechazo por ACL con un servidor RESP sintético sobre TLS. [Prueba de ventana](../build/qa-nosql-tls-evidence/redis-window/desktop.log)
+- Redis 7.0.15 en Debian x64 pasó con TLS obligatorio, usuario ACL restringido, paginación, seis tipos de clave y rechazo de escritura. Rechazó la CA ajena, la confianza predeterminada, el nombre incorrecto y el uso del certificado del servidor como CA. La conexión aprobada siguió operativa. [Consola de Debian](../build/qa-nosql-tls-evidence/redis-debian/debian-console.log) · [Laboratorio](../labs/redis/verify.sh)
+- Las clases TLS de ambos laboratorios coinciden byte a byte con las del compilado final. [Cotejo del candidato](../build/qa-nosql-tls-evidence/candidate-verification.log)
+
+## En desarrollo · Cursor del autocompletado
+
+- En macOS Intel el registro de 0.19.212 ubica el fallo en el temporizador del autocompletado. El editor ahora valida el cursor contra el mismo texto que usa para analizar o aplicar la sugerencia y descarta la sugerencia si el cursor queda fuera del documento. [Ejecución de macOS Intel](https://github.com/alexo8ec/IDE_Bases/actions/runs/49036814177/job/150835504829)
+- Windows reprodujo la excepción con un cursor obsoleto en el compilado anterior. El candidato rechazó el mismo cursor, preservó el SQL y pasó la prueba de la barra de consultas al 200 %. Queda repetir la validación en macOS Intel. [Reproducción](../build/qa-nosql-tls-evidence/editor-baseline.log) · [Pruebas del candidato](../build/qa-nosql-tls-evidence/editor.log)
+- La suite completa de Windows terminó con código 0 sobre el compilado de TLS previo al ajuste del cursor. El compilado final pasó después las pruebas dirigidas de autocompletado y barra de consultas. [Suite de Windows](../build/qa-nosql-tls-evidence/windows-suite.log)
+
+## En desarrollo · Edición MongoDB y exploración Redis
+
+- MongoDB Community 8.0.17 y Sync Driver 5.4.0 en Windows verificaron el reemplazo con permiso de lectura y actualización limitado a una colección. El ensayo rechazó una cuenta de lectura, un cambio de `_id`, una edición obsoleta por cambio de tipo BSON y la repetición de una revisión anterior. El reemplazo conservó el valor de fecha anidado y el número de documentos. [Registro](../build/qa-nosql-reviewed/mongo-final.log) · [Prueba nativa](../labs/mongo/NativeMongoExplainTest.java)
+- A escala 200 %, el explorador mantuvo visible el plan y sus métricas y el constructor ejecutó `$match` y `$count` desde el perfil de solo lectura. El perfil conservó deshabilitada la opción de editar documentos. [Prueba de ventana](../labs/mongo/NativeMongoExplainWindowTest.java)
+- Redis 7.0.15 en Debian x64 comprobó el cursor con varias páginas, seis tipos de claves, UTF-8, expiración y la diferencia entre clave ausente y operación denegada por ACL. El servidor rechazó la escritura con el perfil de exploración y la prueba confirmó que una denegación no inutiliza la conexión. [Consola del laboratorio](../build/qa-nosql-reviewed/redis-debian/debian-console.log) · [Prueba nativa](../labs/redis/NativeRedisExplorerTest.java)
+- La repetición nativa terminó las comprobaciones de un rol con `GET` y `HLEN` y agotó el tiempo al abrir la ventana con Xvfb en Debian. En Windows a escala 200 %, la ventana pasó con respuestas RESP sintéticas: selección de clave, vista previa, cambio de usuario y rechazo sin mostrar el valor anterior. [Xvfb](../build/qa-nosql-reviewed/redis-debian-final/debian-console.log) · [Ventana de Windows](../build/qa-nosql-reviewed/redis-window/desktop.log)
+- La suite de Windows pasó sobre el corte anterior al ajuste final de compatibilidad de ACL de Redis. El compilado final arrancó la CLI, pasó las regresiones dirigidas y conserva las mismas clases NoSQL verificadas en los laboratorios. [Suite](../build/qa-nosql-reviewed/windows-suite.log) · [Cotejo del compilado](../build/qa-nosql-reviewed/candidate-verification.log)
+
 ## 0.19.212 · Paquetes de escritorio
 
 - La suite completa de Windows terminó con código 0. Las 1.550 entradas del JAR compilado por la suite coinciden con las del JAR candidato. [Suite](../build/release-019212/windows-suite.log) · [Cotejo](../build/release-019212/class-and-size-verification.log)

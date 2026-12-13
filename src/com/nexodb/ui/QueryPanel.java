@@ -2338,14 +2338,20 @@ public final class QueryPanel extends JPanel {
 
     private void showCompletions(boolean forced) {
         if (!editor.isFocusOwner()) return;
-        String token = completionToken();
+        String text = completionText();
+        int caret = editor.getCaretPosition();
+        if (caret < 0 || caret > text.length()) {
+            dismissCompletions();
+            return;
+        }
+        String token = completionToken(text, caret);
         int tail = completionTail(token);
         String prefix = token.substring(tail);
         final String filterPrefix = prefix.replace("`", "").replace("\"", "").replace("[", "").toLowerCase(Locale.ROOT);
-        int caret=editor.getCaretPosition();String text=completionText();
-        boolean joinPosition=SqlJoinCompletion.atJoin(text.substring(0,caret));
-        if (!SqlColumnCompletion.inCode(text.substring(0,caret)) || !forced && !joinPosition && filterPrefix.length() < 2 && tail == 0) { completionPopup.setVisible(false);completionGeneration++;return; }
-        boolean tablePosition=Pattern.compile("(?is)\\b(?:FROM|JOIN|UPDATE|INTO)\\s+[^\\s,()]*$").matcher(text.substring(0,caret)).find();
+        String beforeCaret = text.substring(0, caret);
+        boolean joinPosition=SqlJoinCompletion.atJoin(beforeCaret);
+        if (!SqlColumnCompletion.inCode(beforeCaret) || !forced && !joinPosition && filterPrefix.length() < 2 && tail == 0) { completionPopup.setVisible(false);completionGeneration++;return; }
+        boolean tablePosition=Pattern.compile("(?is)\\b(?:FROM|JOIN|UPDATE|INTO)\\s+[^\\s,()]*$").matcher(beforeCaret).find();
         boolean qualified=tail>0&&!tablePosition;
         columnWords.clear();columnInsertions.clear();joinInsertions.clear();renderCompletions(filterPrefix,List.of(),qualified,tablePosition);
         var dialect = session == null ? DatabaseType.GENERIC : session.profile().type();
@@ -2469,9 +2475,7 @@ public final class QueryPanel extends JPanel {
         catch (javax.swing.text.BadLocationException error) { throw new IllegalStateException(error); }
     }
 
-    private String completionToken() {
-        int caret = editor.getCaretPosition();
-        String text = completionText();
+    static String completionToken(String text, int caret) {
         int start = caret;
         while (start > 0) {
             char c = text.charAt(start - 1);
@@ -2539,12 +2543,17 @@ public final class QueryPanel extends JPanel {
     private void acceptCompletion() {
         String selected = completionList.getSelectedValue();
         if (selected == null) return;
+        String text = completionText();
         int caret = editor.getCaretPosition();
-        String token = completionToken();
+        if (caret < 0 || caret > text.length()) {
+            dismissCompletions();
+            return;
+        }
+        String token = completionToken(text, caret);
         if(joinInsertions.containsKey(selected)){replaceCompletion(caret-token.length(),caret,joinInsertions.get(selected));return;}
         if(tableWords.contains(selected) && !columnInsertions.containsKey(selected)){
             String quote=session!=null&&(session.profile().type()==com.nexodb.model.DatabaseType.MYSQL||session.profile().type()==com.nexodb.model.DatabaseType.MARIADB)?"`":"\"";
-            var edit=SqlTableAliases.complete(completionText(),caret,selected,quote);
+            var edit=SqlTableAliases.complete(text,caret,selected,quote);
             if(edit!=null){replaceCompletion(edit.start(),edit.end(),edit.insertion());return;}
         }
         int tail = completionTail(token);

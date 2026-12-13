@@ -1,13 +1,17 @@
 package com.nexodb.db;
 
 import java.net.*;
+import javax.net.ssl.SSLContext;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 /** Reflection bridge to the official MongoDB Sync Driver jars selected by the user. */
@@ -33,8 +37,13 @@ public final class MongoNativeClient implements AutoCloseable {
     };
     private final URLClassLoader loader;
     private final Object client;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     public MongoNativeClient(Path driverFolder, String uri) throws Exception {
+        this(driverFolder, uri, null);
+    }
+
+    public MongoNativeClient(Path driverFolder, String uri, SSLContext authority) throws Exception {
         if (driverFolder == null || !Files.isDirectory(driverFolder)) {
             throw new IllegalArgumentException("Selecciona la carpeta que contiene mongodb-driver-sync, mongodb-driver-core y bson.");
         }
@@ -46,8 +55,49 @@ public final class MongoNativeClient implements AutoCloseable {
         }
         if (urls.isEmpty()) throw new IllegalArgumentException("La carpeta del controlador MongoDB no contiene archivos JAR.");
         loader = new URLClassLoader(urls.toArray(URL[]::new), MongoNativeClient.class.getClassLoader());
-        Class<?> clients = Class.forName("com.mongodb.client.MongoClients", true, loader);
-        client = clients.getMethod("create", String.class).invoke(null, uri);
+        try {
+            Class<?> clients = mongoClass("com.mongodb.client.MongoClients");
+            if (authority == null) {
+                client = clients.getMethod("create", String.class).invoke(null, uri);
+            } else {
+                Class<?> settings = mongoClass("com.mongodb.MongoClientSettings");
+                client = clients.getMethod("create", settings).invoke(null, tlsSettings(settings, uri, authority));
+            }
+        } catch (Exception | LinkageError error) {
+            try { loader.close(); } catch (java.io.IOException closeFailure) { error.addSuppressed(closeFailure); }
+            throw error;
+        }
+    }
+
+    private Class<?> mongoClass(String name) throws ClassNotFoundException {
+        return Class.forName(name, true, loader);
+    }
+
+    private Object tlsSettings(Class<?> settings, String uri, SSLContext context) throws Exception {
+        Class<?> connectionString = mongoClass("com.mongodb.ConnectionString");
+        Class<?> sslBuilder = mongoClass("com.mongodb.connection.SslSettings$Builder");
+        Class<?> block = mongoClass("com.mongodb.Block");
+        Method enable = sslBuilder.getMethod("enabled", boolean.class);
+        Method validateName = sslBuilder.getMethod("invalidHostNameAllowed", boolean.class);
+        Method configureContext = sslBuilder.getMethod("context", SSLContext.class);
+        Object setTls = Proxy.newProxyInstance(loader, new Class<?>[]{block}, (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "apply" -> {
+                    enable.invoke(args[0], true);
+                    validateName.invoke(args[0], false);
+                    configureContext.invoke(args[0], context);
+                    return null;
+                }
+                case "toString" -> { return "AdisDB TLS settings"; }
+                case "equals" -> { return proxy == args[0]; }
+                case "hashCode" -> { return System.identityHashCode(proxy); }
+                default -> throw new UnsupportedOperationException(method.getName());
+            }
+        });
+        Object builder = settings.getMethod("builder").invoke(null);
+        invoke(builder, "applyConnectionString", connectionString, connectionString.getConstructor(String.class).newInstance(uri));
+        invoke(builder, "applyToSslSettings", block, setTls);
+        return invoke(builder, "build");
     }
 
     public List<String> databases() throws Exception { return databases(MAX_DATABASES, () -> false); }
@@ -90,6 +140,87 @@ public final class MongoNativeClient implements AutoCloseable {
         Class<?> concern = Class.forName("com.mongodb.WriteConcern", true, loader);
         Class<?> collectionType = Class.forName("com.mongodb.client.MongoCollection", true, loader);
         return collectionType.getMethod("withWriteConcern", concern).invoke(selected, concern.getField("ACKNOWLEDGED").get(null));
+    }
+
+    public String documentForReview(String database, String collection, String idJson,
+                                    BooleanSupplier cancelled) throws Exception {
+        checkCancelled(cancelled);
+        var arrayType = Class.forName("org.bson.BsonArray", true, loader);
+        Object array = arrayType.getMethod("parse", String.class).invoke(null, "[" + idJson + "]");
+        List<?> ids = (List<?>) invoke(array, "getValues");
+        if (ids.size() != 1) throw new IllegalArgumentException("Indica un único valor JSON para _id.");
+        Object selected = reviewCollection(database, collection);
+        String document = currentReview(selected, bsonValueJson(ids.get(0)));
+        checkCancelled(cancelled);
+        if (document == null) throw new IllegalArgumentException("No se encontró el documento con ese _id.");
+        return document;
+    }
+
+    private String currentReview(Object collection, String idJson) throws Exception {
+        Object filter = parseBsonDocument("{\"_id\":{\"$eq\":" + idJson + "}}");
+        Object cursor = invokeCompatible(collection, "find", filter);
+        cursor = invokeCompatible(cursor, "collation", binaryCollation());
+        cursor = invokeCompatible(cursor, "maxTime", (long) QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        Object document = invoke(cursor, "first");
+        return document == null ? null : reviewJson(document);
+    }
+
+    /** Replaces a single reviewed document if the server still matches the snapshot. */
+    public boolean replaceReviewed(String database, String collection, String original, String edited) throws Exception {
+        Object before = parseBsonDocument(original);
+        Object after = parseBsonDocument(edited);
+        Object id = asMap(before).get("_id");
+        if (id == null || !id.equals(asMap(after).get("_id"))) {
+            throw new IllegalArgumentException("Conserva el valor y el tipo BSON de _id.");
+        }
+        String idJson = bsonValueJson(id);
+        Object selected = reviewCollection(database, collection);
+        if (!original.equals(currentReview(selected, idJson))) return false;
+        Object filter = parseBsonDocument("{\"_id\":{\"$eq\":" + idJson
+                + "},\"$expr\":{\"$eq\":[\"$$ROOT\",{\"$literal\":" + original + "}]}}");
+        Class<?> optionsType = Class.forName("com.mongodb.client.model.ReplaceOptions", true, loader);
+        Object options = optionsType.getConstructor().newInstance();
+        invokeCompatible(options, "collation", binaryCollation());
+        Object result = invokeCompatible(selected, "replaceOne", filter, after, options);
+        Class<?> resultType = Class.forName("com.mongodb.client.result.UpdateResult", true, loader);
+        return (Long) resultType.getMethod("getMatchedCount").invoke(result) == 1;
+    }
+
+    private Object reviewCollection(String database, String collection) throws Exception {
+        Class<?> document = Class.forName("org.bson.BsonDocument", true, loader);
+        return invoke(writableCollection(database, collection), "withDocumentClass", Class.class, document);
+    }
+
+    private Object binaryCollation() throws Exception {
+        Class<?> type = Class.forName("com.mongodb.client.model.Collation", true, loader);
+        Object builder = type.getMethod("builder").invoke(null);
+        return invoke(invokeCompatible(builder, "locale", "simple"), "build");
+    }
+
+    private Object parseBsonDocument(String json) throws Exception {
+        if (json == null || json.length() > MAX_PREVIEW_CHARS || !json.strip().endsWith("}")) {
+            throw new IllegalArgumentException("El documento JSON excede el tamaño de revisión o está incompleto.");
+        }
+        return Class.forName("org.bson.BsonDocument", true, loader).getMethod("parse", String.class).invoke(null, json);
+    }
+
+    private String bsonValueJson(Object value) throws Exception {
+        Class<?> type = Class.forName("org.bson.BsonDocument", true, loader);
+        Class<?> bsonValue = Class.forName("org.bson.BsonValue", true, loader);
+        Object wrapper = type.getConstructor(String.class, bsonValue).newInstance("value", value);
+        String json = reviewJson(wrapper);
+        return json.substring(json.indexOf(':') + 1, json.lastIndexOf('}')).strip();
+    }
+
+    private String reviewJson(Object document) throws Exception {
+        Class<?> settingsType = Class.forName("org.bson.json.JsonWriterSettings", true, loader);
+        Class<?> mode = Class.forName("org.bson.json.JsonMode", true, loader);
+        Object builder = settingsType.getMethod("builder").invoke(null);
+        invokeCompatible(builder, "outputMode", mode.getField("EXTENDED").get(null));
+        var settings = invoke(invokeCompatible(builder, "indent", true), "build");
+        String json = Objects.toString(invoke(document, "toJson", settingsType, settings), "{}");
+        if (json.length() > MAX_PREVIEW_CHARS) throw new IllegalArgumentException("El documento supera el límite de revisión.");
+        return json;
     }
 
     public List<String> find(String database, String collection, int limit) throws Exception {
@@ -253,6 +384,9 @@ public final class MongoNativeClient implements AutoCloseable {
                                   String authDatabase, boolean tls) {
         String rawHost = Objects.requireNonNullElse(host, "").trim();
         if (rawHost.isBlank()) throw new IllegalArgumentException("Indica el host de MongoDB.");
+        if (rawHost.matches("(?s).*[/\\\\@?#,\\s].*")) {
+            throw new IllegalArgumentException("Indica un host MongoDB sin URI, credenciales ni opciones.");
+        }
         String normalizedHost = rawHost.contains(":") && !rawHost.startsWith("[") ? "[" + rawHost + "]" : rawHost;
         int normalizedPort = port > 0 ? port : 27017;
         String user = Objects.requireNonNullElse(username, "").trim();
@@ -262,8 +396,9 @@ public final class MongoNativeClient implements AutoCloseable {
         StringBuilder options = new StringBuilder();
         if (!auth.isBlank()) options.append("authSource=").append(encode(auth));
         if (tls) { if (!options.isEmpty()) options.append('&'); options.append("tls=true"); }
-        return "mongodb://" + credentials + normalizedHost + ":" + normalizedPort + "/"
-                + (options.isEmpty() ? "" : "?" + options);
+        if (!options.isEmpty()) options.append('&');
+        options.append("serverSelectionTimeoutMS=8000&connectTimeoutMS=7000&socketTimeoutMS=12000");
+        return "mongodb://" + credentials + normalizedHost + ":" + normalizedPort + "/?" + options;
     }
 
     private static List<String> strings(Object value, int maximum, BooleanSupplier cancelled) throws Exception {
@@ -419,7 +554,16 @@ public final class MongoNativeClient implements AutoCloseable {
     }
 
     public void close() {
-        try { invoke(client, "close"); } catch (Exception ignored) { }
-        try { loader.close(); } catch (Exception ignored) { }
+        if (!closed.compareAndSet(false, true)) return;
+        try {
+            invoke(client, "close");
+        } catch (Exception ignored) {
+        } finally {
+            // An initial hello can still be waiting for its socket timeout after client.close().
+            URLClassLoader driverLoader = loader;
+            CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(() -> {
+                try { driverLoader.close(); } catch (java.io.IOException ignored) { }
+            });
+        }
     }
 }

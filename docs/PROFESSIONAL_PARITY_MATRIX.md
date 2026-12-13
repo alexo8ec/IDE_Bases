@@ -1,5 +1,12 @@
 # Matriz de paridad profesional
 
+## En desarrollo · MongoDB Compass y Redis Insight
+
+| Referente | Capacidad de AdisDB | Cobertura pendiente |
+|---|---|---|
+| MongoDB Compass | Reemplazo revisado por `_id` con JSON extendido y comprobación del documento. Constructor de etapas y TLS con CA privada. | Edición por campo, comparación documental, previsualización por etapa y ensayos de otras topologías. [Compass](https://www.mongodb.com/docs/compass/create-agg-pipeline/) |
+| Redis Insight | Exploración con patrón y cursor, base lógica, ACL, tipos, TTL, vista previa y TLS con CA privada. | Edición de valores y TTL, administración de ACL y recorridos en clúster y Sentinel. [Redis Insight](https://redis.io/docs/latest/operate/redisinsight/) |
+
 ## En desarrollo · Revisión del destino y del rollback en Database DevOps
 
 AdisDB comprueba que el rollback recupere la huella estructural y vuelve a comprobar el esquema del destino antes de desplegar. La verificación se extiende a los cambios de definición y estado de los objetos programables visibles. Queda probar `apply` contra una base de staging separada del runner. [Pruebas](TEST_MATRIX.md#en-desarrollo--validación-de-objetos-programables)

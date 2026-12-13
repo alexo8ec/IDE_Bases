@@ -41,6 +41,7 @@ public final class CompletionInteractionTest {
                 if(!editor.getText().contains("AS v\t WHERE"))throw new AssertionError("Tab without completion must indent");
                 checkColumnAcceptance(panel, editor, popup, list, model);
                 checkAutomaticAlias(panel,editor,list,model,accept);
+                checkStaleCaret(panel, editor, popup, list, model, accept);
                 checkEscape(panel, editor, popup);
                 editor.setText("");
                 editor.getDocument().insertString(0, "select ", null);
@@ -68,9 +69,7 @@ public final class CompletionInteractionTest {
         insertions.put(dotted, new Suggestion(dotted, dotted, dotted, "customers", "Outer.Alias"));
         model.clear();model.addElement(dotted);list.setSelectedIndex(0);
         editor.setText("SELECT \"Outer.Alias With Space\".di");editor.setCaretPosition(editor.getDocument().getLength());
-        Method token = QueryPanel.class.getDeclaredMethod("completionToken");
-        token.setAccessible(true);
-        if (!"\"Outer.Alias With Space\".di".equals(token.invoke(panel)))
+        if (!"\"Outer.Alias With Space\".di".equals(token(editor)))
             throw new AssertionError("The quoted qualifier must be kept as a single token");
         accept.invoke(panel);
         if (!editor.getText().equals("SELECT \"Outer.Alias With Space\".\"display.name\""))
@@ -89,8 +88,7 @@ public final class CompletionInteractionTest {
                     editor.restoreText(before.replace("\n", newline));
                     editor.getDocument().putProperty(javax.swing.text.DefaultEditorKit.EndOfLineStringProperty, newline);
                     editor.setCaretPosition(prefix.length() + typed.length());
-                    Method token = QueryPanel.class.getDeclaredMethod("completionToken");token.setAccessible(true);
-                    if (!("c." + typed).equals(token.invoke(panel))) throw new AssertionError("Completion filtering must use document offsets");
+                    if (!("c." + typed).equals(token(editor))) throw new AssertionError("Completion filtering must use document offsets");
                     model.clear();model.addElement("identificacion");list.setSelectedIndex(0);
                     popup.setVisible(true);
                     if (key == 0) {
@@ -112,6 +110,38 @@ public final class CompletionInteractionTest {
                     if (!expected.equals(editor.getDocument().getText(0, editor.getDocument().getLength()))) throw new AssertionError("Column completion must redo in one step");
                 }
             }
+        }
+    }
+
+    private static String token(SqlEditorPane editor) throws Exception {
+        var document = editor.getDocument();
+        return QueryPanel.completionToken(document.getText(0, document.getLength()), editor.getCaretPosition());
+    }
+
+    private static void checkStaleCaret(QueryPanel panel, SqlEditorPane editor, JPopupMenu popup,
+                                        JList<String> list, DefaultListModel<String> model, Method accept) throws Exception {
+        String text = "sele";
+        editor.setText(text);
+        var originalCaret = editor.getCaret();
+        var stale = new java.util.concurrent.atomic.AtomicBoolean();
+        var caret = new javax.swing.text.DefaultCaret() {
+            @Override public int getDot() { return stale.get() ? text.length() + 2 : super.getDot(); }
+        };
+        editor.setCaret(caret);
+        try {
+            editor.setCaretPosition(text.length());
+            model.clear();
+            model.addElement("SELECT");
+            list.setSelectedIndex(0);
+            popup.setVisible(true);
+            stale.set(true);
+            accept.invoke(panel);
+            if (!text.equals(editor.getText()) || popup.isVisible()) {
+                throw new AssertionError("A stale caret must dismiss completion without editing the document");
+            }
+        } finally {
+            stale.set(false);
+            editor.setCaret(originalCaret);
         }
     }
 
