@@ -11,9 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 
-/** Native RESP2 browser. Redis enforces the permissions of the authenticated account. */
+/** Native RESP2 client. Redis enforces the permissions of the authenticated account. */
 public final class RedisNativeClient implements AutoCloseable {
     public record Key(String name, String type, long ttl, String preview) {}
+    public record TextReview(String key, String account, String value, long expiresAtMillis,
+                             SocketAddress remote, boolean tls, int database) {}
+
+    private static final int MAX_EDIT_BYTES = 64 * 1024;
+
     public record ScanPage(List<String> names, String nextCursor, int deniedKeys, int binaryKeys) {
         public ScanPage { names = List.copyOf(names); }
     }
@@ -27,6 +32,7 @@ public final class RedisNativeClient implements AutoCloseable {
     private final Socket socket;
     private final InputStream input;
     private final OutputStream output;
+    private int selectedDatabase;
 
     public RedisNativeClient(String host, int port, boolean tls, String user, char[] password) throws Exception {
         this(host, port, tls, user, password, null);
@@ -79,11 +85,12 @@ public final class RedisNativeClient implements AutoCloseable {
         }
     }
 
-    public void selectDatabase(int index) throws Exception {
+    public synchronized void selectDatabase(int index) throws Exception {
         if (index < 0) throw new IllegalArgumentException("La base de Redis debe ser un número no negativo.");
-        if (index > 0 && !"OK".equals(call("SELECT", Integer.toString(index)))) {
+        if (index != selectedDatabase && !"OK".equals(call("SELECT", Integer.toString(index)))) {
             throw new IOException("Redis no confirmó el cambio de base lógica.");
         }
+        selectedDatabase = index;
     }
 
     public ScanPage scanPage(String cursor, String pattern, int count, BooleanSupplier cancelled) throws Exception {
@@ -164,6 +171,74 @@ public final class RedisNativeClient implements AutoCloseable {
             case "stream" -> display(call("XLEN", name)) + " elemento(s)";
             default -> "";
         };
+    }
+
+    public synchronized TextReview reviewText(String key) throws Exception {
+        try {
+            call("WATCH", key);
+            TextReview review = watchedText(key);
+            call("MULTI");
+            if (!(call("EXEC") instanceof List<?> verified) || !verified.isEmpty()) {
+                throw new IOException("La clave de Redis cambió durante la revisión.");
+            }
+            return review;
+        } catch (Exception failure) {
+            // Closing the dedicated connection discards any watch or queued transaction.
+            close();
+            throw failure;
+        }
+    }
+
+    public synchronized void replaceText(TextReview approved, String replacement,
+                                         BooleanSupplier cancelled) throws Exception {
+        if (replacement.length() > MAX_EDIT_BYTES || !StandardCharsets.UTF_8.newEncoder().canEncode(replacement)
+                || replacement.getBytes(StandardCharsets.UTF_8).length > MAX_EDIT_BYTES) {
+            throw new IllegalArgumentException("El valor de Redis debe ser texto UTF-8 de hasta 64 KiB.");
+        }
+        try {
+            checkCancelled(cancelled);
+            call("WATCH", approved.key());
+            if (!approved.equals(watchedText(approved.key()))) {
+                throw new IOException("La clave, su vencimiento o el usuario ACL cambió. Revisa el valor otra vez.");
+            }
+            call("MULTI");
+            if (!"QUEUED".equals(call("SET", approved.key(), replacement, "XX", "KEEPTTL"))) {
+                throw new IOException("Redis no confirmó que recibió el cambio para su ejecución.");
+            }
+            checkCancelled(cancelled);
+            Object reply;
+            try {
+                reply = call("EXEC");
+            } catch (CommandRejected rejected) {
+                throw rejected;
+            } catch (IOException interrupted) {
+                throw new IOException("Redis no confirmó el resultado. Vuelve a leer la clave antes de intentar otro cambio.",
+                        interrupted);
+            }
+            if (reply == null) throw new IOException("La clave de Redis cambió antes de guardar.");
+            if (!(reply instanceof List<?> results) || results.size() != 1 || !"OK".equals(results.get(0))) {
+                throw new IOException("Redis no confirmó el reemplazo de la clave.");
+            }
+        } catch (Exception failure) {
+            close();
+            throw failure;
+        }
+    }
+
+    private TextReview watchedText(String key) throws Exception {
+        String account = identity();
+        if (account.isBlank()) throw new IOException("La edición requiere una identidad ACL verificable.");
+        if (!"string".equals(type(key))) throw new IOException("Selecciona una clave existente de tipo string.");
+        Object expiration = call("PEXPIRETIME", key);
+        if (!(expiration instanceof Long expiresAt) || expiresAt < -1) {
+            throw new IOException("La clave de Redis no existe o ya expiró.");
+        }
+        Object sample = call("GETRANGE", key, "0", Integer.toString(MAX_EDIT_BYTES));
+        if (!(sample instanceof String value) || value.getBytes(StandardCharsets.UTF_8).length > MAX_EDIT_BYTES) {
+            throw new IOException("La edición admite valores de texto UTF-8 de hasta 64 KiB.");
+        }
+        return new TextReview(key, account, value, expiresAt, socket.getRemoteSocketAddress(),
+                socket instanceof SSLSocket, selectedDatabase);
     }
 
     public String type(String name) throws Exception { return display(call("TYPE", name)); }

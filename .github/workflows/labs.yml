@@ -63,20 +63,30 @@ jobs:
         run: python tools/verify-desktop.py --dist-root "${{ env.ADISDB_PACKAGE_DIR }}"
       - name: Verificar los recorridos de escritorio en pantalla virtual
         if: runner.os == 'Linux'
+        env:
+          ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
         run: |
           if ! command -v xvfb-run >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y xvfb
           fi
-          xvfb-run -a -s "-screen 0 1920x1080x24" python tools/verify-desktop.py --graphical-only
+          xvfb-run -a -s "-screen 0 1920x1080x24" python tools/verify-desktop.py --bundled-desktop \
+            --dist-root "$ADISDB_PACKAGE_DIR" --receipt-dir "$RUNNER_TEMP/adisdb-native" --revision "$(git rev-parse HEAD)"
       - name: Verificar los recorridos con ventanas del sistema
         if: runner.os == 'Windows'
-        run: python tools/verify-desktop.py --graphical-only
+        env:
+          ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
+        shell: pwsh
+        run: |
+          python tools/verify-desktop.py --bundled-desktop --dist-root $env:ADISDB_PACKAGE_DIR `
+            --receipt-dir (Join-Path $env:RUNNER_TEMP 'adisdb-native') --revision (git rev-parse HEAD)
       - name: Verificar las ventanas del paquete de macOS
         if: runner.os == 'macOS'
         env:
           ADISDB_PACKAGE_DIR: ${{ inputs.artifact != '' && format('{0}/adisdb-candidate/packages', runner.temp) || 'dist' }}
-        run: python tools/verify-desktop.py --bundled-macos --dist-root "$ADISDB_PACKAGE_DIR"
+        run: |
+          python tools/verify-desktop.py --bundled-desktop --dist-root "$ADISDB_PACKAGE_DIR" \
+            --receipt-dir "$RUNNER_TEMP/adisdb-native" --revision "$(git rev-parse HEAD)"
       - name: Verificar actualización y recuperación con paquetes completos en macOS
         if: runner.os == 'macOS' && inputs.previous_macos_revision != ''
         env:
@@ -95,6 +105,12 @@ jobs:
           esac
           git show "FETCH_HEAD:dist/$asset" > "$previous_dist/$asset"
           python tools/verify-desktop.py --dist-root "$ADISDB_PACKAGE_DIR" --previous-macos-dist "$previous_dist"
+      - name: Guardar el recibo del paquete probado
+        uses: actions/upload-artifact@v4
+        with:
+          name: adisdb-native-${{ matrix.os }}
+          path: ${{ runner.temp }}/adisdb-native/*.json
+          if-no-files-found: error
 
   sandbox:
     if: inputs.previous_macos_revision == ''

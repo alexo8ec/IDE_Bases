@@ -9,8 +9,10 @@ import subprocess
 import tempfile
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
+from release_evidence import digest as sha256, evidence_release, package_evidence
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
@@ -51,11 +53,6 @@ FIXTURES = (
     "util.BackgroundOperationsTest",
     "util.SecureDownloadTest",
 )
-
-
-def sha256(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def ensure_drivers(build):
@@ -171,12 +168,13 @@ def graphical_regressions(build, packaged_app=None, packaged_java=None):
                            cwd=profile, env=env, check=True, timeout=60)
 
 
-def host_package(dist, *, previous=False):
+def host_package(dist, *, previous=False, manifest=None):
     systems = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
     cpus = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
     system = systems[platform.system()]
     key = f"{system}-{cpus[platform.machine().lower()]}"
-    manifest = json.loads((dist / "update-manifest.json").read_text(encoding="utf-8-sig"))
+    if manifest is None:
+        manifest = json.loads((dist / "update-manifest.json").read_text(encoding="utf-8-sig"))
     expected_version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
     if not previous and manifest["version"] != expected_version:
         raise ValueError(f"Manifest reports {manifest['version']} instead of VERSION {expected_version}")
@@ -190,12 +188,7 @@ def host_package(dist, *, previous=False):
 def macos_graphical_regressions(build, dist):
     if platform.system() != "Darwin":
         raise ValueError("The macOS package window test requires macOS")
-    _, key, version, package = host_package(dist)
-    with tempfile.TemporaryDirectory(prefix="adisdb-macos-windows-") as directory:
-        subprocess.run(["/usr/bin/ditto", "-x", "-k", package, directory], check=True)
-        contents = Path(directory) / "AdisDB.app" / "Contents"
-        graphical_regressions(build, contents / "Resources/app", contents / "runtime/Contents/Home/bin/java")
-    print(f"{key}: AdisDB {version} passed window tests with the packaged Java runtime and application", flush=True)
+    packaged_graphical_regressions(build, dist, check_launch=False)
 
 
 def macos_transition(build, dist, previous_dist):
@@ -214,8 +207,9 @@ def macos_transition(build, dist, previous_dist):
                         previous, package, previous_version], cwd=ROOT, check=True, timeout=180)
 
 
-def package_smoke(dist):
-    system, key, expected_version, package = host_package(dist)
+@contextmanager
+def native_package(dist, manifest=None):
+    system, key, expected_version, package = host_package(dist, manifest=manifest)
     with tempfile.TemporaryDirectory(prefix="adisdb-native-package-") as directory:
         folder = Path(directory)
         if system == "linux":
@@ -224,30 +218,64 @@ def package_smoke(dist):
             subprocess.run(["dpkg", f"--root={folder}", f"--log={folder / 'dpkg.log'}", "--force-not-root",
                             "--unpack", package], check=True)
             install = folder / "opt" / "nexodb-studio"
-            command = [install / "runtime/bin/java", "-jar", install / "app/nexodb-studio.jar"]
+            app, java = install / "app", install / "runtime/bin/java"
+            command = [java, "-jar", app / "nexodb-studio.jar"]
         elif system == "macos":
             subprocess.run(["/usr/bin/ditto", "-x", "-k", package, folder], check=True)
-            command = [folder / "AdisDB.app/Contents/MacOS/AdisDB"]
+            contents = folder / "AdisDB.app" / "Contents"
+            app, java = contents / "Resources/app", contents / "runtime/Contents/Home/bin/java"
+            command = [contents / "MacOS/AdisDB"]
         else:
             with zipfile.ZipFile(package) as archive:
                 archive.extractall(folder)
+            app, java = folder / "app", None
             command = [folder / "AdisDB.exe"]
-        result = subprocess.run([*command, "--cli", "version"], cwd=folder, capture_output=True,
-                                text=True, encoding="utf-8", check=True, timeout=40)
-        if system == "windows" and not result.stdout.strip():
-            # The GUI launcher may suppress stdout. A rejected CLI invocation must
-            # still return the Java application's exit code.
-            rejected = subprocess.run([*command, "--cli", "migration"], cwd=folder,
-                                      capture_output=True, timeout=40)
-            if rejected.returncode != 2:
-                raise ValueError(f"{key}: bundled launcher did not return the expected CLI error")
-            with zipfile.ZipFile(folder / "app/nexodb-studio.jar") as app:
-                version = app.read("com/nexodb/version.txt").decode("utf-8").strip()
-        else:
-            version = json.loads(result.stdout)["version"]
-        if version != expected_version:
-            raise ValueError(f"{key}: package reports {version} instead of {expected_version}")
-        print(f"{key}: bundled runtime started AdisDB {version}", flush=True)
+        yield system, key, expected_version, folder, app, java, command
+
+
+def check_native_launch(system, key, expected_version, folder, app, command):
+    result = subprocess.run([*command, "--cli", "version"], cwd=folder, capture_output=True,
+                            text=True, encoding="utf-8", check=True, timeout=40)
+    if system == "windows" and not result.stdout.strip():
+        # The GUI launcher may suppress stdout. Check the CLI exit code as well.
+        rejected = subprocess.run([*command, "--cli", "migration"], cwd=folder, capture_output=True, timeout=40)
+        if rejected.returncode != 2:
+            raise ValueError(f"{key}: bundled launcher did not return the expected CLI error")
+        with zipfile.ZipFile(app / "nexodb-studio.jar") as jar:
+            version = jar.read("com/nexodb/version.txt").decode("utf-8").strip()
+    else:
+        version = json.loads(result.stdout)["version"]
+    if version != expected_version:
+        raise ValueError(f"{key}: package reports {version} instead of {expected_version}")
+    print(f"{key}: bundled runtime started AdisDB {version}", flush=True)
+
+
+def package_smoke(dist):
+    with native_package(dist) as (system, key, version, folder, app, _, command):
+        check_native_launch(system, key, version, folder, app, command)
+
+
+def packaged_graphical_regressions(build, dist, receipt_dir=None, revision=None, *, check_launch=True):
+    release, platforms = evidence_release(dist, revision) if receipt_dir is not None else (None, None)
+    manifest = None if release is None else {"version": release["version"], "platforms": platforms}
+    with native_package(dist, manifest) as (system, key, version, folder, app, java, command):
+        if receipt_dir is not None:
+            receipt = receipt_dir / f"{key}.json"
+            if receipt.exists() or not check_launch:
+                raise ValueError(f"{key}: el recibo requiere una ejecución nueva con prueba del lanzador.")
+            if sha256(app / "nexodb-studio.jar") != release["applicationJarSha256"]:
+                raise ValueError(f"{key}: el JAR del paquete difiere del informe del candidato.")
+        if check_launch:
+            check_native_launch(system, key, version, folder, app, command)
+        graphical_regressions(build, app, java)
+        print(f"{key}: AdisDB {version} passed window tests with the packaged application", flush=True)
+        if receipt_dir is not None:
+            if evidence_release(dist, revision) != (release, platforms):
+                raise ValueError(f"{key}: cambió el candidato durante la prueba.")
+            receipt_dir.mkdir(parents=True, exist_ok=True)
+            with receipt.open("x", encoding="utf-8") as file:
+                json.dump(release | package_evidence(key, platforms[key]), file, indent=2)
+                file.write("\n")
 
 
 if __name__ == "__main__":
@@ -257,13 +285,20 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--drivers-only", action="store_true")
     modes.add_argument("--graphical-only", action="store_true")
+    modes.add_argument("--bundled-desktop", action="store_true")
     modes.add_argument("--bundled-macos", action="store_true")
     modes.add_argument("--previous-macos-dist", type=Path)
+    parser.add_argument("--receipt-dir", type=Path)
+    parser.add_argument("--revision")
     args = parser.parse_args()
+    if (args.receipt_dir is None) != (args.revision is None) or (args.receipt_dir and not args.bundled_desktop):
+        parser.error("--receipt-dir and --revision require --bundled-desktop and must be used together")
     if args.drivers_only:
         ensure_drivers(args.build_root.resolve())
     elif args.graphical_only:
         graphical_regressions(args.build_root.resolve())
+    elif args.bundled_desktop:
+        packaged_graphical_regressions(args.build_root.resolve(), args.dist_root.resolve(), args.receipt_dir, args.revision)
     elif args.bundled_macos:
         macos_graphical_regressions(args.build_root.resolve(), args.dist_root.resolve())
     elif args.previous_macos_dist:

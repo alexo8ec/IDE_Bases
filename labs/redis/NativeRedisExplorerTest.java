@@ -85,11 +85,94 @@ public final class NativeRedisExplorerTest {
                 check(owner.ping().equals("PONG"), "Another TLS connection changed this connection's trust");
                 System.out.println("Redis TLS: accepted explicit CA, rejected default/unrelated CAs, wrong name and server leaf as trust");
             }
+            verifyTextEditing(owner, port, secret, trust);
             if ("1".equals(System.getenv("ADISDB_REDIS_GRAPHICAL"))) {
                 com.nexodb.ui.NativeRedisExplorerWindowTest.verify(port, secret, authority);
             }
         }
     }
+
+    private static void verifyTextEditing(RedisNativeClient owner, int port, String secret, SSLContext trust) throws Exception {
+        String key = "qa:editable-ñ";
+        owner.call("SET", key, "antes 😀", "EX", "600");
+        owner.call("SET", "qa:permanent", "original");
+        owner.call("SET", "qa:large", "x".repeat(65537));
+        owner.call("ACL", "SETUSER", "editor", "on", ">" + secret, "~qa:*",
+                "+acl|whoami", "+watch", "+multi", "+exec", "+type", "+pexpiretime", "+getrange", "+set", "+select", "+ttl");
+        owner.call("ACL", "SETUSER", "reviewer", "on", ">" + secret, "~qa:*",
+                "+acl|whoami", "+watch", "+multi", "+exec", "+type", "+pexpiretime", "+getrange");
+
+        try (var editor = connect(port, "editor", secret, trust)) {
+            var review = editor.reviewText(key);
+            check(review.value().equals("antes 😀"), "Review did not contain the complete value");
+            editor.replaceText(review, "después 😀\nsegunda línea", () -> false);
+            check("después 😀\nsegunda línea".equals(owner.call("GET", key))
+                    && Long.valueOf(review.expiresAtMillis()).equals(owner.call("PEXPIRETIME", key)),
+                    "Replacement changed the text encoding or expiration");
+            var permanent = editor.reviewText("qa:permanent");
+            editor.replaceText(permanent, "", () -> false);
+            check("".equals(owner.call("GET", "qa:permanent")) && owner.call("TTL", "qa:permanent").equals(-1L),
+                    "Empty text or persistent TTL was lost");
+        }
+
+        try (var editor = connect(port, "editor", secret, trust)) {
+            var review = editor.reviewText(key);
+            owner.call("PEXPIRE", key, "90000");
+            fails(() -> editor.replaceText(review, "stale", () -> false), "vencimiento");
+            check(owner.call("GET", key).equals(review.value()), "Stale review overwrote text");
+        }
+        try (var editor = connect(port, "editor", secret, trust)) {
+            var review = editor.reviewText(key);
+            int[] checks = {0};
+            fails(() -> editor.replaceText(review, "race", () -> {
+                if (++checks[0] == 2) {
+                    try {
+                        owner.call("SET", key, "concurrente", "KEEPTTL");
+                    } catch (Exception e) { throw new AssertionError(e); }
+                }
+                return false;
+            }), "antes de guardar");
+            check(owner.call("GET", key).equals("concurrente"), "An EXEC race overwrote another writer");
+        }
+        try (var reviewer = connect(port, "reviewer", secret, trust)) {
+            var review = reviewer.reviewText(key);
+            rejects(() -> { reviewer.replaceText(review, "denegado", () -> false); return null; });
+            check(owner.call("GET", key).equals("concurrente"), "A read-only account modified the key");
+        }
+        try (var editor = connect(port, "editor", secret, trust)) {
+            var review = editor.reviewText(key);
+            try (var other = connect(port, "reviewer", secret, trust)) {
+                fails(() -> other.replaceText(review, "otra cuenta", () -> false), "usuario ACL");
+            }
+            editor.selectDatabase(1);
+            owner.selectDatabase(1);
+            owner.call("SET", key, review.value(), "PXAT", Long.toString(review.expiresAtMillis()));
+            fails(() -> editor.replaceText(review, "otra base", () -> false), "usuario ACL");
+            check(owner.call("GET", key).equals(review.value()), "A review crossed database boundaries");
+            owner.selectDatabase(0);
+        }
+        try (var editor = connect(port, "editor", secret, trust)) {
+            var review = editor.reviewText(key);
+            owner.call("DEL", key);
+            fails(() -> editor.replaceText(review, "resurrected", () -> false), "existente");
+            check(owner.call("EXISTS", key).equals(0L), "An obsolete review recreated a key");
+        }
+        try (var editor = connect(port, "editor", secret, trust)) {
+            fails(() -> editor.reviewText("qa:large"), "64 KiB");
+        }
+        System.out.println("Redis text editing: OK (UTF-8, exact TTL, empty text, ACL, database drift, concurrent writes and missing key)");
+    }
+
+    private static void fails(CheckedAction action, String message) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError("Expected the operation to be rejected");
+        } catch (java.io.IOException expected) {
+            check(expected.getMessage().contains(message), "Unexpected rejection: " + expected.getMessage());
+        }
+    }
+
+    @FunctionalInterface private interface CheckedAction { void run() throws Exception; }
 
     private static RedisNativeClient connect(int port, String user, String secret, SSLContext trust) throws Exception {
         return new RedisNativeClient(trust == null ? "127.0.0.1" : "localhost", port, trust != null, user, secret.toCharArray(), trust);

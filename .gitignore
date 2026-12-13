@@ -17,6 +17,7 @@
 !/dist/release-manifest.json
 !/dist/SHA256SUMS.txt
 !/dist/publication-report.json
+!/dist/native-evidence.json
 !/dist/security-manifest.json
 !/dist/platform-packages.json
 !/dist/installer/
@@ -31,6 +32,7 @@
 !/dist/channels/*/*manifest.json
 !/dist/channels/*/platform-packages.json
 !/dist/channels/*/publication-report.json
+!/dist/channels/*/native-evidence.json
 !/dist/channels/*/SHA256SUMS.txt
 !/dist/channels/*/AdisDB-win64.zip
 !/dist/channels/*/AdisDB-linux-x64.deb

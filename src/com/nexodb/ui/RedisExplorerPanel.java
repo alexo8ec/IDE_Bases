@@ -33,10 +33,11 @@ final class RedisExplorerPanel extends JPanel {
     private final JButton search = UiLanguage.button("Buscar claves");
     private final JButton next = UiLanguage.button("Página siguiente");
     private final JButton inspect = UiLanguage.button("Ver clave");
+    private final JButton editText = UiLanguage.button("Editar texto…");
     private final JButton cancel = UiLanguage.button("Cancelar");
     private SwingWorker<?, ?> worker;
     private String cursor = "0";
-    private long revision;
+    private volatile long revision;
     private volatile boolean cancelled;
     private volatile Socket activeTransport;
 
@@ -56,6 +57,7 @@ final class RedisExplorerPanel extends JPanel {
         controls.add(next);
         labeled(controls, "Clave exacta", exactKey);
         controls.add(inspect);
+        controls.add(editText);
         controls.add(cancel);
         var header = new JPanel(new BorderLayout());
         var connectionSettings = new JPanel(new BorderLayout());
@@ -82,6 +84,7 @@ final class RedisExplorerPanel extends JPanel {
         next.addActionListener(e -> scan(cursor));
         inspect.addActionListener(e -> inspect());
         exactKey.addActionListener(e -> inspect());
+        editText.addActionListener(e -> reviewText());
         cancel.addActionListener(e -> cancelRead());
         DocumentListener changes = new DocumentListener() {
             public void insertUpdate(DocumentEvent e) { resetSearch(); }
@@ -89,6 +92,11 @@ final class RedisExplorerPanel extends JPanel {
             public void changedUpdate(DocumentEvent e) { resetSearch(); }
         };
         for (JTextField field : List.of(host, user, password, pattern)) field.getDocument().addDocumentListener(changes);
+        exactKey.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { keyChanged(); }
+            @Override public void removeUpdate(DocumentEvent e) { keyChanged(); }
+            @Override public void changedUpdate(DocumentEvent e) { keyChanged(); }
+        });
         tls.addActionListener(e -> resetSearch());
         port.addChangeListener(e -> resetSearch());
         database.addChangeListener(e -> resetSearch());
@@ -144,6 +152,49 @@ final class RedisExplorerPanel extends JPanel {
         });
     }
 
+    private void keyChanged() {
+        revision++;
+        preview.setText("");
+        updateButtons();
+    }
+
+    private void reviewText() {
+        if (worker != null || exactKey.getText().isEmpty()) return;
+        String name = exactKey.getText();
+        long reviewedRevision = revision;
+        read(client -> () -> client.reviewText(name),
+                review -> SwingUtilities.invokeLater(() -> confirmText(review, reviewedRevision)));
+    }
+
+    private void confirmText(RedisNativeClient.TextReview review, long reviewedRevision) {
+        if (revision != reviewedRevision || worker != null || !isShowing()) return;
+        var text = new JTextArea(review.value(), 12, 42);
+        text.getAccessibleContext().setAccessibleName(tr("Nuevo valor de Redis"));
+        text.setFont(preview.getFont());
+        var form = new JPanel(new BorderLayout(0, 8));
+        var details = new JTextArea(tr("Destino: %s · Base %d · Cuenta %s",
+                host.getText().trim() + ":" + port.getValue(), database.getValue(), review.account())
+                + "\n" + tr("Clave: %s", review.key()) + "\n" + tr("Se conservará el vencimiento de la clave."));
+        details.setEditable(false);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        details.setOpaque(false);
+        form.add(new JScrollPane(details), BorderLayout.NORTH);
+        form.add(new JScrollPane(text), BorderLayout.CENTER);
+        var choices = new Object[]{tr("Guardar valor"), tr("Cancelar")};
+        int choice = JOptionPane.showOptionDialog(this, form, tr("Revisar cambio en Redis"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[1]);
+        if (choice != 0 || revision != reviewedRevision || !isShowing() || review.value().equals(text.getText())) return;
+        String replacement = text.getText();
+        run(client -> () -> {
+            client.replaceText(review, replacement, () -> cancelled || revision != reviewedRevision);
+            return null;
+        }, ignored -> {
+            preview.setText("");
+            status.setText(tr("Valor de Redis guardado. Usa Ver clave para comprobarlo."));
+        }, true);
+    }
+
     private static String identity(RedisNativeClient client) throws Exception {
         try {
             String account = client.identity();
@@ -154,6 +205,11 @@ final class RedisExplorerPanel extends JPanel {
     }
 
     private <T> void read(java.util.function.Function<RedisNativeClient, Callable<T>> task, Consumer<T> result) {
+        run(task, result, false);
+    }
+
+    private <T> void run(java.util.function.Function<RedisNativeClient, Callable<T>> task, Consumer<T> result,
+                         boolean writing) {
         String target = host.getText().trim();
         String account = user.getText().trim();
         int remotePort = (Integer) port.getValue();
@@ -163,7 +219,7 @@ final class RedisExplorerPanel extends JPanel {
         char[] secret = password.getPassword();
         long requestedRevision = revision;
         cancelled = false;
-        status.setText(tr("Leyendo Redis…"));
+        status.setText(tr(writing ? "Guardando valor de Redis…" : "Leyendo Redis…"));
         worker = new SwingWorker<T, Void>() {
             @Override protected T doInBackground() throws Exception {
                 try (var transport = new Socket()) {
@@ -182,7 +238,7 @@ final class RedisExplorerPanel extends JPanel {
             @Override protected void done() {
                 try {
                     if (requestedRevision != revision) return;
-                    if (cancelled) status.setText(tr("Lectura cancelada."));
+                    if (cancelled && !writing) status.setText(tr("Lectura cancelada."));
                     else result.accept(get());
                 } catch (ExecutionException error) {
                     preview.setText("");
@@ -218,6 +274,7 @@ final class RedisExplorerPanel extends JPanel {
         search.setEnabled(worker == null);
         next.setEnabled(worker == null && !"0".equals(cursor));
         inspect.setEnabled(worker == null);
+        editText.setEnabled(worker == null && !exactKey.getText().isEmpty());
         cancel.setEnabled(worker != null && !cancelled);
     }
 

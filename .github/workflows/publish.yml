@@ -80,6 +80,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Probar la validación de evidencia del candidato
+        run: python -m unittest discover -s tools -p test_release_evidence.py
+
       - name: Preparar Android SDK
         if: env.ADISDB_DESKTOP_ONLY != 'true'
         uses: android-actions/setup-android@v3
@@ -165,6 +168,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Preparar Python para comprobar la evidencia
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Alinear la publicación con la revisión actual
         shell: pwsh
         run: |
@@ -183,6 +191,13 @@ jobs:
           name: adisdb-release-candidate
           path: ${{ runner.temp }}/adisdb-candidate
 
+      - name: Recuperar los cinco recibos de escritorio
+        uses: actions/download-artifact@v4
+        with:
+          pattern: adisdb-native-*
+          path: ${{ runner.temp }}/adisdb-native
+          merge-multiple: true
+
       - name: Verificar integridad antes de publicar
         shell: pwsh
         run: |
@@ -190,6 +205,9 @@ jobs:
           $channelDirectory = if ($env:ADISDB_CHANNEL -eq 'STABLE') { 'dist' } else { "dist/channels/$($env:ADISDB_CHANNEL.ToLowerInvariant())" }
           ./tools/copy-release-candidate.ps1 -Source (Join-Path $env:RUNNER_TEMP 'adisdb-candidate/packages') -Destination $channelDirectory -IncludeAndroid:(-not $desktopOnly)
           ./tools/verify-release-artifacts.ps1 -Channel $env:ADISDB_CHANNEL -DesktopOnly:$desktopOnly -CheckOnly
+          python tools/release_evidence.py --dist-root $channelDirectory --receipt-dir (Join-Path $env:RUNNER_TEMP 'adisdb-native') `
+            --revision $env:GITHUB_SHA --output (Join-Path $channelDirectory 'native-evidence.json')
+          if ($LASTEXITCODE -ne 0) { throw 'La evidencia no corresponde a los paquetes que se intentan publicar.' }
 
       - name: Publicar paquetes del canal en main
         shell: pwsh

@@ -1,5 +1,9 @@
 # AdisDB — hoja maestra de ejecución
 
+**Candidato 0.19.214.** Redis incorpora edición revisada de valores de texto. La siguiente validación del explorador requiere otras versiones, topologías y la ejecución gráfica del candidato en los equipos restantes. [Pruebas](docs/TEST_MATRIX.md#019214--edición-revisada-de-redis)
+
+**0.19.213 · Editor validado en los tres sistemas.** La navegación de incidencias pasa a **2/2** y la madurez global a **8,10/10**. El siguiente cierre del editor requiere resolver sobrecargas y tipos complejos en más dialectos y verificar el renombrado entre archivos y catálogos. La auditoría de la publicación estable conserva las huellas y la revisión de los binarios. [Rúbrica](ADISDB_EXCELLENCE_SCORECARD.md) · [Pruebas](docs/TEST_MATRIX.md#019213--navegación-a-incidencias-en-escritorio)
+
 **0.19.211 · Ensayo alojado en staging.** GitHub Actions verificó revisión, bloqueo por cambios, aplicación y auditoría en PostgreSQL desechable con TLS. Automatización, CLI y MCP alcanza **10/10** y la nota ponderada sube a **7,98/10**. Queda probar `apply` contra una base de staging separada del runner. [Pruebas](docs/TEST_MATRIX.md#019211--ensayo-alojado-en-staging) · [Criterios](docs/CRITERIOS_PENDIENTES.md)
 
 **En desarrollo sobre 0.19.211.** El laboratorio compara columnas, claves, índices JDBC y definiciones de vistas antes y después de la compensación. El siguiente cierre de DevOps requiere vincular la aprobación al estado estructural del destino y comprobarlo antes de ejecutar DDL. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--verificación-del-rollback) · [Criterios](docs/CRITERIOS_PENDIENTES.md)

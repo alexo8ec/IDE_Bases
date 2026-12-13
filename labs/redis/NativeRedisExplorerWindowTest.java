@@ -57,10 +57,63 @@ public final class NativeRedisExplorerWindowTest {
                 }
                 return null;
             });
+            edt(() -> {
+                field(panel, "user", JTextField.class).setText("editor");
+                field(panel, "editText", JButton.class).doClick(0);
+                return null;
+            });
+            respondToReview(false);
+            waitFor(() -> field(panel, "editText", JButton.class).isEnabled() && reviewPane() == null);
+            edt(() -> {
+                field(panel, "editText", JButton.class).doClick(0);
+                return null;
+            });
+            respondToReview(true);
+            waitFor(() -> field(panel, "status", JLabel.class).getText().contains("guardado"));
+            edt(() -> {
+                field(panel, "inspect", JButton.class).doClick(0);
+                return null;
+            });
+            waitFor(() -> field(panel, "preview", JTextArea.class).getText().contains("editado ñ"));
         } finally {
             edt(() -> { frame.dispose(); return null; });
         }
-        System.out.println("NativeRedisExplorerWindowTest: OK (ACL status, key selection, preview and denied values)");
+        System.out.println("NativeRedisExplorerWindowTest: OK (ACL, preview, reviewed edit, cancel and persisted value)");
+    }
+
+    private static void respondToReview(boolean save) throws Exception {
+        waitFor(() -> reviewPane() != null);
+        edt(() -> {
+            var pane = reviewPane();
+            var input = find(pane, JTextArea.class, JTextArea::isEditable);
+            if (input == null || !input.getText().equals("texto á")) {
+                throw new AssertionError("The review did not preserve the source text after cancellation");
+            }
+            input.setText(save ? "editado ñ" : "cancelado");
+            pane.setValue(save ? "Guardar valor" : "Cancelar");
+            return null;
+        });
+    }
+
+    private static JOptionPane reviewPane() {
+        for (var window : java.awt.Window.getWindows()) {
+            if (window instanceof JDialog dialog && dialog.isShowing() && "Revisar cambio en Redis".equals(dialog.getTitle())) {
+                return find(dialog.getContentPane(), JOptionPane.class, pane -> true);
+            }
+        }
+        return null;
+    }
+
+    private static <T extends java.awt.Component> T find(java.awt.Container root, Class<T> type,
+                                                         java.util.function.Predicate<T> matches) {
+        if (type.isInstance(root) && matches.test(type.cast(root))) return type.cast(root);
+        for (var component : root.getComponents()) {
+            if (component instanceof java.awt.Container nested) {
+                var found = find(nested, type, matches);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static <T> T field(RedisExplorerPanel panel, String name, Class<T> type) throws Exception {
@@ -71,7 +124,7 @@ public final class NativeRedisExplorerWindowTest {
 
     private static void waitFor(Callable<Boolean> condition) throws Exception {
         long start = System.nanoTime();
-        while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(18)) {
+        while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(Long.getLong("adisdb.redis.qa.timeout", 18L))) {
             if (edt(condition)) return;
             Thread.sleep(75);
         }
@@ -81,6 +134,6 @@ public final class NativeRedisExplorerWindowTest {
     private static <T> T edt(Callable<T> action) throws Exception {
         var task = new FutureTask<>(action);
         SwingUtilities.invokeLater(task);
-        return task.get(15, TimeUnit.SECONDS);
+        return task.get(Long.getLong("adisdb.redis.qa.timeout", 15L), TimeUnit.SECONDS);
     }
 }

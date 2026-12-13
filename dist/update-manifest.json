@@ -1,35 +1,35 @@
 {
-  "version": "0.19.213",
+  "version": "0.19.214",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "5b7a10ab720d7b046f8eb0a7c8d0062a25d3d4e4669e3610a810c13767d3702c",
-  "notes": "AdisDB 0.19.213: El explorador de MongoDB permite revisar y reemplazar documentos y construir agregaciones por etapas. Verifica el documento revisado antes de guardar. Redis incorpora búsqueda de claves por patrón, navegación por cursor, vistas previas por tipo y avisos de permisos. MongoDB y Redis permiten elegir una autoridad TLS privada por conexión. Cancelar una lectura o cerrar el explorador interrumpe las lecturas pendientes de MongoDB y cierra el transporte de Redis incluso durante la autenticación. El autocompletado del editor descarta sugerencias que usan una posición de cursor fuera del documento. El cambio corrige la excepción reproducida durante las pruebas de escritorio.",
+  "sha256": "7493f40087c9e961a05ea21f4d7db167aa87d480e205448e09a3a4027190b7f1",
+  "notes": "AdisDB 0.19.214: El explorador permite revisar y editar valores de texto UTF-8 de hasta 64 KiB en Redis 7 o posterior. El cambio preserva el vencimiento y se rechaza si cambia el destino, la cuenta o el contenido revisado. La validación de entrega ejecuta las pruebas gráficas con el JAR del paquete y exige un recibo por plataforma antes de publicar.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "5b7a10ab720d7b046f8eb0a7c8d0062a25d3d4e4669e3610a810c13767d3702c",
-      "sizeBytes": 41051135
+      "sha256": "7493f40087c9e961a05ea21f4d7db167aa87d480e205448e09a3a4027190b7f1",
+      "sizeBytes": 41055495
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "1521af91b6ba46acaf5b2d1571389b994099100b55647a1ca270319d225ead76",
-      "sizeBytes": 62506582
+      "sha256": "aabf925b19cd1b50909d4a73d54204e341bb15c6b82fcfc83858c112c523a55f",
+      "sizeBytes": 62511000
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "e1e82ec18dd745683531c3ef6e5e02579e66bf928e97188da75f9d2198d86499",
-      "sizeBytes": 61886908
+      "sha256": "ed764f9f92b334f63b06ce7138d46136d5f548712c160b6bee855ec8d89bf00d",
+      "sizeBytes": 61891736
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "4a34de98f867793b3865b024fd153f1ea0e047ccde750bf58e8f9be8960cea8a",
-      "sizeBytes": 54027761
+      "sha256": "db7b3b11f8ab305609b9ecf0743ce56fe8cf50fb552f06e3b95e0f1073a69055",
+      "sizeBytes": 54032673
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "f062012441a624dbe29782c7587c52f771ad44c0f37cea18a87b330495a0f49c",
-      "sizeBytes": 59186072
+      "sha256": "e66fddd561542f6eff8147cf0ceb029bc5c99ac7d747c95005551f37947e51c0",
+      "sizeBytes": 59190984
     }
   },
-  "sizeBytes": 41051135
+  "sizeBytes": 41055495
 }

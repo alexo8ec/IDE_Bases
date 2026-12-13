@@ -224,9 +224,10 @@ public final class QueryEngineToolbarWindowTest {
             try {
                 verify(frame, session, "SQL Server", "Base:", "adisdb_diagram", true,
                         "adisdb_diagram", "SELECT CASE WHEN DB_NAME()='adisdb_diagram' THEN 31 ELSE -1 END", 31);
+                verifyEngineDiagnostic(field(frame, "queryPanel", QueryPanel.class), false);
             } finally { close(frame); }
         }
-        System.out.println("QueryEngineToolbarWindowTest: OK (real SQL Server LocalDB, selected catalog and actual execution scope)");
+        System.out.println("QueryEngineToolbarWindowTest: OK (real SQL Server LocalDB, selected catalog, execution scope and error navigation)");
     }
 
     private static void maria(String port, Path fixture, String driver) throws Exception {

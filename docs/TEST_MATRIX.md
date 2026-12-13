@@ -1,10 +1,38 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.214 · Edición revisada de Redis
+
+- Windows verificó con el JAR del ZIP al 200 % que la ventana permite revisar el valor, cancelar y volver a abrirlo sin cambios. Después guardó el texto con Unicode y lo volvió a leer. La prueba usó respuestas RESP sintéticas sobre TLS con una CA de laboratorio. [Prueba](../labs/redis/NativeRedisExplorerWindowTest.java) · [Registro](../build/release-019214/redis-window.log)
+
+- Redis 7.0.15 en Debian x64 aprobó con TLS, una CA privada y el JAR del candidato. El ensayo comprobó Unicode y texto vacío, conservación del instante exacto de expiración, rechazo por ACL, cambio de cuenta o base, una escritura concurrente entre `WATCH` y `EXEC`, y la protección contra recrear una clave eliminada. La ventana también confirmó cancelar, guardar y volver a leer. [Laboratorio](../labs/redis/NativeRedisExplorerTest.java) · [Registro](../build/release-019214/redis-native-retry/debian-console.log)
+
+## 0.19.214 · Candidato de escritorio
+
+- Los seis binarios preparados para publicar pasaron la verificación por SHA-256. Los cinco paquetes de actualización incluyen el mismo JAR y los binarios nativos para cada plataforma. El selector de actualizaciones comprobó la versión, el archivo y la suma correspondiente a cada plataforma. [Plataformas](../build/release-019214/platforms.log) · [Manifiesto](../build/release-019214/manifests.log)
+- Windows arrancó con el lanzador empaquetado, ejecutó la suite de ventanas con el JAR del ZIP y actualizó una instalación temporal de 0.19.213 a 0.19.214. La suite general de Windows terminó con código 0. [Suite general](../build/release-019214/windows-suite.log) Para macOS quedan por repetir el arranque gráfico y la actualización en equipos de ambas arquitecturas con este candidato. [Ventanas](../build/release-019214/windows-desktop.log) · [Actualización](../build/release-019214/update-test.log)
+
+- Debian x64 y ARM64 desempaquetaron sus DEB y reportaron 0.19.214 desde la CLI con el runtime incluido. [Debian x64](../build/release-019214/linux-x64/debian-console.log) · [Debian ARM64](../build/release-019214/linux-arm64/debian-console.log)
+- `dist` incluye los seis binarios de escritorio, los hashes y los manifiestos de la 0.19.214. Se verificó que todos los archivos de escritorio ya están rastreados por Git. La revisión local queda preparada para publicar. [Inventario](../dist/publication-report.json) · [Manifiesto](../dist/update-manifest.json)
+
+## 0.19.213 · Publicación estable y evidencia por plataforma
+
+- La publicación estable completó los cinco trabajos de escritorio y los cinco laboratorios de motores. Los seis binarios del candidato coinciden con los binarios de la revisión publicada y con los SHA-256 de GitHub Releases. Los manifiestos directo, de revisión fija e histórico coinciden. [Auditoría](evidence/0.19.213-stable.json) · [GitHub Actions](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369)
+- El cambio local de CI usa el JAR del paquete para verificar ventanas. Arranca el paquete con su lanzador y conserva por plataforma el commit, la versión y las huellas del manifiesto, del paquete y del JAR. Seis pruebas unitarias cubren el recibo válido y el rechazo de evidencias incompletas, alteradas o ajenas. `actionlint` aprobó los dos workflows. [Pruebas](../tools/test_release_evidence.py)
+- Windows ejecutó la suite gráfica con el JAR del ZIP estable y emitió un recibo reproducible. Esta prueba local usa el JDK del equipo para ejecutar las clases de prueba y comprueba por separado el arranque con el lanzador incluido. Siguen pendientes una ejecución alojada con el control nuevo y la evidencia nativa de Beta. [Registro de Windows](../build/qa-019213-release-evidence/windows-final.log) · [Recibo](../build/qa-019213-release-evidence/receipts-final/windows-x64.json)
+
+- Debian x64 arrancó el DEB estable con su Java y completó el escritorio, los diagramas, el tema y el cambio de idioma. Se usaron clases de prueba precompiladas tras un fallo SIGILL del JDK invitado al compilar bajo emulación. El plazo de la máquina virtual limitó la cobertura local del recorrido completo. La matriz alojada conserva sus resultados de Linux x64 y ARM64 y una ejecución futura debe recoger los cinco recibos del flujo nuevo. [Diagnóstico del invitado](../build/qa-019213-release-evidence/linux-x64-retry/debian-console.log) · [Repetición con el DEB](../build/qa-019213-release-evidence/linux-x64-conservative/debian-console.log)
+- La compilación y la suite general de Windows se repitieron con Java 17. El primer proceso encontró una restricción de Windows al crear una sesión del emulador de terminal de Git. La suite se retomó en el caso de repositorio temporal local y terminó con código 0. [Primera ejecución](../build/qa-019213-release-evidence/windows-suite.log) · [Continuación](../build/qa-019213-release-evidence/windows-suite-resumed.log)
+
+## 0.19.213 · Navegación a incidencias en escritorio
+
+- Las ventanas de inspección y el salto por errores de SQLite pasaron en Linux x64 y ARM64 y en macOS Intel y Apple Silicon. La inspección comprueba Unicode y el rechazo de posiciones obsoletas después de editar. [Linux x64](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547232) · [Linux ARM64](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547285) · [Intel](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547427) · [Apple Silicon](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547276)
+- Windows probó con el JAR publicado y SQL Server LocalDB 17.0.4025.3. En un lote de dos sentencias, el controlador devolvió el error de columna de la segunda. La ventana saltó a esa sentencia y, tras editar el texto, descartó el salto obsoleto. El ensayo usó un catálogo sintético en una instancia temporal, eliminada al terminar. [Prueba de ventana](../tests/com/nexodb/ui/QueryEngineToolbarWindowTest.java) · [Registro](../build/qa-019213-release-evidence/sqlserver.log)
+
 ## 0.19.213 · Paquetes de escritorio
 
 - Los seis paquetes se verificaron por SHA-256. El actualizador leyó el manifiesto y eligió el archivo correcto en las cinco plataformas. El instalador de Windows declaró 0.19.213, el ZIP arrancó con su runtime y un ensayo actualizó de 0.19.212 a 0.19.213 en una instalación temporal. [Manifiesto](../build/release-019213/manifest-verification.log) · [Instalador](../build/release-019213/windows-runtime.log) · [Arranque](../build/release-019213/windows-desktop.log) · [Actualización](../build/release-019213/windows-update.log)
 - Los DEB Linux x64 y ARM64 se desempaquetaron con `dpkg` y arrancaron la CLI de 0.19.213 con su runtime en Debian desechable. [x64](../build/release-019213/linux-x64/debian-console.log) · [ARM64](../build/release-019213/linux-arm64/debian-console.log)
-- Los ZIP de macOS Intel y Apple Silicon pasaron la comprobación de arquitectura, permisos, dependencias y contenido. Queda verificar su arranque gráfico en macOS. [Verificación de paquetes](../build/release-019213/platform-verification.log)
+- Los ZIP de macOS Intel y Apple Silicon pasaron la comprobación de arquitectura, permisos, dependencias y contenido. GitHub Actions arrancó los dos ZIP y completó las pruebas gráficas sobre su JAR empaquetado. [Apple Silicon](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547276) · [Intel](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547427)
 - La suite general de Windows terminó con código 0. El cotejo encontró cinco clases distintas en el JAR final, todas del controlador de MongoDB y coincidentes con la compilación probada para el cierre de la lectura. El JAR final también pasó el ensayo nativo de MongoDB y la regresión de ventana. [Suite](../build/release-019213/windows-suite.log) · [Cotejo](../build/release-019213/class-verification.log) · [Prueba final de MongoDB y Redis](../build/release-019213/mongo-complete.log)
 
 ## 0.19.213 · Cancelación en el explorador NoSQL
@@ -22,7 +50,7 @@
 ## En desarrollo · Cursor del autocompletado
 
 - En macOS Intel el registro de 0.19.212 ubica el fallo en el temporizador del autocompletado. El editor ahora valida el cursor contra el mismo texto que usa para analizar o aplicar la sugerencia y descarta la sugerencia si el cursor queda fuera del documento. [Ejecución de macOS Intel](https://github.com/alexo8ec/IDE_Bases/actions/runs/49036814177/job/150835504829)
-- Windows reprodujo la excepción con un cursor obsoleto en el compilado anterior. El candidato rechazó el mismo cursor, preservó el SQL y pasó la prueba de la barra de consultas al 200 %. Queda repetir la validación en macOS Intel. [Reproducción](../build/qa-nosql-tls-evidence/editor-baseline.log) · [Pruebas del candidato](../build/qa-nosql-tls-evidence/editor.log)
+- Windows reprodujo la excepción con un cursor obsoleto en el compilado anterior. El candidato rechazó el mismo cursor, preservó el SQL y pasó la prueba de la barra de consultas al 200 %. La matriz de la 0.19.213 completó después la prueba en [macOS Intel](https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547427). [Reproducción](../build/qa-nosql-tls-evidence/editor-baseline.log) · [Pruebas del candidato](../build/qa-nosql-tls-evidence/editor.log)
 - La suite completa de Windows terminó con código 0 sobre el compilado de TLS previo al ajuste del cursor. El compilado final pasó después las pruebas dirigidas de autocompletado y barra de consultas. [Suite de Windows](../build/qa-nosql-tls-evidence/windows-suite.log)
 
 ## En desarrollo · Edición MongoDB y exploración Redis

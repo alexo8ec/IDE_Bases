@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.214 — edición revisada de Redis y control de publicación
+
+- El explorador permite revisar y editar valores de texto UTF-8 de hasta 64 KiB en Redis 7 o posterior. El cambio preserva el vencimiento y se rechaza si cambia el destino, la cuenta o el contenido revisado.
+- La validación de entrega ejecuta las pruebas gráficas con el JAR del paquete y exige un recibo por plataforma antes de publicar.
+
 ## 0.19.213 — explorador NoSQL y estabilidad del editor
 
 - El explorador de MongoDB permite revisar y reemplazar documentos y construir agregaciones por etapas. Verifica el documento revisado antes de guardar.

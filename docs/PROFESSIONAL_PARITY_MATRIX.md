@@ -1,5 +1,23 @@
 # Matriz de paridad profesional
 
+## 0.19.214 · Estado comparativo vigente
+
+**Madurez global de AdisDB: 8,10/10.** Las notas por referente corresponden a cinco recorridos concretos de AdisDB con hasta dos puntos cada uno. La comparación integral requeriría repetir las mismas tareas, permisos, datos y hardware con cada producto. Compass y Redis Insight conservan cobertura descriptiva hasta contar con una batería equivalente. [Rúbrica global](../ADISDB_EXCELLENCE_SCORECARD.md) · [Evidencia técnica](TEST_MATRIX.md)
+
+| Referente | Nota de los recorridos | Evidencia de AdisDB | Brecha principal |
+|---|---:|---|---|
+| SQLyog Ultimate | 10/10 | Copia relacionada, comparación y tareas programadas de MySQL y MariaDB. | Sincronización con más combinaciones de claves y recuperación bajo carga y latencia. [Webyog](https://sqlyogkb.webyog.com/article/157-starting-database-synchronization) |
+| Navicat Premium | 10/10 | Transferencia programada y reanudable entre MySQL y PostgreSQL, con restauración planificada. | Conversión de rutinas y tipos específicos del proveedor y más rutas de restauración por edición. [Navicat](https://www.navicat.com/en/products/data-transfer?product=navicat-premium) |
+| DBeaver Ultimate | 10/10 | Comparación de resultados y escritura selectiva en MySQL y PostgreSQL. Tarea reutilizable en SQL Server. | Más combinaciones de motores con escritura revisada y automatización reutilizable. [DBeaver](https://dbeaver.com/docs/dbeaver/Data-compare/) |
+| DataGrip | 10/10 | Inspecciones, navegación, firmas y refactorización revisada, con navegación validada en los tres sistemas. | Tipos y sobrecargas más complejas, refactorización entre archivos y catálogos y cobertura de SQL dinámico. [JetBrains](https://www.jetbrains.com/help/datagrip/project-analysis.html) |
+| dbForge Studio for MySQL | 10/10 | Comparación, aprobación, sincronización, informe auditable y restauración automatizada por CLI. | Repetir con más formas de claves y objetos, y verificar un escenario de deriva representativo en ambos productos. [Devart](https://docs.devart.com/studio-for-mysql/comparing-and-synchronizing-data-in-databases/comparing-data-through-cmd.html) |
+| SQL Server Management Studio | 10/10 | Consulta, restauración lógica, Query Store y control de trabajos existentes con un rol acotado. | Creación y configuración más amplia de trabajos, alertas y operadores de Agent. [Microsoft](https://learn.microsoft.com/en-us/ssms/agent/sql-server-agent) |
+| Oracle SQL Developer | 10/10 | Catálogo PDB, planes, Data Pump y depuración PL/SQL en Oracle Free. | Repetir los recorridos con permisos restringidos en una edición de laboratorio autorizada. [Oracle](https://docs.oracle.com/en/database/oracle/sql-developer/24.3/rptug/sql-developer-concepts-usage.html) |
+| MySQL Workbench | 10/10 | Diseño estructural de tablas, migración dirigida y diagnóstico con Performance Schema. | Modelado y sincronización de modelos completos y más migraciones objeto por objeto. [MySQL](https://dev.mysql.com/doc/workbench/en/wb-migration.html) |
+| pgAdmin 4 | 10/10 | Roles, RLS de lectura, publicación, mantenimiento y monitor con permisos limitados. | Políticas de escritura y más escenarios de administración, replicación lógica y mantenimiento. [pgAdmin](https://www.pgadmin.org/docs/pgadmin4/latest/rls_policy_dialog.html) |
+| MongoDB Compass | Cobertura parcial | Reemplazo revisado, constructor de agregación y TLS. | Edición por campo, previsualización por etapa y pruebas de más topologías. [MongoDB](https://www.mongodb.com/docs/compass/create-agg-pipeline/) |
+| Redis Insight | Cobertura parcial | Búsqueda por cursor, valores tipados, TTL, ACL, TLS y edición revisada de valores de texto en 0.19.214. | Edición de colecciones y del vencimiento, administración ACL, Cluster y Sentinel. [Redis](https://redis.io/docs/latest/operate/redisinsight/) |
+
 ## En desarrollo · MongoDB Compass y Redis Insight
 
 | Referente | Capacidad de AdisDB | Cobertura pendiente |
@@ -15,15 +33,15 @@ El recibo de promoción vincula revisión, compilado, aprobación, destino y aud
 
 ## En desarrollo · Cobertura de la inspección frente a DataGrip
 
-El informe de AdisDB distingue los hallazgos confirmados de lo que queda por inspeccionar debido al catálogo, los límites de análisis o el tipo de sentencia. Siguen pendientes la cobertura avanzada por dialecto y los recorridos gráficos de Linux y macOS. [Pruebas](TEST_MATRIX.md#en-desarrollo--cobertura-de-la-inspección-sql)
+El informe de AdisDB distingue los hallazgos confirmados de lo que queda por inspeccionar debido al catálogo, los límites de análisis o el tipo de sentencia. Sigue pendiente ampliar la cobertura avanzada por dialecto. La 0.19.213 completó los recorridos gráficos de navegación en Linux y macOS. [Pruebas](TEST_MATRIX.md#019213--navegación-a-incidencias-en-escritorio)
 
 ## En desarrollo · Inspecciones simultáneas frente a DataGrip
 
-Cada consulta mantiene su propia tarea de análisis y muestra los errores de análisis junto a su informe. La prueba del editor en MySQL y MariaDB comprueba el salto a la sentencia y la invalidación de la posición al editar. Queda ampliar la cobertura gráfica. [Pruebas](TEST_MATRIX.md#en-desarrollo--inspecciones-simultáneas)
+Cada consulta mantiene su propia tarea de análisis y muestra los errores de análisis junto a su informe. La prueba del editor en MySQL y MariaDB comprueba el salto a la sentencia y la invalidación de la posición al editar. La 0.19.213 completó la prueba gráfica de navegación en Linux y macOS. [Pruebas](TEST_MATRIX.md#019213--navegación-a-incidencias-en-escritorio)
 
 ## En desarrollo · Navegación de inspecciones frente a DataGrip
 
-AdisDB incorpora un informe de inspección por consulta con salto al identificador mediante Intro o doble clic. Windows verificó la navegación con Unicode y la desactivación al editar el texto analizado. Quedan la prueba gráfica en las plataformas restantes y la validación de más diagnósticos por dialecto. [Pruebas](TEST_MATRIX.md#en-desarrollo--navegación-a-incidencias-sql)
+AdisDB incorpora un informe de inspección por consulta con salto al identificador mediante Intro o doble clic. Windows verificó la navegación con Unicode y la desactivación al editar el texto analizado. La 0.19.213 añadió evidencia en las plataformas restantes y SQL Server LocalDB. [Pruebas](TEST_MATRIX.md#019213--navegación-a-incidencias-en-escritorio)
 
 ## En desarrollo · Rendimiento de catálogos grandes
 

@@ -1,13 +1,23 @@
 # AdisDB — estado de implementación
 
+## 0.19.214 · Edición revisada de Redis
+
+- La edición usa la clave exacta, la identidad ACL y la base lógica de la revisión. Vuelve a leer el valor y el vencimiento antes de escribir. Redis descarta el cambio si detecta una escritura concurrente y conserva el vencimiento original al guardar. [Pruebas](docs/TEST_MATRIX.md#019214--edición-revisada-de-redis)
+
+- Los paquetes de Windows, Linux y macOS están preparados en `dist` con sus nombres fijos. Se comprobó la actualización de Windows y el arranque en ambos Debian. Los dos ZIP de macOS pasaron las comprobaciones de arquitectura e integridad. [Candidato de escritorio](docs/TEST_MATRIX.md#019214--candidato-de-escritorio)
+
 ## 0.19.213 · Explorador NoSQL y estabilidad del editor
 
 - Los exploradores cancelan lecturas al pulsar **Cancelar** o cerrar la pestaña. En Redis el socket queda disponible para su cierre antes de autenticar. En MongoDB se interrumpe la lectura y se permite al monitor del controlador terminar el saludo pendiente antes de liberar los JAR. [Pruebas](docs/TEST_MATRIX.md#019213--cancelación-en-el-explorador-nosql)
-- Los paquetes para Windows, Linux y macOS y el manifiesto de actualización están listos en los archivos rastreados de `dist`. El ensayo de actualización de Windows parte de la versión 0.19.212. [Paquetes y pruebas](docs/TEST_MATRIX.md#019213--paquetes-de-escritorio) · [Manifiesto](dist/update-manifest.json)
+- La 0.19.213 está publicada para Windows, Linux y macOS. Los seis paquetes públicos coinciden con el candidato verificado. El ensayo de actualización de Windows parte de la versión 0.19.212. macOS pasó las pruebas gráficas en Intel y Apple Silicon. [Auditoría de publicación](docs/evidence/0.19.213-stable.json) · [Pruebas](docs/TEST_MATRIX.md#019213--paquetes-de-escritorio)
+
+## En desarrollo · Evidencia de los paquetes publicados
+
+- La revisión local de CI exige pruebas gráficas con el JAR de cada paquete y vincula los cinco recibos con el commit y el manifiesto antes de publicar. El informe consolidado acompaña a los paquetes del canal. Queda comprobar este flujo en una publicación alojada posterior. [Pruebas](docs/TEST_MATRIX.md#019213--publicación-estable-y-evidencia-por-plataforma)
 
 ## En desarrollo · Autocompletado al cambiar el documento
 
-- El autocompletado valida el cursor y usa una sola lectura del documento para analizar e insertar sugerencias. Si el cursor queda fuera del texto durante una actualización, descarta la sugerencia. La corrección apunta al fallo registrado en macOS Intel. [Pruebas](docs/TEST_MATRIX.md#en-desarrollo--cursor-del-autocompletado)
+- El autocompletado valida el cursor y usa una sola lectura del documento para analizar e insertar sugerencias. Si el cursor queda fuera del texto durante una actualización, descarta la sugerencia. La 0.19.213 pasó el recorrido del editor en macOS Intel y Apple Silicon. [Pruebas](docs/TEST_MATRIX.md#019213--navegación-a-incidencias-en-escritorio)
 
 ## En desarrollo · Explorador nativo de MongoDB y Redis
 

@@ -1,0 +1,72 @@
+{
+  "version": "0.19.213",
+  "channel": "STABLE",
+  "testedRevision": "611fa3c60931448459b2e9989546870ba3ac1ad7",
+  "publishedRevision": "ab0d9661e7ab9492c40046c6da129b0768180c78",
+  "workflow": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369",
+  "completedAtUtc": "2026-12-13T00:41:24Z",
+  "applicationJarSha256": "5014c29ba10f371329920820f1b122035f3b08de0bfa935e9df1e8beae2c4a75",
+  "manifests": [
+    "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/refs/heads/main/dist/update-manifest.json",
+    "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/ab0d9661e7ab9492c40046c6da129b0768180c78/dist/update-manifest.json",
+    "https://github.com/alexo8ec/IDE_Bases/releases/latest/download/update-manifest.json"
+  ],
+  "desktopJobs": {
+    "macos-15-intel": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547427",
+    "macos-latest": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547276",
+    "ubuntu-24.04-arm": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547285",
+    "ubuntu-latest": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547232",
+    "windows-latest": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547260"
+  },
+  "sandboxJobs": {
+    "MARIADB": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547215",
+    "MYSQL": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547389",
+    "ORACLE": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547230",
+    "POSTGRESQL": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547308",
+    "SQLSERVER": "https://github.com/alexo8ec/IDE_Bases/actions/runs/49045719369/job/150864547219"
+  },
+  "packages": [
+    {
+      "file": "AdisDB-win64.zip",
+      "bytes": 41051135,
+      "sha256": "5b7a10ab720d7b046f8eb0a7c8d0062a25d3d4e4669e3610a810c13767d3702c",
+      "mainGitBlob": "477d30a2b9eb3647e1b484da2cc16597a30a2b06",
+      "legacyDigest": "sha256:5b7a10ab720d7b046f8eb0a7c8d0062a25d3d4e4669e3610a810c13767d3702c"
+    },
+    {
+      "file": "AdisDB-linux-x64.deb",
+      "bytes": 62506582,
+      "sha256": "1521af91b6ba46acaf5b2d1571389b994099100b55647a1ca270319d225ead76",
+      "mainGitBlob": "27d015b07d09a1bfaecc424ac175f855de9da824",
+      "legacyDigest": "sha256:1521af91b6ba46acaf5b2d1571389b994099100b55647a1ca270319d225ead76"
+    },
+    {
+      "file": "AdisDB-linux-arm64.deb",
+      "bytes": 61886908,
+      "sha256": "e1e82ec18dd745683531c3ef6e5e02579e66bf928e97188da75f9d2198d86499",
+      "mainGitBlob": "6f6abd4449e8ed2cdf70721505bb76e7caf34af1",
+      "legacyDigest": "sha256:e1e82ec18dd745683531c3ef6e5e02579e66bf928e97188da75f9d2198d86499"
+    },
+    {
+      "file": "AdisDB-macos-x64.zip",
+      "bytes": 54027761,
+      "sha256": "4a34de98f867793b3865b024fd153f1ea0e047ccde750bf58e8f9be8960cea8a",
+      "mainGitBlob": "3c46310ca17e98f88302ab952889cfae105826a3",
+      "legacyDigest": "sha256:4a34de98f867793b3865b024fd153f1ea0e047ccde750bf58e8f9be8960cea8a"
+    },
+    {
+      "file": "AdisDB-macos-arm64.zip",
+      "bytes": 59186072,
+      "sha256": "f062012441a624dbe29782c7587c52f771ad44c0f37cea18a87b330495a0f49c",
+      "mainGitBlob": "034d00a45b9ee85ec69cf02e76173805ac31fbfa",
+      "legacyDigest": "sha256:f062012441a624dbe29782c7587c52f771ad44c0f37cea18a87b330495a0f49c"
+    },
+    {
+      "file": "AdisDB-setup.exe",
+      "bytes": 42118656,
+      "sha256": "cfb6b3971b9f8d6ad596ea9b80f16716de0cd56074c14dcb58e9be6f61fdbf41",
+      "mainGitBlob": "9c00dbdda275b2f56b016e68b955777cca94e8ef",
+      "legacyDigest": "sha256:cfb6b3971b9f8d6ad596ea9b80f16716de0cd56074c14dcb58e9be6f61fdbf41"
+    }
+  ]
+}
