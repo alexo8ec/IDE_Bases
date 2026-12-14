@@ -1,0 +1,64 @@
+{
+  "revision": "893de9c6742df432ce5cbe547c7db7841649446a",
+  "version": "0.19.216",
+  "channel": "STABLE",
+  "manifestCanonicalSha256": "0cb4a8bbac255362f70daa1a4b2df658d06940388d49b2a162a6a002e842c9b3",
+  "applicationJarSha256": "a1d05cf844f1d3b9153761ad914f7d2e2b365489854d523b600f159a73a645a9",
+  "platforms": [
+    {
+      "platform": "linux-arm64",
+      "package": "AdisDB-linux-arm64.deb",
+      "packageSha256": "d1be250110573bf7407758062780e2f6b6082a788dad0f07ebf2b6c7a2f237af",
+      "packageBytes": 62056438,
+      "graphicalRuntime": "bundled",
+      "passedChecks": [
+        "bundled-launch",
+        "packaged-application-graphics"
+      ]
+    },
+    {
+      "platform": "linux-x64",
+      "package": "AdisDB-linux-x64.deb",
+      "packageSha256": "2801fe48c9eaa7939292aea42ddafd311e35aa088ff7c5315a3336da8dc751d2",
+      "packageBytes": 62675804,
+      "graphicalRuntime": "bundled",
+      "passedChecks": [
+        "bundled-launch",
+        "packaged-application-graphics"
+      ]
+    },
+    {
+      "platform": "macos-arm64",
+      "package": "AdisDB-macos-arm64.zip",
+      "packageSha256": "35e3b34a2c7d01b73d8d22765c166f581aa759876f5de1614dcd22f2ebf5ad26",
+      "packageBytes": 59355767,
+      "graphicalRuntime": "bundled",
+      "passedChecks": [
+        "bundled-launch",
+        "packaged-application-graphics"
+      ]
+    },
+    {
+      "platform": "macos-x64",
+      "package": "AdisDB-macos-x64.zip",
+      "packageSha256": "882e1d4704f47a6d503c0798194ff39558002efc051247a70a46cb73e50a0119",
+      "packageBytes": 54197456,
+      "graphicalRuntime": "bundled",
+      "passedChecks": [
+        "bundled-launch",
+        "packaged-application-graphics"
+      ]
+    },
+    {
+      "platform": "windows-x64",
+      "package": "AdisDB-win64.zip",
+      "packageSha256": "ac49cd31dcd75412f50fb3b4cb8500987c45f0a63a713feb18075e586363f439",
+      "packageBytes": 41220627,
+      "graphicalRuntime": "host-jdk",
+      "passedChecks": [
+        "bundled-launch",
+        "packaged-application-graphics"
+      ]
+    }
+  ]
+}
