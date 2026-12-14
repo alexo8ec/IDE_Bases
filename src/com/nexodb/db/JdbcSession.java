@@ -540,6 +540,8 @@ public final class JdbcSession implements AutoCloseable {
     /** User-facing SELECT execution may append hidden primary-key columns for safe editing. */
     public QueryResult executeEditable(String sql,int maxRows)throws SQLException{return executeResults(sql,maxRows,false,true).get(0);}
 
+    public void invalidateEditMetadata() { editMetadata.clear(); }
+
     /** All result sets and update counts produced by a statement, including CALL/EXEC. */
     public List<QueryResult> executeAll(String sql, int maxRows) throws SQLException {
         return executeResults(sql, maxRows, true,false);
@@ -710,7 +712,7 @@ public final class JdbcSession implements AutoCloseable {
             activeStatement = statement;
             if (cancellation != null) cancellation.watch(statement);
             configureRowLimit(statement,maxRows);
-            if(invalidatesMetadata(sql))editMetadata.clear();
+            if(invalidatesMetadata(sql))invalidateEditMetadata();
             if (review != null) review.beforeStatement(this, index, sql);
             if (cancellation != null) cancellation.check();
             long serverStarted=System.nanoTime();boolean hasResult = statement.execute(sql);long serverMillis=elapsedMillis(serverStarted);

@@ -75,7 +75,7 @@ final class QueryResultPanel extends JPanel {
     private SwingWorker<Long,Void> countWorker;
     private SwingWorker<List<PrefetchedPage>,Void> prefetchWorker;
     private SwingWorker<LoadedPage,Void> pageWorker;
-    private SwingWorker<QueryResult,Void> reloadWorker;
+    private SwingWorker<ReloadedResult,Void> reloadWorker;
     private BackgroundOperations.Operation exportOperation,countOperation,prefetchOperation,reloadOperation;
     private volatile JdbcSession.ReadLease exportLease,countLease,prefetchLease,reloadLease;
     private long totalRows=-1,estimatedRows;
@@ -96,6 +96,7 @@ final class QueryResultPanel extends JPanel {
     private record PageKey(long offset,int size) {}
     private record PageAnchor(List<QueryPaging.Order> order,List<Object> values) {private PageAnchor{order=List.copyOf(order);values=List.copyOf(values);}}
     private record LoadedPage(QueryResult result,boolean keyset) {}
+    private record ReloadedResult(LoadedPage page, GridWriteReview approval) {}
     private record PrefetchedPage(PageKey key,QueryResult result,boolean keyset) {}
     private final Map<PageKey,QueryResult> pageCache=new LinkedHashMap<>(5,0.75f,true){protected boolean removeEldestEntry(Map.Entry<PageKey,QueryResult> eldest){return size()>cacheLimit();}};
     private final Map<PageKey,PageAnchor> pageAnchors=new LinkedHashMap<>();
@@ -252,6 +253,8 @@ final class QueryResultPanel extends JPanel {
         table.scrollRectToVisible(table.getCellRect(row,column,true));
     }
     private void configureTargets(QueryResult result,String preferred){
+        // New results start in read-only mode unless replaceResult restores a matching review.
+        edit.setSelected(false);
         autoSaveRows.clear();activeModelRow=-1;
         writeReview = null;
         editTargets=result.editing()==null?List.of():result.editing().targets();
@@ -262,13 +265,20 @@ final class QueryResultPanel extends JPanel {
             mode.removeAllItems();mode.addItem("Solo lectura");
             for(QueryEditSupport.Target item:editTargets)mode.addItem(editTargets.size()==1?"Editar datos · "+item.qualifiedTable():item.qualifiedTable());
             mode.setMaximumSize(new Dimension(editTargets.size()>1?260:210,28));
-            // La lectura permanece como modo inicial aunque la consulta sea
-            // editable. El usuario debe activar explícitamente «Editar» para
-            // evitar que abrir una referencia o cambiar de pestaña habilite
-            // escrituras accidentalmente.
-            edit.setSelected(false);mode.setSelectedIndex(0);
+            mode.setSelectedIndex(0);
         }finally{updatingMode=false;}
         loadEnumEditors();
+    }
+    private void replaceResult(QueryResult fresh, GridWriteReview retainedApproval) {
+        GridWriteReview previous = writeReview == retainedApproval ? retainedApproval : null;
+        String selected = target == null ? null : target.qualifiedTable();
+        grid.clearChecked();
+        grid.refreshing(() -> model.setResult(fresh));
+        configureTargets(fresh, selected);
+        if (previous != null && previous.targets(target)) {
+            writeReview = previous;
+            edit.setSelected(true);
+        }
     }
     private void selectMode(){
         int index=mode.getSelectedIndex();
@@ -603,7 +613,27 @@ final class QueryResultPanel extends JPanel {
         };pageWorker.execute();
     }
     private void showPage(QueryResult fresh,long offset,int size,boolean keyset){
-        long renderStarted=System.nanoTime();String selected=target==null?null:target.qualifiedTable();int horizontal=scroll.getHorizontalScrollBar().getValue();pageOffset=offset;pageSize=size;pagingRequested=true;keysetActive=keyset;estimatedRows=Math.max(estimatedRows,offset+fresh.rows().size()+(fresh.truncated()?1:0));if(!fresh.truncated())totalRows=offset+fresh.rows().size();grid.clearChecked();grid.refreshing(()->model.setResult(fresh));configureTargets(fresh,selected);stale=false;edit.setSelected(false);resize.accept(table);scroll.getViewport().setViewPosition(new Point(horizontal,0));if(keyset)rememberNextAnchor(offset,size,fresh,seekOrder());setHint(fresh);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);scheduleCount();schedulePrefetch();loadReferences();
+        showPage(fresh, offset, size, keyset, null);
+    }
+    private void showPage(QueryResult fresh, long offset, int size, boolean keyset, GridWriteReview approval) {
+        long renderStarted = System.nanoTime();
+        int horizontal = scroll.getHorizontalScrollBar().getValue();
+        pageOffset = offset;
+        pageSize = size;
+        pagingRequested = true;
+        keysetActive = keyset;
+        estimatedRows = Math.max(estimatedRows, offset + fresh.rows().size() + (fresh.truncated() ? 1 : 0));
+        if (!fresh.truncated()) totalRows = offset + fresh.rows().size();
+        replaceResult(fresh, approval);
+        stale = false;
+        resize.accept(table);
+        scroll.getViewport().setViewPosition(new Point(horizontal, 0));
+        if (keyset) rememberNextAnchor(offset, size, fresh, seekOrder());
+        setHint(fresh);
+        setRenderMillis((System.nanoTime() - renderStarted) / 1_000_000L);
+        scheduleCount();
+        schedulePrefetch();
+        loadReferences();
     }
     private void installVirtualPaging(){
         scroll.addMouseWheelListener(e->{if(e.getWheelRotation()>0)SwingUtilities.invokeLater(this::loadNextIfNeeded);});
@@ -838,7 +868,7 @@ final class QueryResultPanel extends JPanel {
             protected void done(){
                 try {
                     SaveOutcome outcome=get();QueryEditSupport.BatchSaved saved=outcome.saved();pendingCommit|=saved.pendingCommit();
-                    if(outcome.fresh()!=null){resetTotal();resetPagingState();long renderStarted=System.nanoTime();String selected=target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(outcome.fresh()));configureTargets(outcome.fresh(),selected);if(keepEditing&&approvedEditing.targets(target)){writeReview=approvedEditing;edit.setSelected(true);}estimatedRows=pageOffset+outcome.fresh().rows().size()+(outcome.fresh().truncated()?1:0);if(!outcome.fresh().truncated())totalRows=pageOffset+outcome.fresh().rows().size();resize.accept(table);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);pageCache.put(new PageKey(pageOffset,pageSize),outcome.fresh());scheduleCount();loadReferences();}
+                    if(outcome.fresh()!=null){resetTotal();resetPagingState();long renderStarted=System.nanoTime();replaceResult(outcome.fresh(),keepEditing?approvedEditing:null);estimatedRows=pageOffset+outcome.fresh().rows().size()+(outcome.fresh().truncated()?1:0);if(!outcome.fresh().truncated())totalRows=pageOffset+outcome.fresh().rows().size();resize.accept(table);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);pageCache.put(new PageKey(pageOffset,pageSize),outcome.fresh());scheduleCount();loadReferences();}
                     else if(outcome.refreshError()!=null){grid.clearChecked();model.discard();stale=true;edit.setSelected(false);UiLanguage.text(status,UiLanguage.key("Los cambios se guardaron, pero no se pudo recargar el resultado. Pulsa Recargar."));showError(outcome.refreshError(),"No se pudo recargar el resultado");return;}
                     else acceptUpdates(saved.rows());
                     UiLanguage.text(status,UiLanguage.key(saved.pendingCommit()?"Cambio aplicado · pendiente de Commit":"Cambio guardado"));
@@ -853,17 +883,66 @@ final class QueryResultPanel extends JPanel {
     private void reloadResult(boolean report,java.util.function.BiConsumer<QueryResult,Throwable> completion){
         if(!available||saving||disposed||!replayable){completion.accept(null,new IllegalStateException(tr("El resultado no está disponible para actualizarse.")));return;}
         if(!confirmDiscard()){completion.accept(null,new java.util.concurrent.CancellationException(tr("Actualización cancelada.")));return;}
+        GridWriteReview approval = canWrite() ? writeReview : null;
         if(pageable){resetTotal();resetPagingState();}
-        String replay=target==null?sql:QueryEditSupport.qualifiedSelect(sql,target);long offset=pageOffset;int size=pageSize,generation=++reloadGeneration;List<QueryPaging.Order> order=seekOrder();PageAnchor anchor=offset==0?new PageAnchor(order,List.of()):pageAnchors.get(new PageKey(offset,size));java.util.concurrent.atomic.AtomicBoolean loadedByKey=new java.util.concurrent.atomic.AtomicBoolean();startLocal();UiLanguage.text(status,UiLanguage.key("Recargando en una conexión auxiliar…"));
-        BackgroundOperations.Operation operation=BackgroundOperations.create(report?BackgroundOperations.Kind.REPORT:BackgroundOperations.Kind.RELOAD,tr(report?"Actualizar reporte":"Recargar resultado"),origin.profile().name(),()->{SwingWorker<QueryResult,Void> active=reloadWorker;if(active!=null)active.cancel(true);cancelLease(reloadLease);},report?null:()->SwingUtilities.invokeLater(this::reload));reloadOperation=operation;
+        String replay=target==null?sql:QueryEditSupport.qualifiedSelect(sql,target);
+        String sourceSql = viewSql;
+        List<Object> parameters = List.copyOf(viewParameters);
+        long offset=pageOffset;int size=pageSize,generation=++reloadGeneration;
+        List<QueryPaging.Order> order=seekOrder();PageAnchor anchor=offset==0?new PageAnchor(order,List.of()):pageAnchors.get(new PageKey(offset,size));
+        startLocal();UiLanguage.text(status,UiLanguage.key("Recargando en una conexión auxiliar…"));
+        BackgroundOperations.Operation operation=BackgroundOperations.create(report?BackgroundOperations.Kind.REPORT:BackgroundOperations.Kind.RELOAD,tr(report?"Actualizar reporte":"Recargar resultado"),origin.profile().name(),()->{SwingWorker<ReloadedResult,Void> active=reloadWorker;if(active!=null)active.cancel(true);cancelLease(reloadLease);},report?null:()->SwingUtilities.invokeLater(this::reload));reloadOperation=operation;
         reloadWorker=new SwingWorker<>() {
-            protected QueryResult doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(15_000)){reloadLease=lease;prepareReadContext(lease.session());if(!pageable)return lease.session().executeEditable(replay,rowLimit.getAsInt());LoadedPage loaded=executePage(lease.session(),viewSql,List.copyOf(viewParameters),size,offset,order,anchor);loadedByKey.set(loaded.keyset());return loaded.result();}finally{reloadLease=null;}}
+            protected ReloadedResult doInBackground() throws Exception {
+                operation.awaitTurn();
+                LoadedPage loaded;
+                try (JdbcSession.ReadLease lease=origin.borrowReadOnly(15_000)) {
+                    reloadLease=lease;
+                    JdbcSession reader=lease.session();
+                    prepareReadContext(reader);
+                    if (approval != null) reader.invalidateEditMetadata();
+                    if (!pageable) loaded = new LoadedPage(reader.executeEditable(replay,rowLimit.getAsInt()), false);
+                    else if (approval == null) loaded = executePage(reader,sourceSql,parameters,size,offset,order,anchor);
+                    else loaded = reloadEditablePage(reader,sourceSql,parameters,size,offset);
+                } finally {
+                    reloadLease=null;
+                }
+                return new ReloadedResult(loaded, approval != null && approval.isCurrent() ? approval : null);
+            }
             protected void done(){
                 if(generation!=reloadGeneration||disposed)return;
-                try{QueryResult fresh=get();operation.complete(fresh.rows().size()+tr(" filas"));if(pageable)showPage(fresh,offset,size,loadedByKey.get());else{long renderStarted=System.nanoTime();String selected=target==null?null:target.qualifiedTable();grid.clearChecked();grid.refreshing(()->model.setResult(fresh));configureTargets(fresh,selected);stale=false;edit.setSelected(false);resize.accept(table);setHint(fresh);setRenderMillis((System.nanoTime()-renderStarted)/1_000_000L);loadReferences();}completion.accept(fresh,null);}
+                try{
+                    ReloadedResult reloaded=get();
+                    QueryResult fresh=reloaded.page().result();
+                    operation.complete(fresh.rows().size()+tr(" filas"));
+                    if (pageable) {
+                        showPage(fresh, offset, size, reloaded.page().keyset(), reloaded.approval());
+                    } else {
+                        long renderStarted = System.nanoTime();
+                        replaceResult(fresh, reloaded.approval());
+                        stale = false;
+                        resize.accept(table);
+                        setHint(fresh);
+                        setRenderMillis((System.nanoTime() - renderStarted) / 1_000_000L);
+                        loadReferences();
+                    }
+                    completion.accept(fresh,null);
+                }
                 catch(Exception error){Throwable cause=root(error);if(isCancellation(cause))operation.cancelled(tr("Actualización cancelada"));else operation.fail(cause);completion.accept(null,cause);}finally{reloadWorker=null;reloadOperation=null;endLocal();}
             }
         };reloadWorker.execute();
+    }
+    private LoadedPage reloadEditablePage(JdbcSession reader, String sourceSql,
+                                          List<Object> parameters, int size, long offset) throws SQLException {
+        if (sourceSql.equals(sql)) return new LoadedPage(reader.executePage(sql, size, offset), false);
+        QueryResult fresh = reader.executePage(sourceSql, parameters, size, offset);
+        // The filtered query can lose JDBC origins through its derived table.
+        QueryResult source = reader.executeEditable(sql, 1);
+        if (fresh.columns().equals(source.columns()) && fresh.jdbcTypes().equals(source.jdbcTypes())
+                && fresh.hiddenColumns() == source.hiddenColumns()) {
+            fresh = fresh.withContext(source.editing(), source.origins());
+        }
+        return new LoadedPage(fresh, false);
     }
     private static boolean isCancellation(Throwable error){while(error!=null){if(error instanceof java.util.concurrent.CancellationException)return true;error=error.getCause();}return false;}
     private static Throwable root(Throwable error){while(error.getCause()!=null)error=error.getCause();return error;}

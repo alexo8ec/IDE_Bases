@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.217 — modo de edición al recargar
+
+- Recargar un resultado conserva el modo de edición de la tabla seleccionada si la aprobación sigue vigente. Los cambios pendientes siguen requiriendo confirmación antes de descartarse.
+
 ## 0.19.216 — cierre del área de trabajo
 
 - La X de la última consulta cierra el área de trabajo después de confirmar los cambios pendientes. El botón de la barra superior permite ocultar o volver a abrir el área con las pestañas que sigan abiertas.

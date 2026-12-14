@@ -121,12 +121,13 @@ public final class QueryGridIntegrationTest {
             SwingUtilities.invokeAndWait(frame.get()::dispose);
             com.nexodb.util.I18n.initialize("es");
             reloadCurrentResult(session);
+            reloadKeepsEditMode(session);
             completion(session);
             joinTargetSelector(session);
             rejectChangedTransaction(session);
             keepPositionAndOpenWindow(session);
         }
-        System.out.println("QueryGridIntegrationTest: OK (auto-save, JOIN target selector, staging, filters, copy, themes and completion)");
+        System.out.println("QueryGridIntegrationTest: OK (reload retains edit mode, pending changes, session and key changes, auto-save, filters and completion)");
     }
 
     private static void keepPositionAndOpenWindow(JdbcSession session) throws Exception {
@@ -254,6 +255,120 @@ public final class QueryGridIntegrationTest {
         SwingUtilities.invokeAndWait(()->button(panelRef.get(),"query-reload").doClick());await(()->field(panelRef.get(),"reloadWorker",SwingWorker.class)==null);
         SwingUtilities.invokeAndWait(()->{ResultTableModel model=field(panelRef.get(),"model",ResultTableModel.class);equal(before+1,((Number)model.getValueAt(0,0)).intValue());equal(1,model.getColumnCount());windowRef.get().dispose();});
         session.execute("DELETE FROM people WHERE id=99",1);
+    }
+
+    private static void reloadKeepsEditMode(JdbcSession session) throws Exception {
+        session.execute("CREATE TABLE reload_people(id INT PRIMARY KEY, name VARCHAR(50))", 10);
+        session.execute("INSERT INTO reload_people VALUES(1,'North'),(2,'South'),(3,'West')", 10);
+        String sql = "SELECT * FROM reload_people ORDER BY id";
+        QueryResult initial = session.executeEditable(sql, 2);
+        ResultTableModel model = new ResultTableModel();
+        AtomicBoolean busy = new AtomicBoolean();
+        AtomicInteger approvals = new AtomicInteger();
+        AtomicReference<QueryResultPanel> panelRef = new AtomicReference<>();
+        JFrame[] window = {null};
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                model.setResult(initial);
+                QueryResultPanel panel = new QueryResultPanel(session, initial, model, new JTable(model), sql, 2,
+                        busy::set, message -> {}, table -> {});
+                panelRef.set(panel);
+                try {
+                    Field confirm = QueryResultPanel.class.getDeclaredField("confirm");
+                    confirm.setAccessible(true);
+                    confirm.set(panel, (java.util.function.BiPredicate<String,String>) (title, message) -> {
+                        if (title.equals("Habilitar edición de datos")) approvals.incrementAndGet();
+                        return true;
+                    });
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+                window[0] = new JFrame();
+                window[0].setContentPane(panel);
+                window[0].setSize(1000, 370);
+                window[0].setVisible(true);
+                button(panel, "query-edit").doClick();
+            });
+            QueryResultPanel panel = panelRef.get();
+            session.execute("UPDATE reload_people SET name='North revised' WHERE id=1", 1);
+            SwingUtilities.invokeAndWait(() -> button(panel, "query-reload").doClick());
+            await(() -> field(panel, "reloadWorker", SwingWorker.class) == null);
+            SwingUtilities.invokeAndWait(() -> {
+                equal("North revised", model.getValueAt(0, 1));
+                equal(true, button(panel, "query-edit").isSelected());
+                equal(true, model.isCellEditable(0, 1));
+                equal(true, model.isAppendRow(2));
+                equal(1, field(panel, "mode", JComboBox.class).getSelectedIndex());
+                equal(1, approvals.get());
+                model.setValueAt("Draft kept", 0, 1);
+
+                javax.swing.Timer answer = new javax.swing.Timer(25, event -> {
+                    for (Window owned : window[0].getOwnedWindows()) {
+                        if (!(owned instanceof JDialog dialog) || !dialog.isShowing()
+                                || !dialog.getTitle().equals("Cambios pendientes")) continue;
+                        JOptionPane pane = findPane(dialog);
+                        if (pane != null) pane.setValue(JOptionPane.NO_OPTION);
+                    }
+                });
+                answer.start();
+                try { button(panel, "query-reload").doClick(); }
+                finally { answer.stop(); }
+                equal("Draft kept", model.getValueAt(0, 1));
+                equal(true, panel.hasChanges());
+                equal(true, button(panel, "query-edit").isSelected());
+                acceptConfirmation();
+                button(panel, "query-reload").doClick();
+            });
+            await(() -> field(panel, "reloadWorker", SwingWorker.class) == null);
+            SwingUtilities.invokeAndWait(() -> {
+                equal("North revised", model.getValueAt(0, 1));
+                equal(false, panel.hasChanges());
+                equal(true, button(panel, "query-edit").isSelected());
+                equal(1, approvals.get());
+                model.setValueAt("North saved after reload", 0, 1);
+                button(panel, "query-save").doClick();
+            });
+            await(() -> !busy.get() && !panel.hasChanges());
+            equal("North saved after reload", session.execute("SELECT name FROM reload_people WHERE id=1", 1)
+                    .rows().get(0).get(0));
+            SwingUtilities.invokeAndWait(() -> field(panel, "filter", JTextField.class).setText("North"));
+            await(() -> !busy.get() && model.dataRowCount() == 1);
+            SwingUtilities.invokeAndWait(() -> button(panel, "query-edit").doClick());
+            session.execute("UPDATE reload_people SET name='North refreshed' WHERE id=1", 1);
+            var report = new java.util.concurrent.CompletableFuture<QueryResult>();
+            SwingUtilities.invokeAndWait(() -> panel.reloadForReport((result, error) -> {
+                if (error == null) report.complete(result);
+                else report.completeExceptionally(error);
+            }));
+            equal("North refreshed", report.get(10, TimeUnit.SECONDS).rows().get(0).get(1));
+            SwingUtilities.invokeAndWait(() -> {
+                equal(1, model.dataRowCount());
+                equal(true, model.isCellEditable(0, 1));
+                equal(2, approvals.get());
+            });
+
+            session.connection().setAutoCommit(false);
+            SwingUtilities.invokeAndWait(() -> button(panel, "query-reload").doClick());
+            await(() -> field(panel, "reloadWorker", SwingWorker.class) == null);
+            SwingUtilities.invokeAndWait(() -> {
+                equal(false, button(panel, "query-edit").isSelected());
+                equal(false, model.isCellEditable(0, 1));
+                equal(2, approvals.get());
+            });
+            session.connection().setAutoCommit(true);
+            SwingUtilities.invokeAndWait(() -> button(panel, "query-edit").doClick());
+            session.execute("ALTER TABLE reload_people DROP PRIMARY KEY", 1);
+            SwingUtilities.invokeAndWait(() -> button(panel, "query-reload").doClick());
+            await(() -> field(panel, "reloadWorker", SwingWorker.class) == null);
+            SwingUtilities.invokeAndWait(() -> {
+                equal(false, button(panel, "query-edit").isSelected());
+                equal(false, model.isCellEditable(0, 1));
+                equal(3, approvals.get());
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> { if (window[0] != null) window[0].dispose(); });
+            session.connection().setAutoCommit(true);
+        }
     }
     private static void joinTargetSelector(JdbcSession session)throws Exception {
         session.execute("CREATE TABLE join_companies(id INT PRIMARY KEY,name VARCHAR(50)); CREATE TABLE join_docs(id INT PRIMARY KEY,company_id INT,status VARCHAR(30)); INSERT INTO join_companies VALUES(1,'Acme'); INSERT INTO join_docs VALUES(10,1,'draft')",100);

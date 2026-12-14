@@ -53,6 +53,17 @@ public final class GridWriteReview {
 
     public boolean targets(QueryEditSupport.Target selected) { return target.equals(selected); }
 
+    public boolean isCurrent() {
+        synchronized (session.connection()) {
+            try {
+                requireEnabledContext(context);
+                return true;
+            } catch (SQLException unavailable) {
+                return false;
+            }
+        }
+    }
+
     public Batch batch(QueryEditSupport.Target selected, List<QueryEditSupport.RowChange> changes, boolean automatic)
             throws SQLException {
         synchronized (session.connection()) {
@@ -81,10 +92,8 @@ public final class GridWriteReview {
             var connection = session.connection();
             synchronized (connection) {
                 try {
-                    checkProfile();
-                    if (used || !enabled || session.getReadOnly()) throw new StaleApproval();
-                    checkContext(reviewed);
-                    checkResultNamespace();
+                    if (used) throw new StaleApproval();
+                    requireEnabledContext(reviewed);
                 } catch (SQLException blocked) {
                     audit("BLOCKED");
                     throw blocked;
@@ -121,6 +130,13 @@ public final class GridWriteReview {
         if (!session.isOpen() || session.profile().readOnly()) {
             throw new SQLException(tr("La conexión está cerrada o en modo de solo lectura."));
         }
+    }
+
+    private void requireEnabledContext(JdbcWriteContext approved) throws SQLException {
+        checkProfile();
+        if (!enabled || session.getReadOnly()) throw new StaleApproval();
+        checkContext(approved);
+        checkResultNamespace();
     }
 
     private void checkContext(JdbcWriteContext approved) throws SQLException {

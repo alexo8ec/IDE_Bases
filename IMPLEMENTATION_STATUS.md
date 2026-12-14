@@ -1,5 +1,10 @@
 # AdisDB — estado de implementación
 
+## 0.19.217 · Modo de edición al recargar
+
+- La cuadrícula conserva el modo de edición al recargar cuando la sesión, la transacción y la tabla coinciden con la revisión vigente. Cancelar el descarte conserva los cambios pendientes. [Pruebas](docs/TEST_MATRIX.md#019217--modo-de-edición-al-recargar)
+- La compilación local incluye seis paquetes de escritorio versionados. Windows verificó la cuadrícula y la actualización desde 0.19.216. [Paquetes locales](build/release-019217/stage-delivery/SHA256SUMS.txt)
+
 ## 0.19.216 · Cierre del área de trabajo
 
 - La X de la última consulta cierra el área tras resolver los cambios pendientes. La barra superior permite ocultar y reabrir el área y conservar las pestañas abiertas.

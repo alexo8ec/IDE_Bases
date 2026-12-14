@@ -1,5 +1,12 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.217 · Modo de edición al recargar
+
+- H2 en Windows comprobó la recarga de la cuadrícula editable, el selector de tabla, el guardado después de recargar y la actualización de un resultado filtrado. Cancelar el descarte conservó el borrador. Confirmarlo volvió a leer los datos. Cambiar la transacción o retirar la clave primaria devolvió la cuadrícula a solo lectura. [Prueba gráfica de la cuadrícula](../build/release-019217/grid-final.log)
+- El portable de Windows x64 arrancó y pasó las 16 pruebas gráficas. Una instalación desechable completó la transición desde 0.19.216. [Pruebas gráficas](../build/release-019217/windows-verified-graphical.log) · [Actualización](../build/release-019217/windows-update.log)
+- La suite de Windows terminó con código 0. Los 1.620 archivos internos del JAR de la suite coinciden con los del JAR empaquetado. [Suite](../build/release-019217/windows-suite-final.log) · [Cotejo](../build/release-019217/revision-parity.log)
+- Se verificaron los SHA-256 de los seis paquetes locales, la versión del instalador de Windows y el contenido, la arquitectura y los permisos de los paquetes Linux y macOS. Quedan pendientes las pruebas nativas de esta compilación en Linux y macOS y la firma pública. [Sumas](../build/release-019217/stage-delivery/SHA256SUMS.txt) · [Estructura](../build/release-019217/platform-structure.log) · [Firma](../build/release-019217/stage-delivery/security-manifest.json)
+
 ## 0.19.216 · Cierre del área de trabajo
 
 - Windows x64 arrancó el portable y pasó las 16 pruebas gráficas. La regresión comprobó que se puede ocultar y recuperar un borrador abierto, cerrar una pestaña entre varias, cancelar el cierre de la última consulta, confirmar el descarte y reabrir el área. El instalador y su entorno de ejecución se verificaron. Una instalación desechable se actualizó desde 0.19.215. [Pruebas gráficas](../build/release-019216/windows-graphical.log) · [Instalador](../build/release-019216/windows-runtime.log) · [Actualización](../build/release-019216/windows-update.log)
