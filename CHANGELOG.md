@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.218 — entrega para el actualizador
+
+- Los paquetes de escritorio incluyen el cierre del área de trabajo y conservan el modo de edición al recargar la cuadrícula mientras la autorización siga vigente.
+
 ## 0.19.217 — modo de edición al recargar
 
 - Recargar un resultado conserva el modo de edición de la tabla seleccionada si la aprobación sigue vigente. Los cambios pendientes siguen requiriendo confirmación antes de descartarse.
