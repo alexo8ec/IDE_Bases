@@ -1,5 +1,10 @@
 # AdisDB — estado de implementación
 
+## 0.19.218 · Entrega para el actualizador
+
+- Los seis paquetes locales se recompilaron y verificaron. Windows completó los ensayos de actualización desde 0.19.216 y 0.19.217. [Pruebas de entrega](docs/TEST_MATRIX.md#019218--entrega-para-el-actualizador)
+- Los paquetes y manifiestos de escritorio de 0.19.218 están preparados localmente en las rutas rastreadas de `dist`. La publicación oficial depende de que GitHub complete la prueba nativa de Apple Silicon. [Ejecución de publicación](https://github.com/alexo8ec/IDE_Bases/actions/runs/49327520840)
+
 ## 0.19.217 · Modo de edición al recargar
 
 - La cuadrícula conserva el modo de edición al recargar cuando la sesión, la transacción y la tabla coinciden con la revisión vigente. Cancelar el descarte conserva los cambios pendientes. [Pruebas](docs/TEST_MATRIX.md#019217--modo-de-edición-al-recargar)

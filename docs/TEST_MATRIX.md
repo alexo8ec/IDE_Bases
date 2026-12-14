@@ -1,5 +1,11 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.218 · Entrega para el actualizador
+
+- El instalador y el portable de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon se recompilaron localmente y coinciden con sus SHA-256. El instalador devolvió la versión esperada. Los cinco portables contienen el mismo JAR, cuyas 1.602 clases coinciden con 0.19.217. [SHA-256](../build/release-019218/stage/SHA256SUMS.txt) · [Estructura](../build/release-019218/platform-structure.log) · [Cotejo](../build/release-019218/revision-parity.log)
+- Windows completó los ensayos de actualización desde 0.19.216 y 0.19.217 en directorios desechables. [Desde 0.19.216](../build/release-019218/windows-update-from-216.log) · [Desde 0.19.217](../build/release-019218/windows-update-from-217.log)
+- GitHub completó las pruebas de Windows, Linux x64 y ARM64, macOS Intel y los cinco laboratorios de bases de datos. Apple Silicon quedó sin ejecutar en dos intentos por falta de ejecutor. La entrega local pasó la verificación bajo los nombres rastreados de `dist`. [Ejecución en GitHub](https://github.com/alexo8ec/IDE_Bases/actions/runs/49327520840)
+
 ## 0.19.217 · Modo de edición al recargar
 
 - H2 en Windows comprobó la recarga de la cuadrícula editable, el selector de tabla, el guardado después de recargar y la actualización de un resultado filtrado. Cancelar el descarte conservó el borrador. Confirmarlo volvió a leer los datos. Cambiar la transacción o retirar la clave primaria devolvió la cuadrícula a solo lectura. [Prueba gráfica de la cuadrícula](../build/release-019217/grid-final.log)
