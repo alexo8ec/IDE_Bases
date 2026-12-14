@@ -1,5 +1,10 @@
 # AdisDB — estado de implementación
 
+## 0.19.216 · Cierre del área de trabajo
+
+- La X de la última consulta cierra el área tras resolver los cambios pendientes. La barra superior permite ocultar y reabrir el área y conservar las pestañas abiertas.
+- Los seis paquetes de escritorio y sus manifiestos se verificaron y quedaron en `dist`. Windows probó el cierre y la reapertura con el paquete portable y completó la transición desde 0.19.215. [Pruebas de entrega](docs/TEST_MATRIX.md#019216--cierre-del-área-de-trabajo)
+
 ## 0.19.215 · Cierre local de la revisión
 
 - La entrega de escritorio incluye instalador y portable Windows x64, DEB Linux x64 y ARM64 y ZIP macOS Intel y Apple Silicon. Los seis paquetes y sus manifiestos están en los nombres rastreados de `dist`. Windows pasó las pruebas gráficas y la transición desde 0.19.214. Debian pasó el arranque y los 16 escenarios gráficos en cada arquitectura con el JAR incluido. En macOS se verificaron el contenido, la arquitectura y el manifiesto del candidato. [Pruebas de entrega](docs/TEST_MATRIX.md#019215--candidato-de-escritorio)

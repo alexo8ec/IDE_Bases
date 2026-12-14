@@ -221,6 +221,7 @@ public final class MainFrame extends JFrame {
         });
         queryPanel.setToolHandler(this::openQueryTool);
         queryPanel.setLargeSqlFileHandler(this::openLargeSqlFile);
+        queryPanel.setWorkspaceVisibilityHandler(this::setWorkspaceVisible);
         scheduledTasks.setLicenseCheck(LicenseGate::licensed);
         setJMenuBar(buildMenu());
         setContentPane(buildContent());
@@ -720,12 +721,14 @@ public final class MainFrame extends JFrame {
         card.setBorder(new EmptyBorder(22, 28, 22, 28));
         card.setOpaque(false);
         GridBagConstraints c = new GridBagConstraints(); c.insets = new Insets(5, 5, 5, 5); c.gridx = 0; c.gridy = 0;
-        JLabel title = new JLabel(tr("Área de trabajo cerrada"), IconFactory.of(IconFactory.Kind.SQL, 22), JLabel.CENTER);
+        JLabel title = UiLanguage.label("Área de trabajo cerrada");
+        title.setIcon(IconFactory.of(IconFactory.Kind.SQL, 22));
         title.setFont(title.getFont().deriveFont(Font.BOLD, 16f)); card.add(title, c);
-        c.gridy++; JLabel note = new JLabel(tr("Abre una consulta existente o crea una nueva área de trabajo.")); card.add(note, c);
         c.gridy++; JPanel actions = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4)); actions.setOpaque(false);
-        JButton open = new JButton(tr("Abrir área de trabajo"), IconFactory.of(IconFactory.Kind.CONNECT, 16));
-        JButton create = new JButton(tr("Nueva consulta"), IconFactory.of(IconFactory.Kind.ADD, 16));
+        JButton open = UiLanguage.button("Abrir área de trabajo");
+        open.setIcon(IconFactory.of(IconFactory.Kind.SQL, 16));
+        JButton create = UiLanguage.button("Nueva consulta");
+        create.setIcon(IconFactory.of(IconFactory.Kind.ADD, 16));
         open.addActionListener(e -> setWorkspaceVisible(true));
         create.addActionListener(e -> openNewWorkspaceQuery());
         actions.add(open); actions.add(create); card.add(actions, c);
@@ -733,7 +736,6 @@ public final class MainFrame extends JFrame {
     }
 
     private void openNewWorkspaceQuery() {
-        setWorkspaceVisible(true);
         queryPanel.openNewQuery("");
     }
 
@@ -1123,13 +1125,13 @@ public final class MainFrame extends JFrame {
     }
 
     private void setWorkspaceVisible(boolean visible) {
-        workspaceTabs.setVisible(visible);
+        if (workspaceTabs.isVisible() == visible) return;
         if (workspaceHost != null) {
             ((CardLayout) workspaceHost.getLayout()).show(workspaceHost, visible ? "workspace" : "empty");
         }
         if (workspaceToggle != null) {
-            workspaceToggle.setIcon(IconFactory.of(visible ? IconFactory.Kind.CANCEL : IconFactory.Kind.SQL, 17));
-            workspaceToggle.setToolTipText(tr(visible ? "Cerrar área de trabajo" : "Mostrar área de trabajo"));
+            workspaceToggle.setIcon(IconFactory.of(visible ? IconFactory.Kind.CLOSE : IconFactory.Kind.SQL, 17));
+            UiLanguage.tooltip(workspaceToggle, UiLanguage.key(visible ? "Cerrar área de trabajo" : "Abrir área de trabajo"));
         }
         refreshToolbarContext();
         if (mainSplit != null) { mainSplit.revalidate(); mainSplit.repaint(); }
@@ -1152,11 +1154,10 @@ public final class MainFrame extends JFrame {
         explorer.putClientProperty("JButton.buttonType", "toolBarButton");
         explorer.setToolTipText(tr("Mostrar u ocultar conexiones y bases (Ctrl+B)"));
         explorer.addActionListener(e -> toggleExplorer());
-        workspaceToggle = new JButton(IconFactory.of(IconFactory.Kind.CANCEL, 17));
-        workspaceToggle.setFocusable(false);
+        workspaceToggle = new JButton(IconFactory.of(IconFactory.Kind.CLOSE, 17));
         workspaceToggle.setMargin(new Insets(5, 8, 5, 8));
         workspaceToggle.putClientProperty("JButton.buttonType", "toolBarButton");
-        workspaceToggle.setToolTipText(tr("Cerrar área de trabajo"));
+        UiLanguage.tooltip(workspaceToggle, UiLanguage.key("Cerrar área de trabajo"));
         workspaceToggle.addActionListener(e -> setWorkspaceVisible(!workspaceTabs.isVisible()));
         add.addActionListener(e -> newConnection());
         connectButton.addActionListener(e -> connectSelected());
@@ -1173,7 +1174,6 @@ public final class MainFrame extends JFrame {
         toolbar.add(compareButton);
         toolbar.addSeparator();
         toolbar.add(explorer);
-        toolbar.add(workspaceToggle);
         var connections = UiLanguage.button("Conexiones");
         connections.setName("sqlConnectionsMenu");
         styleToolbarButton(connections, IconFactory.Kind.DOWN, tr("Abrir acciones de conexión y del explorador"));
@@ -1206,6 +1206,7 @@ public final class MainFrame extends JFrame {
         utility.setFloatable(false);
         utility.setOpaque(false);
         utility.setBorder(null);
+        utility.add(workspaceToggle);
         JButton appearance = new JButton(IconFactory.of(IconFactory.Kind.SETTINGS, 17));
         UiLanguage.tooltip(appearance, UiLanguage.key("Idioma y apariencia"));
         appearance.addActionListener(e -> PreferencesDialog.show(this));

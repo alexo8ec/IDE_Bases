@@ -1,35 +1,35 @@
 {
-  "version": "0.19.215",
+  "version": "0.19.216",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "fab16a9049a49b46e94629df15036e5a59b67461a58f29086f3e05ac82e574c6",
-  "notes": "AdisDB 0.19.215: SQL Server permite revisar el renombrado desde referencias con base, esquema y función. La revisión sigue los cambios explícitos de base, conserva las funciones homónimas y comprueba las dependencias de los consumidores identificados antes de retirar la función anterior. El editor reconoce tipos y métodos espaciales y jerárquicos de SQL Server, arreglos y funciones polimórficas de PostgreSQL y más referencias de catálogo y escritura en los dialectos compatibles. Las migraciones programadas vuelven a comprobar permisos e identidad del destino antes de escribir. SQLite y H2 detectan cambios en el archivo revisado. Oracle amplía la validación de permisos, cuotas y relaciones con claves únicas.",
+  "sha256": "ac49cd31dcd75412f50fb3b4cb8500987c45f0a63a713feb18075e586363f439",
+  "notes": "AdisDB 0.19.216: La X de la última consulta cierra el área de trabajo después de confirmar los cambios pendientes. El botón de la barra superior permite ocultar o volver a abrir el área con las pestañas que sigan abiertas.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "fab16a9049a49b46e94629df15036e5a59b67461a58f29086f3e05ac82e574c6",
-      "sizeBytes": 41220287
+      "sha256": "ac49cd31dcd75412f50fb3b4cb8500987c45f0a63a713feb18075e586363f439",
+      "sizeBytes": 41220627
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "3173d520ddef9317f228d19779d5881e9905c7e11a9b24d91a6a1faf51e1b638",
-      "sizeBytes": 62675380
+      "sha256": "2801fe48c9eaa7939292aea42ddafd311e35aa088ff7c5315a3336da8dc751d2",
+      "sizeBytes": 62675804
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "1bb064a5f64e87c45c84c9a6bc9b1b90ad59ed9ae3bffb2bda8ece410018c8d8",
-      "sizeBytes": 62056128
+      "sha256": "d1be250110573bf7407758062780e2f6b6082a788dad0f07ebf2b6c7a2f237af",
+      "sizeBytes": 62056438
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "9e189cfb2e81eb243cac1f6ecc989ba282214dd8900d443b6484193326df497e",
-      "sizeBytes": 54197081
+      "sha256": "882e1d4704f47a6d503c0798194ff39558002efc051247a70a46cb73e50a0119",
+      "sizeBytes": 54197456
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "c09e41e0835cbd3d47f43e621a0a5b34ade44ac1d2636e57295dd6c1867f16ae",
-      "sizeBytes": 59355391
+      "sha256": "35e3b34a2c7d01b73d8d22765c166f581aa759876f5de1614dcd22f2ebf5ad26",
+      "sizeBytes": 59355767
     }
   },
-  "sizeBytes": 41220287
+  "sizeBytes": 41220627
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.216 — cierre del área de trabajo
+
+- La X de la última consulta cierra el área de trabajo después de confirmar los cambios pendientes. El botón de la barra superior permite ocultar o volver a abrir el área con las pestañas que sigan abiertas.
+
 ## 0.19.215 — renombrado entre bases y firmas del editor
 
 - SQL Server permite revisar el renombrado desde referencias con base, esquema y función. La revisión sigue los cambios explícitos de base, conserva las funciones homónimas y comprueba las dependencias de los consumidores identificados antes de retirar la función anterior.

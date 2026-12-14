@@ -124,6 +124,7 @@ public final class QueryPanel extends JPanel {
     private final java.util.Map<SqlEditorPane,DocumentState> documents=new java.util.IdentityHashMap<>();
     private Consumer<String> toolHandler=name->{};
     private Consumer<SqlFiles.Large> largeSqlFileHandler = file -> {};
+    private Consumer<Boolean> workspaceVisibility = visible -> {};
     private final JButton newQueryButton=new JButton(IconFactory.of(IconFactory.Kind.NEW_TAB,17));
     private final JButton openSqlButton=new JButton(IconFactory.of(IconFactory.Kind.FOLDER,17));
     private final JButton saveSqlButton=new JButton(IconFactory.of(IconFactory.Kind.SAVE,17));
@@ -416,6 +417,7 @@ public final class QueryPanel extends JPanel {
         int index=queryEditors.indexOf(pane);if(index<0||!canChangeQuery())return;
         DocumentState closing = documents.get(pane);
         if (!resultPanels(closing.output.tabs).allMatch(QueryResultPanel::mayDiscardChanges)) return;
+        boolean lastWorkspaceTab = workspaceMode && queryTabs.getTabCount() == 1;
         closing.cancelInspection();
         saveQueryOptions();
         boolean queryVisible = selectedQueryEditor() != null;
@@ -439,6 +441,7 @@ public final class QueryPanel extends JPanel {
         closing.output.clearResults();
         outputHost.remove(closing.output.tabs);
         scheduleDraft();
+        if (lastWorkspaceTab) workspaceVisibility.accept(false);
     }
     private void scheduleDraft(){if(drafts!=null&&!restoringDraft){draftDirty=true;draftTimer.restart();}}
     private SqlDraftStore.Workspace draftSnapshot(){return new SqlDraftStore.Workspace(queryEditors.stream().map(pane->{DocumentState d=documents.get(pane);return new SqlDraftStore.Draft(pane.getText(),pane.getCaretPosition(),d.path==null?"":d.path.toString(),d.savedHash,d.diskHash,d.title);}).toList(),activeQuery);}
@@ -505,7 +508,14 @@ public final class QueryPanel extends JPanel {
         try{editor=addQuery(sql);activeQuery=queryEditors.size()-1;showActiveQuery();editor.setCaretPosition(0);syncSplitPreview();}
         finally{changingQuery=false;}
         restoreQueryOptions();
-        dismissCompletions();showQueryOutput();scheduleDraft();updateEditorActions();editor.requestFocusInWindow();return true;
+        dismissCompletions();showQueryOutput();scheduleDraft();updateEditorActions();
+        workspaceVisibility.accept(true);
+        editor.requestFocusInWindow();
+        return true;
+    }
+
+    void setWorkspaceVisibilityHandler(Consumer<Boolean> handler) {
+        workspaceVisibility = handler;
     }
 
     boolean openScopedQuery(String sql, JdbcSession origin) {
@@ -929,7 +939,7 @@ public final class QueryPanel extends JPanel {
         }, () -> openNextSqlFile(paths));
     }
     boolean openSqlLoaded(SqlFiles.Loaded loaded){
-        for(SqlEditorPane pane:queryEditors){DocumentState d=documents.get(pane);if(loaded.path().equals(d.path)){selectQuery(pane);return true;}}
+        for(SqlEditorPane pane:queryEditors){DocumentState d=documents.get(pane);if(loaded.path().equals(d.path)){selectQuery(pane);workspaceVisibility.accept(true);return true;}}
         if(!openNewQuery(loaded.text()))return false;DocumentState d=documents.get(editor);d.path=loaded.path();d.savedHash=SqlFiles.hash(editor.getText());d.diskHash=loaded.diskHash();refreshTitle(editor);scheduleDraft();return true;
     }
     public void saveSqlFile(boolean saveAs){if(editor!=null)saveSql(editor,saveAs,()->{});}
