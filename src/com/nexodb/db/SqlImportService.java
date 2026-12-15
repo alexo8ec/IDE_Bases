@@ -59,7 +59,11 @@ public final class SqlImportService {
                     }
                 }
             }
-            if (backupTables != null) backupTables.validate();
+            if (backupTables != null) {
+                backupTables.validate();
+                preview.insert(0, "-- " + tr("Tablas creadas: %s | Tablas con INSERT: %s | Sentencias INSERT: %s",
+                        backupTables.created.size(), backupTables.inserts.size(), backupTables.batches) + "\n\n");
+            }
         }
         return new Analysis(file,HexFormat.of().formatHex(digest.digest()),Files.size(file),statements,destructive,Collections.unmodifiableSet(databases),preview.toString());
     }
@@ -105,6 +109,8 @@ public final class SqlImportService {
     }
 
     private static final class BackupTables {
+        private final Map<String, Integer> dropped = new LinkedHashMap<>();
+        private long batches;
         private final Map<String, Integer> created = new LinkedHashMap<>();
         private final Map<String, Integer> inserts = new LinkedHashMap<>();
 
@@ -113,12 +119,18 @@ public final class SqlImportService {
             if (table != null) created.putIfAbsent(table, statement.line());
             else {
                 String target = SqlScriptTools.insertedMysqlTable(statement.sql());
-                if (target != null) inserts.putIfAbsent(target, statement.line());
+                if (target != null) {
+                    batches++;
+                    inserts.putIfAbsent(target, statement.line());
+                } else {
+                    String removed = SqlScriptTools.droppedMysqlTable(statement.sql());
+                    if (removed != null) dropped.putIfAbsent(removed, statement.line());
+                }
             }
         }
 
         void validate() throws IOException {
-            if (created.isEmpty()) return; // Data-only backups target existing tables.
+            if (created.isEmpty() && dropped.isEmpty()) return; // Data-only backup.
             for (var insert : inserts.entrySet()) {
                 if (!created.containsKey(insert.getKey())) {
                     if (created.size() == 1) {
@@ -129,6 +141,12 @@ public final class SqlImportService {
                     }
                     throw new IOException(tr("Respaldo incoherente. La línea %s inserta datos en %s, pero el archivo no crea esa tabla. Recupera el respaldo original o genéralo de nuevo.",
                             insert.getValue(), SqlBackupService.quote(insert.getKey())));
+                }
+            }
+            for (var drop : dropped.entrySet()) {
+                if (!created.containsKey(drop.getKey())) {
+                    throw new IOException(tr("Respaldo incompleto. La línea %s elimina %s y falta su CREATE TABLE. No se ejecutó el archivo.",
+                            drop.getValue(), SqlBackupService.quote(drop.getKey())));
                 }
             }
         }

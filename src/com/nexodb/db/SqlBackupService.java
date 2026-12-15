@@ -164,8 +164,17 @@ public final class SqlBackupService {
         boolean snapshot=false;long rows=0;int completed=0;
         try {
             if(options.consistent()&&data){execute(connection,"SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",control);connection.setAutoCommit(false);snapshot=true;execute(connection,"START TRANSACTION WITH CONSISTENT SNAPSHOT",control);}
+            String header = "-- AdisDB SQL backup · " + java.time.Instant.now() + "\n-- NEXODB-DATABASE: "
+                    + Base64.getEncoder().encodeToString(database.getBytes(StandardCharsets.UTF_8)) + "\n";
+            long tableCount = objects.stream().filter(o -> o.kind() == Kind.TABLE).count();
+            long populated = 0;
             try(Writer out=Files.newBufferedWriter(temporary,StandardCharsets.UTF_8)){
-                out.write("-- AdisDB SQL backup · "+java.time.Instant.now()+"\n-- NEXODB-DATABASE: "+Base64.getEncoder().encodeToString(database.getBytes(StandardCharsets.UTF_8))+"\n");
+                out.write(header);
+                // Reserve a single comment. Fill it after streaming, without a second scan of the database.
+                out.write("-- " + " ".repeat(220) + "\n");
+                out.write("-- Orden:" + (structure && options.drop() ? " DROP TABLE IF EXISTS |" : "")
+                        + (structure ? " CREATE TABLE e indices y claves |" : "")
+                        + (data ? " INSERT INTO para tablas con filas |" : "") + " fin del respaldo\n");
                 out.write("-- Server: "+connection.getMetaData().getDatabaseProductVersion().replace('\n',' ').replace('\r',' ')+"\n");
                 out.write("SET @NEXODB_OLD_SQL_MODE=@@SESSION.sql_mode;\nSET @NEXODB_OLD_TIME_ZONE=@@SESSION.time_zone;\nSET time_zone='+00:00';\nSET NAMES utf8mb4;\nSET SQL_MODE="+literal(sourceMode)+";\n");
                 // TIMESTAMP text must be read and restored in the same zone; DATETIME stays unchanged.
@@ -176,11 +185,13 @@ public final class SqlBackupService {
                     out.write("USE "+quote(database)+";\n");
                 }
                 if(structure&&options.drop()){
+                    out.write("\n-- Reemplazo de objetos en el destino\n");
                     List<ObjectInfo> reverse=new ArrayList<>(objects);reverse.sort(Comparator.comparingInt(o->dropOrder(o.kind())));
                     for(ObjectInfo object:reverse)out.write("DROP "+object.kind()+" IF EXISTS "+quote(object.name())+";\n");
                 }
                 // Functions precede routines and views that can depend on them. Views use temporary
                 // table placeholders, as mysqldump does, to handle dependencies between selected views.
+                if (structure) out.write("\n-- Estructura de las tablas\n");
                 List<Definition> indexes = new ArrayList<>(), foreignKeys = new ArrayList<>();
                 for (Definition def : definitions) if (def.object().kind() == Kind.TABLE) {
                     control.check();
@@ -194,7 +205,14 @@ public final class SqlBackupService {
                 }
                 if(data)out.write("SET SQL_MODE="+literal(dataMode(sourceMode))+";\n");
                 if(data)for(ObjectInfo object:objects)if(object.kind()==Kind.TABLE){
-                    control.check();rows+=writeData(connection,database,object,out,control,rows,completed,objects.size(),progress);completed++;
+                    control.check();
+                    String name = quote(object.name()).replace('\n',' ').replace('\r',' ');
+                    out.write("\n-- Datos de " + name + "\n");
+                    long count = writeData(connection,database,object,out,control,rows,completed,objects.size(),progress);
+                    out.write("-- " + name + " | Filas exportadas: " + count + (count == 0 ? " (tabla vacia)" : "") + "\n");
+                    if (count > 0) populated++;
+                    rows += count;
+                    completed++;
                     progress.accept(new Progress(object.name(),rows,completed,objects.size()));
                 }
                 if(data)out.write("SET SQL_MODE="+literal(sourceMode)+";\n");
@@ -207,6 +225,13 @@ public final class SqlBackupService {
                 }
                 if(options.disableForeignKeys())out.write("SET FOREIGN_KEY_CHECKS=@NEXODB_OLD_FOREIGN_KEY_CHECKS;\n");
                 out.write("SET SQL_MODE=@NEXODB_OLD_SQL_MODE;\nSET time_zone=@NEXODB_OLD_TIME_ZONE;\n-- Backup complete\n");
+            }
+            String summary = "-- " + (structure ? (data ? "Estructura y datos" : "Solo estructura") : "Solo datos")
+                    + " | Tablas: " + tableCount + (data ? " | Con datos: " + populated + " | Vacias: "
+                    + (tableCount - populated) + " | Filas exportadas: " + rows : "");
+            try (var patch = new RandomAccessFile(temporary.toFile(), "rw")) {
+                patch.seek(header.getBytes(StandardCharsets.UTF_8).length);
+                patch.write(summary.getBytes(StandardCharsets.US_ASCII));
             }
             control.check();if(snapshot){connection.rollback();snapshot=false;}
             try{Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException ignored){Files.move(temporary,target,StandardCopyOption.REPLACE_EXISTING);}

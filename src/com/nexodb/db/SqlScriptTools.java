@@ -47,6 +47,12 @@ final class SqlScriptTools {
         return tableName(header, name);
     }
 
+    static String droppedMysqlTable(String sql) {
+        var header = tokens(sql, 7);
+        if (header.size() < 3 || !header.get(0).is("DROP") || !header.get(1).is("TABLE")) return null;
+        return tableName(header, header.size() >= 5 && header.get(2).is("IF") && header.get(3).is("EXISTS") ? 4 : 2);
+    }
+
     static String insertedMysqlTable(String sql) {
         var header = tokens(sql, 5);
         if (header.size() < 3 || !header.get(0).is("INSERT") || !header.get(1).is("INTO")) return null;

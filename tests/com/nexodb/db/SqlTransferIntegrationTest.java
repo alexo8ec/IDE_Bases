@@ -50,14 +50,16 @@ public final class SqlTransferIntegrationTest {
                 equal(1208L,report.rows());connection.setAutoCommit(true);
                 Path inconsistent = artifacts.resolve("sql-transfer-rename-mismatch.sql");
                 String script = Files.readString(file);
-                int create = script.indexOf("CREATE TABLE");
+                equal(true, script.contains("Tablas: 4 | Con datos: 4 | Vacias: 0 | Filas exportadas: 1208"));
+                equal(true, script.contains("-- `item` | Filas exportadas: 1205"));
+                int create = script.indexOf("CREATE TABLE `");
                 for (var object : objects) if (object.kind() == SqlBackupService.Kind.TABLE) {
                     int drop = script.indexOf("DROP TABLE IF EXISTS " + SqlBackupService.quote(object.name()) + ";");
                     equal(true, drop >= 0 && drop < create);
                 }
                 int index = script.indexOf("ADD KEY ");
                 equal(true, index > script.indexOf("CREATE TABLE `parent`") && index < script.indexOf("ADD CONSTRAINT "));
-                equal(true, script.indexOf("FOREIGN KEY") < script.indexOf("INSERT INTO"));
+                equal(true, script.indexOf("FOREIGN KEY") > index && script.indexOf("FOREIGN KEY") < script.indexOf("\nINSERT INTO "));
                 String renamed = script.replaceFirst("CREATE TABLE `item`", "CREATE TABLE `item_renamed`");
                 if (renamed.equals(script)) throw new AssertionError("Expected the server table name in the generated backup");
                 Files.writeString(inconsistent, renamed);
@@ -78,6 +80,13 @@ public final class SqlTransferIntegrationTest {
                 SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects,new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE,false,false,true,false,true),artifacts.resolve("sql-transfer-structure.sql"),new SqlTransferControl(),p->{});
                 SqlImportService.restore(connection,SqlImportService.analyze(artifacts.resolve("sql-transfer-structure.sql"),new SqlTransferControl()),new SqlImportService.Options("nexodb_transfer_structure",true,false,true),new SqlTransferControl(),p->{});connection.setAutoCommit(true);
                 equal(0L,number(connection,"SELECT COUNT(*) FROM nexodb_transfer_structure.item"));
+                Path empty = artifacts.resolve("empty-table.sql");
+                SqlBackupService.write(connection, DatabaseType.MARIADB, "nexodb_transfer_structure",
+                        objects.stream().filter(o -> o.name().equals("item")).toList(),
+                        new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA,false,true,true,true,true),
+                        empty, new SqlTransferControl(), p -> {});
+                connection.setAutoCommit(true);
+                equal(true, Files.readString(empty).contains("-- `item` | Filas exportadas: 0 (tabla vacia)"));
                 connection.setCatalog("nexodb_transfer_source");
                 SqlBackupService.write(connection,DatabaseType.MARIADB,"nexodb_transfer_source",objects.stream().filter(o->o.kind()==SqlBackupService.Kind.TABLE).toList(),new SqlBackupService.Options(SqlBackupService.Mode.DATA,false,true,true,false,true),artifacts.resolve("sql-transfer-data.sql"),new SqlTransferControl(),p->{});
                 // Disable fixture trigger while importing data only: a real target may intentionally have triggers.

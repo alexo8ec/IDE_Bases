@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.220 — Verificación del contenido de los respaldos
+
+- MySQL y MariaDB muestran el total de tablas y filas en la primera página, detallan las filas por tabla e identifican las tablas vacías. La revisión del archivo resume las creaciones e inserciones y bloquea respaldos de AdisDB con tablas eliminadas sin recrear.
+
 ## 0.19.219 — Respaldos SQL
 
 - MySQL y MariaDB incluyen DROP por defecto al exportar estructura. Se crean las tablas antes de los índices secundarios y las claves foráneas. Solo datos conserva las tablas. La exportación muestra el porcentaje y el tiempo restante estimado.

@@ -1,5 +1,11 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.220 — Contenido de respaldos
+
+- En Windows con Java 17, SqlScriptReaderTest rechazó el respaldo nativo de solo DROP y aceptó la estructura con datos. VersionHistoryTest verificó el historial incluido.
+- SqlTransferIntegrationTest restauró dos veces el respaldo de 1.208 filas en MariaDB aislada. Comprobó el resumen, el conteo por tabla, una tabla vacía y la exportación de solo datos. SqlTransferWindowTest verificó la selección, la barra y el rechazo de un archivo inconsistente.
+- El instalador de Windows se generó sin firma pública y sin las validaciones ICE que requieren Windows Installer. No se ensayaron la instalación ni la ejecución nativa en Linux, macOS o MySQL. Las pruebas se centraron en respaldos.
+
 ## 0.19.219 — Respaldos SQL de escritorio
 
 - La suite general de Windows se detuvo en SqlProjectServiceTest porque Git no pudo iniciar sh.exe. Las pruebas de respaldos y los controles de los paquetes se ejecutaron por separado.

@@ -68,6 +68,17 @@ public final class SqlScriptReaderTest {
         String create = "DELIMITER ;;\nCREATE TABLE IF NOT EXISTS `fixture`.`sample_` (id INT PRIMARY KEY);;\nDELIMITER ;\n";
         String insert = "INSERT INTO `sample` (id) VALUES (1);\n";
         try {
+            String drop = "DROP TABLE IF EXISTS `sample`;\n";
+            java.nio.file.Files.writeString(file, header + drop);
+            try {
+                SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl());
+                throw new AssertionError("Accepted a native backup containing only DROP");
+            } catch (IOException expected) {
+                if (!expected.getMessage().contains("CREATE TABLE")) throw expected;
+            }
+            java.nio.file.Files.writeString(file, header + drop + create.replace("sample_", "sample") + insert);
+            var review = SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl());
+            equal(true, review.preview().contains("Tablas con INSERT: 1"));
             java.nio.file.Files.writeString(file, header + create + insert);
             try {
                 SqlImportService.analyze(file, DatabaseType.MARIADB, new SqlTransferControl());
