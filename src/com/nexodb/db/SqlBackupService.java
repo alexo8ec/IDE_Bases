@@ -181,7 +181,17 @@ public final class SqlBackupService {
                 }
                 // Functions precede routines and views that can depend on them. Views use temporary
                 // table placeholders, as mysqldump does, to handle dependencies between selected views.
-                if(structure)for(Definition def:definitions)if(def.object().kind()==Kind.TABLE){writeDefinition(out,def,sourceMode);if(!data)progress.accept(new Progress(def.object().name(),rows,++completed,objects.size()));}
+                List<Definition> indexes = new ArrayList<>(), foreignKeys = new ArrayList<>();
+                for (Definition def : definitions) if (def.object().kind() == Kind.TABLE) {
+                    control.check();
+                    Definition table = options.drop() ? splitKeys(def, indexes, foreignKeys, sourceMode) : def;
+                    writeDefinition(out, table, sourceMode);
+                    if (!data) progress.accept(new Progress(def.object().name(), rows, ++completed, objects.size()));
+                }
+                for (var phase : List.of(indexes, foreignKeys)) for (Definition alter : phase) {
+                    control.check();
+                    writeDefinition(out, alter, sourceMode);
+                }
                 if(data)out.write("SET SQL_MODE="+literal(dataMode(sourceMode))+";\n");
                 if(data)for(ObjectInfo object:objects)if(object.kind()==Kind.TABLE){
                     control.check();rows+=writeData(connection,database,object,out,control,rows,completed,objects.size(),progress);completed++;
@@ -203,6 +213,45 @@ public final class SqlBackupService {
             return new Report(objects.size(),rows,target);
         }finally{try{if(snapshot)connection.rollback();}finally{Files.deleteIfExists(temporary);}}
     }
+    // Keep primary keys and any index needed to make AUTO_INCREMENT legal at CREATE time.
+    private static Definition splitKeys(Definition def, List<Definition> indexes,
+                                        List<Definition> foreignKeys, String sourceMode) {
+        String sql = def.sql();
+        if (sourceMode.contains("NO_BACKSLASH_ESCAPES") && sql.contains("\\")) return def;
+        List<String> fields = new ArrayList<>(), keys = new ArrayList<>(), refs = new ArrayList<>();
+        int depth = 0, start = -1, end = -1, first = -1;
+        for (var token : SqlScriptTools.tokens(sql)) {
+            if (token.name()) continue;
+            if (token.is("(")) {
+                if (depth++ == 0) first = start = token.end();
+            } else if (depth == 1 && (token.is(",") || token.is(")"))) {
+                String part = sql.substring(start, token.start()).strip();
+                if (part.matches("(?is)^(CONSTRAINT\\s+(?:`(?:``|[^`])*`|\\S+)\\s+)?FOREIGN\\s+KEY\\b.*")) refs.add(part);
+                else if (part.matches("(?is)^(?:(?:UNIQUE|FULLTEXT|SPATIAL)\\s+)?(?:KEY|INDEX)\\s+.*")) keys.add(part);
+                else fields.add(part);
+                start = token.end();
+                if (token.is(")")) { end = token.start(); break; }
+            } else if (token.is(")")) depth--;
+        }
+        if (end < 0 || fields.isEmpty()) return def;
+        for (String field : List.copyOf(fields)) {
+            if (!field.contains("AUTO_INCREMENT")) continue;
+            String column = field.split("\\s+", 2)[0];
+            if (fields.stream().noneMatch(f -> f.startsWith("PRIMARY KEY (" + column + ")")
+                    || f.startsWith("PRIMARY KEY (" + column + ","))) {
+                fields.addAll(keys);
+                keys.clear();
+                break;
+            }
+        }
+        if (keys.isEmpty() && refs.isEmpty()) return def;
+        String alter = "ALTER TABLE " + quote(def.object().name()) + "\n  ADD ";
+        if (!keys.isEmpty()) indexes.add(new Definition(def.object(), alter + String.join(",\n  ADD ", keys), def.mode()));
+        if (!refs.isEmpty()) foreignKeys.add(new Definition(def.object(), alter + String.join(",\n  ADD ", refs), def.mode()));
+        return new Definition(def.object(), sql.substring(0, first) + "\n  " + String.join(",\n  ", fields)
+                + "\n" + sql.substring(end), def.mode());
+    }
+
     private static int dropOrder(Kind kind){return switch(kind){case EVENT,TRIGGER->0;case VIEW->1;case PROCEDURE,FUNCTION->2;case TABLE->3;};}
     private static String dataMode(String source){
         Set<String> modes=new LinkedHashSet<>(Arrays.asList(source.split(",")));

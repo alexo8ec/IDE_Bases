@@ -113,6 +113,7 @@ public final class SqlTransferDialog extends CenteredDialog {
         JPanel lower=new JPanel(new BorderLayout(6,6));
         JPanel scope = new JPanel(new GridLayout(0, 1));
         if (SqlBackupService.supported(profile.type())) {
+            drop.setSelected(true);
             scope.add(includeDependencies);
             inputs.add(includeDependencies);
             mode.addActionListener(e -> updateStart());
@@ -175,7 +176,7 @@ public final class SqlTransferDialog extends CenteredDialog {
         if(table.isEditing())table.getCellEditor().stopCellEditing();List<SqlBackupService.ObjectInfo> selected=objects.selected();if(selected.isEmpty())return;
         String selectedDatabase=selectedDatabase();Path target;try{target=Path.of(file.getText().trim()).toAbsolutePath();}catch(Exception error){showError(error);return;}
         var selectedMode = SqlBackupService.Mode.values()[mode.getSelectedIndex()];
-        var options = new SqlBackupService.Options(selectedMode, create.isSelected(), drop.isSelected(),
+        var options = new SqlBackupService.Options(selectedMode, create.isSelected(), selectedMode != SqlBackupService.Mode.DATA && drop.isSelected(),
                 fk.isSelected(), consistent.isSelected(), omit.isSelected());
         if (SqlBackupService.supported(profile.type()) && includeDependencies.isSelected()
                 && selectedMode != SqlBackupService.Mode.DATA) {
@@ -198,14 +199,30 @@ public final class SqlTransferDialog extends CenteredDialog {
         String detail = profile.name() + " · " + selectedDatabase + "\n"
                 + tr("Se guardarán %s objetos en el archivo indicado. No se modificarán los datos de origen.", scope.size())
                 + "\n" + target;
+        if (options.drop()) detail += "\n\n" + tr("Al restaurar, DROP eliminará los objetos seleccionados y sus datos antes de recrearlos.");
         if (!additional.isEmpty()) {
             detail += "\n\n" + tr("Tablas relacionadas que se agregarán (%s)", additional.size()) + "\n"
                     + String.join("\n", additional.stream().map(SqlBackupService.ObjectInfo::name).toList());
         }
         if (!Confirmations.ask(this, "Crear respaldo SQL", detail + "\n\n" + tr("¿Crear el respaldo?"))) return;
         run("Creando respaldo…", () -> {
-            Consumer<SqlBackupService.Progress> progress =
-                    item -> updateProgress(item.object() + " · " + item.rows() + " " + tr("filas"));
+            long started = System.nanoTime();
+            showBackupProgress(0, tr("Calculando tiempo restante…"), tr("Creando respaldo."));
+            var estimates = new HashMap<String, Long>();
+            if (SqlBackupService.supported(profile.type()) && options.mode() != SqlBackupService.Mode.STRUCTURE) {
+                try (var query = dedicated.connection().prepareStatement(
+                        "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'")) {
+                    query.setString(1, selectedDatabase);
+                    query.setQueryTimeout(5);
+                    try (var result = query.executeQuery()) {
+                        while (result.next()) estimates.put(result.getString(1), result.getLong(2));
+                    }
+                } catch (java.sql.SQLException unavailable) {
+                    estimates.clear(); // Progress by object when statistics are unavailable.
+                }
+            }
+            var meter = new BackupMeter(scope, estimates, started);
+            Consumer<SqlBackupService.Progress> progress = meter::update;
             if (SqlBackupService.supported(profile.type())) {
                 var result = SqlBackupService.write(dedicated.connection(), profile.type(), selectedDatabase, scope,
                         options, target, control, progress);
@@ -224,6 +241,9 @@ public final class SqlTransferDialog extends CenteredDialog {
             }
             return report;
         },report->{
+            progress.setIndeterminate(false);
+            progress.setValue(100);
+            progress.setString("100 %");
             status.setText(tr("Respaldo completo: %s objetos · %s filas", report.objects(), report.rows()));
             String summary = status.getText() + "\n" + report.file();
             if (options.mode() != SqlBackupService.Mode.DATA && BackupRehearsal.supported(profile.type())) {
@@ -286,9 +306,63 @@ public final class SqlTransferDialog extends CenteredDialog {
         return dedicated;
     }
 
+    private void showBackupProgress(int percent, String remaining, String message) {
+        var active = control;
+        SwingUtilities.invokeLater(() -> {
+            if (closed || worker == null || active != control || active.cancelled()) return;
+            progress.setIndeterminate(false);
+            progress.setStringPainted(true);
+            progress.setValue(percent);
+            progress.setString(percent + " %  ·  " + remaining);
+            status.setText(message);
+        });
+    }
+
+    private final class BackupMeter {
+        private final Map<String, Long> estimates;
+        private final long started;
+        private long previousRows, lastPaint;
+        private double total, done;
+        private int completed, percent;
+
+        BackupMeter(List<SqlBackupService.ObjectInfo> scope, Map<String, Long> estimates, long started) {
+            this.estimates = estimates;
+            this.started = started;
+            for (var object : scope) if (object.kind() == SqlBackupService.Kind.TABLE)
+                total += weight(object.name());
+        }
+
+        private double weight(String name) { return Math.max(0, estimates.getOrDefault(name, 0L)); }
+
+        void update(SqlBackupService.Progress item) {
+            long now = System.nanoTime();
+            double partial = 0;
+            if (item.completed() > completed) {
+                done += weight(item.object());
+                completed = item.completed();
+                previousRows = item.rows();
+            } else {
+                partial = Math.min(item.rows() - previousRows, weight(item.object()) * 0.98);
+            }
+            if (now - lastPaint < 150_000_000L && lastPaint != 0 && completed < item.total()) return;
+            lastPaint = now;
+            double fraction = (done + partial + 100.0 * completed) / (total + 100.0 * Math.max(1, item.total()));
+            percent = Math.max(percent, Math.min(99, (int)(100 * fraction)));
+            String eta = tr("Calculando tiempo restante…");
+            if (completed == item.total()) eta = tr("Finalizando…");
+            else if (fraction > 0 && now - started >= 500_000_000L) {
+                long seconds = Math.max(1, Math.round((now - started) / 1e9 * (1 - fraction) / fraction));
+                eta = tr("Tiempo restante estimado: %s", String.format("%02d:%02d:%02d",
+                        seconds / 3600, seconds / 60 % 60, seconds % 60));
+            }
+            showBackupProgress(percent, eta, item.object() + " · " + item.rows() + " " + tr("filas"));
+        }
+    }
+
     private void updateProgress(String text){SwingUtilities.invokeLater(()->{if(!closed)status.setText(text);});}
     private void updateStart(){
         boolean busy=worker!=null;for(JComponent input:inputs)input.setEnabled(!busy&&dedicated!=null);review.setEnabled(!busy&&dedicated!=null&&!file.getText().isBlank());close.setEnabled(!busy);cancel.setVisible(busy);progress.setVisible(busy);progress.setIndeterminate(busy);
+        drop.setEnabled(!busy && dedicated != null && mode.getSelectedIndex() != SqlBackupService.Mode.DATA.ordinal());
         includeDependencies.setEnabled(!busy && dedicated != null && mode.getSelectedIndex() != SqlBackupService.Mode.DATA.ordinal());
         start.setEnabled(!busy&&dedicated!=null&&!selectedDatabase().isBlank()&&!file.getText().isBlank()&&(importing?analysis!=null&&analysis.statements()>0:!objects.selected().isEmpty()));
         if(!importing){summary.setText(tr("%s de %s objetos seleccionados",objects.selected().size(),objects.getRowCount()));for(var entry:groups.entrySet()){var matches=objects.values.stream().filter(o->o.kind()==entry.getKey()).toList();entry.getValue().setSelected(!matches.isEmpty()&&objects.selected.containsAll(matches));}}
@@ -302,7 +376,7 @@ public final class SqlTransferDialog extends CenteredDialog {
         }catch(Exception error){JdbcSession failed=dedicated;dedicated=null;try{failed.close();}catch(Exception close){error.addSuppressed(close);}throw error;}
     }
     private <T> void run(String caption,Callable<T> operation,Consumer<T> success){
-        if(worker!=null||closed)return;control=new SqlTransferControl();cancel.setEnabled(true);status.setText(tr(caption));
+        if(worker!=null||closed)return;control=new SqlTransferControl();progress.setStringPainted(false);progress.setValue(0);cancel.setEnabled(true);status.setText(tr(caption));
         SwingWorker<T,Void> task=new SwingWorker<>(){
             protected T doInBackground()throws Exception{try{return operation.call();}finally{resetConnection();}}
             protected void done(){worker=null;try{T value=get();if(!closed){status.setText(tr("Listo."));success.accept(value);}}catch(Exception error){Throwable cause=error;while(cause.getCause()!=null&&!(cause instanceof SqlImportService.ImportFailure))cause=cause.getCause();

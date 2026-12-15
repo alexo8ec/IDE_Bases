@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.219 — Respaldos SQL
+
+- MySQL y MariaDB incluyen DROP por defecto al exportar estructura. Se crean las tablas antes de los índices secundarios y las claves foráneas. Solo datos conserva las tablas. La exportación muestra el porcentaje y el tiempo restante estimado.
+
 ## 0.19.218 — entrega para el actualizador
 
 - Los paquetes de escritorio incluyen el cierre del área de trabajo y conservan el modo de edición al recargar la cuadrícula mientras la autorización siga vigente.

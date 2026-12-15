@@ -1,5 +1,13 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.219 — Respaldos SQL de escritorio
+
+- La suite general de Windows se detuvo en SqlProjectServiceTest porque Git no pudo iniciar sh.exe. Las pruebas de respaldos y los controles de los paquetes se ejecutaron por separado.
+- En Windows con Java 17 y MariaDB aislada, SqlTransferIntegrationTest restauró dos veces el mismo respaldo de 1.208 filas. Comprobó el orden de DROP, CREATE, índices, claves foráneas e INSERT, además de los modos de estructura y datos.
+- SqlTransferWindowTest comprobó la opción DROP predeterminada, su bloqueo en Solo datos, la advertencia, el progreso intermedio y el 100 % al finalizar. El tiempo restante es aproximado. No se midió su precisión.
+- Se verificaron las sumas SHA-256 de los seis paquetes de escritorio y el arranque del portable de Windows. WiX no pudo acceder a Windows Installer para validar ICE. El EXE se empaquetó sin esa validación y sin firma pública. No se ejecutó la instalación.
+- Se revisaron la arquitectura, el JAR, las dependencias y los permisos de Linux y macOS. Bash no pudo iniciar en este entorno. Se compararon los scripts con los de 0.19.218 y resultaron idénticos. Faltan las pruebas nativas en ambos sistemas y la prueba en MySQL.
+
 ## 0.19.218 · Entrega para el actualizador
 
 - El instalador y el portable de Windows x64, los DEB de Linux x64 y ARM64 y los ZIP de macOS Intel y Apple Silicon se recompilaron localmente y coinciden con sus SHA-256. El instalador devolvió la versión esperada. Los cinco portables contienen el mismo JAR, cuyas 1.602 clases coinciden con 0.19.217. [SHA-256](../build/release-019218/stage/SHA256SUMS.txt) · [Estructura](../build/release-019218/platform-structure.log) · [Cotejo](../build/release-019218/revision-parity.log)

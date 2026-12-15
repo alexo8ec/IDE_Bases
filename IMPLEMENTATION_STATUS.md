@@ -1,5 +1,9 @@
 # AdisDB — estado de implementación
 
+## 0.19.219 — Respaldos SQL
+
+- MySQL y MariaDB incluyen DROP por defecto al exportar estructura. Se crean las tablas antes de los índices secundarios y las claves foráneas. Solo datos conserva las tablas. La exportación muestra el porcentaje y el tiempo restante estimado.
+
 ## 0.19.218 · Entrega para el actualizador
 
 - Los seis paquetes locales se recompilaron y verificaron. Windows completó los ensayos de actualización desde 0.19.216 y 0.19.217. [Pruebas de entrega](docs/TEST_MATRIX.md#019218--entrega-para-el-actualizador)

@@ -30,7 +30,9 @@ public final class SqlTransferWindowTest {
             SqlTransferDialog dialog=backup.get();JTable table=field(dialog,"table",JTable.class);equal(11,table.getRowCount());int selected=0;for(int i=0;i<table.getRowCount();i++)if(Boolean.TRUE.equals(table.getValueAt(i,0)))selected++;
             equal(2,selected);equal(true,field(dialog,"start",JButton.class).isEnabled());
             JComboBox<?> mode = field(dialog, "mode", JComboBox.class);
+            equal(true, field(dialog, "drop", JCheckBox.class).isSelected());
             mode.setSelectedIndex(2);
+            equal(false, field(dialog, "drop", JCheckBox.class).isEnabled());
             equal(false, field(dialog, "includeDependencies", JCheckBox.class).isEnabled());
             mode.setSelectedIndex(0);
             equal(true, field(dialog, "includeDependencies", JCheckBox.class).isEnabled());
@@ -83,6 +85,35 @@ public final class SqlTransferWindowTest {
                 component(confirmation.get(), JButton.class, button -> button.getText().equals("No")).doClick();
             });
             equal(false, Files.exists(target));
+            var exported = new AtomicBoolean();
+            var progress = field(dialog, "progress", JProgressBar.class);
+            SwingUtilities.invokeAndWait(() -> {
+                progress.addChangeListener(e -> {
+                    if (progress.isStringPainted() && progress.getValue() > 0 && progress.getValue() < 100)
+                        exported.set(true);
+                });
+                field(dialog, "start", JButton.class).doClick();
+            });
+            await(() -> {
+                for (Window w : Window.getWindows()) if (w instanceof JDialog d && d.isShowing()
+                        && d.getTitle().equals("Crear respaldo SQL")) {
+                    confirmation.set(d);
+                    return true;
+                }
+                return false;
+            });
+            SwingUtilities.invokeAndWait(() -> {
+                equal(true, component(confirmation.get(), JTextArea.class, t -> true).getText().contains("DROP"));
+                component(confirmation.get(), JButton.class, b -> b.getText().equals("Sí")).doClick();
+            });
+            await(() -> Files.exists(target) && progress.getValue() == 100);
+            SwingUtilities.invokeAndWait(() -> {
+                for (Window w : Window.getWindows()) if (w instanceof JDialog d && d.isShowing()
+                        && d != dialog && d.getTitle().equals("Respaldo SQL")) d.dispose();
+            });
+            equal(true, exported.get());
+            equal(true, Files.readString(target).contains("DROP TABLE IF EXISTS"));
+            Files.deleteIfExists(target);
         } finally {
             if (confirmation.get() != null) SwingUtilities.invokeAndWait(() -> confirmation.get().dispose());
             Files.deleteIfExists(folder);

@@ -111,7 +111,7 @@ final class BackupCli {
         try (var session = JdbcSession.open(DataComparison.readOnly(profile), password, sshSecret, ignored -> {})) {
             boolean mysql = SqlBackupService.supported(profile.type());
             var options = new SqlBackupService.Options(SqlBackupService.Mode.STRUCTURE_AND_DATA,
-                    false, false, mysql, true, true, true);
+                    false, mysql, mysql, true, true, true);
             return SqlBackupService.writeDatabase(session, database, options, sql, new SqlTransferControl());
         } finally {
             Arrays.fill(password, '\0');
