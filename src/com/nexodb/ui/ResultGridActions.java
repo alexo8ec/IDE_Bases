@@ -190,7 +190,7 @@ final class ResultGridActions {
             action(menu,"Copiar celda al portapapeles",()->{int row=table.getSelectedRow();if(row>=0&&column>=0)copy(List.of(table.convertRowIndexToModel(row)),List.of(column));},table.getSelectedRow()>=0&&column>=0);
             action(menu,"Copiar todas las filas al portapapeles",()->copy(visibleRows(),allColumns()),table.getRowCount()>0);
             action(menu,"Copiar filas seleccionadas al portapapeles",()->copy(selectedRows(),allColumns()),!selectedRows().isEmpty());
-            if(exporter!=null){JMenu formats=UiLanguage.text(new JMenu(),UiLanguage.key("Exportar datos cargados"));for(var format:com.nexodb.util.DataExporter.Format.values())submenu(menu,formats,format.toString()+"…",()->exporter.accept(format));menu.add(formats);}
+            if(exporter!=null){JMenu formats=UiLanguage.text(new JMenu(),UiLanguage.key("Exportar datos"));for(var format:com.nexodb.util.DataExporter.Format.values())submenu(menu,formats,format.toString()+"…",()->exporter.accept(format));menu.add(formats);}
             if (compareLoaded != null) action(menu, "Comparar con otro resultado cargado…", compareLoaded, canCompareLoaded.getAsBoolean());
             menu.addSeparator();
         }

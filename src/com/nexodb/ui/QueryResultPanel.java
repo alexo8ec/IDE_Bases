@@ -77,7 +77,7 @@ final class QueryResultPanel extends JPanel {
     private SwingWorker<LoadedPage,Void> pageWorker;
     private SwingWorker<ReloadedResult,Void> reloadWorker;
     private BackgroundOperations.Operation exportOperation,countOperation,prefetchOperation,reloadOperation;
-    private volatile JdbcSession.ReadLease exportLease,countLease,prefetchLease,reloadLease;
+    private volatile JdbcSession.ReadLease countLease,prefetchLease,reloadLease;
     private long totalRows=-1,estimatedRows;
     private int countGeneration,prefetchGeneration,pageGeneration,reloadGeneration;
     private boolean pendingLastPage;
@@ -331,31 +331,83 @@ final class QueryResultPanel extends JPanel {
         setHint(page.result());updateActions();
     }
     boolean canCancel(){return federatedWorker!=null&&!federatedWorker.isDone()||exportWorker!=null&&!exportWorker.isDone()||countWorker!=null&&!countWorker.isDone()||reloadWorker!=null&&!reloadWorker.isDone();}
-    void cancelOperation(){if(federatedWorker!=null&&!federatedWorker.isDone()){if(federatedOperation!=null)federatedOperation.requestCancel();return;}if(exportWorker!=null&&!exportWorker.isDone()){if(exportOperation!=null)exportOperation.requestCancel();else{exportWorker.cancel(true);cancelLease(exportLease);}changed.accept(tr("Exportación cancelada"));return;}if(reloadWorker!=null&&!reloadWorker.isDone()){if(reloadOperation!=null)reloadOperation.requestCancel();else{reloadWorker.cancel(true);cancelLease(reloadLease);}changed.accept(tr("Actualización cancelada"));return;}cancelCount(true);}
+    void cancelOperation(){if(federatedWorker!=null&&!federatedWorker.isDone()){if(federatedOperation!=null)federatedOperation.requestCancel();return;}if(exportWorker!=null&&!exportWorker.isDone()){if(exportOperation!=null)exportOperation.requestCancel();changed.accept(tr("Cancelando exportación…"));return;}if(reloadWorker!=null&&!reloadWorker.isDone()){if(reloadOperation!=null)reloadOperation.requestCancel();else{reloadWorker.cancel(true);cancelLease(reloadLease);}changed.accept(tr("Actualización cancelada"));return;}cancelCount(true);}
     void exportData(){exportResult(null);}
     private void exportResult(DataExporter.Format initial){
-        if(exportWorker!=null&&!exportWorker.isDone()){changed.accept(tr("Ya existe una exportación en curso."));return;}
-        String name=target==null?"resultado":target.qualifiedTable();QueryResult snapshot=model.snapshot();
-        boolean full=federated==null&&pageable&&!hasChanges()&&(serverView||pagingRequested||limit==Integer.MAX_VALUE||snapshot.truncated());
-        if(!full){ResultExports.write(this,snapshot,name,initial==null?DataExporter.Format.CSV:initial,changed);return;}
-        ExportChooser.Request request=initial==null?ExportChooser.choose(this,name):ExportChooser.choose(this,name,initial);if(request==null)return;
-        cancelPrefetch();String exportSql=viewSql;List<Object> parameters=List.copyOf(viewParameters);
-        BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.EXPORT,tr("Exportar resultado"),origin.profile().name(),()->{SwingWorker<Long,Long> active=exportWorker;if(active!=null)active.cancel(true);cancelLease(exportLease);},()->SwingUtilities.invokeLater(()->exportResult(request.format())));exportOperation=operation;
-        exportWorker=new SwingWorker<Long,Long>(){
+        if(disposed||!finishEditing())return;
+        if(exportWorker!=null){changed.accept(tr("Ya existe una exportación en curso."));return;}
+        String name=target==null?"resultado":target.qualifiedTable();
+        DataExporter.Format format=initial==null?DataExporter.Format.CSV:initial;
+        if(!canExportComplete()){
+            QueryResult snapshot=model.snapshot();
+            if(snapshot.truncated()||pageOffset>0||hasChanges()||pendingCommit){
+                if(!confirm.test("Exportar datos",tr("Solo están disponibles las %s filas cargadas. Guarda los cambios o ejecuta un SELECT independiente para exportar el resultado completo. ¿Exportar las filas cargadas?",snapshot.rows().size())))return;
+            }
+            ResultExports.write(this,snapshot,name,format,changed);
+            return;
+        }
+        var request=ExportChooser.choose(this,name,format,tr("Se leerá toda la consulta de nuevo, respetando sus límites SQL y filtros de servidor. Los filtros locales de la cuadrícula no se aplican. ¿Exportar todos los registros?"));
+        if(request!=null)startCompleteExport(request);
+    }
+
+    boolean canExportComplete(){
+        return pageable&&!saving&&!hasChanges()&&!pendingCommit;
+    }
+
+    void startCompleteExport(ExportChooser.Request request){
+        if(disposed||exportWorker!=null||!canExportComplete())return;
+        String name=target==null?"resultado":target.qualifiedTable();
+        cancelPrefetch();
+        String exportSql=viewSql;
+        List<Object> parameters=List.copyOf(viewParameters);
+        FederatedQuery.Pager pager=federated;
+        var cancellation=new JdbcSession.QueryCancellation();
+        var operation=BackgroundOperations.create(BackgroundOperations.Kind.EXPORT,tr("Exportar resultado"),
+                pager==null?origin.profile().name():pager.sources(),cancellation::request,
+                ()->exportResult(request.format()),0);
+        exportOperation=operation;
+        exportWorker=new SwingWorker<>(){
             protected Long doInBackground()throws Exception{
                 operation.awaitTurn();
-                try(JdbcSession.ReadLease lease=origin.borrowReadOnly(30_000)){
-                    exportLease=lease;
-                    prepareReadContext(lease.session());
-                    return DataExporter.writeStreaming(request.path(),request.format(),name,writer->lease.session().streamResult(exportSql,parameters,Long.MAX_VALUE,new JdbcSession.ResultStream(){
+                return DataExporter.writeStreaming(request.path(),request.format(),name,cancellation::requested,writer->{
+                    var stream=new JdbcSession.ResultStream(){
                         public void start(List<String> columns,List<Integer> types)throws Exception{writer.start(columns);}
                         public void row(List<Object> values)throws Exception{writer.row(values);}
-                    },rows->{if(!isCancelled())publish(rows);}));
-                }finally{exportLease=null;}
+                    };
+                    if(pager!=null)return pager.stream(stream,cancellation,rows->publish(rows));
+                    try(JdbcSession.ReadLease lease=origin.borrowReadOnly(30_000)){
+                        prepareReadContext(lease.session());
+                        return lease.session().streamResult(exportSql,parameters,Long.MAX_VALUE,stream,rows->publish(rows),cancellation);
+                    }
+                });
             }
-            protected void process(List<Long> values){if(!values.isEmpty()){long rows=values.get(values.size()-1);operation.progress(-1,rows+tr(" filas"));changed.accept(tr("Exportando ")+rows+tr(" filas…"));}}
-            protected void done(){try{if(isCancelled()){operation.cancelled(tr("Exportación cancelada"));changed.accept(tr("Exportación cancelada"));return;}long rows=get();operation.complete(rows+tr(" filas"));changed.accept(request.format()+tr(" exportado · ")+rows+tr(" filas · ")+request.path().getFileName());}catch(Exception error){operation.fail(root(error));if(!isCancellation(error))showError(root(error),"No se pudo exportar");}finally{exportWorker=null;exportOperation=null;updateActions();}}
-        };UiLanguage.text(status,UiLanguage.key("Exportando resultado completo en segundo plano…"));exportWorker.execute();updateActions();
+            protected void process(List<Long> values){
+                if(!values.isEmpty()&&!cancellation.requested()){
+                    long rows=values.get(values.size()-1);
+                    operation.progress(-1,rows+tr(" filas"));
+                    String message=tr("Exportando ")+rows+tr(" filas…");
+                    status.setText(message);changed.accept(message);
+                }
+            }
+            protected void done(){
+                try{
+                    long rows=get();
+                    operation.complete(rows+tr(" filas"));
+                    String message=request.format()+tr(" exportado · ")+rows+tr(" filas · ")+request.path().getFileName();
+                    status.setText(message);changed.accept(message);
+                }catch(Exception error){
+                    if(cancellation.requested()||isCancellation(error)){
+                        operation.cancelled(tr("Exportación cancelada"));
+                        status.setText(tr("Exportación cancelada"));changed.accept(tr("Exportación cancelada"));
+                    }else{
+                        operation.fail(root(error));
+                        showError(root(error),"No se pudo exportar");
+                    }
+                }finally{exportWorker=null;exportOperation=null;updateActions();}
+            }
+        };
+        UiLanguage.text(status,UiLanguage.key("Exportando resultado completo en segundo plano…"));
+        exportWorker.execute();updateActions();
     }
     void setColumnEditor(ColumnEditor editor){
         if(editor!=null&&target!=null)grid.columnEditor((column,delete)->{
@@ -454,8 +506,8 @@ final class QueryResultPanel extends JPanel {
         if(federatedOperation!=null)federatedOperation.requestCancel();
         if(federatedCountCancellation!=null)federatedCountCancellation.request();
         if(disposed)return;disposed=true;available=false;viewTimer.stop();countTimer.stop();cancelPrefetch();countGeneration++;pageGeneration++;reloadGeneration++;if(pageWorker!=null&&!pageWorker.isDone()){pageWorker.cancel(true);try{origin.cancel();}catch(Exception ignored){}}
-        if(exportOperation!=null)exportOperation.requestCancel();else if(exportWorker!=null)exportWorker.cancel(true);if(countOperation!=null)countOperation.requestCancel();else if(countWorker!=null)countWorker.cancel(true);if(reloadOperation!=null)reloadOperation.requestCancel();else if(reloadWorker!=null)reloadWorker.cancel(true);
-        cancelLease(exportLease);cancelLease(countLease);cancelLease(reloadLease);exportLease=null;countLease=null;reloadLease=null;updateActions();
+        if(exportOperation!=null)exportOperation.requestCancel();if(countOperation!=null)countOperation.requestCancel();else if(countWorker!=null)countWorker.cancel(true);if(reloadOperation!=null)reloadOperation.requestCancel();else if(reloadWorker!=null)reloadWorker.cancel(true);
+        cancelLease(countLease);cancelLease(reloadLease);countLease=null;reloadLease=null;updateActions();
     }
 
     @Override public void removeNotify(){

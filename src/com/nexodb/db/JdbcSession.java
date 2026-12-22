@@ -650,12 +650,19 @@ public final class JdbcSession implements AutoCloseable {
 
     /** Executes one read-only result forward-only and releases every row after the consumer writes it. */
     public long streamResult(String sql,List<?> parameters,long maxRows,ResultStream stream,LongConsumer progress)throws Exception{
+      return streamResult(sql,parameters,maxRows,stream,progress,null);
+    }
+
+    public long streamResult(String sql,List<?> parameters,long maxRows,ResultStream stream,LongConsumer progress,
+                             QueryCancellation cancellation)throws Exception{
       if(!QueryPaging.supported(sql))throw new SQLException("La sentencia no es un SELECT exportable de forma segura.");
       synchronized(connection){
+        if(cancellation!=null)cancellation.check();
         try(var pin=ManagedConnection.pin(connection);
             var cursor=beginExportCursor();
             PreparedStatement statement=connection.prepareStatement(sql,ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY)){
-            activeStatement=statement;statement.setMaxRows(maxRows<=0||maxRows==Long.MAX_VALUE?0:(int)Math.min(Integer.MAX_VALUE,maxRows));
+            activeStatement=statement;if(cancellation!=null)cancellation.watch(statement);
+            statement.setMaxRows(maxRows<=0||maxRows==Long.MAX_VALUE?0:(int)Math.min(Integer.MAX_VALUE,maxRows));
             try{statement.setFetchDirection(ResultSet.FETCH_FORWARD);}catch(SQLFeatureNotSupportedException|AbstractMethodError ignored){}
             // Connector/J streams forward-only results with this sentinel.
             boolean mysqlDriver=profile.type()==DatabaseType.MYSQL
@@ -668,13 +675,18 @@ public final class JdbcSession implements AutoCloseable {
                 for(int i=1;i<=count;i++){String label=metadata.getColumnLabel(i);columns.add(label==null||label.isBlank()?metadata.getColumnName(i):label);types.add(metadata.getColumnType(i));}
                 stream.start(List.copyOf(columns),List.copyOf(types));long rows=0;
                 while(result.next()){
+                    if(cancellation!=null)cancellation.check();
                     if(Thread.currentThread().isInterrupted())throw new InterruptedException("Exportación cancelada.");
                     stream.row(QueryResult.readDisplayRow(result,metadata));rows++;if(progress!=null&&(rows==1||rows%500==0))progress.accept(rows);
                     if(maxRows>0&&rows>=maxRows)break;
                 }
+                if(cancellation!=null)cancellation.check();
                 if(progress!=null)progress.accept(rows);return rows;
             }
-        }finally{activeStatement=null;}
+        }finally{
+            if(cancellation!=null){cancellation.restore(null);cancellation.awaitCleanup();}
+            activeStatement=null;
+        }
       }
     }
 

@@ -1,5 +1,14 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.223 · Exportación completa de consultas
+
+- H2 verificó 2.000 filas de dos conexiones, un único encabezado, valores NULL y el cruce de origen. La cancelación en la segunda rama y un número incompatible de columnas conservaron el archivo anterior; una nueva ejecución exportó todo el resultado. [Prueba](../tests/com/nexodb/db/FederatedQueryTest.java).
+- MariaDB 12.3 en dos instancias independientes de loopback, con cuentas limitadas a SELECT, exportó 2.100.000 filas de tablas sintéticas y verificó cada línea del CSV en secuencia con Java 17 y `-Xmx128m`. [Ensayo nativo](../build/release223/native-large.log).
+- El panel de consultas exportó los 1.002 registros del resultado combinado desde la última página y respetó el LIMIT 1100 escrito en otra consulta con 1.500 registros disponibles. [Prueba](../tests/com/nexodb/ui/QueryBatchTest.java) · [Resultado](../build/release223/ui-verified.log).
+- Excel escribió 1.048.578 datos en dos hojas, comprobó todas las filas, la última celda de cada hoja y las relaciones OOXML con Java limitado a 128 MB. [Prueba](../tests/com/nexodb/util/DataExporterTest.java) · [Resultado](../build/release223/excel-verified.log).
+- La batería general de escritorio `test.ps1` finalizó en Windows con código 0, incluidas las regresiones de consultas, exportaciones incrementales, cuadrícula, actualización y ventanas. [Registro](../build/release223/full-suite.log).
+- El portable Windows 0.19.223 arrancó con su runtime incluido. Se comprobaron la versión del instalador, TLS, el contenido, la arquitectura y las sumas de Windows, Linux y macOS. Los seis paquetes y manifiestos están en los nombres rastreados de `dist`. Falta el arranque nativo de esta compilación en Linux y macOS. [Plataformas](../build/release223/platform-verification.log) · [Runtime Windows](../build/release223/windows-runtime.log) · [Canal local](../build/release223/dist-verification.log).
+
 ## 0.19.222 · Paginación y edición entre conexiones
 
 - H2 combinó 2.000 filas de dos conexiones. Se comprobó el cambio de origen en la mitad de una página, el conteo, el salto directo, la última página y la recarga. La actualización de una fila afectó únicamente a su servidor aun cuando ambos orígenes tenían la misma clave. Se conservó como solo lectura una proyección `NULL AS note` aunque la tabla tuviera esa columna. [Regresiones del JAR final](../build/release222/targeted-final.log).

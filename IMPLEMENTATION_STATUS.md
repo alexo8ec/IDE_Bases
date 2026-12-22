@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.223 — Exportación completa de consultas
+
+- Exportar desde la cuadrícula vuelve a leer todas las filas de un SELECT reproducible o de las ramas de UNION ALL entre conexiones, desde el origen y con progreso acumulado. La operación usa lecturas auxiliares, conserva los límites del SQL y publica el archivo al completar.
+- Excel crea hojas adicionales al alcanzar 1.048.575 datos por hoja y repite los encabezados. Las exportaciones de gran volumen pueden terminar sin el tiempo máximo general de las consultas interactivas.
+- Dos servidores MariaDB desechables con cuentas de solo lectura verificaron 2.100.000 filas en CSV con un heap de 128 MB. Se comprobó la cancelación en una rama posterior, la conservación del archivo anterior, la repetición y la exportación desde la última página. [Matriz de pruebas](docs/TEST_MATRIX.md#019223--exportación-completa-de-consultas).
+
 ## 0.19.222 — Paginación y edición entre conexiones
 
 - La cuadrícula de UNION ALL conserva un paginador de las conexiones originales. Cada página se lee en segundo plano y el conteo y la última página abarcan todas las ramas. Las consultas de una tabla con clave primaria identificable reciben un orden por clave.

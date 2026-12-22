@@ -43,6 +43,15 @@ public final class FederatedQueryTest {
                     first, "PUBLIC", sessions).orElseThrow();
             try { run(mismatched, 10); throw new AssertionError("Mismatched columns accepted"); }
             catch (java.sql.SQLException expected) {}
+            Path invalidFile=java.nio.file.Files.createTempFile("adisdb-invalid-export-", ".csv");
+            try{
+                java.nio.file.Files.writeString(invalidFile,"previous");
+                try{
+                    export(new FederatedQuery.Pager(mismatched),invalidFile,new JdbcSession.QueryCancellation(),rows->{});
+                    throw new AssertionError("Mismatched export accepted");
+                }catch(java.sql.SQLException expected){}
+                require(java.nio.file.Files.readString(invalidFile).equals("previous"),"Failed branch replaced the previous export");
+            }finally{java.nio.file.Files.deleteIfExists(invalidFile);}
             var cancellation = new JdbcSession.QueryCancellation();
             cancellation.request();
             try {
@@ -79,6 +88,7 @@ public final class FederatedQueryTest {
             require(pager.count(cancellation)==2000,"Exact combined count");
             require(pager.page(1500,500,cancellation,branch->{}).result().rows().get(0).get(0).equals(201),"Direct page");
             require(pager.page(2000,1000,cancellation,branch->{}).result().rows().isEmpty(),"End of result");
+            verifyExport(pager);
             var a=initial.sources().get(0);
             var b=page.sources().get(300);
             require(a.editable()&&b.editable(),"Rows retain writable original targets");
@@ -93,6 +103,41 @@ public final class FederatedQueryTest {
             require(pager.page(1000,1000,cancellation,branch->{}).result().rows().get(300).get(1).equals("editado"),"Reloaded source edit");
             System.out.println("Federated pagination: OK (2,000 rows, boundary, exact count, last page, source-bound update)");
         }
+    }
+    private static void verifyExport(FederatedQuery.Pager pager) throws Exception {
+        var file=java.nio.file.Files.createTempFile("adisdb-federated-export-", ".csv");
+        try {
+            var cancellation=new JdbcSession.QueryCancellation();
+            var progress=new java.util.concurrent.atomic.AtomicLong();
+            long count=export(pager,file,cancellation,progress::set);
+            require(count==2000&&progress.get()==2000,"Complete streaming export");
+            try(var lines=java.nio.file.Files.lines(file)){
+                var records=lines.toList();
+                require(records.size()==2001&&records.get(1300).equals("1300,A,,A")
+                        &&records.get(1301).equals("1,B,original,B")&&records.get(2000).equals("700,B,original,B"),
+                        "One header, both sources, nulls and last row");
+            }
+            java.nio.file.Files.writeString(file,"previous");
+            var cancelled=new JdbcSession.QueryCancellation();
+            try {
+                export(pager,file,cancelled,rows->{if(rows>=1301)cancelled.request();});
+                throw new AssertionError("Cancelled export completed");
+            } catch (Exception expected) {
+                require(cancelled.requested(),"Cancellation reached the second source");
+            }
+            require(java.nio.file.Files.readString(file).equals("previous"),"Cancelled export replaced the previous file");
+            require(export(pager,file,new JdbcSession.QueryCancellation(),rows->{})==2000,"Export can be repeated after cancellation");
+            System.out.println("Federated CSV export: OK (all 2,000 rows, one header, cross-source cancellation and retry)");
+        } finally { java.nio.file.Files.deleteIfExists(file); }
+    }
+
+    private static long export(FederatedQuery.Pager pager,Path file,JdbcSession.QueryCancellation cancellation,
+                               java.util.function.LongConsumer progress)throws Exception {
+        return com.nexodb.util.DataExporter.writeStreaming(file,com.nexodb.util.DataExporter.Format.CSV,"users",
+                cancellation::requested,writer->pager.stream(new JdbcSession.ResultStream(){
+                    public void start(List<String> columns,List<Integer> types)throws Exception{writer.start(columns);}
+                    public void row(List<Object> values)throws Exception{writer.row(values);}
+                },cancellation,progress));
     }
     private static void verifyMixedEngines(Path driver) throws Exception {
         Path file = java.nio.file.Files.createTempFile("adisdb-federated-", ".sqlite");
@@ -144,6 +189,7 @@ public final class FederatedQueryTest {
             var last=pager.page(2,2,cancellation,branch->{});
             require(last.result().rows().size()==2&&last.total()==4&&!last.sources().get(0).editable(),"Native last page and read-only profile");
             System.out.println("Native two-server MariaDB: OK (four rows, restricted SQL accounts, catalog unchanged)");
+            if ("true".equals(System.getenv("ADISDB_FEDERATED_TEST_LARGE"))) verifyNativeLargeExport(first,second);
             if ("true".equals(System.getenv("ADISDB_FEDERATED_TEST_EDITOR"))) {
                 try(var writer= openMaria("Humanlabs",secondPort,"humanlabs",password,false)){
                     var writablePlan=FederatedQuery.plan(sql,first,"sis_medico",List.of(first,writer)).orElseThrow();
@@ -160,6 +206,27 @@ public final class FederatedQueryTest {
         } finally {
             java.util.Arrays.fill(password, '\0');
         }
+    }
+    private static void verifyNativeLargeExport(JdbcSession first,JdbcSession second)throws Exception{
+        String sql="SELECT seq AS id,'A' AS base FROM @Sucursales.sis_medico.seq_1_to_1100000 "
+                +"UNION ALL SELECT seq AS id,'B' AS base FROM @Humanlabs.humanlabs.seq_1_to_1000000";
+        var plan=FederatedQuery.plan(sql,first,"sis_medico",List.of(first,second)).orElseThrow();
+        var pager=new FederatedQuery.Pager(plan);
+        var cancellation=new JdbcSession.QueryCancellation();
+        require(pager.page(0,1000,cancellation,branch->{}).result().rows().size()==1000,"Native grid page");
+        Path file=java.nio.file.Files.createTempFile("adisdb-large-federated-", ".csv");
+        try{
+            require(export(pager,file,cancellation,rows->{})==2_100_000L,"Native complete export");
+            try(var reader=java.nio.file.Files.newBufferedReader(file)){
+                require(reader.readLine().equals("\ufeffid,base"),"Native export header");
+                for(long i=1;i<=2_100_000L;i++){
+                    String expected=i<=1_100_000L?i+",A":(i-1_100_000L)+",B";
+                    require(expected.equals(reader.readLine()),"Unexpected exported record "+i);
+                }
+                require(reader.readLine()==null,"Extra exported rows");
+            }
+            System.out.println("Native MariaDB complete CSV: OK (2,100,000 rows verified sequentially from two read-only servers)");
+        }finally{java.nio.file.Files.deleteIfExists(file);}
     }
     private static JdbcSession openMaria(String name, int port, String database, char[] password) throws Exception {
         return openMaria(name,port,database,password,true);

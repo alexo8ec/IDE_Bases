@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.223 — Exportación completa de consultas
+
+- Exportar un SELECT o UNION ALL entre conexiones lee todas las filas mediante sesiones de solo lectura, con progreso acumulado, cancelación y reemplazo del archivo únicamente al completar. Respeta los límites escritos en el SQL y los filtros aplicados en servidor.
+- Los libros Excel distribuyen los resultados de más de 1.048.575 registros en hojas consecutivas con encabezados repetidos.
+
 ## 0.19.222 — Paginación y edición entre conexiones
 
 - Los resultados combinados navegan por todas las filas de las conexiones, permiten contar registros, saltar de página y recargar, con un máximo de 10.000 filas por página.

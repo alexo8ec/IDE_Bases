@@ -199,6 +199,42 @@ public final class FederatedQuery {
             return total();
         }
 
+        /** Replays every branch once. The grid's page size, count cache and offset never limit an export. */
+        public long stream(JdbcSession.ResultStream stream, JdbcSession.QueryCancellation cancellation,
+                           java.util.function.LongConsumer progress) throws Exception {
+            String[] exportQueries;
+            synchronized (this) {
+                exportQueries = new String[counts.length];
+                for (int i = 0; i < counts.length; i++) exportQueries[i] = query(i);
+            }
+            JdbcSession.ResultStream combined = new JdbcSession.ResultStream() {
+                private int width = -1;
+                public void start(List<String> columns, List<Integer> types) throws Exception {
+                    if (width < 0) {
+                        width = columns.size();
+                        stream.start(columns, types);
+                    } else if (width != columns.size()) {
+                        throw new SQLException(tr("UNION ALL requiere el mismo número de columnas en todas las conexiones."));
+                    }
+                }
+                public void row(List<Object> values) throws Exception { stream.row(values); }
+            };
+            long total = 0;
+            for (int i = 0; i < exportQueries.length; i++) {
+                check(cancellation);
+                Branch branch = plan.branches().get(i);
+                final long previous = total;
+                long rows;
+                try (JdbcSession reader = reader(branch)) {
+                    rows = reader.streamResult(exportQueries[i], List.of(), Long.MAX_VALUE, combined,
+                            count -> progress.accept(Math.addExact(previous, count)), cancellation);
+                } catch (SQLException error) { throw sourceError(branch, error); }
+                total = Math.addExact(total, rows);
+            }
+            check(cancellation);
+            return total;
+        }
+
         public synchronized Page page(long offset, int size, JdbcSession.QueryCancellation cancellation,
                                       Consumer<Branch> progress) throws Exception {
             if (offset < 0 || size < 1 || size > MAX_PAGE_SIZE) throw new IllegalArgumentException("Invalid page");

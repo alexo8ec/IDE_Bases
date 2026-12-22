@@ -132,7 +132,35 @@ public final class QueryBatchTest {
                 field(result,"reload",JButton.class).doClick();
             });
             awaitBusy(busy);
+            verifyCompleteExport(panel,1002);
+            run(panel,busy,"SELECT X AS id FROM SYSTEM_RANGE(1,1500) ORDER BY id LIMIT 1100",0,-1);
+            verifyCompleteExport(panel,1100);
         }
+    }
+
+    private static void verifyCompleteExport(QueryPanel panel,int rows)throws Exception {
+        Path file=java.nio.file.Files.createTempFile("adisdb-ui-export-", ".csv");
+        try {
+            var result=new AtomicReference<QueryResultPanel>();
+            SwingUtilities.invokeAndWait(()->{
+                result.set((QueryResultPanel)field(panel,"outputTabs",JTabbedPane.class).getSelectedComponent());
+                equal(true,result.get().canExportComplete());
+                result.get().startCompleteExport(new ExportChooser.Request(file,com.nexodb.util.DataExporter.Format.CSV));
+            });
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+            var running=new AtomicBoolean(true);
+            while(running.get()&&System.nanoTime()<deadline){
+                SwingUtilities.invokeAndWait(()->running.set(field(result.get(),"exportWorker",SwingWorker.class)!=null));
+                Thread.sleep(25);
+            }
+            equal(false,running.get());
+            try(var lines=java.nio.file.Files.lines(file)){
+                var records=lines.toList();
+                equal(rows+1,records.size());
+                equal("1",records.get(1));
+                equal(Integer.toString(rows),records.get(rows));
+            }
+        } finally {java.nio.file.Files.deleteIfExists(file);}
     }
 
     private static void verifySlowCancellation(boolean viaRegistry) throws Exception {

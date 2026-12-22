@@ -28,12 +28,29 @@ public final class DataExporter {
 
     /** Writes beside the destination and replaces it only after a complete export. */
     public static long writeStreaming(Path path,Format format,String tableName,StreamSource source)throws Exception{
+        return writeStreaming(path,format,tableName,()->false,source);
+    }
+
+    public static long writeStreaming(Path path,Format format,String tableName,
+                                      java.util.function.BooleanSupplier cancelled,StreamSource source)throws Exception{
+        checkCancellation(cancelled);
         Path destination=path.toAbsolutePath(),parent=destination.getParent();if(parent==null)throw new IOException("La ruta de exportación no tiene una carpeta válida.");Files.createDirectories(parent);
         Path temporary=Files.createTempFile(parent,"."+destination.getFileName()+"-",".tmp");boolean completed=false;long rows;
         try{
-            try(Target target=format==Format.XLSX?XlsxExporter.open(temporary):new TextTarget(temporary,format,safeTableName(tableName))){long reported=source.transfer(target);target.finish();rows=target.rowCount();if(reported>=0&&reported!=rows)throw new IOException("La fuente reportó "+reported+" filas, pero se escribieron "+rows+".");}
+            try(Target target=format==Format.XLSX?XlsxExporter.open(temporary):new TextTarget(temporary,format,safeTableName(tableName))){
+                long reported=source.transfer(target);
+                checkCancellation(cancelled);
+                target.finish();rows=target.rowCount();
+                if(reported>=0&&reported!=rows)throw new IOException("La fuente reportó "+reported+" filas, pero se escribieron "+rows+".");
+            }
+            checkCancellation(cancelled);
             try{Files.move(temporary,destination,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException unavailable){Files.move(temporary,destination,StandardCopyOption.REPLACE_EXISTING);}completed=true;return rows;
         }finally{if(!completed)Files.deleteIfExists(temporary);}
+    }
+
+    private static void checkCancellation(java.util.function.BooleanSupplier cancelled) {
+        if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())
+            throw new java.util.concurrent.CancellationException("Exportación cancelada.");
     }
 
     private static final class TextTarget implements Target {

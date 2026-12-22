@@ -20,6 +20,10 @@ public final class ExportChooser {
         return choose(owner,baseName,DataExporter.Format.CSV);
     }
     public static Request choose(Component owner,String baseName,DataExporter.Format initial) {
+        return choose(owner,baseName,initial,tr("Se guardará el resultado en este archivo. ¿Exportar?"));
+    }
+
+    static Request choose(Component owner,String baseName,DataExporter.Format initial,String description) {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle(tr("Exportar datos"));
         chooser.setAcceptAllFileFilterUsed(false);
@@ -48,7 +52,7 @@ public final class ExportChooser {
                     JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (replace != JOptionPane.YES_OPTION) return null;
         }
-        if(!Confirmations.ask(owner,"Exportar datos",format+"\n"+selected+"\n"+tr("Se guardará el resultado en este archivo. ¿Exportar?")))return null;
+        if(!Confirmations.ask(owner,"Exportar datos",format+"\n"+selected+"\n"+description))return null;
         return new Request(selected.toPath(), format);
     }
 

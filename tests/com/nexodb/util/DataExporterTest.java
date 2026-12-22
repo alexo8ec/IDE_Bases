@@ -26,10 +26,48 @@ public final class DataExporterTest {
                 if (format == DataExporter.Format.TXT && !text.contains("id\tnombre\tnota"))throw new AssertionError("TXT must be readable tab-separated text with headers");
                 Files.delete(file);
             }
+            verifyLargeWorkbook(folder.resolve("large.xlsx"));
         } finally {
             Files.deleteIfExists(folder);
         }
         System.out.println("DataExporterTest: OK");
+    }
+
+    private static void verifyLargeWorkbook(java.nio.file.Path file)throws Exception {
+        long rows=1_048_578L;
+        try {
+            long written=DataExporter.writeStreaming(file,DataExporter.Format.XLSX,"test",writer->{
+                writer.start(List.of("id"));
+                for(long row=1;row<=rows;row++)writer.row(List.of(row));
+                return rows;
+            });
+            if(written!=rows)throw new AssertionError("Lost Excel rows");
+            try(var zip=new java.util.zip.ZipFile(file.toFile())){
+                verifySheet(zip,"xl/worksheets/sheet1.xml",1_048_576,1_048_575L);
+                verifySheet(zip,"xl/worksheets/sheet2.xml",4,rows);
+                var workbook=new String(zip.getInputStream(zip.getEntry("xl/workbook.xml")).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                var relations=new String(zip.getInputStream(zip.getEntry("xl/_rels/workbook.xml.rels")).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                var types=new String(zip.getInputStream(zip.getEntry("[Content_Types].xml")).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                if(!workbook.contains("Resultado 2")||!relations.contains("worksheets/sheet2.xml")||!types.contains("/xl/worksheets/sheet2.xml"))
+                    throw new AssertionError("Second sheet is not registered");
+            }
+            System.out.println("Large Excel export: OK (1,048,578 data rows in two sheets)");
+        }finally{Files.deleteIfExists(file);}
+    }
+
+    private static void verifySheet(java.util.zip.ZipFile zip,String entry,int expectedRows,long last)throws Exception {
+        try(var input=zip.getInputStream(zip.getEntry(entry))){
+            var xml=javax.xml.stream.XMLInputFactory.newFactory().createXMLStreamReader(input);
+            int rows=0;String value="";
+            try{
+                while(xml.hasNext()){
+                    if(xml.next()!=javax.xml.stream.XMLStreamConstants.START_ELEMENT)continue;
+                    if(xml.getLocalName().equals("row"))rows++;
+                    if(xml.getLocalName().equals("v"))value=xml.getElementText();
+                }
+            }finally{xml.close();}
+            if(rows!=expectedRows||!value.equals(Long.toString(last)))throw new AssertionError("Missing rows in "+entry);
+        }
     }
 
     private static void verifyWorkbook(java.nio.file.Path file) throws Exception {
