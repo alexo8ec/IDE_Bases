@@ -73,10 +73,10 @@ public final class QueryBatchTest {
         var second = new ConnectionProfile("federated-ui-b","Humanlabs",DatabaseType.H2,"",0,"mem:federated_ui_b","sa",
                 "jdbc:h2:mem:federated_ui_b","org.h2.Driver",Path.of("build/h2-test.jar").toAbsolutePath().toString(),false);
         try (var a = JdbcSession.open(first,new char[0]); var b = JdbcSession.open(second,new char[0])) {
-            a.execute("CREATE TABLE users(id INT)",1);
-            b.execute("CREATE TABLE users(id INT)",1);
-            a.execute("INSERT INTO users VALUES(11)",1);
-            b.execute("INSERT INTO users VALUES(22)",1);
+            a.execute("CREATE TABLE users(id INT PRIMARY KEY)",1);
+            b.execute("CREATE TABLE users(id INT PRIMARY KEY)",1);
+            a.execute("INSERT INTO users SELECT X FROM SYSTEM_RANGE(1,1000)",1);
+            b.execute("INSERT INTO users VALUES(1001),(1002)",1);
             var busy = new AtomicBoolean();
             var panelRef = new AtomicReference<QueryPanel>();
             SwingUtilities.invokeAndWait(() -> {
@@ -91,10 +91,47 @@ public final class QueryBatchTest {
                 var tabs = field(panel,"outputTabs",JTabbedPane.class);
                 equal(2,tabs.getTabCount());
                 var result = (QueryResultPanel) tabs.getSelectedComponent();
-                equal(List.of(List.of(11),List.of(22)),result.result().rows());
-                equal(false,field(result,"reload",JButton.class).isEnabled());
-                equal(false,field(result,"edit",JToggleButton.class).isEnabled());
+                equal(1000,result.result().rows().size());
+                equal(true,field(result,"reload",JButton.class).isEnabled());
+                equal(true,field(result,"edit",JToggleButton.class).isEnabled());
+                equal(true,field(result,"next",JButton.class).isEnabled());
+                equal(true,field(result,"countRows",JButton.class).isEnabled());
+                field(result,"countRows",JButton.class).doClick();
             });
+            var total=new AtomicLong(-1);long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+            while(total.get()!=1002&&System.nanoTime()<deadline){
+                SwingUtilities.invokeAndWait(()->{
+                    var result=(QueryResultPanel)field(panel,"outputTabs",JTabbedPane.class).getSelectedComponent();
+                    total.set(field(result,"totalRows",Long.class));
+                });
+                Thread.sleep(25);
+            }
+            equal(1002L,total.get());
+            SwingUtilities.invokeAndWait(()->{
+                var result=(QueryResultPanel)field(panel,"outputTabs",JTabbedPane.class).getSelectedComponent();
+                field(result,"next",JButton.class).doClick();
+            });
+            awaitBusy(busy);
+            SwingUtilities.invokeAndWait(() -> {
+                var result=(QueryResultPanel)field(panel,"outputTabs",JTabbedPane.class).getSelectedComponent();
+                equal(List.of(List.of(1001),List.of(1002)),result.result().rows());
+                equal(true,field(result,"previous",JButton.class).isEnabled());
+                equal(false,field(result,"next",JButton.class).isEnabled());
+                field(result,"previous",JButton.class).doClick();
+            });
+            awaitBusy(busy);
+            SwingUtilities.invokeAndWait(()->{
+                var result=(QueryResultPanel)field(panel,"outputTabs",JTabbedPane.class).getSelectedComponent();
+                equal(1000,result.result().rows().size());
+                field(result,"lastPage",JButton.class).doClick();
+            });
+            awaitBusy(busy);
+            SwingUtilities.invokeAndWait(()->{
+                var result=(QueryResultPanel)field(panel,"outputTabs",JTabbedPane.class).getSelectedComponent();
+                equal(List.of(List.of(1001),List.of(1002)),result.result().rows());
+                field(result,"reload",JButton.class).doClick();
+            });
+            awaitBusy(busy);
         }
     }
 

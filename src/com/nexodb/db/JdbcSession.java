@@ -557,30 +557,39 @@ public final class JdbcSession implements AutoCloseable {
       return executePage(sql,List.of(),pageSize,offset);
     }
     public QueryResult executePage(String sql,List<?> parameters,int pageSize,long offset)throws SQLException {
+      return executePage(sql,parameters,pageSize,offset,null,false);
+    }
+    QueryResult executeFederatedPage(String sql,int pageSize,long offset,QueryCancellation cancellation)throws SQLException {
+      if(!profile.readOnly()||!SqlExecutionPolicy.readOnly(sql))throw new SQLException("La consulta entre conexiones requiere una sesión de solo lectura.");
+      return executePage(sql,List.of(),pageSize,offset,cancellation,true);
+    }
+    private QueryResult executePage(String sql,List<?> parameters,int pageSize,long offset,QueryCancellation cancellation,boolean federated)throws SQLException {
       synchronized(connection) {
+        if(cancellation!=null)cancellation.check();
         QueryPaging.PageSql page=QueryPaging.pageSql(sql,profile.type(),pageSize,offset);long started=System.nanoTime();
         try(PreparedStatement statement=connection.prepareStatement(page.sql())) {
-            activeStatement=statement;long needed=page.nativeOffset()?pageSize+1L:offset+pageSize+1L;statement.setMaxRows(needed>0&&needed<=5_000_000?(int)needed:0);statement.setFetchSize(Math.min(pageSize,500));
+            activeStatement=statement;if(cancellation!=null)cancellation.watch(statement);long needed=page.nativeOffset()?pageSize+1L:offset+pageSize+1L;statement.setMaxRows(needed>0&&needed<=5_000_000?(int)needed:0);statement.setFetchSize(Math.min(pageSize,500));
             for(int i=0;i<parameters.size();i++)statement.setObject(i+1,parameters.get(i));
             long serverStarted=System.nanoTime();boolean returned=statement.execute();long serverMillis=elapsedMillis(serverStarted);
             if(!returned)throw new SQLException("La consulta no devolvió una tabla paginable.");
             QueryEditSupport.Enrichment enrichment;
             try(ResultSet rows=statement.getResultSet()) {
                 long metadataStarted=System.nanoTime();
-                enrichment=parameters.isEmpty()?QueryEditSupport.enrichMissingPrimaryKeys(connection,profile.type(),page.sql(),rows.getMetaData(),editMetadata):null;
+                enrichment=!federated&&parameters.isEmpty()?QueryEditSupport.enrichMissingPrimaryKeys(connection,profile.type(),page.sql(),rows.getMetaData(),editMetadata):null;
                 long metadataMillis=elapsedMillis(metadataStarted);
                 if(enrichment==null){
                     long fetchStarted=System.nanoTime();
-                    long skipped=0;while(!page.nativeOffset()&&skipped<offset&&rows.next()){skipped++;if(Thread.currentThread().isInterrupted())throw new SQLException("Paginación cancelada.");}
+                    long skipped=0;while(!page.nativeOffset()&&skipped<offset&&rows.next()){skipped++;if(cancellation!=null)cancellation.check();if(Thread.currentThread().isInterrupted())throw new SQLException("Paginación cancelada.");}
                     QueryResult result=QueryResult.from(rows,pageSize);
                     long fetchMillis=elapsedMillis(fetchStarted);metadataStarted=System.nanoTime();
-                    result=result.withEditing(QueryEditSupport.describe(connection,profile.type(),page.sql(),rows.getMetaData(),editMetadata));
+                    result=result.withEditing(federated?QueryEditSupport.describeFederated(connection,profile.type(),sql,rows.getMetaData(),editMetadata)
+                            :QueryEditSupport.describe(connection,profile.type(),page.sql(),rows.getMetaData(),editMetadata));
                     metadataMillis+=elapsedMillis(metadataStarted);
                     return result.withTiming(timing(started,serverMillis,fetchMillis,metadataMillis));
                 }
                 return executeEnrichedPage(statement,enrichment,pageSize,page.nativeOffset()?0:offset,started,serverMillis,metadataMillis);
             }
-        }finally{activeStatement=null;}
+        }finally{if(cancellation!=null)cancellation.restore(null);activeStatement=null;}
       }
     }
 
@@ -604,13 +613,38 @@ public final class JdbcSession implements AutoCloseable {
 
     /** Exact count for the current filtered result, bounded so a costly count cannot run indefinitely. */
     public long countRows(String sql,List<?> parameters,int timeoutSeconds)throws SQLException {
+      return countRows(sql,parameters,timeoutSeconds,null);
+    }
+    long countFederatedRows(String sql,QueryCancellation cancellation)throws SQLException {
+      try{return countRows(sql,List.of(),30,cancellation);}
+      catch(IllegalArgumentException unsupported){return countFederatedStream(sql,cancellation);}
+      catch(SQLException error){
+        if(error.getSQLState()==null||!error.getSQLState().startsWith("42"))throw error;
+        return countFederatedStream(sql,cancellation);
+      }
+    }
+    private long countFederatedStream(String sql,QueryCancellation cancellation)throws SQLException {
+      synchronized(connection){
+        cancellation.check();
+        try(PreparedStatement statement=connection.prepareStatement(sql,ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY)){
+            activeStatement=statement;cancellation.watch(statement);statement.setQueryTimeout(30);
+            boolean streaming=profile.type()==DatabaseType.MYSQL&&connection.getMetaData().getDriverName().toLowerCase(Locale.ROOT).contains("mysql");
+            statement.setFetchSize(streaming?Integer.MIN_VALUE:500);
+            try(ResultSet rows=statement.executeQuery()){
+                long count=0;while(rows.next()){cancellation.check();count++;}return count;
+            }
+        }finally{cancellation.restore(null);activeStatement=null;}
+      }
+    }
+    private long countRows(String sql,List<?> parameters,int timeoutSeconds,QueryCancellation cancellation)throws SQLException {
       String countSql=QueryPaging.countSql(sql,profile.type());
       synchronized(connection){
+        if(cancellation!=null)cancellation.check();
         try(PreparedStatement statement=connection.prepareStatement(countSql,ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY)){
-            activeStatement=statement;statement.setQueryTimeout(Math.max(1,Math.min(300,timeoutSeconds)));
+            activeStatement=statement;if(cancellation!=null)cancellation.watch(statement);statement.setQueryTimeout(Math.max(1,Math.min(300,timeoutSeconds)));
             for(int i=0;i<parameters.size();i++)statement.setObject(i+1,parameters.get(i));
             try(ResultSet rows=statement.executeQuery()){if(!rows.next())throw new SQLException("El servidor no devolvió el conteo solicitado.");return rows.getLong(1);}
-        }finally{activeStatement=null;}
+        }finally{if(cancellation!=null)cancellation.restore(null);activeStatement=null;}
       }
     }
 
@@ -698,14 +732,6 @@ public final class JdbcSession implements AutoCloseable {
         return executeResults(sql, maxRows, true, true, review, index, cancellation);
     }
 
-    QueryResult executeFederatedRead(String sql, int maxRows, QueryCancellation cancellation) throws SQLException {
-        if (!profile.readOnly() || !SqlExecutionPolicy.readOnly(sql))
-            throw new SQLException("La consulta entre conexiones requiere una sesión de solo lectura.");
-        var results = executeResults(sql, maxRows, true, false, null, 0, cancellation);
-        if (results.size() != 1 || !results.get(0).hasRows())
-            throw new SQLException("La consulta de origen debe devolver un único conjunto de filas.");
-        return results.get(0);
-    }
 
     private List<QueryResult> executeResults(String sql, int maxRows, boolean all, boolean enrichKeys,
                                              SqlWriteReview review, int index, QueryCancellation cancellation) throws SQLException {

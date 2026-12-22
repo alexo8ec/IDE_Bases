@@ -1664,7 +1664,8 @@ public final class QueryPanel extends JPanel {
     private void startFederatedQuery(FederatedQuery.Plan plan, SqlEditorPane target, String document,
                                      String sql, int scriptOffset) {
         JdbcSession origin = session;
-        int limit = Math.min(rowLimit(), FederatedQuery.MAX_ROWS);
+        int limit = rowLimit() == Integer.MAX_VALUE ? 1000 : Math.min(rowLimit(), FederatedQuery.MAX_PAGE_SIZE);
+        var pager = new FederatedQuery.Pager(plan);
         var output = documents.get(target).output;
         output.clearResults();
         output.tabs.setSelectedComponent(output.messagesScroll);
@@ -1675,15 +1676,16 @@ public final class QueryPanel extends JPanel {
                 tr("Consulta entre conexiones"), plan.sources(), cancellation::request, null);
         queryOperation = operation;
         worker = new SwingWorker<>() {
+            private FederatedQuery.Page initial;
             @Override protected List<StatementOutcome> doInBackground() throws Exception {
                 try {
                     operation.awaitTurn();
                     int[] completed = {0};
-                    QueryResult result = FederatedQuery.execute(plan, limit, cancellation, branch -> {
+                    initial = pager.page(0, limit, cancellation, branch -> {
                         operation.progress(completed[0]++ * 100 / plan.branches().size(), branch.session().profile().name());
                         publish(branch.session().profile().name());
                     });
-                    return List.of(new StatementOutcome(1, sql, result, null,
+                    return List.of(new StatementOutcome(1, sql, initial.result(), null,
                             new JdbcDatabaseContext.Namespace("", ""), origin.profile().type()));
                 } finally {
                     cancellation.awaitCleanup();
@@ -1702,10 +1704,10 @@ public final class QueryPanel extends JPanel {
                     }
                     QueryResult result = get().get(0).result();
                     addResultTab(tr("Resultado combinado"), result, origin, "", limit,
-                            new JdbcDatabaseContext.Namespace("", ""), origin.profile().type());
+                            new JdbcDatabaseContext.Namespace("", ""), origin.profile().type()).attachFederated(pager, initial);
                     output.tabs.setSelectedIndex(0);
                     String summary = result.rows().size() + tr(" filas") + " · " + plan.sources();
-                    if (result.truncated()) summary += " · " + tr("Límite de filas alcanzado.");
+                    if (result.truncated()) summary += " · " + tr("Hay más páginas.");
                     appendMessage(output.messages, tr("Resultado combinado"), summary);
                     statusConsumer.accept(summary);
                     operation.complete(summary);
@@ -2041,7 +2043,7 @@ public final class QueryPanel extends JPanel {
         }.execute();
     }
 
-    private void addResultTab(String requestedName, QueryResult result, JdbcSession origin, String sql, int limit,
+    private QueryResultPanel addResultTab(String requestedName, QueryResult result, JdbcSession origin, String sql, int limit,
                               JdbcDatabaseContext.Namespace namespace, DatabaseType catalogType) {
         long renderStarted=System.nanoTime();
         ResultTableModel model = new ResultTableModel();
@@ -2061,6 +2063,7 @@ public final class QueryPanel extends JPanel {
         int messagesIndex = outputTabs.indexOfComponent(messagesScroll);
         outputTabs.insertTab(uniqueTabName(requestedName), IconFactory.of(IconFactory.Kind.TABLE, 16),
                 panel, (namespace.catalog().isBlank() ? "" : namespace.catalog() + " · ") + result.rows().size() + tr(" filas"), Math.max(0, messagesIndex));
+        return panel;
     }
 
     private void addUpdateTab(String requestedName, int count, long elapsed) {

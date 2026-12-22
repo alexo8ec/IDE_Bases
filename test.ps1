@@ -313,6 +313,8 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de edición de consultas JOIN fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.QueryGridIntegrationTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de la cuadricula editable fallaron.' }
+    & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.FederatedEditWindowTest
+    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de edición de origen fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.VisualToolsTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del constructor visual y busqueda fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.CsvJobsIntegrationTest

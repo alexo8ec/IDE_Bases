@@ -1,5 +1,14 @@
 # Matriz de pruebas de AdisDB
 
+## 0.19.222 · Paginación y edición entre conexiones
+
+- H2 combinó 2.000 filas de dos conexiones. Se comprobó el cambio de origen en la mitad de una página, el conteo, el salto directo, la última página y la recarga. La actualización de una fila afectó únicamente a su servidor aun cuando ambos orígenes tenían la misma clave. Se conservó como solo lectura una proyección `NULL AS note` aunque la tabla tuviera esa columna. [Regresiones del JAR final](../build/release222/targeted-final.log).
+- `QueryBatchTest` comprobó los botones de página siguiente, anterior, última y recarga desde el resultado combinado, además de Editar origen. Se mantuvieron las pruebas de consultas convencionales y cancelación. [Prueba de integración](../tests/com/nexodb/ui/QueryBatchTest.java).
+- Dos instancias MariaDB independientes verificaron el conteo, el final de página y los perfiles de solo lectura. Una cuenta sintética con SELECT y UPDATE únicamente sobre su tabla modificó el nombre del registro de Humanlabs, conservando intacto el registro con la misma clave en Sucursales. También se repitió el ensayo H2 y SQLite. [Ensayo nativo](../build/release222/native-paged.log).
+- La ventana de edición real se abrió al seleccionar una fila ordenada por nombre, mostró los campos físicos editables y protegió la etiqueta calculada de origen. El diálogo confirmó Humanlabs y guardó únicamente allí. [Prueba gráfica](../build/release222/federated-window.log).
+- La batería general de escritorio de Windows finalizó con código 0. La prueba adicional de edición por origen pasó con el JAR distribuido y la escala gráfica al 200 %. [Batería general](../build/release222/full-suite.log) · [Prueba gráfica](../build/release222/federated-window.log).
+- Los seis paquetes de 0.19.222 y sus manifiestos están en los nombres rastreados de `dist`. Windows verificó el arranque del portable y el runtime. Linux y macOS verificaron hashes, arquitectura, permisos y paridad del JAR. Sus arranques nativos quedan pendientes. [Arranque](../build/release222/windows-launch.log) · [Paquetes](../build/release222/platform-verification.log) · [Canal local](../build/release222/dist-verification.log).
+
 ## 0.19.221 · Consultas entre conexiones y edición múltiple
 
 - Dos servidores MariaDB independientes en puertos de loopback, con cuentas restringidas a SELECT, combinaron cuatro filas de `sis_medico.users` y `humanlabs.users` mediante UNION ALL. Se verificaron los valores nulos, el límite global y la conservación del catálogo activo de ambas conexiones. [Ensayo nativo](../build/release221/native-federated.log) · [Prueba](../tests/com/nexodb/db/FederatedQueryTest.java).

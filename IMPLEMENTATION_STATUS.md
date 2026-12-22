@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.222 — Paginación y edición entre conexiones
+
+- La cuadrícula de UNION ALL conserva un paginador de las conexiones originales. Cada página se lee en segundo plano y el conteo y la última página abarcan todas las ramas. Las consultas de una tabla con clave primaria identificable reciben un orden por clave.
+- Las filas conservan el origen JDBC y una clave primaria verificada. Editar origen presenta los campos físicos de la fila, valida la revisión de la sesión y guarda en el servidor correspondiente mediante el mecanismo de escritura de cuadrícula existente.
+- Las pruebas de paginación, conteo y edición pasaron en H2 y en dos servidores MariaDB desechables. El diálogo de edición se verificó tras ordenar la cuadrícula. Los seis paquetes y manifiestos de escritorio están preparados en `dist`. [Matriz de pruebas](docs/TEST_MATRIX.md#019222--paginación-y-edición-entre-conexiones).
+
 ## 0.19.221 — Consultas entre conexiones y edición múltiple
 
 - El editor reconoce conexiones abiertas en SELECT y UNION ALL, enruta cada rama a una sesión auxiliar de solo lectura y entrega una cuadrícula combinada de resultados cargados. La sintaxis y el alcance están en el [manual de uso](README.md#consultas-entre-conexiones-y-edición-múltiple).

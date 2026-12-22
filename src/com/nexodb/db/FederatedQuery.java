@@ -12,7 +12,7 @@ import static com.nexodb.util.I18n.tr;
 
 /** Runs independent SELECT branches and combines their rows by ordinal, as UNION ALL does. */
 public final class FederatedQuery {
-    public static final int MAX_ROWS = 100_000;
+    public static final int MAX_PAGE_SIZE = 10_000;
     public record Branch(JdbcSession session, String sql, String database) {}
     public record Plan(List<Branch> branches) {
         public Plan { branches = List.copyOf(branches); }
@@ -22,6 +22,16 @@ public final class FederatedQuery {
     }
     private record Reference(int start, int end, boolean explicit, List<QueryEditSupport.Token> names) {}
     private record Replacement(int start, int end, String text) {}
+    public record RowSource(Branch branch, QueryEditSupport.Target target, List<Object> original,
+                            JdbcDatabaseContext.Namespace namespace) {
+        public boolean editable() {
+            return target != null && !target.keys().isEmpty() && !branch.session().profile().readOnly()
+                    && branch.session().isOpen() && target.keys().stream().allMatch(key -> original.get(key) != null);
+        }
+    }
+    public record Page(QueryResult result, List<RowSource> sources, long total) {
+        public Page { sources = List.copyOf(sources); }
+    }
 
     private FederatedQuery() {}
 
@@ -159,43 +169,140 @@ public final class FederatedQuery {
         return false;
     }
 
-    public static QueryResult execute(Plan plan, int requestedLimit, JdbcSession.QueryCancellation cancellation,
+    /** A bounded page over the concatenation of independent server results. */
+    public static final class Pager {
+        private final Plan plan;
+        private final long[] counts;
+        private final String[] queries;
+
+        public Pager(Plan plan) {
+            this.plan = plan;
+            counts = new long[plan.branches().size()];
+            queries = new String[counts.length];
+            reset();
+        }
+        public String sources() { return plan.sources(); }
+        public boolean available() { return plan.branches().stream().allMatch(branch -> branch.session().isOpen()); }
+        public synchronized void reset() {
+            Arrays.fill(counts, -1);
+            Arrays.fill(queries, null);
+        }
+
+        public synchronized long count(JdbcSession.QueryCancellation cancellation) throws Exception {
+            for (int i = 0; i < counts.length; i++) {
+                check(cancellation);
+                Branch branch = plan.branches().get(i);
+                try (JdbcSession reader = reader(branch)) {
+                    counts[i] = reader.countFederatedRows(query(i), cancellation);
+                } catch (SQLException error) { throw sourceError(branch, error); }
+            }
+            return total();
+        }
+
+        public synchronized Page page(long offset, int size, JdbcSession.QueryCancellation cancellation,
                                       Consumer<Branch> progress) throws Exception {
-        long started = System.nanoTime();
-        int limit = Math.min(MAX_ROWS, Math.max(1, requestedLimit));
-        List<String> columns = null;
-        List<Integer> types = null;
-        List<List<Object>> rows = new ArrayList<>();
-        boolean truncated = false;
-        for (Branch branch : plan.branches()) {
-            if (cancellation.requested()) throw new CancellationException();
-            progress.accept(branch);
-            if (!branch.session().isOpen()) throw new SQLException(tr("Conexión cerrada: %s", branch.session().profile().name()));
-            try (JdbcSession reader = branch.session().openAuxiliary(true)) {
-                JdbcDatabaseContext.ensure(reader.connection(), reader.profile().type(), branch.database());
-                QueryResult result = reader.executeFederatedRead(branch.sql(), Math.max(1, limit - rows.size()), cancellation);
-                if (columns == null) {
-                    columns = result.columns();
-                    types = new ArrayList<>(result.jdbcTypes());
-                } else if (columns.size() != result.columns().size()) {
-                    throw new SQLException(tr("UNION ALL requiere el mismo número de columnas en todas las conexiones."));
-                } else {
-                    for (int i = 0; i < types.size(); i++) {
-                        int next = result.jdbcTypes().get(i);
-                        if (types.get(i) == Types.NULL) types.set(i, next);
-                        else if (next != Types.NULL && next != types.get(i)) types.set(i, Types.OTHER);
+            if (offset < 0 || size < 1 || size > MAX_PAGE_SIZE) throw new IllegalArgumentException("Invalid page");
+            long started = System.nanoTime(), skip = offset;
+            List<String> columns = null;
+            List<Integer> types = null;
+            List<List<Object>> rows = new ArrayList<>();
+            List<RowSource> origins = new ArrayList<>();
+            boolean more = false;
+            for (int i = 0; i < counts.length; i++) {
+                check(cancellation);
+                Branch branch = plan.branches().get(i);
+                progress.accept(branch);
+                try (JdbcSession reader = reader(branch)) {
+                    boolean skipped = counts[i] >= 0 && skip > 0 && skip >= counts[i];
+                    long localOffset = skipped ? 0 : skip;
+                    int request = skipped ? 1 : Math.max(1, size - rows.size());
+                    QueryResult result = reader.executeFederatedPage(query(i), request, localOffset, cancellation);
+                    if (queries[i] == null) {
+                        queries[i] = orderedQuery(branch, result);
+                        if (!queries[i].equals(branch.sql())) result = reader.executeFederatedPage(queries[i], request, localOffset, cancellation);
                     }
-                }
-                int take = Math.min(limit - rows.size(), result.rows().size());
-                rows.addAll(result.rows().subList(0, take));
-                truncated |= result.truncated() || take < result.rows().size();
-            } catch (SQLException error) {
-                throw new SQLException(branch.session().profile().name() + " · " + error.getMessage(), error.getSQLState(), error);
+                    if (columns == null) {
+                        columns = result.columns();
+                        types = new ArrayList<>(result.jdbcTypes());
+                    } else if (columns.size() != result.columns().size()) {
+                        throw new SQLException(tr("UNION ALL requiere el mismo número de columnas en todas las conexiones."));
+                    } else {
+                        for (int c = 0; c < types.size(); c++) {
+                            int next = result.jdbcTypes().get(c);
+                            if (types.get(c) == Types.NULL) types.set(c, next);
+                            else if (next != Types.NULL && next != types.get(c)) types.set(c, Types.OTHER);
+                        }
+                    }
+                    if (skipped) {
+                        skip -= counts[i];
+                        continue;
+                    }
+                    if (localOffset > 0 && result.rows().isEmpty()) {
+                        counts[i] = reader.countFederatedRows(query(i), cancellation);
+                        if (localOffset < counts[i])
+                            throw new SQLException("Cambió el resultado durante la lectura. Pulsa Recargar.");
+                        skip -= counts[i];
+                        continue;
+                    }
+                    skip = 0;
+                    if (!result.truncated()) counts[i] = localOffset + result.rows().size();
+                    else if (counts[i] >= 0 && counts[i] <= localOffset + result.rows().size()) counts[i] = -1;
+                    var target = result.editing() == null ? null : result.editing().target();
+                    var namespace = JdbcDatabaseContext.Namespace.capture(reader.connection());
+                    int take = Math.min(size - rows.size(), result.rows().size());
+                    for (int row = 0; row < take; row++) {
+                        List<Object> values = result.rows().get(row);
+                        rows.add(values);
+                        origins.add(new RowSource(branch, target, values, namespace));
+                    }
+                    more |= result.truncated() || take < result.rows().size();
+                } catch (SQLException error) { throw sourceError(branch, error); }
+            }
+            check(cancellation);
+            var result = new QueryResult(columns, List.copyOf(rows), -1, (System.nanoTime() - started) / 1_000_000,
+                    more, null, List.of(), types);
+            return new Page(result, origins, total());
+        }
+
+        private String query(int index) { return queries[index] == null ? plan.branches().get(index).sql() : queries[index]; }
+        private long total() {
+            long sum = 0;
+            for (long count : counts) {
+                if (count < 0) return -1;
+                sum = Math.addExact(sum, count);
+            }
+            return sum;
+        }
+        private static String orderedQuery(Branch branch, QueryResult result) throws IOException {
+            var target = result.editing() == null ? null : result.editing().target();
+            if (target == null || !QueryPaging.cheapCount(branch.sql())
+                    || QueryPaging.order(branch.sql(), result.columns()).present()) return branch.sql();
+            String order = String.join(", ", target.keys().stream().map(key -> Integer.toString(key + 1)).toList());
+            return SqlText.executionStatements(branch.sql(), branch.session().profile().type()).get(0).stripTrailing()
+                    + "\nORDER BY " + order;
+        }
+        private static JdbcSession reader(Branch branch) throws Exception {
+            if (!branch.session().isOpen()) throw new SQLException(tr("Conexión cerrada: %s", branch.session().profile().name()));
+            JdbcSession reader = branch.session().openAuxiliary(true);
+            try {
+                JdbcDatabaseContext.ensure(reader.connection(), reader.profile().type(), branch.database());
+                return reader;
+            } catch (Exception failure) {
+                try { reader.close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+                throw failure;
             }
         }
-        if (cancellation.requested()) throw new CancellationException();
-        return new QueryResult(columns, List.copyOf(rows), -1, (System.nanoTime() - started) / 1_000_000,
-                truncated, null, List.of(), types);
+        private static SQLException sourceError(Branch branch, SQLException error) {
+            return new SQLException(branch.session().profile().name() + " · " + error.getMessage(), error.getSQLState(), error);
+        }
+        private static void check(JdbcSession.QueryCancellation cancellation) {
+            if (cancellation.requested() || Thread.currentThread().isInterrupted()) throw new CancellationException();
+        }
+    }
+
+    public static QueryResult execute(Plan plan, int requestedLimit, JdbcSession.QueryCancellation cancellation,
+                                      Consumer<Branch> progress) throws Exception {
+        return new Pager(plan).page(0, Math.min(MAX_PAGE_SIZE, Math.max(1, requestedLimit)), cancellation, progress).result();
     }
 
     private static IllegalArgumentException invalid(String message) { return new IllegalArgumentException(tr(message)); }

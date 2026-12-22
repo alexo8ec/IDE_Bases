@@ -62,8 +62,8 @@ final class QueryResultPanel extends JPanel {
     private int pageSize=1000;
     private boolean changingPageSize;
     private boolean pagingRequested;
-    private final boolean pageable;
-    private final boolean replayable;
+    private boolean pageable;
+    private boolean replayable;
     private final JdbcDatabaseContext.Namespace namespace;
     private final DatabaseType catalogType;
     private final Consumer<Boolean> busy;
@@ -102,6 +102,12 @@ final class QueryResultPanel extends JPanel {
     private final Map<PageKey,PageAnchor> pageAnchors=new LinkedHashMap<>();
     private final Set<PageKey> keysetPages=new LinkedHashSet<>();
     private boolean keysetActive;
+    private FederatedQuery.Pager federated;
+    private FederatedQuery.Page federatedPage;
+    private record FederatedLoaded(FederatedQuery.Page page,long offset) {}
+    private SwingWorker<FederatedLoaded,Void> federatedWorker;
+    private JdbcSession.QueryCancellation federatedCountCancellation;
+    private BackgroundOperations.Operation federatedOperation;
 
     QueryResultPanel(JdbcSession origin, QueryResult result, ResultTableModel model, JTable table, String sql, int limit,
                      Consumer<Boolean> busy, Consumer<String> changed, Consumer<JTable> resize) {
@@ -262,7 +268,7 @@ final class QueryResultPanel extends JPanel {
         model.setTarget(target);
         updatingMode=true;
         try{
-            mode.removeAllItems();mode.addItem("Solo lectura");
+            mode.removeAllItems();mode.addItem(federated==null?"Solo lectura":tr("Edición por origen"));
             for(QueryEditSupport.Target item:editTargets)mode.addItem(editTargets.size()==1?"Editar datos · "+item.qualifiedTable():item.qualifiedTable());
             mode.setMaximumSize(new Dimension(editTargets.size()>1?260:210,28));
             mode.setSelectedIndex(0);
@@ -315,13 +321,22 @@ final class QueryResultPanel extends JPanel {
     }
 
     void setExportAction(Runnable action){exportAction=action;}
-    boolean canCancel(){return exportWorker!=null&&!exportWorker.isDone()||countWorker!=null&&!countWorker.isDone()||reloadWorker!=null&&!reloadWorker.isDone();}
-    void cancelOperation(){if(exportWorker!=null&&!exportWorker.isDone()){if(exportOperation!=null)exportOperation.requestCancel();else{exportWorker.cancel(true);cancelLease(exportLease);}changed.accept(tr("Exportación cancelada"));return;}if(reloadWorker!=null&&!reloadWorker.isDone()){if(reloadOperation!=null)reloadOperation.requestCancel();else{reloadWorker.cancel(true);cancelLease(reloadLease);}changed.accept(tr("Actualización cancelada"));return;}cancelCount(true);}
+    void attachFederated(FederatedQuery.Pager pager,FederatedQuery.Page page) {
+        federated=pager;federatedPage=page;pageable=true;replayable=true;totalRows=page.total();
+        UiLanguage.text(edit,UiLanguage.key("Editar origen"));
+        UiLanguage.tooltip(edit,UiLanguage.key("Editar el registro en su conexión original"));
+        updatingMode=true;try{mode.removeAllItems();mode.addItem(tr("Edición por origen"));}finally{updatingMode=false;}
+        UiLanguage.tooltip(filter,UiLanguage.key("Filtra las filas de la página actual."));
+        UiLanguage.tooltip(pageSizeChoice,UiLanguage.key("Consulta los registros de todas las conexiones por páginas."));
+        setHint(page.result());updateActions();
+    }
+    boolean canCancel(){return federatedWorker!=null&&!federatedWorker.isDone()||exportWorker!=null&&!exportWorker.isDone()||countWorker!=null&&!countWorker.isDone()||reloadWorker!=null&&!reloadWorker.isDone();}
+    void cancelOperation(){if(federatedWorker!=null&&!federatedWorker.isDone()){if(federatedOperation!=null)federatedOperation.requestCancel();return;}if(exportWorker!=null&&!exportWorker.isDone()){if(exportOperation!=null)exportOperation.requestCancel();else{exportWorker.cancel(true);cancelLease(exportLease);}changed.accept(tr("Exportación cancelada"));return;}if(reloadWorker!=null&&!reloadWorker.isDone()){if(reloadOperation!=null)reloadOperation.requestCancel();else{reloadWorker.cancel(true);cancelLease(reloadLease);}changed.accept(tr("Actualización cancelada"));return;}cancelCount(true);}
     void exportData(){exportResult(null);}
     private void exportResult(DataExporter.Format initial){
         if(exportWorker!=null&&!exportWorker.isDone()){changed.accept(tr("Ya existe una exportación en curso."));return;}
         String name=target==null?"resultado":target.qualifiedTable();QueryResult snapshot=model.snapshot();
-        boolean full=pageable&&!hasChanges()&&(serverView||pagingRequested||limit==Integer.MAX_VALUE||snapshot.truncated());
+        boolean full=federated==null&&pageable&&!hasChanges()&&(serverView||pagingRequested||limit==Integer.MAX_VALUE||snapshot.truncated());
         if(!full){ResultExports.write(this,snapshot,name,initial==null?DataExporter.Format.CSV:initial,changed);return;}
         ExportChooser.Request request=initial==null?ExportChooser.choose(this,name):ExportChooser.choose(this,name,initial);if(request==null)return;
         cancelPrefetch();String exportSql=viewSql;List<Object> parameters=List.copyOf(viewParameters);
@@ -424,7 +439,7 @@ final class QueryResultPanel extends JPanel {
     }
     void setAvailable(JdbcSession current,boolean operationBusy){
         boolean wasAvailable=available;
-        boolean sameSession=!disposed&&current==origin&&origin.isOpen()&&!operationBusy;
+        boolean sameSession=!disposed&&!operationBusy&&(federated!=null?federated.available():current==origin&&origin.isOpen());
         available=sameSession&&canUseContext();
         if(!available)cancelPrefetch();
         else{
@@ -436,6 +451,8 @@ final class QueryResultPanel extends JPanel {
         updateActions();
     }
     void disposePanel(){
+        if(federatedOperation!=null)federatedOperation.requestCancel();
+        if(federatedCountCancellation!=null)federatedCountCancellation.request();
         if(disposed)return;disposed=true;available=false;viewTimer.stop();countTimer.stop();cancelPrefetch();countGeneration++;pageGeneration++;reloadGeneration++;if(pageWorker!=null&&!pageWorker.isDone()){pageWorker.cancel(true);try{origin.cancel();}catch(Exception ignored){}}
         if(exportOperation!=null)exportOperation.requestCancel();else if(exportWorker!=null)exportWorker.cancel(true);if(countOperation!=null)countOperation.requestCancel();else if(countWorker!=null)countWorker.cancel(true);if(reloadOperation!=null)reloadOperation.requestCancel();else if(reloadWorker!=null)reloadWorker.cancel(true);
         cancelLease(exportLease);cancelLease(countLease);cancelLease(reloadLease);exportLease=null;countLease=null;reloadLease=null;updateActions();
@@ -456,6 +473,7 @@ final class QueryResultPanel extends JPanel {
         updateActions();
     }
     private void setHint(QueryResult result){
+        if(federated!=null){UiLanguage.text(status,UiLanguage.key("Selecciona un registro y pulsa Editar origen para modificarlo en su conexión."));return;}
         if(target==null){String reason=result.editing()==null?"Este resultado es de solo lectura.":result.editing().reason();UiLanguage.text(status,UiLanguage.key(reason));UiLanguage.tooltip(status,UiLanguage.key(reason));}
         else UiLanguage.text(status,UiLanguage.key("Selecciona una tabla para editar. Al pasar a otra fila se guarda la fila anterior; Guardar aplica los demás cambios pendientes."));
     }
@@ -481,21 +499,23 @@ final class QueryResultPanel extends JPanel {
 
     private void startCount(boolean requested){
         if(!pageable||!available||saving||totalRows>=0)return;if(countWorker!=null&&!countWorker.isDone()){if(requested)cancelCount(true);return;}
-        boolean cheap=QueryPaging.cheapCount(viewSql);if(requested&&!cheap&&!confirm.test("Conteo exacto",tr("Esta consulta puede requerir un conteo costoso en el servidor y se cancelará automáticamente después de 20 segundos. ¿Continuar?"))){pendingLastPage=false;return;}
+        boolean cheap=federated!=null||QueryPaging.cheapCount(viewSql);if(requested&&!cheap&&!confirm.test("Conteo exacto",tr("Esta consulta puede requerir un conteo costoso en el servidor y se cancelará automáticamente después de 20 segundos. ¿Continuar?"))){pendingLastPage=false;return;}
         if(requested)cancelPrefetch();int generation=++countGeneration;String source=viewSql;List<Object> parameters=List.copyOf(viewParameters);UiLanguage.text(status,UiLanguage.key("Calculando total…"));updateCount();
-        BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.COUNT,tr("Contar filas"),origin.profile().name(),()->{SwingWorker<Long,Void> active=countWorker;if(active!=null)active.cancel(true);cancelLease(countLease);},()->SwingUtilities.invokeLater(()->startCount(true)),25);countOperation=operation;
+        var cancellation=federated==null?null:new JdbcSession.QueryCancellation();federatedCountCancellation=cancellation;
+        BackgroundOperations.Operation operation=BackgroundOperations.create(BackgroundOperations.Kind.COUNT,tr("Contar filas"),federated==null?origin.profile().name():federated.sources(),()->{if(cancellation!=null)cancellation.request();else{SwingWorker<Long,Void> active=countWorker;if(active!=null)active.cancel(true);cancelLease(countLease);}},()->SwingUtilities.invokeLater(()->startCount(true)),federated==null?25:BackgroundOperations.timeoutSeconds());countOperation=operation;
         countWorker=new SwingWorker<>(){
-            protected Long doInBackground()throws Exception{operation.awaitTurn();try(JdbcSession.ReadLease lease=origin.borrowReadOnly(requested?15_000:5_000)){countLease=lease;prepareReadContext(lease.session());return lease.session().countRows(source,parameters,20);}finally{countLease=null;}}
+            protected Long doInBackground()throws Exception{operation.awaitTurn();if(federated!=null){try{return federated.count(cancellation);}finally{cancellation.awaitCleanup();}}try(JdbcSession.ReadLease lease=origin.borrowReadOnly(requested?15_000:5_000)){countLease=lease;prepareReadContext(lease.session());return lease.session().countRows(source,parameters,20);}finally{countLease=null;}}
             protected void done(){
                 if(generation!=countGeneration)return;boolean openLast=pendingLastPage;pendingLastPage=false;
                 try{totalRows=get();operation.complete(totalRows+tr(" filas"));estimatedRows=Math.max(estimatedRows,totalRows);UiLanguage.text(status,UiLanguage.key("Total calculado: "),totalRows,UiLanguage.key(" filas"));}
                 catch(Exception error){Throwable cause=root(error);if(isCancellation(cause))operation.cancelled(tr("Conteo cancelado"));else{operation.fail(cause);String message=cause instanceof java.sql.SQLTimeoutException||java.util.Objects.toString(cause.getMessage(),"").toLowerCase(java.util.Locale.ROOT).contains("timeout")?tr("El conteo superó 20 segundos y fue cancelado. Puedes continuar navegando con la estimación."):tr("No se pudo calcular el total: ")+java.util.Objects.toString(cause.getMessage(),cause.getClass().getSimpleName());UiLanguage.text(status,UiLanguage.key(message));changed.accept(message);}openLast=false;}
-                finally{countWorker=null;countOperation=null;updateCount();}
+                finally{countWorker=null;countOperation=null;federatedCountCancellation=null;updateCount();}
                 if(openLast)SwingUtilities.invokeLater(QueryResultPanel.this::loadLastPage);
             }
         };countWorker.execute();updateCount();
     }
     private void cancelCount(boolean report){
+        if(federatedCountCancellation!=null)federatedCountCancellation.request();
         countTimer.stop();pendingLastPage=false;SwingWorker<Long,Void> worker=countWorker;if(worker==null||worker.isDone())return;countGeneration++;if(countOperation!=null){countOperation.cancelled(tr("Conteo cancelado"));countOperation=null;}worker.cancel(true);cancelLease(countLease);countWorker=null;if(report){UiLanguage.text(status,UiLanguage.key("Conteo cancelado"));changed.accept(tr("Conteo cancelado"));}updateCount();
     }
     private void resetTotal(){cancelCount(false);totalRows=-1;estimatedRows=0;pendingLastPage=false;updateCount();}
@@ -503,6 +523,7 @@ final class QueryResultPanel extends JPanel {
     private int cacheLimit(){long available=memoryHeadroom();return available<96L*1024*1024?2:available<384L*1024*1024?3:4;}
     private static long memoryHeadroom(){Runtime runtime=Runtime.getRuntime();return Math.max(0,runtime.maxMemory()-(runtime.totalMemory()-runtime.freeMemory()));}
     private boolean canPrefetch(){
+        if(federated!=null)return false;
         if(!pageable||!available||saving||hasChanges()||prefetchWorker!=null&&!prefetchWorker.isDone())return false;
         long estimate=(long)Math.max(1,pageSize)*Math.max(1,viewColumns.size())*96L*2L;
         return model.definition().timing().totalMillis()<4_000&&memoryHeadroom()>Math.max(48L*1024*1024,estimate);
@@ -539,7 +560,7 @@ final class QueryResultPanel extends JPanel {
     }
     private void openLastPage(){if(totalRows<0){pendingLastPage=true;startCount(true);return;}loadLastPage();}
     private void loadLastPage(){
-        if(totalRows<0||!available||saving||!pageable)return;long offset=totalRows==0?0:((totalRows-1)/pageSize)*pageSize;if(offset==pageOffset)return;PageKey key=new PageKey(offset,pageSize);QueryResult cached=pageCache.get(key);if(cached!=null){showPage(cached,offset,pageSize,keysetPages.contains(key));return;}
+        if(totalRows<0||!available||saving||!pageable)return;long offset=totalRows==0?0:((totalRows-1)/pageSize)*pageSize;if(offset==pageOffset)return;if(federated!=null){loadPage(offset,pageSize);return;}PageKey key=new PageKey(offset,pageSize);QueryResult cached=pageCache.get(key);if(cached!=null){showPage(cached,offset,pageSize,keysetPages.contains(key));return;}
         if(!confirmDiscard())return;cancelCount(false);cancelPrefetch();start();UiLanguage.text(status,UiLanguage.key("Cargando última página…"));
         new SwingWorker<LoadedPage,Void>(){
             protected LoadedPage doInBackground()throws Exception{
@@ -602,6 +623,7 @@ final class QueryResultPanel extends JPanel {
         loadPage(offset,size,completion,true);
     }
     private void loadPage(long offset,int size,java.util.function.BiConsumer<QueryResult,Throwable> completion,boolean useCache){
+        if(federated!=null){loadFederatedPage(offset,size,false,completion);return;}
         if(!available||saving||!pageable){restorePageChoice();completion.accept(null,new IllegalStateException(tr("El resultado no está disponible para actualizarse.")));return;}
         if(!confirmDiscard()){restorePageChoice();completion.accept(null,new java.util.concurrent.CancellationException(tr("Actualización cancelada.")));return;}
         if(useCache){PageKey current=new PageKey(pageOffset,pageSize),requested=new PageKey(offset,size);pageCache.put(current,model.definition());QueryResult cached=pageCache.get(requested);if(cached!=null){showPage(cached,offset,size,keysetPages.contains(requested));completion.accept(cached,null);return;}}
@@ -611,6 +633,38 @@ final class QueryResultPanel extends JPanel {
             protected LoadedPage doInBackground()throws Exception{return inResultContext(() -> executeViewPage(size,offset));}
             protected void done(){try{if(generation!=pageGeneration||disposed)return;LoadedPage loaded=get();PageKey key=new PageKey(offset,size);pageCache.put(key,loaded.result());if(loaded.keyset())keysetPages.add(key);else keysetPages.remove(key);showPage(loaded.result(),offset,size,loaded.keyset());completion.accept(loaded.result(),null);}catch(Exception error){if(generation==pageGeneration&&!disposed)completion.accept(null,root(error));}finally{if(generation==pageGeneration)pageWorker=null;restorePageChoice();end();}}
         };pageWorker.execute();
+    }
+
+    private void loadFederatedPage(long offset,int size,boolean reset,java.util.function.BiConsumer<QueryResult,Throwable> completion) {
+        if(!available||saving||disposed){restorePageChoice();completion.accept(null,new IllegalStateException(tr("El resultado no está disponible para actualizarse.")));return;}
+        cancelCount(false);
+        var cancellation=new JdbcSession.QueryCancellation();
+        var operation=BackgroundOperations.create(BackgroundOperations.Kind.QUERY,tr("Consulta entre conexiones"),federated.sources(),cancellation::request,null);
+        federatedOperation=operation;
+        federatedWorker=new SwingWorker<>(){
+            protected FederatedLoaded doInBackground()throws Exception{
+                try{
+                    operation.awaitTurn();if(reset)federated.reset();
+                    long actualOffset=offset;
+                    var page=federated.page(offset,size,cancellation,branch->operation.progress(0,branch.session().profile().name()));
+                    if(page.total()>=0 && actualOffset>0 && actualOffset>=page.total()){
+                        actualOffset=page.total()==0?0:((page.total()-1)/size)*size;
+                        page=federated.page(actualOffset,size,cancellation,branch->operation.progress(0,branch.session().profile().name()));
+                    }
+                    return new FederatedLoaded(page,actualOffset);
+                }finally{cancellation.awaitCleanup();}
+            }
+            protected void done(){
+                try{
+                    if(disposed)return;
+                    if(cancellation.requested())throw new java.util.concurrent.CancellationException();
+                    var loaded=get();federatedPage=loaded.page();totalRows=federatedPage.total();estimatedRows=0;
+                    showPage(federatedPage.result(),loaded.offset(),size,false);
+                    operation.complete(federatedPage.result().rows().size()+tr(" filas"));completion.accept(federatedPage.result(),null);
+                }catch(Exception error){Throwable cause=root(error);if(isCancellation(cause))operation.cancelled(tr("Consulta cancelada"));else operation.fail(cause);if(!disposed)completion.accept(null,cause);}
+                finally{federatedWorker=null;federatedOperation=null;restorePageChoice();end();}
+            }
+        };start();UiLanguage.text(status,UiLanguage.key("Cargando página…"));federatedWorker.execute();
     }
     private void showPage(QueryResult fresh,long offset,int size,boolean keyset){
         showPage(fresh, offset, size, keyset, null);
@@ -653,6 +707,16 @@ final class QueryResultPanel extends JPanel {
         CellCursor cursor=currentCursor();edit.setEnabled(enabled);model.setEditable(enabled&&editing,(available||saving)&&editing);if(table.getSelectedRow()<0)restoreCursor(cursor);
         mode.setEnabled(enabled&&!stale);updatingMode=true;try{int index=edit.isSelected()?editTargets.indexOf(target)+1:0;mode.setSelectedIndex(Math.max(0,index));}finally{updatingMode=false;}
         addRow.setEnabled(enabled&&!stale&&edit.isSelected());save.setEnabled(enabled&&!stale&&edit.isSelected()&&hasChanges());discard.setEnabled(available&&!saving&&hasChanges());reload.setEnabled(available&&!saving&&replayable);
+        if(federated!=null){
+            edit.setEnabled(canEditFederatedRow());
+            int selected=table.getSelectedRow();
+            int row=selected<0?-1:table.convertRowIndexToModel(selected);
+            var source=row<0||row>=federatedPage.sources().size()?null:federatedPage.sources().get(row);
+            UiLanguage.tooltip(edit,UiLanguage.key(source==null?"Selecciona un registro."
+                    :source.branch().session().profile().readOnly()?"La conexión de origen está configurada en solo lectura."
+                    :source.target()==null?"Incluye la clave primaria completa de una sola tabla para editar."
+                    :"Editar el registro en su conexión original"));
+        }
         int row=table.getSelectedRow(),column=table.getSelectedColumn();
         setNull.setEnabled(canEditSelectedCell());
         referenceButton.setEnabled(available&&!saving&&column>=0&&hasReference(table.convertColumnIndexToModel(column))&&row>=0);
@@ -707,6 +771,7 @@ final class QueryResultPanel extends JPanel {
         table.setRowSelectionInterval(row,row);table.setColumnSelectionInterval(column,column);
     }
     private void toggle(){
+        if(federated!=null){edit.setSelected(false);editFederatedRow();return;}
         writeReview = null;
         if(!edit.isSelected()){finishEditing();updateActions();return;}
         if(!LicenseGate.ensure(this)){edit.setSelected(false);updateActions();return;}
@@ -732,6 +797,52 @@ final class QueryResultPanel extends JPanel {
         }
     }
     private boolean canWrite(){return available&&!saving&&!stale&&writeReview!=null&&target!=null&&!origin.profile().readOnly()&&edit.isSelected();}
+    private boolean canEditFederatedRow() {
+        int selected=table.getSelectedRow();
+        if(federatedPage==null||selected<0||!available||saving||disposed||stale)return false;
+        int row=table.convertRowIndexToModel(selected);
+        return row<federatedPage.sources().size()&&federatedPage.sources().get(row).editable()
+                &&federatedPage.sources().get(row).target().columns().stream().anyMatch(QueryEditSupport.Column::writable);
+    }
+    private void editFederatedRow() {
+        if(!LicenseGate.ensure(this)||!canEditFederatedRow())return;
+        int row=table.convertRowIndexToModel(table.getSelectedRow());
+        var page=federatedPage;
+        var source=page.sources().get(row);
+        var values=FederatedRowEditor.request(this,source,page.result().columns());
+        if(values==null||values.isEmpty()||page!=federatedPage||!canEditFederatedRow())return;
+        if(!confirm.test("Guardar cambios en la base",source.branch().session().profile().name()+"\n"+source.target().qualifiedTable()+"\n"
+                +tr("Se actualizará el registro seleccionado en esta conexión. ¿Guardar?")))return;
+        if(page!=federatedPage||!source.editable())return;
+        start();UiLanguage.text(status,UiLanguage.key("Guardando cambios…"));
+        new SwingWorker<QueryEditSupport.BatchSaved,Void>(){
+            protected QueryEditSupport.BatchSaved doInBackground()throws Exception{
+                var review=GridWriteReview.prepare(source.branch().session(),source.target(),source.namespace());
+                review.enable();
+                return review.batch(source.target(),List.of(new QueryEditSupport.RowChange(row,source.original(),values)),false).execute();
+            }
+            protected void done(){
+                try{
+                    var saved=get();
+                    if(disposed)return;
+                    var updated=new java.util.ArrayList<>(source.original());
+                    saved.rows().get(0).values().forEach(updated::set);
+                    List<Object> current=java.util.Collections.unmodifiableList(updated);
+                    var allRows=new java.util.ArrayList<>(page.result().rows());allRows.set(row,current);
+                    var sources=new java.util.ArrayList<>(page.sources());
+                    sources.set(row,new FederatedQuery.RowSource(source.branch(),source.target(),current,source.namespace()));
+                    var fresh=page.result().withRows(allRows,page.result().truncated());
+                    federatedPage=new FederatedQuery.Page(fresh,sources,page.total());
+                    var cursor=currentCursor();var position=scroll.getViewport().getViewPosition();
+                    replaceResult(fresh,null);restoreCursor(cursor);scroll.getViewport().setViewPosition(position);
+                    String message=saved.pendingCommit()?tr("Cambio pendiente de Commit en %s",source.branch().session().profile().name())
+                            :tr("Cambio guardado en %s",source.branch().session().profile().name());
+                    UiLanguage.text(status,UiLanguage.key(message));changed.accept(message);
+                }catch(Exception error){if(!disposed)handleWriteError(error);}
+                finally{end();}
+            }
+        }.execute();
+    }
     private boolean canEditSelectedCell(){int row=table.getSelectedRow(),column=table.getSelectedColumn();int modelRow=row<0?-1:table.convertRowIndexToModel(row);return canWrite()&&row>=0&&column>=0&&(modelRow>=0&&model.isNewRow(modelRow)||!target.keys().isEmpty())&&!model.isDeleted(modelRow)&&target.columns().get(table.convertColumnIndexToModel(column)).writable();}
     private boolean enableEditing(){return canWrite();}
     private boolean hasReference(int column){return references.stream().anyMatch(r->r.contains(column));}
@@ -797,6 +908,7 @@ final class QueryResultPanel extends JPanel {
     private void editSelectedCell(){openOrEditCell(table.getSelectedRow(),table.getSelectedColumn(),null);}
     private void openOrEditCell(int row,int column,EventObject event){
         if(row<0||column<0)return;int modelRow=table.convertRowIndexToModel(row),modelColumn=table.convertColumnIndexToModel(column);
+        if(federated!=null){table.changeSelection(row,column,false,false);if(canEditFederatedRow()){editFederatedRow();return;}}
         ResultCellEditorDialog.Kind kind=ResultCellEditorDialog.kind(model.jdbcType(modelColumn),model.getValueAt(modelRow,modelColumn));
         if(kind==ResultCellEditorDialog.Kind.PLAIN){editCell(row,column,event);return;}
         if(!finishEditing())return;table.changeSelection(row,column,false,false);
@@ -881,6 +993,7 @@ final class QueryResultPanel extends JPanel {
     private void reload(){reloadResult(false,(fresh,error)->{if(error!=null&&!isCancellation(error))showError(error,"Error al ejecutar la consulta");});}
     void reloadForReport(java.util.function.BiConsumer<QueryResult,Throwable> completion){reloadResult(true,completion);}
     private void reloadResult(boolean report,java.util.function.BiConsumer<QueryResult,Throwable> completion){
+        if(federated!=null){loadFederatedPage(pageOffset,pageSize,true,completion);return;}
         if(!available||saving||disposed||!replayable){completion.accept(null,new IllegalStateException(tr("El resultado no está disponible para actualizarse.")));return;}
         if(!confirmDiscard()){completion.accept(null,new java.util.concurrent.CancellationException(tr("Actualización cancelada.")));return;}
         GridWriteReview approval = canWrite() ? writeReview : null;

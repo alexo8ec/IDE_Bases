@@ -73,6 +73,60 @@ public final class QueryEditSupport {
         }
     }
 
+    /** Federated rows can contain constant display columns. Only direct projections
+     * of one physical table participate in the primary key and write target. */
+    static Eligibility describeFederated(Connection connection, DatabaseType type, String sql,
+                                         ResultSetMetaData result, MetadataCache cache) {
+        try {
+            var tokens = tokenize(sql, type);
+            if (tokens.isEmpty() || !tokens.get(0).keyword("SELECT")) return denied("Este resultado es de solo lectura.");
+            int from = 1;
+            while (from < tokens.size() && !tokens.get(from).keyword("FROM")) from++;
+            if (from == tokens.size() || !simpleSelect("SELECT * " + sql.substring(tokens.get(from).start())))
+                return denied("La edición requiere una sola tabla con clave primaria.");
+            List<String> projected = new ArrayList<>();
+            int index = 1;
+            while (index < from) {
+                Token first = tokens.get(index++);
+                if (first.keyword("DISTINCT") || first.keyword("TOP") || first.keyword("ALL"))
+                    return denied("La edición requiere una sola tabla con clave primaria.");
+                String source = null;
+                boolean literal = first.value().equals("<string>") || first.keyword("NULL")
+                        || first.keyword("TRUE") || first.keyword("FALSE") || first.value().matches("[0-9]+");
+                if (!literal) {
+                    if (!first.name() && !first.value().equals("*")) return denied("La proyección contiene expresiones calculadas.");
+                    source = first.value();
+                    while (index + 1 < from && tokens.get(index).value().equals(".")) {
+                        Token next = tokens.get(index + 1);
+                        if (!next.name() && !next.value().equals("*")) return denied("La proyección contiene expresiones calculadas.");
+                        source = next.value();
+                        index += 2;
+                    }
+                    if (source.equals("*")) {
+                        return projected.isEmpty() && index == from && simpleSelect(sql)
+                                ? describe(connection, type, sql, result, cache)
+                                : denied("La edición requiere columnas identificables de una tabla.");
+                    }
+                }
+                if (index < from && tokens.get(index).keyword("AS")) {
+                    if (++index >= from || !tokens.get(index++).name()) return denied("Alias no identificable.");
+                } else if (index < from && tokens.get(index).name()) index++;
+                projected.add(source);
+                if (index < from && !tokens.get(index++).value().equals(",")) return denied("La proyección contiene expresiones calculadas.");
+            }
+            if (projected.size() != result.getColumnCount()) return denied("La edición requiere columnas identificables de una tabla.");
+            TableOrigin origin = sourceOrigin(connection, type, sql);
+            if (origin == null) return denied("La edición requiere una sola tabla con clave primaria.");
+            var metadata = connection.getMetaData();
+            Target selected = target(metadata, result, type, origin, result.getColumnCount(),
+                    clean(metadata.getSearchStringEscape()), clean(metadata.getIdentifierQuoteString()), cache, projected);
+            return selected == null ? denied("La tabla no tiene una clave primaria completa en el resultado; permanece en solo lectura.")
+                    : new Eligibility(selected, "");
+        } catch (SQLException | RuntimeException error) {
+            return denied("No se pudo identificar una clave primaria editable para este resultado.");
+        }
+    }
+
     private record TableOrigin(String catalog,String schema,String table) {}
     /** Fallback origin for drivers (notably SQL Server) that omit table names
      * from ResultSetMetaData even for a simple SELECT * FROM table. */
@@ -122,6 +176,9 @@ public final class QueryEditSupport {
         return new Enrichment(rewritten,missing.size());
     }
     private static Target target(DatabaseMetaData metadata,ResultSetMetaData result,DatabaseType type,TableOrigin origin,int count,String escape,String quote,MetadataCache cache)throws SQLException {
+        return target(metadata,result,type,origin,count,escape,quote,cache,null);
+    }
+    private static Target target(DatabaseMetaData metadata,ResultSetMetaData result,DatabaseType type,TableOrigin origin,int count,String escape,String quote,MetadataCache cache,List<String> projected)throws SQLException {
         TableShape shape=cache==null?null:cache.get(origin);if(shape==null)shape=readShape(metadata,origin,escape);if(cache!=null)cache.put(origin,shape);
         // Existing rows require a complete primary key to be updated or
         // deleted safely. Keep keyless tables read-only in the result grid;
@@ -129,9 +186,11 @@ public final class QueryEditSupport {
         if(!shape.baseTable()||shape.primary().isEmpty())return null;Map<String,String> actual=shape.columns();Set<String> generated=shape.generated();
         List<Column> columns=new ArrayList<>();Map<String,Integer> indexes=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for(int i=1;i<=count;i++) {
-            String source=clean(result.getColumnName(i));int jdbcType=result.getColumnType(i);
+            String direct=projected==null?clean(result.getColumnName(i)):projected.get(i-1);
+            String source=direct==null?clean(result.getColumnLabel(i)):direct;int jdbcType=result.getColumnType(i);
             String reportedTable=clean(result.getTableName(i));
-            boolean belongs=(reportedTable.isEmpty()||origin.table().equalsIgnoreCase(reportedTable))
+            boolean verifiedProjection=projected==null||direct!=null&&direct.equalsIgnoreCase(clean(result.getColumnName(i)));
+            boolean belongs=direct!=null&&verifiedProjection&&(reportedTable.isEmpty()||origin.table().equalsIgnoreCase(reportedTable))
                     && namespaceMatches(origin.catalog(),clean(result.getCatalogName(i)))
                     && namespaceMatches(origin.schema(),clean(result.getSchemaName(i)));
             String real=actual.get(source);boolean writable=belongs&&real!=null&&!generated.contains(real)&&supported(jdbcType);

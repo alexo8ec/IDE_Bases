@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.222 — Paginación y edición entre conexiones
+
+- Los resultados combinados navegan por todas las filas de las conexiones, permiten contar registros, saltar de página y recargar, con un máximo de 10.000 filas por página.
+- Editar origen abre el registro seleccionado en su conexión real y guarda los campos físicos con clave primaria, revisión y comprobación de concurrencia. Las columnas calculadas de UNION ALL conservan su condición de solo lectura.
+
 ## 0.19.221 — Consultas entre conexiones y edición múltiple
 
 - El editor permite combinar SELECT de conexiones abiertas con UNION ALL, mediante nombres de conexión y lecturas auxiliares aisladas. El resultado se abre en solo lectura y permite filtrar, ordenar y exportar las filas cargadas.
