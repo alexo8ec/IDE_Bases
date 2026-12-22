@@ -1,5 +1,11 @@
 # AdisDB — estado de implementación
 
+## 0.19.221 — Consultas entre conexiones y edición múltiple
+
+- El editor reconoce conexiones abiertas en SELECT y UNION ALL, enruta cada rama a una sesión auxiliar de solo lectura y entrega una cuadrícula combinada de resultados cargados. La sintaxis y el alcance están en el [manual de uso](README.md#consultas-entre-conexiones-y-edición-múltiple).
+- Ctrl+D y Cmd+D permiten añadir ocurrencias exactas y editar simultáneamente las selecciones. Los cambios usan el historial de Deshacer y Rehacer del editor.
+- Se verificaron las consultas en dos servidores MariaDB independientes, H2 y SQLite, y la edición múltiple. Los seis paquetes de escritorio y manifiestos estables de la 0.19.221 están en las rutas rastreadas de `dist`. Windows pasó la prueba de arranque y los cuatro paquetes Linux/macOS pasaron la verificación de contenido y arquitectura. [Matriz de pruebas](docs/TEST_MATRIX.md#019221--consultas-entre-conexiones-y-edición-múltiple).
+
 ## 0.19.220 — Verificación del contenido de los respaldos
 
 - MySQL y MariaDB muestran el total de tablas y filas en la primera página, detallan las filas por tabla e identifican las tablas vacías. La revisión del archivo resume las creaciones e inserciones y bloquea respaldos de AdisDB con tablas eliminadas sin recrear.

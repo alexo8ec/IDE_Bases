@@ -1,24 +1,24 @@
 {
   "product": "AdisDB",
-  "version": "0.19.220",
+  "version": "0.19.221",
   "publisher": "Alex Mite Salazar",
   "contact": "alexo8ec@hotmail.com",
   "installer": {
     "file": "AdisDB-setup.exe",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/installer/AdisDB-setup.exe",
-    "sha256": "34802970a2a397297258607c8cf22f116cefab7db784aedd5def2f395363e2d5"
+    "sha256": "cfe3d380b6245cb3553c437b0bf0bf93d9da6cba559ab297547fae40bbd04559"
   },
   "portable": {
     "file": "AdisDB-win64.zip",
     "url": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-    "sha256": "1eb7b0a4489be3787be1cc954969b5b503c01a0ca82cb7b2db82c2498a68e0d8"
+    "sha256": "7a9d0c973769bb1e8192ecac3e59e3e3789022387030e9ebeba2dfc22ee6b087"
   },
   "signing": {
     "required": false,
     "certificateConfigured": false,
     "installer": {
       "file": "AdisDB-setup.exe",
-      "sha256": "34802970a2a397297258607c8cf22f116cefab7db784aedd5def2f395363e2d5",
+      "sha256": "cfe3d380b6245cb3553c437b0bf0bf93d9da6cba559ab297547fae40bbd04559",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -28,7 +28,7 @@
     },
     "launcher": {
       "file": "AdisDB.exe",
-      "sha256": "befb0845e6585fd43b63a3b34e954df892900956a918cbeff597cf3ab914e724",
+      "sha256": "f27c30e7ede6a507cdc4fdbb41b880ed3746f6a2126aea565e772ae65f05748a",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -38,7 +38,7 @@
     },
     "taskLauncher": {
       "file": "AdisDB Tasks.exe",
-      "sha256": "e568f09bdce9df63f8f85141b3edbedd5955d73f468da5338286005a8f8b8ef3",
+      "sha256": "73bdb5c1c1858965ace1d57c47cba5f9815551f4449350b247dcc4ff23cc06b8",
       "signed": false,
       "status": "NotSigned",
       "signer": "",
@@ -50,28 +50,37 @@
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "1eb7b0a4489be3787be1cc954969b5b503c01a0ca82cb7b2db82c2498a68e0d8",
-      "sizeBytes": 41227329
+      "sha256": "7a9d0c973769bb1e8192ecac3e59e3e3789022387030e9ebeba2dfc22ee6b087",
+      "sizeBytes": 41248272
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "57551df3719775561b48e77808f6453ae3379ab8e4a124f4625708fe77047942",
-      "sizeBytes": 62681322
+      "sha256": "5ed3f9900721327ba054f59a0d6a5ab7219994fa7e2fceec871bbab4488382c7",
+      "sizeBytes": 62703346
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "7a9857dcc5e8435eef078a9abb76ad2e1eb7bc9b5632440a18ce915e01e96c56",
-      "sizeBytes": 62063760
+      "sha256": "0f76afb5e139ed8b0146d337ab70b861446ea52fc806b93afd9cc27bcc1faf10",
+      "sizeBytes": 62084554
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "42711c8fd119c9be9784a64ea9d442639708a7d79194c0ba106ee31dd8169010",
-      "sizeBytes": 54204163
+      "sha256": "86c9319bdccb1f0504e4ad2cfde7502ec1fc9b806e9f617096894de40f4df891",
+      "sizeBytes": 54225125
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "09da139bca25e2cbaf5f3431166692f66414f56c8b0ba07cf1c361ceda615a12",
-      "sizeBytes": 59362473
+      "sha256": "bf62ed5468cb3096c52e5557c89b72d3e70a8d5dc0ae0130841a9cbacf2ba3a3",
+      "sizeBytes": 59383436
     }
+  },
+  "android": {
+    "version": "0.18.34",
+    "versionCode": 1834,
+    "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-android.apk",
+    "sha256": "d8e3c8c763987a0e27bd512ab1ea71c3aebeb60b1e0e5f358a3ae89d0549ed99",
+    "size": 7174984,
+    "notes": "Android 0.18.34 abre SQL grandes por páginas, permite revisar el mismo archivo para restaurarlo en MySQL o MariaDB y muestra los resultados visibles en una vista de solo lectura. Incluye la optimización de catálogos del motor compartido.",
+    "channel": "STABLE"
   }
 }

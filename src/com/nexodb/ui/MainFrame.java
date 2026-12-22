@@ -215,6 +215,7 @@ public final class MainFrame extends JFrame {
             if (!objectSearch.getText().isBlank()) searchObjects();
         });
         queryPanel.setPostgresDatabaseSwitch((database, ready) -> switchPostgresDatabase(session, database, ready));
+        queryPanel.setQueryConnections(() -> List.copyOf(sessions.values()));
         queryPanel.setColumnEditor((origin,target,column,delete)->{
             TableWorkbenchPanel panel=openTable(origin,target.table(),TableWorkbenchPanel.COLUMNS);
             if(panel!=null)panel.requestColumnAction(column,delete);

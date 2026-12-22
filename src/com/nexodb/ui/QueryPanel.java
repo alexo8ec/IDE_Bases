@@ -4,6 +4,7 @@ import static com.nexodb.util.I18n.tr;
 
 import com.formdev.flatlaf.util.UIScale;
 import com.nexodb.db.JdbcSession;
+import com.nexodb.db.FederatedQuery;
 import com.nexodb.db.JdbcDatabaseContext;
 import com.nexodb.db.QueryResult;
 import com.nexodb.db.QueryPaging;
@@ -67,6 +68,8 @@ public final class QueryPanel extends JPanel {
     private static final Pattern TABLE_NAME_PATTERN = Pattern.compile(
             "(?is)\\b(?:FROM|UPDATE|INTO|TABLE)\\s+((?:[`\"\\w$-]+\\.)?[`\"\\w$-]+)");
     private SqlEditorPane editor;
+    private Supplier<List<JdbcSession>> queryConnections = () -> this.session == null ? List.of() : List.of(this.session);
+    void setQueryConnections(Supplier<List<JdbcSession>> connections) { queryConnections = connections; }
     private SwingWorker<SqlRoutineSignatures.Resolution, Void> routineSignatureWorker;
     private final JTabbedPane queryTabs;
     private final boolean workspaceMode;
@@ -683,6 +686,7 @@ public final class QueryPanel extends JPanel {
         JMenuItem undo=menuItem(menu,"Deshacer",IconFactory.Kind.ROLLBACK,"control Z",pane::undoEdit),redo=menuItem(menu,"Rehacer",IconFactory.Kind.REFRESH,"control Y",pane::redoEdit);
         menu.addSeparator();menuItem(menu,"Cortar",IconFactory.Kind.EDIT,"control X",pane::cut);menuItem(menu,"Copiar",IconFactory.Kind.SQL,"control C",pane::copy);menuItem(menu,"Pegar",IconFactory.Kind.FOLDER,"control V",pane::paste);menuItem(menu,"Seleccionar todo",IconFactory.Kind.TABLE,"control A",pane::selectAll);
         menu.addSeparator();menuItem(menu,"Guardar consulta SQL…",IconFactory.Kind.SAVE,"control S",()->saveSql(pane,false,()->{}));
+        menuItem(menu,"Seleccionar siguiente coincidencia",IconFactory.Kind.SEARCH,"control D",pane::selectNextOccurrence);
         menuItem(menu,"Insertar fragmento SQL…",IconFactory.Kind.ADD,"control J",this::showSnippetLibrary);
         menuItem(menu,"Firma de función…",IconFactory.Kind.INFO,"control shift SPACE",this::showRoutineSignature);
         menuItem(menu,"Renombrar identificador…",IconFactory.Kind.EDIT,"control alt R",this::renameIdentifier);
@@ -1022,7 +1026,7 @@ public final class QueryPanel extends JPanel {
         actions.put("open-sql",new AbstractAction(){public void actionPerformed(ActionEvent e){openSqlFile();}});
         editor.setComponentPopupMenu(editorMenu(editor));
         actions.put("execute-sql", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { executeSql(); }});
-        actions.put("cancel-sql", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { dismissCompletionOrCancelSql(); }});
+        actions.put("cancel-sql", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { if (!editor.clearOccurrenceSelections()) dismissCompletionOrCancelSql(); }});
         actions.put("export-csv", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { exportData(); }});
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, KeyEvent.CTRL_DOWN_MASK), "show-completions");
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, KeyEvent.CTRL_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK), "show-routine-signature");
@@ -1553,6 +1557,23 @@ public final class QueryPanel extends JPanel {
             return;
         }
         if (statements.isEmpty()) return;
+        try {
+            List<FederatedQuery.Plan> plans = new ArrayList<>();
+            List<JdbcSession> connections = queryConnections.get();
+            for (String statement : statements)
+                FederatedQuery.plan(statement, session, activeDatabase(), connections).ifPresent(plans::add);
+            if (!plans.isEmpty()) {
+                if (statements.size() != 1 || required != null)
+                    throw new IllegalArgumentException(tr("Ejecuta la consulta entre conexiones por separado en una pestaña de consulta libre."));
+                startFederatedQuery(plans.get(0), executedEditor, executedDocument, sql, scriptOffset);
+                return;
+            }
+        } catch (IllegalArgumentException | java.io.IOException error) {
+            appendMessage(tr("Consulta entre conexiones"), error.getMessage());
+            outputTabs.setSelectedComponent(messagesScroll);
+            statusConsumer.accept(error.getMessage());
+            return;
+        }
         List<Integer> statementOffsets=new ArrayList<>();int offsetCursor=0;for(String statement:statements){int at=sql.indexOf(statement,offsetCursor);statementOffsets.add(scriptOffset+(at<0?offsetCursor:at));offsetCursor=(at<0?offsetCursor:at)+statement.length();}
         DatabaseType declaredType = session.profile().type();
         DatabaseType editorDialect = declaredType == DatabaseType.GENERIC ? toolbarType : declaredType;
@@ -1638,6 +1659,73 @@ public final class QueryPanel extends JPanel {
             };
             writeReviewWorker.execute();
         }
+    }
+
+    private void startFederatedQuery(FederatedQuery.Plan plan, SqlEditorPane target, String document,
+                                     String sql, int scriptOffset) {
+        JdbcSession origin = session;
+        int limit = Math.min(rowLimit(), FederatedQuery.MAX_ROWS);
+        var output = documents.get(target).output;
+        output.clearResults();
+        output.tabs.setSelectedComponent(output.messagesScroll);
+        appendMessage(tr("Consulta entre conexiones"), plan.sources());
+        var cancellation = new JdbcSession.QueryCancellation();
+        queryCancellation = cancellation;
+        var operation = BackgroundOperations.create(BackgroundOperations.Kind.QUERY,
+                tr("Consulta entre conexiones"), plan.sources(), cancellation::request, null);
+        queryOperation = operation;
+        worker = new SwingWorker<>() {
+            @Override protected List<StatementOutcome> doInBackground() throws Exception {
+                try {
+                    operation.awaitTurn();
+                    int[] completed = {0};
+                    QueryResult result = FederatedQuery.execute(plan, limit, cancellation, branch -> {
+                        operation.progress(completed[0]++ * 100 / plan.branches().size(), branch.session().profile().name());
+                        publish(branch.session().profile().name());
+                    });
+                    return List.of(new StatementOutcome(1, sql, result, null,
+                            new JdbcDatabaseContext.Namespace("", ""), origin.profile().type()));
+                } finally {
+                    cancellation.awaitCleanup();
+                }
+            }
+            @Override protected void process(List<String> names) {
+                if (!disposed) appendMessage(output.messages, tr("Leyendo conexión"), String.join("\n", names));
+            }
+            @Override protected void done() {
+                try {
+                    if (disposed) return;
+                    if (cancellation.requested() || isCancelled()) {
+                        operation.cancelled(tr("Consulta cancelada"));
+                        statusConsumer.accept(tr("Consulta cancelada"));
+                        return;
+                    }
+                    QueryResult result = get().get(0).result();
+                    addResultTab(tr("Resultado combinado"), result, origin, "", limit,
+                            new JdbcDatabaseContext.Namespace("", ""), origin.profile().type());
+                    output.tabs.setSelectedIndex(0);
+                    String summary = result.rows().size() + tr(" filas") + " · " + plan.sources();
+                    if (result.truncated()) summary += " · " + tr("Límite de filas alcanzado.");
+                    appendMessage(output.messages, tr("Resultado combinado"), summary);
+                    statusConsumer.accept(summary);
+                    operation.complete(summary);
+                } catch (Exception error) {
+                    Throwable cause = rootCause(error);
+                    operation.fail(cause);
+                    var diagnostic = com.nexodb.db.SqlDiagnostic.analyze(cause, sql, document, scriptOffset);
+                    appendMessage(output.messages, tr("Error"), diagnostic.display());
+                    addDiagnosticTab("Error", diagnostic, () -> locateError(target, document, diagnostic));
+                    output.tabs.setSelectedComponent(output.messagesScroll);
+                    statusConsumer.accept(tr("Error al ejecutar la consulta"));
+                } finally {
+                    queryOperation = null;
+                    queryCancellation = null;
+                    if (!disposed) setRunning(false);
+                }
+            }
+        };
+        setRunning(true);
+        worker.execute();
     }
 
     private boolean reviewCurrent(EditorExecution run) {
@@ -2379,6 +2467,7 @@ public final class QueryPanel extends JPanel {
 
     private void showCompletions(boolean forced) {
         if (disposed || !editor.isFocusOwner()) return;
+        if (editor.hasOccurrenceSelections()) { dismissCompletions(); return; }
         if (forced) completionTimer.stop();
         String text = completionText();
         int caret = editor.getCaretPosition();

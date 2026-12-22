@@ -25,6 +25,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de sugerencias de indices por moto
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.util.SqlFormatterTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del formateador SQL fallaron.' }
+& java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.SqlOccurrenceEditingTest
+if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de selección y edición múltiple fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.CoreTest
 if ($LASTEXITCODE -ne 0) { throw 'Las pruebas del nucleo fallaron.' }
 & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.JdbcSessionTest
@@ -282,7 +284,9 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'build/h2-test.jar')) {
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.ExecutionPlanPanelTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de metricas y diagnostico del planner fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.ui.QueryBatchTest
-    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de consultas por lotes fallaron.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de ejecución SQL fallaron.' }
+    & java '-Dnexodb.disableDraftPersistence=true' '-Djava.awt.headless=true' -cp $testClasspath com.nexodb.db.FederatedQueryTest
+    if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de consultas entre conexiones fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.ui.ForeignKeyLookupWindowTest
     if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de seleccion de referencias fallaron.' }
     & java '-Dnexodb.disableDraftPersistence=true' -cp $testClasspath com.nexodb.db.SqlJoinCompletionTest

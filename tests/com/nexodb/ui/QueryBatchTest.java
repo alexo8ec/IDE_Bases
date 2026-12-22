@@ -61,9 +61,41 @@ public final class QueryBatchTest {
         verifySessionVariableBatch(DatabaseType.GENERIC, "MariaDB", false);
         verifySessionVariableBatch(DatabaseType.MARIADB, "MariaDB", true);
         verifyMultipleDatabases();
+        verifyFederatedResult();
         verifySlowCancellation(false);
         verifySlowCancellation(true);
         System.out.println("QueryBatchTest: OK (batches and databases, slow cancellation scoped to the editor statement)");
+    }
+
+    private static void verifyFederatedResult() throws Exception {
+        var first = new ConnectionProfile("federated-ui-a","Sucursales",DatabaseType.H2,"",0,"mem:federated_ui_a","sa",
+                "jdbc:h2:mem:federated_ui_a","org.h2.Driver",Path.of("build/h2-test.jar").toAbsolutePath().toString(),false);
+        var second = new ConnectionProfile("federated-ui-b","Humanlabs",DatabaseType.H2,"",0,"mem:federated_ui_b","sa",
+                "jdbc:h2:mem:federated_ui_b","org.h2.Driver",Path.of("build/h2-test.jar").toAbsolutePath().toString(),false);
+        try (var a = JdbcSession.open(first,new char[0]); var b = JdbcSession.open(second,new char[0])) {
+            a.execute("CREATE TABLE users(id INT)",1);
+            b.execute("CREATE TABLE users(id INT)",1);
+            a.execute("INSERT INTO users VALUES(11)",1);
+            b.execute("INSERT INTO users VALUES(22)",1);
+            var busy = new AtomicBoolean();
+            var panelRef = new AtomicReference<QueryPanel>();
+            SwingUtilities.invokeAndWait(() -> {
+                var panel = new QueryPanel(s -> {}, busy::set, null);
+                set(panel, "session", a);
+                panel.setQueryConnections(() -> List.of(a,b));
+                panelRef.set(panel);
+            });
+            var panel = panelRef.get();
+            run(panel,busy,"SELECT id FROM @Sucursales.PUBLIC.USERS UNION ALL SELECT id FROM @Humanlabs.PUBLIC.USERS",0,-1);
+            SwingUtilities.invokeAndWait(() -> {
+                var tabs = field(panel,"outputTabs",JTabbedPane.class);
+                equal(2,tabs.getTabCount());
+                var result = (QueryResultPanel) tabs.getSelectedComponent();
+                equal(List.of(List.of(11),List.of(22)),result.result().rows());
+                equal(false,field(result,"reload",JButton.class).isEnabled());
+                equal(false,field(result,"edit",JToggleButton.class).isEnabled());
+            });
+        }
     }
 
     private static void verifySlowCancellation(boolean viaRegistry) throws Exception {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.221 — Consultas entre conexiones y edición múltiple
+
+- El editor permite combinar SELECT de conexiones abiertas con UNION ALL, mediante nombres de conexión y lecturas auxiliares aisladas. El resultado se abre en solo lectura y permite filtrar, ordenar y exportar las filas cargadas.
+- Ctrl+D (también Cmd+D en macOS) selecciona las siguientes coincidencias de una palabra o texto. Escribir, pegar o borrar aplica la edición a las coincidencias seleccionadas, con Deshacer y Rehacer.
+
 ## 0.19.220 — Verificación del contenido de los respaldos
 
 - MySQL y MariaDB muestran el total de tablas y filas en la primera página, detallan las filas por tabla e identifican las tablas vacías. La revisión del archivo resume las creaciones e inserciones y bloquea respaldos de AdisDB con tablas eliminadas sin recrear.

@@ -1,5 +1,23 @@
 # AdisDB
 
+## Consultas entre conexiones y edición múltiple
+
+Abre las conexiones que deseas consultar y ejecuta un único SELECT o UNION ALL desde una pestaña de consulta libre. Por ejemplo, con dos servidores MySQL abiertos:
+
+```sql
+SELECT u.id, u.nombre1, NULL AS telefono3, 'Sucursales' AS origen
+FROM `Sucursales`.`sis_medico`.`users` u
+UNION ALL
+SELECT u.id, u.nombre1, u.telefono3, 'Humanlabs' AS origen
+FROM `Humanlabs`.`humanlabs`.`users` u;
+```
+
+El primer nombre identifica el perfil abierto en el explorador. La sintaxis explícita `FROM @` seguida del nombre de conexión, la base o esquema y la tabla funciona también con otros motores JDBC (por ejemplo, `FROM @Humanlabs.public.users`). SQL Server admite además `@Conexion.base.esquema.tabla`. PostgreSQL usa la base a la que está conectado el perfil y el nombre siguiente identifica el esquema. Las ramas sin prefijo se ejecutan en la conexión activa. Cada SELECT puede usar JOIN dentro de su propio servidor. Las tablas sin prefijo de esa rama se resuelven en la conexión elegida para ella.
+
+El IDE lee las ramas en segundo plano mediante sesiones auxiliares de solo lectura. La cuadrícula combina las columnas por posición y conserva las filas duplicadas; requiere el mismo número de columnas. Usa los filtros y el orden de la cuadrícula para los resultados combinados. El límite global es el de la barra de consulta, hasta 100.000 filas. Si se alcanza, Mensajes lo indica. Para refrescar, vuelve a ejecutar el SQL. Los JOIN entre servidores y las cláusulas globales ORDER BY, LIMIT, OFFSET o FETCH de una unión requieren una implementación adicional.
+
+En el editor, coloca el cursor sobre una palabra o selecciona un texto y pulsa **Ctrl+D** (también **Cmd+D** en macOS). Cada pulsación añade una coincidencia exacta. Escribe o pega para modificar todas las coincidencias seleccionadas y sigue escribiendo con los cursores activos. Escape vuelve a un solo cursor. Deshacer revierte una edición simultánea en todas las coincidencias.
+
 ## Primeros pasos
 
 - En una instalación nueva sin conexiones guardadas, **Primeros pasos → Probar con una base de ejemplo** compara dos archivos temporales SQLite. También puedes abrirlo desde **Ayuda**. **Ensayar el cambio** ejecuta la migración, verifica la fila de ejemplo y comprueba la limpieza. Si falta el controlador SQLite, AdisDB lo descarga al preparar el ejemplo.

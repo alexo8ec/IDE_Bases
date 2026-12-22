@@ -698,6 +698,15 @@ public final class JdbcSession implements AutoCloseable {
         return executeResults(sql, maxRows, true, true, review, index, cancellation);
     }
 
+    QueryResult executeFederatedRead(String sql, int maxRows, QueryCancellation cancellation) throws SQLException {
+        if (!profile.readOnly() || !SqlExecutionPolicy.readOnly(sql))
+            throw new SQLException("La consulta entre conexiones requiere una sesión de solo lectura.");
+        var results = executeResults(sql, maxRows, true, false, null, 0, cancellation);
+        if (results.size() != 1 || !results.get(0).hasRows())
+            throw new SQLException("La consulta de origen debe devolver un único conjunto de filas.");
+        return results.get(0);
+    }
+
     private List<QueryResult> executeResults(String sql, int maxRows, boolean all, boolean enrichKeys,
                                              SqlWriteReview review, int index, QueryCancellation cancellation) throws SQLException {
       synchronized(connection) {

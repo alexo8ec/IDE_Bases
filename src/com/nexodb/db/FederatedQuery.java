@@ -1,0 +1,202 @@
+package com.nexodb.db;
+
+import com.nexodb.model.DatabaseType;
+import com.nexodb.util.SqlText;
+import java.io.IOException;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.Consumer;
+import static com.nexodb.util.I18n.tr;
+
+/** Runs independent SELECT branches and combines their rows by ordinal, as UNION ALL does. */
+public final class FederatedQuery {
+    public static final int MAX_ROWS = 100_000;
+    public record Branch(JdbcSession session, String sql, String database) {}
+    public record Plan(List<Branch> branches) {
+        public Plan { branches = List.copyOf(branches); }
+        public String sources() {
+            return String.join(" · ", branches.stream().map(branch -> branch.session().profile().name()).distinct().toList());
+        }
+    }
+    private record Reference(int start, int end, boolean explicit, List<QueryEditSupport.Token> names) {}
+    private record Replacement(int start, int end, String text) {}
+
+    private FederatedQuery() {}
+
+    /** @connection.schema.table is unambiguous; MySQL also accepts connection.database.table. */
+    public static Optional<Plan> plan(String sql, JdbcSession active, String activeDatabase,
+                                      List<JdbcSession> sessions) throws IOException {
+        var tokens = QueryEditSupport.tokenize(sql);
+        boolean mysql = mysql(active.profile().type());
+        if (references(tokens).stream().noneMatch(ref -> routed(ref, mysql, sessions))) return Optional.empty();
+        if (sql.contains("/*!") || sql.contains("/*M!") || sql.contains("/*m!"))
+            throw invalid("Las consultas entre conexiones no admiten comentarios ejecutables.");
+
+        List<String> parts = split(sql, tokens);
+        List<Branch> branches = new ArrayList<>();
+        for (String part : parts) {
+            var partTokens = QueryEditSupport.tokenize(part);
+            if (partTokens.isEmpty() || !partTokens.get(0).keyword("SELECT"))
+                throw invalid("Cada parte de una consulta entre conexiones debe comenzar con SELECT.");
+            JdbcSession origin = null;
+            var replacements = new ArrayList<Replacement>();
+            for (Reference ref : references(partTokens)) {
+                if (!routed(ref, mysql, sessions)) {
+                    if (mysql && ref.names().size() > 2)
+                        throw invalid("Conexión no encontrada. Abre la conexión o usa @nombre antes de la base.");
+                    continue;
+                }
+                JdbcSession source = find(ref.names().get(0).value(), sessions);
+                if (origin != null && origin != source)
+                    throw invalid("Usa UNION ALL para combinar conexiones distintas. Cada SELECT debe usar una sola conexión.");
+                origin = source;
+                var names = ref.names().subList(1, ref.names().size());
+                DatabaseType dialect = source.profile().type();
+                if (names.size() < 2 || names.size() > (dialect == DatabaseType.SQLSERVER ? 3 : 2))
+                    throw invalid("Indica conexión, base o esquema y tabla. SQL Server admite también base y esquema.");
+                String qualified = String.join(".", names.stream().map(name ->
+                        name.identifier() ? JdbcDatabaseContext.quote(name.value(), dialect) : name.value()).toList());
+                replacements.add(new Replacement(ref.start(), ref.end(), qualified));
+            }
+            if (origin == null) origin = active;
+            var rewritten = new StringBuilder(part);
+            for (int i = replacements.size() - 1; i >= 0; i--) {
+                var replacement = replacements.get(i);
+                rewritten.replace(replacement.start(), replacement.end(), replacement.text());
+            }
+            String query = rewritten.toString();
+            DatabaseType dialect = origin.profile().type();
+            if (!SqlExecutionPolicy.readOnly(query) || SqlExecutionPolicy.referencesSessionVariables(query)
+                    || SqlText.executionStatements(query, dialect).size() != 1)
+                throw invalid("Las consultas entre conexiones admiten únicamente SELECT independientes de la sesión.");
+            if (parts.size() > 1 && hasGlobalClause(partTokens))
+                throw invalid("Para ordenar o limitar toda la unión, usa los controles del resultado. UNION ALL entre conexiones no admite ORDER BY, LIMIT, OFFSET o FETCH globales.");
+            branches.add(new Branch(origin, query, origin == active ? activeDatabase : ""));
+        }
+        return Optional.of(new Plan(branches));
+    }
+
+    private static boolean mysql(DatabaseType type) {
+        return type == DatabaseType.MYSQL || type == DatabaseType.MARIADB;
+    }
+
+    private static boolean routed(Reference ref, boolean mysql, List<JdbcSession> sessions) {
+        return ref.names().size() >= 3 && (ref.explicit() || mysql && sessions.stream()
+                .anyMatch(session -> session.profile().name().equalsIgnoreCase(ref.names().get(0).value())));
+    }
+
+    private static JdbcSession find(String name, List<JdbcSession> sessions) {
+        var matches = sessions.stream().filter(session -> session.profile().name().equalsIgnoreCase(name)).toList();
+        if (matches.size() != 1 || !matches.get(0).isOpen())
+            throw invalid(tr("Abre una conexión con nombre único: %s", name));
+        var source = matches.get(0);
+        if (!source.supportsReadOnlySibling())
+            throw invalid(tr("La conexión no admite una lectura aislada: %s", name));
+        return source;
+    }
+
+    private static List<Reference> references(List<QueryEditSupport.Token> tokens) {
+        List<Reference> result = new ArrayList<>();
+        var from = new ArrayList<Boolean>();
+        from.add(false);
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            var token = tokens.get(i);
+            if (token.keyword("(")) { from.add(false); continue; }
+            if (token.keyword(")")) { if (from.size() > 1) from.remove(from.size() - 1); continue; }
+            int depth = from.size() - 1;
+            if (token.keyword("SELECT") || token.keyword("WHERE") || token.keyword("GROUP") || token.keyword("HAVING")
+                    || token.keyword("ORDER") || token.keyword("UNION") || token.keyword("LIMIT")
+                    || token.keyword("OFFSET") || token.keyword("FETCH")) from.set(depth, false);
+            if (token.keyword("FROM")) from.set(depth, true);
+            if (!token.keyword("FROM") && !token.keyword("JOIN") && !(from.get(depth) && token.keyword(","))) continue;
+            int start = i + 1;
+            boolean explicit = tokens.get(start).keyword("@");
+            int name = explicit ? start + 1 : start;
+            if (name >= tokens.size() || !tokens.get(name).name()) continue;
+            List<QueryEditSupport.Token> names = new ArrayList<>();
+            names.add(tokens.get(name));
+            int end = name;
+            while (end + 2 < tokens.size() && tokens.get(end + 1).keyword(".") && tokens.get(end + 2).name()) {
+                end += 2;
+                names.add(tokens.get(end));
+            }
+            if (explicit || names.size() >= 3)
+                result.add(new Reference(tokens.get(start).start(), tokens.get(end).end(), explicit, names));
+        }
+        return result;
+    }
+
+    private static List<String> split(String sql, List<QueryEditSupport.Token> tokens) {
+        List<String> parts = new ArrayList<>();
+        int start = 0, depth = 0;
+        for (int i = 0; i < tokens.size(); i++) {
+            var token = tokens.get(i);
+            if (token.keyword("(")) depth++;
+            else if (token.keyword(")")) depth--;
+            else if (depth == 0 && token.keyword("UNION")) {
+                if (i + 1 == tokens.size() || !tokens.get(i + 1).keyword("ALL"))
+                    throw invalid("Entre conexiones se admite UNION ALL.");
+                parts.add(sql.substring(start, token.start()).strip());
+                start = tokens.get(++i).end();
+            }
+        }
+        if (depth != 0) throw invalid("Revisa los paréntesis de la consulta entre conexiones.");
+        parts.add(sql.substring(start).strip());
+        return parts;
+    }
+
+    private static boolean hasGlobalClause(List<QueryEditSupport.Token> tokens) {
+        int depth = 0;
+        for (var token : tokens) {
+            if (token.keyword("(")) depth++;
+            else if (token.keyword(")")) depth--;
+            else if (depth == 0 && (token.keyword("ORDER") || token.keyword("LIMIT")
+                    || token.keyword("OFFSET") || token.keyword("FETCH") || token.keyword("INTERSECT") || token.keyword("EXCEPT")))
+                return true;
+        }
+        return false;
+    }
+
+    public static QueryResult execute(Plan plan, int requestedLimit, JdbcSession.QueryCancellation cancellation,
+                                      Consumer<Branch> progress) throws Exception {
+        long started = System.nanoTime();
+        int limit = Math.min(MAX_ROWS, Math.max(1, requestedLimit));
+        List<String> columns = null;
+        List<Integer> types = null;
+        List<List<Object>> rows = new ArrayList<>();
+        boolean truncated = false;
+        for (Branch branch : plan.branches()) {
+            if (cancellation.requested()) throw new CancellationException();
+            progress.accept(branch);
+            if (!branch.session().isOpen()) throw new SQLException(tr("Conexión cerrada: %s", branch.session().profile().name()));
+            try (JdbcSession reader = branch.session().openAuxiliary(true)) {
+                JdbcDatabaseContext.ensure(reader.connection(), reader.profile().type(), branch.database());
+                QueryResult result = reader.executeFederatedRead(branch.sql(), Math.max(1, limit - rows.size()), cancellation);
+                if (columns == null) {
+                    columns = result.columns();
+                    types = new ArrayList<>(result.jdbcTypes());
+                } else if (columns.size() != result.columns().size()) {
+                    throw new SQLException(tr("UNION ALL requiere el mismo número de columnas en todas las conexiones."));
+                } else {
+                    for (int i = 0; i < types.size(); i++) {
+                        int next = result.jdbcTypes().get(i);
+                        if (types.get(i) == Types.NULL) types.set(i, next);
+                        else if (next != Types.NULL && next != types.get(i)) types.set(i, Types.OTHER);
+                    }
+                }
+                int take = Math.min(limit - rows.size(), result.rows().size());
+                rows.addAll(result.rows().subList(0, take));
+                truncated |= result.truncated() || take < result.rows().size();
+            } catch (SQLException error) {
+                throw new SQLException(branch.session().profile().name() + " · " + error.getMessage(), error.getSQLState(), error);
+            }
+        }
+        if (cancellation.requested()) throw new CancellationException();
+        return new QueryResult(columns, List.copyOf(rows), -1, (System.nanoTime() - started) / 1_000_000,
+                truncated, null, List.of(), types);
+    }
+
+    private static IllegalArgumentException invalid(String message) { return new IllegalArgumentException(tr(message)); }
+}

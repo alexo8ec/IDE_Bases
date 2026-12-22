@@ -1,35 +1,35 @@
 {
-  "version": "0.19.220",
+  "version": "0.19.221",
   "channel": "STABLE",
   "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-  "sha256": "1eb7b0a4489be3787be1cc954969b5b503c01a0ca82cb7b2db82c2498a68e0d8",
-  "notes": "AdisDB 0.19.220: MySQL y MariaDB muestran el total de tablas y filas en la primera página, detallan las filas por tabla e identifican las tablas vacías. La revisión del archivo resume las creaciones e inserciones y bloquea respaldos de AdisDB con tablas eliminadas sin recrear.",
+  "sha256": "7a9d0c973769bb1e8192ecac3e59e3e3789022387030e9ebeba2dfc22ee6b087",
+  "notes": "AdisDB 0.19.221: El editor permite combinar SELECT de conexiones abiertas con UNION ALL, mediante nombres de conexión y lecturas auxiliares aisladas. El resultado se abre en solo lectura y permite filtrar, ordenar y exportar las filas cargadas. Ctrl+D (también Cmd+D en macOS) selecciona las siguientes coincidencias de una palabra o texto. Escribir, pegar o borrar aplica la edición a las coincidencias seleccionadas, con Deshacer y Rehacer.",
   "platforms": {
     "windows-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-win64.zip",
-      "sha256": "1eb7b0a4489be3787be1cc954969b5b503c01a0ca82cb7b2db82c2498a68e0d8",
-      "sizeBytes": 41227329
+      "sha256": "7a9d0c973769bb1e8192ecac3e59e3e3789022387030e9ebeba2dfc22ee6b087",
+      "sizeBytes": 41248272
     },
     "linux-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-x64.deb",
-      "sha256": "57551df3719775561b48e77808f6453ae3379ab8e4a124f4625708fe77047942",
-      "sizeBytes": 62681322
+      "sha256": "5ed3f9900721327ba054f59a0d6a5ab7219994fa7e2fceec871bbab4488382c7",
+      "sizeBytes": 62703346
     },
     "linux-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-linux-arm64.deb",
-      "sha256": "7a9857dcc5e8435eef078a9abb76ad2e1eb7bc9b5632440a18ce915e01e96c56",
-      "sizeBytes": 62063760
+      "sha256": "0f76afb5e139ed8b0146d337ab70b861446ea52fc806b93afd9cc27bcc1faf10",
+      "sizeBytes": 62084554
     },
     "macos-x64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-x64.zip",
-      "sha256": "42711c8fd119c9be9784a64ea9d442639708a7d79194c0ba106ee31dd8169010",
-      "sizeBytes": 54204163
+      "sha256": "86c9319bdccb1f0504e4ad2cfde7502ec1fc9b806e9f617096894de40f4df891",
+      "sizeBytes": 54225125
     },
     "macos-arm64": {
       "downloadUrl": "https://raw.githubusercontent.com/alexo8ec/IDE_Bases/main/dist/AdisDB-macos-arm64.zip",
-      "sha256": "09da139bca25e2cbaf5f3431166692f66414f56c8b0ba07cf1c361ceda615a12",
-      "sizeBytes": 59362473
+      "sha256": "bf62ed5468cb3096c52e5557c89b72d3e70a8d5dc0ae0130841a9cbacf2ba3a3",
+      "sizeBytes": 59383436
     }
   },
-  "sizeBytes": 41227329
+  "sizeBytes": 41248272
 }

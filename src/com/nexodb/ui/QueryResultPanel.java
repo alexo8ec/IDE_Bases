@@ -116,7 +116,7 @@ final class QueryResultPanel extends JPanel {
         this.namespace=namespace;
         this.catalogType=catalogType;
         pageable=QueryPaging.supported(sql);
-        replayable=SqlExecutionPolicy.readOnly(sql)&&!SqlExecutionPolicy.referencesSessionVariables(sql);
+        replayable=!sql.isBlank()&&SqlExecutionPolicy.readOnly(sql)&&!SqlExecutionPolicy.referencesSessionVariables(sql);
         viewColumns=List.copyOf(result.columns().subList(0,result.visibleColumnCount()));viewTypes=List.copyOf(result.jdbcTypes().subList(0,result.visibleColumnCount()));viewEditing=result.editing();viewOrigins=result.origins();
         serverView=(result.truncated()||limit==Integer.MAX_VALUE)&&result.hiddenColumns()==0&&ResultQuery.supported(sql,origin.profile().type(),viewColumns);
         pageSize=Math.min(10_000,Math.max(1,limit==Integer.MAX_VALUE?1000:limit));
@@ -736,7 +736,7 @@ final class QueryResultPanel extends JPanel {
     private boolean enableEditing(){return canWrite();}
     private boolean hasReference(int column){return references.stream().anyMatch(r->r.contains(column));}
     private void loadReferences(){
-        int generation=++referenceGeneration;references=List.of();if(origin==null||!origin.isOpen())return;
+        int generation=++referenceGeneration;references=List.of();if(sql.isBlank()||origin==null||!origin.isOpen())return;
         QueryResult definition=model.definition();
         new SwingWorker<List<ForeignKeyLookup.Reference>,Void>(){
             protected List<ForeignKeyLookup.Reference> doInBackground()throws Exception{try(JdbcSession.ReadLease lease=origin.borrowReadOnly(5_000)){prepareReadContext(lease.session());return ForeignKeyLookup.describe(lease.session().connection(),definition);}}
@@ -952,6 +952,7 @@ final class QueryResultPanel extends JPanel {
     private void startLocal(){saving=true;updateActions();}
     private void endLocal(){saving=false;updateActions();schedulePrefetch();}
     private boolean canUseContext() {
+        if (sql.isBlank()) return true;
         var active = JdbcDatabaseContext.Namespace.capture(origin.connection());
         return namespace.equals(active) || canSwitchFrom(active);
     }

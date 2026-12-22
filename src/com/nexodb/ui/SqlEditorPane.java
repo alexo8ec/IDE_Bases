@@ -91,6 +91,11 @@ public final class SqlEditorPane extends JTextPane {
     private boolean compoundChanged;
     private final UndoManager undo = new UndoManager();
     private Runnable undoStateChanged=()->{};
+    private record Occurrence(int start, int end) {}
+    private final java.util.List<Occurrence> occurrences = new java.util.ArrayList<>();
+    private final java.util.List<Object> occurrenceHighlights = new java.util.ArrayList<>();
+    private String occurrenceText;
+    private boolean wholeOccurrence, changingOccurrences;
 
     public SqlEditorPane() {
         StyledDocument document = getStyledDocument();
@@ -131,7 +136,172 @@ public final class SqlEditorPane extends JTextPane {
         if(!GraphicsEnvironment.isHeadless())bindUndo(Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
         bindFormat(KeyEvent.CTRL_DOWN_MASK);
         if(!GraphicsEnvironment.isHeadless())bindFormat(Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
+        bindOccurrences(KeyEvent.CTRL_DOWN_MASK);
+        if (!GraphicsEnvironment.isHeadless()) bindOccurrences(Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
+        addCaretListener(event -> {
+            if (!changingOccurrences && hasOccurrenceSelections()) {
+                var primary = occurrences.get(occurrences.size() - 1);
+                if (getSelectionStart() != primary.start() || getSelectionEnd() != primary.end())
+                    clearOccurrenceSelections();
+            }
+        });
+        addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent event) { clearOccurrenceSelections(); }
+        });
         refreshPalette();
+    }
+
+    private void bindOccurrences(int mask) {
+        getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_D, mask), "select-next-occurrence");
+        getActionMap().put("select-next-occurrence", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) { selectNextOccurrence(); }
+        });
+    }
+
+    boolean hasOccurrenceSelections() { return !occurrences.isEmpty(); }
+
+    boolean clearOccurrenceSelections() {
+        if (!hasOccurrenceSelections()) return false;
+        occurrences.clear();
+        occurrenceText = null;
+        removeOccurrenceHighlights();
+        return true;
+    }
+
+    void selectNextOccurrence() {
+        if (!isEditable()) return;
+        String value = documentText();
+        if (occurrenceText == null) {
+            clearOccurrenceSelections();
+            int start = getSelectionStart(), end = getSelectionEnd();
+            boolean selected = end > start;
+            if (!selected) {
+                while (start > 0 && isWord(value.charAt(start - 1))) start--;
+                while (end < value.length() && isWord(value.charAt(end))) end++;
+                if (start == end) return;
+            }
+            occurrenceText = value.substring(start, end);
+            wholeOccurrence = occurrenceText.chars().allMatch(c -> isWord((char)c))
+                    && wordBoundary(value, start, end);
+            occurrences.add(new Occurrence(start, end));
+            if (!selected) {
+                selectPrimaryOccurrence();
+                return;
+            }
+        }
+        var primary = occurrences.get(occurrences.size() - 1);
+        int start = value.indexOf(occurrenceText, primary.end());
+        boolean wrapped = false;
+        while (true) {
+            if (start < 0) {
+                if (wrapped) return;
+                wrapped = true;
+                start = value.indexOf(occurrenceText);
+                continue;
+            }
+            int end = start + occurrenceText.length();
+            if (wrapped && start >= primary.end()) return;
+            final int matchStart = start;
+            if ((!wholeOccurrence || wordBoundary(value, start, end)) && occurrences.stream()
+                    .noneMatch(range -> range.start() < end && matchStart < range.end())) {
+                occurrences.add(new Occurrence(start, end));
+                selectPrimaryOccurrence();
+                return;
+            }
+            start = value.indexOf(occurrenceText, start + 1);
+        }
+    }
+
+    private static boolean wordBoundary(String text, int start, int end) {
+        return (start == 0 || !isWord(text.charAt(start - 1)))
+                && (end == text.length() || !isWord(text.charAt(end)));
+    }
+
+    private void selectPrimaryOccurrence() {
+        var primary = occurrences.get(occurrences.size() - 1);
+        changingOccurrences = true;
+        try {
+            select(primary.start(), primary.end());
+            paintOccurrenceHighlights();
+            var location = modelToView2D(primary.end());
+            if (location != null) scrollRectToVisible(location.getBounds());
+        } catch (BadLocationException ignored) {
+            clearOccurrenceSelections();
+        } finally {
+            changingOccurrences = false;
+        }
+    }
+
+    private void removeOccurrenceHighlights() {
+        occurrenceHighlights.forEach(tag -> getHighlighter().removeHighlight(tag));
+        occurrenceHighlights.clear();
+    }
+
+    private void paintOccurrenceHighlights() throws BadLocationException {
+        removeOccurrenceHighlights();
+        var selectionPainter = new DefaultHighlighter.DefaultHighlightPainter(null) {
+            @Override public Color getColor() { return ThemeManager.editorColor(0xCCDDFB, 0x51547B); }
+        };
+        Highlighter.HighlightPainter caretPainter = (graphics, start, end, bounds, component) -> {
+            try {
+                var caret = component.modelToView2D(start);
+                if (caret == null) return;
+                graphics.setColor(component.getCaretColor());
+                graphics.fillRect((int) caret.getX(), (int) caret.getY(), 2, (int) caret.getHeight());
+            } catch (BadLocationException ignored) {}
+        };
+        for (int i = 0; i < occurrences.size() - 1; i++) {
+            var range = occurrences.get(i);
+            occurrenceHighlights.add(getHighlighter().addHighlight(range.start(), range.end(),
+                    range.start() == range.end() ? caretPainter : selectionPainter));
+        }
+    }
+
+    private boolean editOccurrences(DocumentFilter.FilterBypass fb, int offset, int length, String text,
+                                    AttributeSet attrs) throws BadLocationException {
+        if (changingOccurrences || !hasOccurrenceSelections()) return false;
+        if (occurrences.size() == 1) { clearOccurrenceSelections(); return false; }
+        var primary = occurrences.get(occurrences.size() - 1);
+        int relative = offset - primary.start();
+        int selected = primary.end() - primary.start();
+        if (selected > 0 ? relative != 0 || length != selected
+                : (relative != 0 && !(text.isEmpty() && relative == -length))) {
+            clearOccurrenceSelections();
+            return false;
+        }
+        var sorted = occurrences.stream().sorted(java.util.Comparator.comparingInt(Occurrence::start)).toList();
+        int previousEnd = -1;
+        for (var range : sorted) {
+            int start = range.start() + relative;
+            if (start < 0 || start < previousEnd || start + length > fb.getDocument().getLength()) return true;
+            previousEnd = start + length;
+        }
+        changingOccurrences = true;
+        try {
+            int delta = text.length() - length;
+            var updated = new java.util.HashMap<Occurrence, Occurrence>();
+            for (int i = sorted.size() - 1; i >= 0; i--) {
+                var range = sorted.get(i);
+                int start = range.start() + relative;
+                fb.replace(start, length, text, attrs);
+                int caret = start + text.length() + delta * i;
+                updated.put(range, new Occurrence(caret, caret));
+            }
+            var next = new java.util.LinkedHashSet<Occurrence>();
+            for (var range : occurrences) {
+                var caret = updated.get(range);
+                next.remove(caret);
+                next.add(caret);
+            }
+            occurrences.clear();
+            occurrences.addAll(next);
+            occurrenceText = null;
+            setCaretPosition(occurrences.get(occurrences.size() - 1).end());
+            paintOccurrenceHighlights();
+            return true;
+        } finally {
+            changingOccurrences = false;
+        }
     }
 
     private void textChanged() {
@@ -194,8 +364,8 @@ public final class SqlEditorPane extends JTextPane {
     public void onUndoStateChanged(Runnable listener){undoStateChanged=listener==null?()->{}:listener;}
     public boolean canUndoEdit(){return undo.canUndo();}
     public boolean canRedoEdit(){return undo.canRedo();}
-    public void undoEdit(){if(undo.canUndo()){replaying=true;try{undo.undo();}finally{replaying=false;highlightTimer.restart();undoStateChanged.run();}}}
-    public void redoEdit(){if(undo.canRedo()){replaying=true;try{undo.redo();}finally{replaying=false;highlightTimer.restart();undoStateChanged.run();}}}
+    public void undoEdit(){clearOccurrenceSelections();if(undo.canUndo()){replaying=true;try{undo.undo();}finally{replaying=false;highlightTimer.restart();undoStateChanged.run();}}}
+    public void redoEdit(){clearOccurrenceSelections();if(undo.canRedo()){replaying=true;try{undo.redo();}finally{replaying=false;highlightTimer.restart();undoStateChanged.run();}}}
     public void editAtomically(Runnable action){beginEdit();try{action.run();}finally{endEdit();}}
     private void beginEdit(){if(editDepth++==0){compound=new CompoundEdit();compoundChanged=false;}}
     private void endEdit(){if(--editDepth==0){compound.end();if(compoundChanged&&!restoring&&!replaying)undo.addEdit(compound);compound=null;undoStateChanged.run();}}
@@ -288,18 +458,19 @@ public final class SqlEditorPane extends JTextPane {
     private static boolean isWord(char c) { return Character.isLetterOrDigit(c) || c == '_' || c == '$'; }
 
     public void restoreText(String text){
+        clearOccurrenceSelections();
         AbstractDocument document=(AbstractDocument)getDocument();DocumentFilter filter=document.getDocumentFilter();
         restoring=true;try{document.setDocumentFilter(null);setText(text);}finally{document.setDocumentFilter(filter);restoring=false;undo.discardAllEdits();undoStateChanged.run();}
     }
 
     private final class KeywordFilter extends DocumentFilter {
         @Override public void insertString(FilterBypass fb, int offset, String string, AttributeSet attr) throws BadLocationException {
-            beginEdit();try{fb.insertString(offset, string, attr);normalize(fb, offset + (string == null ? 0 : string.length()), string);}finally{endEdit();}
+            beginEdit();try{if (!editOccurrences(fb, offset, 0, string == null ? "" : string, attr)) { fb.insertString(offset, string, attr);normalize(fb, offset + (string == null ? 0 : string.length()), string); }}finally{endEdit();}
         }
         @Override public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs) throws BadLocationException {
-            beginEdit();try{fb.replace(offset, length, text, attrs);normalize(fb, offset + (text == null ? 0 : text.length()), text);}finally{endEdit();}
+            beginEdit();try{if (!editOccurrences(fb, offset, length, text == null ? "" : text, attrs)) { fb.replace(offset, length, text, attrs);normalize(fb, offset + (text == null ? 0 : text.length()), text); }}finally{endEdit();}
         }
-        @Override public void remove(FilterBypass fb,int offset,int length)throws BadLocationException{beginEdit();try{fb.remove(offset,length);}finally{endEdit();}}
+        @Override public void remove(FilterBypass fb,int offset,int length)throws BadLocationException{beginEdit();try{if (!editOccurrences(fb, offset, length, "", null)) fb.remove(offset,length);}finally{endEdit();}}
         private void normalize(FilterBypass fb, int caret, String inserted) throws BadLocationException {
             if (inserted == null || inserted.isEmpty() || isWord(inserted.charAt(inserted.length() - 1))) return;
             Document doc = fb.getDocument();
